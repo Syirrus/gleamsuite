@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import { DOMSerializer, type Fragment } from "@tiptap/pm/model";
 import * as Y from "yjs";
-import { DOC_FRAGMENT } from "@gleamsuite/core";
+import { docBlockTexts } from "@gleamsuite/core";
 import { runAI } from "@/lib/ai";
 import { fragment } from "./agent";
 
@@ -10,19 +10,7 @@ export const LANGUAGES = [
   "Czech", "Greek", "Turkish", "Ukrainian", "Russian", "Arabic", "Hebrew", "Hindi", "Chinese (Simplified)", "Japanese", "Korean",
 ];
 
-function xmlText(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
-  if (node instanceof Y.XmlText) return (node.toDelta() as { insert: unknown }[]).map((d) => (typeof d.insert === "string" ? d.insert : "")).join("");
-  if (node instanceof Y.XmlElement) return node.toArray().map(xmlText).join("");
-  return "";
-}
-
-/** The text of each top-level block of a document, read from its shared state. Used to tell what changed in an original. */
-export function blockTexts(doc: Y.Doc): string[] {
-  return doc
-    .getXmlFragment(DOC_FRAGMENT)
-    .toArray()
-    .map((n) => xmlText(n).replace(/\s+/g, " ").trim());
-}
+export const blockTexts = docBlockTexts;
 
 /** The same, for a document that is not open: its saved state is fetched. */
 export async function fetchBlockTexts(fileId: string): Promise<string[]> {

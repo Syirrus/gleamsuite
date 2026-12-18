@@ -136,8 +136,8 @@ export function AIPanel({
   collab: Pick<Collab, "fileId" | "readOnly">;
   config: AIConfig;
   onClose: () => void;
-  /** A request filled in by another part of the editor; the user still presses Ask. */
-  seed?: { text: string } | null;
+  /** A request filled in by another part of the editor. With `auto` it is sent at once and its changes are applied. */
+  seed?: { text: string; auto?: boolean } | null;
 }) {
   const toast = useToast();
   const tasks = React.useMemo(() => tasksFor(config.module), [config.module]);
@@ -149,10 +149,17 @@ export function AIPanel({
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
   const form = React.useRef<HTMLFormElement>(null);
+  /** The next request was handed over to be carried out in one go: its changes are applied without asking. */
+  const handoff = React.useRef(false);
+  const busy = React.useRef(false);
   React.useEffect(() => {
     if (!seed) return;
     if (agent) setMode("agent");
     setInstruction(seed.text);
+    if (!seed.auto || !agent || busy.current) return;
+    handoff.current = true;
+    const timer = setTimeout(() => form.current?.requestSubmit(), 50);
+    return () => clearTimeout(timer);
   }, [seed, agent]);
   const [output, setOutput] = React.useState("");
   const [running, setRunning] = React.useState(false);
@@ -357,6 +364,10 @@ export function AIPanel({
 
   const run = async (e: React.FormEvent) => {
     e.preventDefault();
+    const handed = handoff.current;
+    handoff.current = false;
+    busy.current = true;
+    let appliedNow = false;
     setRunning(true);
     setOutput("");
     setActivity([]);
@@ -375,14 +386,16 @@ export function AIPanel({
         setEnded("done");
         // Wording the user put in quotation marks must arrive unchanged.
         const written = flat(JSON.stringify(record.proposed.map((p) => p.call.arguments)).replace(/\\"/g, '"'));
-        const changed = record.proposed.length ? quoted(asked).filter((q) => !written.includes(flat(q))) : [];
+        // A handed-over request quotes the text it is about, not text to write, so there is nothing to check.
+        const changed = record.proposed.length && !handed ? quoted(asked).filter((q) => !written.includes(flat(q))) : [];
         if (changed.length) {
           setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
         }
         outcome = record.proposed.length ? "pending" : "none";
-        if (autoApply && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
+        if ((autoApply || handed) && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
           try {
             await agent.apply(record.proposed.map((p) => p.call));
+            appliedNow = true;
             window.dispatchEvent(new Event("gs:ai-applied"));
             outcome = "applied";
             setStaged([]);
@@ -408,6 +421,8 @@ export function AIPanel({
         toast(errorMessage(err), "error");
       }
     } finally {
+      busy.current = false;
+      if (handed) window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
       if (mode === "agent" && (record.said || record.proposed.length || record.question)) {

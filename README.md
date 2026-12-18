@@ -62,7 +62,7 @@ In Docs, **File > Translate into a linked document** makes a copy beside the ori
 
 - Documents that have translations show a language menu in the header to move between them.
 - Each translation is an ordinary document with its own history, sharing and comments.
-- When the original changes, the translation shows a notice the next time it is opened. **Update translation** hands the changed paragraphs to the assistant, which proposes the edits for you to apply; paragraphs that did not change are left alone.
+- When the original changes, the translation shows a notice the next time it is opened. **Update translation** has the assistant retranslate just the changed paragraphs and marks the translation up to date when it finishes; Undo takes the changes back. Paragraphs that did not change are left alone. In the language menu, a translation that is out of date is marked "(behind)".
 - Changes flow one way, from the original to its translations. Pictures and very long tables are left untranslated.
 
 ## Working with several files in Drive

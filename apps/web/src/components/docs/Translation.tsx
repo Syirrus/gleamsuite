@@ -13,7 +13,7 @@ interface Info {
   translated: boolean;
   source: { id: string; name: string } | null;
   sourceBlocks: string[] | null;
-  versions: { id: string; name: string; language: string | null }[];
+  versions: { id: string; name: string; language: string | null; behind: boolean }[];
 }
 
 export interface TranslationUI {
@@ -89,8 +89,16 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
   React.useEffect(() => {
     if (!handed || !behind) return;
     const applied = () => void markSynced(behind.now);
+    // The assistant finished without changing anything (a question, a failure, nothing to do): offer the buttons again.
+    const done = (e: Event) => {
+      if (!(e as CustomEvent<{ applied: boolean }>).detail?.applied) setHanded(false);
+    };
     window.addEventListener("gs:ai-applied", applied);
-    return () => window.removeEventListener("gs:ai-applied", applied);
+    window.addEventListener("gs:ai-done", done);
+    return () => {
+      window.removeEventListener("gs:ai-applied", applied);
+      window.removeEventListener("gs:ai-done", done);
+    };
   }, [handed, behind, markSynced]);
 
   const translate = React.useCallback(async () => {
@@ -170,7 +178,7 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
       <div className={bar}>
         <span className="min-w-0 flex-1">
           {handed
-            ? "The assistant has the changes. Press Ask in its panel, then apply what it proposes. This notice clears once they are applied."
+            ? "The assistant is updating the translation. When it finishes, this translation is marked up to date. Undo takes the changes back."
             : `The original, "${info.source.name}", changed in ${n} ${n === 1 ? "paragraph" : "paragraphs"} since this translation was last updated.`}
         </span>
         {!handed && (
@@ -178,7 +186,7 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
             size="sm"
             variant="primary"
             onClick={() => {
-              window.dispatchEvent(new CustomEvent("gs:ai-ask", { detail: updateRequest(behind.diff, info.language!, info.source!.name) }));
+              window.dispatchEvent(new CustomEvent("gs:ai-ask", { detail: { text: updateRequest(behind.diff, info.language!, info.source!.name), auto: true } }));
               setHanded(true);
             }}
           >
@@ -197,11 +205,13 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
       <Menu
         trigger={
           <Button variant="ghost" size="sm" title="Other languages of this document">
-            <Languages size={14} /> {info.language ?? "Original"} <ChevronDown size={12} />
+            <Languages size={14} /> {info.language ?? "Original"}
+            {info.versions.some((v) => v.behind) && <span className="size-1.5 rounded-full bg-danger" aria-label="A translation is behind the original" />}
+            <ChevronDown size={12} />
           </Button>
         }
         items={info.versions.map((v) => ({
-          label: `${v.language ?? "Original"}: ${v.name}`,
+          label: `${v.language ?? "Original"}${v.behind ? " (behind)" : ""}: ${v.name}`,
           disabled: v.id === fileId,
           onSelect: () => router.push(`/docs/${v.id}`),
         }))}

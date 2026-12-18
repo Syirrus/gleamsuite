@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
+import * as Y from "yjs";
 import { z } from "zod";
+import { docBlockTexts, sameBlocks } from "@gleamsuite/core";
 import { getCtx, requireUser, type Ctx } from "../auth";
 import { requireAccess, resolveAccess } from "../access";
 import { db } from "../db";
@@ -79,8 +81,21 @@ export async function translationRoutes(app: FastifyInstance) {
        order by language nulls first`,
       [rootId],
     );
-    const versions: { id: string; name: string; language: string | null }[] = [];
-    for (const v of family) if (v.id === fileId || (await canSee(ctx, v.id))) versions.push(v);
+    const versions: { id: string; name: string; language: string | null; behind: boolean }[] = [];
+    for (const v of family) if (v.id === fileId || (await canSee(ctx, v.id))) versions.push({ ...v, behind: false });
+    // A translation is behind when the original no longer says what it said when the translation was last updated.
+    if (versions.length > 1) {
+      const state = await currentState(rootId);
+      const doc = new Y.Doc();
+      if (state?.length) Y.applyUpdate(doc, new Uint8Array(state));
+      const now = docBlockTexts(doc);
+      doc.destroy();
+      const rows = await db.query<Row>("select * from translations where source_id = $1", [rootId]);
+      for (const v of versions) {
+        const row = rows.find((r) => r.file_id === v.id);
+        if (row) v.behind = row.synced_at === null || !sameBlocks(row.source_blocks ?? [], now);
+      }
+    }
     const source = own?.source_id ? versions.find((v) => v.id === own.source_id) : undefined;
     return {
       language: own?.language ?? null,

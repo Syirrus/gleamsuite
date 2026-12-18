@@ -343,3 +343,24 @@ export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string
   }
   return out.join("").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim().slice(0, limit);
 }
+
+function xmlBlockText(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
+  if (node instanceof Y.XmlText) return (node.toDelta() as { insert: unknown }[]).map((d) => (typeof d.insert === "string" ? d.insert : "")).join("");
+  if (node instanceof Y.XmlElement) return node.toArray().map(xmlBlockText).join("");
+  return "";
+}
+
+/** The text of each top-level block of a document. Used to tell what changed in an original since it was translated. */
+export function docBlockTexts(doc: Y.Doc): string[] {
+  return doc
+    .getXmlFragment(DOC_FRAGMENT)
+    .toArray()
+    .map((n) => xmlBlockText(n).replace(/\s+/g, " ").trim());
+}
+
+/** Whether two versions of a document's blocks say the same thing, empty blocks aside. */
+export function sameBlocks(a: string[], b: string[]): boolean {
+  const x = a.filter(Boolean);
+  const y = b.filter(Boolean);
+  return x.length === y.length && x.every((t, i) => t === y[i]);
+}

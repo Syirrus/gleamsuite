@@ -109,12 +109,13 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   const peers = usePeers(collab?.awareness);
   const [panel, setPanel] = React.useState<"comments" | "ai" | null>(null);
   /** A request another part of the editor hands to the assistant, which opens with it filled in. */
-  const [seed, setSeed] = React.useState<{ text: string } | null>(null);
+  const [seed, setSeed] = React.useState<{ text: string; auto?: boolean } | null>(null);
   React.useEffect(() => {
     const ask = (e: Event) => {
-      const text = (e as CustomEvent<string>).detail;
+      const detail = (e as CustomEvent<string | { text: string; auto?: boolean }>).detail;
+      const text = typeof detail === "string" ? detail : detail?.text;
       if (typeof text !== "string" || !text) return;
-      setSeed({ text });
+      setSeed({ text, auto: typeof detail === "object" && detail.auto === true });
       setPanel("ai");
     };
     window.addEventListener("gs:ai-ask", ask);

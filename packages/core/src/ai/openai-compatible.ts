@@ -15,7 +15,7 @@ export class OpenAICompatibleProvider implements AIProvider {
   constructor(opts: { id: AIProviderId; model: string; baseUrl: string; apiKey?: string }) {
     this.id = opts.id;
     this.model = opts.model;
-    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.baseUrl = normalizeBaseUrl(opts.baseUrl);
     this.apiKey = opts.apiKey;
   }
 
@@ -49,6 +49,33 @@ export class OpenAICompatibleProvider implements AIProvider {
     const usage = { inputTokens: 0, outputTokens: 0 };
     let model = this.model;
     let chars = 0;
+
+    // Some servers ignore `stream` or answer an unknown route with a plain 200 JSON body.
+    if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      const raw = await res.text();
+      let json: any = null;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        /* not JSON */
+      }
+      const text = json?.choices?.[0]?.message?.content;
+      if (typeof text !== "string" || !text) {
+        const detail = String(json?.error?.message ?? json?.error ?? raw).slice(0, 200);
+        throw new AIError(`${this.emptyHint()} ${detail}`.trim(), 502);
+      }
+      yield { type: "delta", text };
+      yield {
+        type: "done",
+        model: json.model ?? model,
+        usage: {
+          inputTokens: json.usage?.prompt_tokens ?? 0,
+          outputTokens: json.usage?.completion_tokens ?? Math.ceil(text.length / 4),
+        },
+      };
+      return;
+    }
+
     const decoder = new TextDecoder();
     let buffer = "";
     const reader = res.body.getReader();
@@ -83,6 +110,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         }
       }
     }
+    if (!chars) throw new AIError(this.emptyHint(), 502);
     // Some servers never report usage; estimate so per-user tracking still works.
     if (!usage.outputTokens) usage.outputTokens = Math.ceil(chars / 4);
     if (!usage.inputTokens) {
@@ -91,4 +119,20 @@ export class OpenAICompatibleProvider implements AIProvider {
     }
     yield { type: "done", usage, model };
   }
+
+  private emptyHint(): string {
+    return `The AI endpoint at ${this.baseUrl} answered without any text. Check the base URL (it usually ends in /v1) and the model id.`;
+  }
+}
+
+/** Trim trailing slashes and add the conventional /v1 when the URL has no path at all. */
+export function normalizeBaseUrl(input: string): string {
+  const trimmed = input.trim().replace(/\/+$/, "");
+  try {
+    const url = new URL(trimmed);
+    if (url.pathname === "/" || url.pathname === "") return `${trimmed}/v1`;
+  } catch {
+    /* leave as typed; the request will report the problem */
+  }
+  return trimmed;
 }

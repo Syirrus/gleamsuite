@@ -89,3 +89,32 @@ describe("sync room", () => {
     expect(empty).toBe(1);
   });
 });
+
+describe("openai-compatible provider", () => {
+  it("adds /v1 to a bare host and rejects empty replies", async () => {
+    const { normalizeBaseUrl, OpenAICompatibleProvider } = await import("../src/ai/openai-compatible");
+    expect(normalizeBaseUrl("http://192.168.1.110:1234")).toBe("http://192.168.1.110:1234/v1");
+    expect(normalizeBaseUrl("http://host:1234/")).toBe("http://host:1234/v1");
+    expect(normalizeBaseUrl("https://openrouter.ai/api/v1/")).toBe("https://openrouter.ai/api/v1");
+
+    const realFetch = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ error: "Unexpected endpoint or method." }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const provider = new OpenAICompatibleProvider({ id: "custom", model: "m", baseUrl: "http://host:1234" });
+      const run = async () => {
+        for await (const _chunk of provider.stream({ system: "s", messages: [{ role: "user", content: "hi" }] })) void _chunk;
+      };
+      await expect(run()).rejects.toThrow(/without any text/);
+      expect(calls[0]).toBe("http://host:1234/v1/chat/completions");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});

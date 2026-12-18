@@ -173,9 +173,9 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
 
   return (
     <div className="flex h-dvh flex-col bg-bg">
-      {/* On phones the menus drop to a row of their own under the name and the buttons. */}
-      <header className="no-print flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3">
-        <Link href="/drive" aria-label="Back to Drive" className="my-1 rounded-md p-1 hover:bg-surface-2">
+      {/* On phones the menus drop to a row of their own, starting under the file name, whatever the logo's width. */}
+      <header className="no-print shrink-0 items-center gap-x-2 gap-y-0 border-b border-border bg-surface px-2 py-1.5 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] md:flex md:gap-3 md:px-3">
+        <Link href="/drive" aria-label="Back to Drive" className="my-1 rounded-md p-1 hover:bg-surface-2 max-md:[&_img]:!max-w-9">
           <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
         </Link>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
@@ -207,7 +207,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
               )}
             </span>
           )}
-          <div className="flex min-w-0 items-center gap-1 max-md:order-last max-md:basis-full max-md:flex-wrap md:ml-1">{actions}</div>
+          <div className="flex min-w-0 items-center gap-1 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:flex-wrap max-md:gap-0 max-md:[&_button]:!px-1.5 md:ml-1">{actions}</div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

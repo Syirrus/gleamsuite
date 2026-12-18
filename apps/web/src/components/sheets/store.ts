@@ -4,7 +4,7 @@ import {
   SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, isFormula, parseLiteral, parseNumeric, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
+import { MAX_COLS, isFormula, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display } from "./format";
@@ -34,6 +34,28 @@ export interface Editing extends Pos {
   text: string;
   /** True while the formula bar, not the in-cell editor, has the focus. */
   inBar: boolean;
+  /** Span of the reference last inserted by clicking cells; the next click replaces it. */
+  pick?: { start: number; end: number };
+}
+
+/** Characters after which a click on the grid inserts a cell reference into the formula. */
+const REF_OPENERS = "=+-*/^&(,:<>";
+
+const REF_PATTERN = /\$?[A-Za-z]{1,3}\$?\d{1,7}(?::\$?[A-Za-z]{1,3}\$?\d{1,7})?/g;
+
+/** Cell references in a formula, outside string literals, in order of appearance. */
+export function formulaRefs(text: string): CellRange[] {
+  if (!text.startsWith("=")) return [];
+  const out: CellRange[] = [];
+  const code = text.replace(/"[^"]*"?/g, (m) => " ".repeat(m.length));
+  for (const m of code.matchAll(REF_PATTERN)) {
+    const before = code[m.index - 1];
+    const after = code[m.index + m[0].length];
+    if ((before && /[A-Za-z0-9_.]/.test(before)) || (after && /[A-Za-z0-9_(]/.test(after))) continue;
+    const range = parseRangeA1(m[0].replace(/\$/g, "").toUpperCase());
+    if (range) out.push(range);
+  }
+  return out;
 }
 
 interface ClipboardPayload {
@@ -471,13 +493,46 @@ export class SheetStore {
 
   setEditText(text: string): void {
     if (!this.editing) return;
-    this.editing = { ...this.editing, text };
+    this.editing = { ...this.editing, text, pick: undefined };
+    this.emit("edit");
+  }
+
+  /** Caret position in the active editor, reported by the cell editor and the formula bar. */
+  editCaret: number | null = null;
+
+  setCaret(pos: number | null): void {
+    this.editCaret = pos;
+    const e = this.editing;
+    if (e?.pick && pos !== e.pick.end) this.editing = { ...e, pick: undefined };
+  }
+
+  /** True when a click on the grid should add a reference to the formula being typed. */
+  canPointRef(): boolean {
+    const e = this.editing;
+    if (!e || e.sheetId !== this.activeSheet || !e.text.startsWith("=")) return false;
+    if (e.pick) return true;
+    const caret = this.editCaret ?? e.text.length;
+    const prev = e.text.slice(0, caret).trimEnd().slice(-1);
+    return prev !== "" && REF_OPENERS.includes(prev);
+  }
+
+  /** Inserts a reference at the caret, or replaces the one inserted by the previous click or drag. */
+  pointRef(range: CellRange): void {
+    const e = this.editing;
+    if (!e) return;
+    const caret = Math.min(this.editCaret ?? e.text.length, e.text.length);
+    const start = e.pick?.start ?? caret;
+    const end = e.pick?.end ?? caret;
+    const a1 = rangeToA1(range);
+    this.editing = { ...e, text: e.text.slice(0, start) + a1 + e.text.slice(end), pick: { start, end: start + a1.length } };
+    this.editCaret = start + a1.length;
     this.emit("edit");
   }
 
   commitEdit(): void {
     const e = this.editing;
     if (!e) return;
+    this.editCaret = null;
     this.editing = null;
     if (e.text !== this.getRaw(e.row, e.col, e.sheetId)) this.setRaw(e.row, e.col, e.text, e.sheetId);
     this.emit("edit");
@@ -485,6 +540,7 @@ export class SheetStore {
 
   cancelEdit(): void {
     if (!this.editing) return;
+    this.editCaret = null;
     this.editing = null;
     this.emit("edit");
   }
@@ -558,13 +614,13 @@ export class SheetStore {
   }
 
   /** Merges a style into the selection; null removes all formatting. Returns false when only filled cells were styled. */
-  applyStyle(patch: Partial<CellStyle> | null): boolean {
+  applyStyle(patch: Partial<CellStyle> | null, replace = false): boolean {
     const range = this.range;
     const sheetId = this.activeSheet;
     const dense = rangeSize(range) <= DENSE_LIMIT;
     this.transact(() => {
       const merge = (row: number, col: number, data: CellData | undefined) => {
-        this.put(sheetId, row, col, { v: data?.v, s: patch ? { ...data?.s, ...patch } : undefined });
+        this.put(sheetId, row, col, { v: data?.v, s: patch ? (replace ? patch : { ...data?.s, ...patch }) : undefined });
       };
       if (dense) {
         for (let row = range.r1; row <= range.r2; row++) {
@@ -575,6 +631,52 @@ export class SheetStore {
       }
     });
     return dense;
+  }
+
+  /** Formatting copied by paint format, waiting for the next selection. */
+  paint: CellStyle | null = null;
+
+  setPaint(style: CellStyle | null): void {
+    this.paint = style;
+    this.emit("sel");
+  }
+
+  /** Applies the copied formatting to the selection and disarms paint format. */
+  finishPaint(): void {
+    const style = this.paint;
+    if (!style) return;
+    this.paint = null;
+    this.applyStyle(Object.keys(style).length ? style : null, true);
+    this.emit("sel");
+  }
+
+  /** View zoom for this user only; not stored in the document. */
+  zoom = 1;
+
+  setZoom(zoom: number): void {
+    this.zoom = Math.min(2, Math.max(0.5, zoom));
+    this.emit("layout");
+  }
+
+  /** Selects the next cell whose content or shown value contains the text. Returns false when nothing matches. */
+  find(query: string): boolean {
+    const q = query.trim().toLowerCase();
+    if (!q) return false;
+    const prefix = `${this.activeSheet}!`;
+    const hits: Pos[] = [];
+    for (const [key, data] of this.cells) {
+      if (!key.startsWith(prefix)) continue;
+      const pos = parseCellKey(key);
+      if (!pos) continue;
+      const shown = this.display(pos.row, pos.col).text.toLowerCase();
+      if ((data.v ?? "").toLowerCase().includes(q) || shown.includes(q)) hits.push({ row: pos.row, col: pos.col });
+    }
+    if (!hits.length) return false;
+    hits.sort((a, b) => a.row - b.row || a.col - b.col);
+    const { row, col } = this.anchor;
+    const next = hits.find((h) => h.row > row || (h.row === row && h.col > col)) ?? hits[0]!;
+    this.select(next.row, next.col);
+    return true;
   }
 
   toggleStyle(key: "bold" | "italic" | "underline"): boolean {

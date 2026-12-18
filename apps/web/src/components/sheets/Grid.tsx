@@ -3,7 +3,7 @@ import * as React from "react";
 import type { CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
 import { formatValue, matchesRule } from "./format";
-import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, useTopic, type Pos, type SheetStore } from "./store";
+import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
 import { ChartLayer } from "./Charts";
 
 interface View {
@@ -37,6 +37,9 @@ const isField = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
 
 /** Keys shared by the in-cell editor and the formula bar. */
+// Colours for the references of the formula being edited, in order of appearance.
+const REF_COLORS = ["#e8710a", "#9334e6", "#1a73e8", "#188038", "#d93025", "#12a4af"];
+
 export function handleEditorKey(store: SheetStore, e: React.KeyboardEvent): void {
   if (e.nativeEvent.isComposing) return;
   if (e.key === "Enter") {
@@ -140,9 +143,10 @@ export function Grid({ store }: { store: SheetStore }) {
   const cellFromPoint = React.useCallback((clientX: number, clientY: number): Pos => {
     const rect = layer.current!.getBoundingClientRect();
     const m = metricsRef.current;
+    const z = store.zoom;
     return {
-      row: Math.max(0, Math.min(m.rowCount - 1, Math.floor((clientY - rect.top) / ROW_H))),
-      col: colAt(m.offsets, clientX - rect.left),
+      row: Math.max(0, Math.min(m.rowCount - 1, Math.floor((clientY - rect.top) / z / ROW_H))),
+      col: colAt(m.offsets, (clientX - rect.left) / z),
     };
   }, []);
 
@@ -175,13 +179,22 @@ export function Grid({ store }: { store: SheetStore }) {
   const onCellsMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("[data-nogrid]")) return;
     e.preventDefault();
+    const pos = cellFromPoint(e.clientX, e.clientY);
+    // While a formula is being typed, clicking or dragging over cells inserts their reference.
+    if (store.canPointRef()) {
+      store.pointRef(normalizeRange(pos, pos));
+      drag((p) => store.pointRef(normalizeRange(pos, p)));
+      return;
+    }
     store.commitEdit();
     grab();
-    const pos = cellFromPoint(e.clientX, e.clientY);
     store.select(pos.row, pos.col, e.shiftKey);
-    drag((p) => {
-      if (p.row !== store.focus.row || p.col !== store.focus.col) store.select(p.row, p.col, true, false);
-    });
+    drag(
+      (p) => {
+        if (p.row !== store.focus.row || p.col !== store.focus.col) store.select(p.row, p.col, true, false);
+      },
+      () => store.finishPaint(),
+    );
   };
 
   const onCellsDoubleClick = (e: React.MouseEvent) => {
@@ -247,7 +260,7 @@ export function Grid({ store }: { store: SheetStore }) {
     const startW = metricsRef.current.offsets[col + 1]! - metricsRef.current.offsets[col]!;
     let width = startW;
     const move = (ev: MouseEvent) => {
-      width = Math.max(MIN_COL_W, startW + ev.clientX - startX);
+      width = Math.max(MIN_COL_W, startW + (ev.clientX - startX) / store.zoom);
       setResizing({ col, width });
     };
     const up = () => {
@@ -338,6 +351,8 @@ export function Grid({ store }: { store: SheetStore }) {
       aria-colcount={colCount}
       aria-readonly={store.readOnly}
       className="relative h-full w-full overflow-auto bg-surface outline-none"
+      data-painting={store.paint ? true : undefined}
+      style={{ zoom: store.zoom }}
       onScroll={updateView}
       onKeyDown={onKeyDown}
       onCopy={onCopy}
@@ -477,7 +492,10 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
             textAlign: shown.align,
             fontWeight: bold ? 600 : undefined,
             fontStyle: data?.s?.italic ? "italic" : undefined,
-            textDecoration: data?.s?.underline ? "underline" : undefined,
+            textDecoration:
+              [data?.s?.underline && "underline", data?.s?.strike && "line-through"].filter(Boolean).join(" ") || undefined,
+            fontFamily: data?.s?.font,
+            fontSize: data?.s?.size ? `${data.s.size}pt` : undefined,
             color,
             background: bg,
           }}
@@ -580,6 +598,18 @@ function Overlay({ store, metrics, fillPreview, onFillStart }: OverlayProps) {
         <div className="pointer-events-none absolute z-[1] border border-accent bg-accent/10" style={rangeBox} />
       )}
       {activeBox && <div className="pointer-events-none absolute z-[2] border-2 border-accent" style={activeBox} />}
+      {editing &&
+        formulaRefs(editing.text).map((ref, i) => {
+          const refBox = box(ref);
+          const color = REF_COLORS[i % REF_COLORS.length]!;
+          return refBox ? (
+            <div
+              key={i}
+              className="pointer-events-none absolute z-[2] border-2 border-dashed"
+              style={{ ...refBox, borderColor: color, background: `${color}1f` }}
+            />
+          ) : null;
+        })}
       {previewBox && <div className="pointer-events-none absolute z-[2] border border-dashed border-accent" style={previewBox} />}
       {rangeBox && !store.readOnly && !editing && (
         <div
@@ -617,10 +647,21 @@ function Overlay({ store, metrics, fillPreview, onFillStart }: OverlayProps) {
   );
 }
 
+/** Keeps the caret right after a reference that was inserted by clicking cells. */
+export function useRefCaret(store: SheetStore, ref: React.RefObject<HTMLInputElement | null>): void {
+  const pickEnd = store.editing?.pick?.end;
+  const text = store.editing?.text;
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && pickEnd !== undefined && document.activeElement === el) el.setSelectionRange(pickEnd, pickEnd);
+  }, [ref, pickEnd, text]);
+}
+
 function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: number; top: number; minWidth: number }) {
   const ref = React.useRef<HTMLInputElement>(null);
   const editing = store.editing!;
   const inBar = editing.inBar;
+  useRefCaret(store, ref);
 
   React.useLayoutEffect(() => {
     const el = ref.current;
@@ -641,7 +682,11 @@ function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: n
       tabIndex={-1}
       spellCheck={false}
       autoComplete="off"
-      onChange={(e) => store.setEditText(e.target.value)}
+      onChange={(e) => {
+        store.setEditText(e.target.value);
+        store.setCaret(e.target.selectionStart);
+      }}
+      onSelect={(e) => store.setCaret(e.currentTarget.selectionStart)}
       onKeyDown={(e) => handleEditorKey(store, e)}
       onBlur={() => {
         if (store.editing && !store.editing.inBar) store.commitEdit();

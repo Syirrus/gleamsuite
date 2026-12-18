@@ -90,3 +90,8 @@
   font-size: 13px;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 }
+
+/* Paint format is armed: the next selection receives the copied formatting. */
+[data-painting] .gs-cells {
+  cursor: copy;
+}

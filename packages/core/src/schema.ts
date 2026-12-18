@@ -39,6 +39,13 @@ export interface CellStyle {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  strike?: boolean;
+  /** CSS font-family. */
+  font?: string;
+  /** Font size in points. */
+  size?: number;
+  /** Fixed number of decimal places for numbers. */
+  decimals?: number;
   color?: string;
   bg?: string;
   align?: "left" | "center" | "right";

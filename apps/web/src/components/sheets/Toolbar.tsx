@@ -1,11 +1,13 @@
 "use client";
 import * as React from "react";
 import {
-  Baseline, Bold, Italic, PaintBucket, Redo2, RemoveFormatting, TextAlignCenter, TextAlignEnd, TextAlignStart,
-  Underline, Undo2,
+  Baseline, Bold, ChevronDown, DollarSign, Italic, Minus, PaintBucket, PaintRoller, Percent, Plus, Printer, Redo2,
+  RemoveFormatting, Search, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2,
 } from "lucide-react";
 import type { CellStyle } from "@gleamsuite/core";
-import { IconButton, Select, useToast } from "@gleamsuite/ui";
+import { IconButton, Menu, Select, useToast } from "@gleamsuite/ui";
+import { DOC_FONTS, fontName } from "@/components/docs/fonts";
+import { printSheet } from "./print";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import { useTopic, type SheetStore } from "./store";
 
@@ -41,9 +43,92 @@ function ColorButton({
   );
 }
 
+const DEFAULT_SIZE_PT = 10;
+const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
+
+function TextTool({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onMouseDown={keepFocus}
+      onClick={onClick}
+      className="inline-flex h-8 shrink-0 items-center justify-center rounded-md px-1.5 text-xs font-medium tabular-nums text-text hover:bg-surface-2"
+    >
+      {children}
+    </button>
+  );
+}
+
+function SizeTool({ value, onChange }: { value: number; onChange: (pt: number) => void }) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const clamp = (n: number) => Math.min(72, Math.max(6, Math.round(n)));
+  const commit = () => {
+    const n = Number(draft);
+    if (draft !== null && Number.isFinite(n) && n > 0) onChange(clamp(n));
+    setDraft(null);
+  };
+  return (
+    <span className="inline-flex shrink-0 items-center">
+      <IconButton label="Decrease font size" onMouseDown={keepFocus} onClick={() => onChange(clamp(value - 1))}>
+        <Minus size={14} />
+      </IconButton>
+      <input
+        aria-label="Font size"
+        inputMode="numeric"
+        className="h-7 w-9 rounded-md border border-border bg-surface text-center text-sm text-text focus:outline-2 focus:outline-accent"
+        value={draft ?? String(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") setDraft(null);
+        }}
+      />
+      <IconButton label="Increase font size" onMouseDown={keepFocus} onClick={() => onChange(clamp(value + 1))}>
+        <Plus size={14} />
+      </IconButton>
+    </span>
+  );
+}
+
+function FindTool({ store }: { store: SheetStore }) {
+  const [open, setOpen] = React.useState(false);
+  const toast = useToast();
+  if (!open) {
+    return (
+      <IconButton label="Find" onClick={() => setOpen(true)}>
+        <Search size={16} />
+      </IconButton>
+    );
+  }
+  return (
+    <input
+      autoFocus
+      aria-label="Find in sheet"
+      placeholder="Find, then Enter"
+      className="h-7 w-36 shrink-0 rounded-md border border-border bg-surface px-2 text-sm text-text focus:outline-2 focus:outline-accent"
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          if (!store.find(e.currentTarget.value)) toast("No matching cells");
+        } else if (e.key === "Escape") {
+          setOpen(false);
+          store.focusGrid();
+        }
+      }}
+      onBlur={() => setOpen(false)}
+    />
+  );
+}
+
 export function SheetsToolbar({ store }: { store: SheetStore }) {
   useTopic(store, "sel");
   useTopic(store, "data");
+  useTopic(store, "layout");
   const toast = useToast();
   const style = store.activeStyle;
 
@@ -51,23 +136,93 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
     if (!store.applyStyle(patch)) toast("The selection is very large, so only cells with content were formatted");
     store.focusGrid();
   };
-  const toggle = (key: "bold" | "italic" | "underline") => apply({ [key]: !style[key] });
+  const toggle = (key: "bold" | "italic" | "underline" | "strike") => apply({ [key]: !style[key] });
   const align = (value: NonNullable<CellStyle["align"]>) => apply({ align: style.align === value ? undefined : value });
+
+  // Decimal places currently shown in the active cell, so the +/- buttons step from what is visible.
+  const shownDecimals = () => {
+    if (style.decimals !== undefined) return style.decimals;
+    const { row, col } = store.anchor;
+    const m = store.display(row, col).text.match(/[.,](\d+)\D*$/);
+    return m ? m[1]!.length : 0;
+  };
+  const stepDecimals = (by: number) => apply({ decimals: Math.min(10, Math.max(0, shownDecimals() + by)) });
+  const font = fontName(style.font);
+  const zoom = Math.round(store.zoom * 100);
 
   return (
     <>
+      <FindTool store={store} />
       <IconButton label="Undo" onMouseDown={keepFocus} onClick={() => store.undo()}>
         <Undo2 size={16} />
       </IconButton>
       <IconButton label="Redo" onMouseDown={keepFocus} onClick={() => store.redo()}>
         <Redo2 size={16} />
       </IconButton>
+      <IconButton
+        label="Print"
+        onMouseDown={keepFocus}
+        onClick={() => {
+          if (!printSheet(store)) toast("This sheet is empty");
+        }}
+      >
+        <Printer size={16} />
+      </IconButton>
+      <IconButton
+        label={store.paint ? "Paint format: select cells to apply (click again to cancel)" : "Paint format"}
+        active={!!store.paint}
+        onMouseDown={keepFocus}
+        onClick={() => {
+          store.setPaint(store.paint ? null : { ...style });
+          store.focusGrid();
+        }}
+      >
+        <PaintRoller size={16} />
+      </IconButton>
+      <Select
+        aria-label="Zoom"
+        className="h-8 text-xs"
+        value={String(zoom)}
+        onChange={(e) => {
+          store.setZoom(Number(e.target.value) / 100);
+          store.focusGrid();
+        }}
+      >
+        {ZOOMS.map((z) => (
+          <option key={z} value={z}>
+            {z}%
+          </option>
+        ))}
+      </Select>
       <ToolbarDivider />
+      <IconButton
+        label="Format as currency"
+        active={style.format === "currency"}
+        onMouseDown={keepFocus}
+        onClick={() => apply({ format: style.format === "currency" ? "auto" : "currency", decimals: undefined })}
+      >
+        <DollarSign size={16} />
+      </IconButton>
+      <IconButton
+        label="Format as percent"
+        active={style.format === "percent"}
+        onMouseDown={keepFocus}
+        onClick={() => apply({ format: style.format === "percent" ? "auto" : "percent", decimals: undefined })}
+      >
+        <Percent size={16} />
+      </IconButton>
+      <TextTool label="Decrease decimal places" onClick={() => stepDecimals(-1)}>
+        .0←
+      </TextTool>
+      <TextTool label="Increase decimal places" onClick={() => stepDecimals(1)}>
+        .00→
+      </TextTool>
       <Select
         aria-label="Number format"
+        title="More formats"
         className="h-8 text-xs"
         value={style.format ?? "auto"}
-        onChange={(e) => apply({ format: e.target.value as CellStyle["format"] })}
+        onChange={(e) => apply({ format: e.target.value as CellStyle["format"], decimals: undefined })}
       >
         <option value="auto">Automatic</option>
         <option value="number">Number (1,234.50)</option>
@@ -75,6 +230,32 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
         <option value="currency">Currency ($1,234.50)</option>
         <option value="text">Plain text</option>
       </Select>
+      <ToolbarDivider />
+      <Menu
+        trigger={
+          <button
+            type="button"
+            aria-label="Font"
+            title="Font"
+            onMouseDown={keepFocus}
+            className="inline-flex h-8 w-32 shrink-0 items-center justify-between gap-1 rounded-md border border-border bg-surface px-2 text-sm text-text hover:bg-surface-2"
+          >
+            <span className="truncate">{font ?? "Default"}</span>
+            <ChevronDown size={14} className="shrink-0 text-muted" />
+          </button>
+        }
+        items={[
+          { label: "Default", checked: !font, onSelect: () => apply({ font: undefined }) },
+          ...DOC_FONTS.map((f, i) => ({
+            label: f.name,
+            checked: font === f.name,
+            separator: i === 0,
+            labelStyle: { fontFamily: f.family, fontSize: 15 },
+            onSelect: () => apply({ font: f.family }),
+          })),
+        ]}
+      />
+      <SizeTool value={style.size ?? DEFAULT_SIZE_PT} onChange={(pt) => apply({ size: pt === DEFAULT_SIZE_PT ? undefined : pt })} />
       <ToolbarDivider />
       <IconButton label="Bold" active={!!style.bold} onMouseDown={keepFocus} onClick={() => toggle("bold")}>
         <Bold size={16} />
@@ -84,6 +265,9 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
       </IconButton>
       <IconButton label="Underline" active={!!style.underline} onMouseDown={keepFocus} onClick={() => toggle("underline")}>
         <Underline size={16} />
+      </IconButton>
+      <IconButton label="Strikethrough" active={!!style.strike} onMouseDown={keepFocus} onClick={() => toggle("strike")}>
+        <Strikethrough size={16} />
       </IconButton>
       <ColorButton label="Text color" value={style.color} fallback="#b3261e" onPick={(color) => apply({ color })}>
         <Baseline size={16} />

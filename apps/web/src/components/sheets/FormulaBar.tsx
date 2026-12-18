@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { parseRangeA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
-import { handleEditorKey } from "./Grid";
+import { handleEditorKey, useRefCaret } from "./Grid";
 import { useTopic, type SheetStore } from "./store";
 
 export function FormulaBar({ store }: { store: SheetStore }) {
@@ -14,6 +14,8 @@ export function FormulaBar({ store }: { store: SheetStore }) {
   const ref = multi && !store.editing ? rangeToA1(range) : refToA1(row, col);
   const [name, setName] = React.useState<string | null>(null);
   const value = store.editing ? store.editing.text : store.getRaw(row, col);
+  const content = React.useRef<HTMLInputElement>(null);
+  useRefCaret(store, content);
 
   const jump = () => {
     const target = name ? parseRangeA1(name) : null;
@@ -48,6 +50,7 @@ export function FormulaBar({ store }: { store: SheetStore }) {
         fx
       </span>
       <input
+        ref={content}
         aria-label="Cell content"
         value={value}
         readOnly={store.readOnly}
@@ -58,6 +61,10 @@ export function FormulaBar({ store }: { store: SheetStore }) {
         onChange={(e) => {
           if (!store.editing) store.startEdit(undefined, true);
           store.setEditText(e.target.value);
+          store.setCaret(e.target.selectionStart);
+        }}
+        onSelect={(e) => {
+          if (store.editing?.inBar) store.setCaret(e.currentTarget.selectionStart);
         }}
         onKeyDown={(e) => handleEditorKey(store, e)}
         onBlur={() => {

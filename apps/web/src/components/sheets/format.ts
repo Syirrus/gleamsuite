@@ -20,7 +20,17 @@ export function valueText(value: Scalar): string {
   return value;
 }
 
-function formatNumber(n: number, format: CellStyle["format"], raw: string | undefined): string {
+function formatNumber(n: number, format: CellStyle["format"], raw: string | undefined, decimals?: number): string {
+  if (decimals !== undefined && format !== "text") {
+    const d = Math.min(10, Math.max(0, decimals));
+    const fixed = { minimumFractionDigits: d, maximumFractionDigits: d };
+    const t = raw && raw.charCodeAt(0) !== 61 ? raw.trim() : "";
+    if (format === "percent" || (!format || format === "auto") && t.endsWith("%"))
+      return new Intl.NumberFormat(undefined, { style: "percent", ...fixed }).format(n);
+    if (format === "currency" || (!format || format === "auto") && /^[+-]?\$/.test(t))
+      return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", ...fixed }).format(n);
+    return new Intl.NumberFormat(undefined, { useGrouping: format === "number", ...fixed }).format(n);
+  }
   switch (format) {
     case "number":
       return grouped.format(n);
@@ -50,7 +60,7 @@ export function formatValue(value: Scalar, style: CellStyle | undefined, raw?: s
   let error = false;
   if (value === null) text = "";
   else if (typeof value === "number") {
-    text = formatNumber(value, style?.format, raw);
+    text = formatNumber(value, style?.format, raw, style?.decimals);
     if (style?.format !== "text") align = "right";
   } else if (typeof value === "boolean") {
     text = value ? "TRUE" : "FALSE";

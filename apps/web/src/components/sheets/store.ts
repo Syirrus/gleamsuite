@@ -1,13 +1,13 @@
 import { useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
+import { MAX_COLS, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
-import { formatValue, type Display, dateKind } from "./format";
+import { formatValue, type Display, type FormatDefaults, dateKind } from "./format";
 
 export const ROW_H = 24;
 export const HEAD_H = 26;
@@ -169,6 +169,8 @@ export class SheetStore {
     this.charts = this.doc.getArray<ChartDef>(SHEETS_CHARTS);
     this.cf = this.doc.getArray<ConditionalFormat>(SHEETS_CF);
     this.dv = this.doc.getArray<DataValidation>(SHEETS_DV);
+    this.settings = this.doc.getMap<string>(SHEETS_SETTINGS);
+    this.readDefaults();
     this.undoManager = new Y.UndoManager(this.cells, { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
 
     if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
@@ -212,7 +214,14 @@ export class SheetStore {
     this.cf.observe(onCf);
     this.dv.observe(onCf);
     this.charts.observe(onCharts);
+    const onSettings = () => {
+      this.readDefaults();
+      this.emit("data");
+      this.emit("sel");
+    };
+    this.settings.observe(onSettings);
     this.cleanup.push(
+      () => this.settings.unobserve(onSettings),
       () => this.cells.unobserve(onCells),
       () => this.tabs.unobserve(onTabs),
       () => this.cols.unobserve(onCols),
@@ -221,6 +230,31 @@ export class SheetStore {
       () => this.charts.unobserve(onCharts),
     );
     this.publishCell();
+  }
+
+  /* ------------------------- spreadsheet-wide formats ------------------------ */
+
+  readonly settings: Y.Map<string>;
+  /** The currency and date format of cells that name none, and (from the date format) whether typed dates are day first. */
+  defaults: FormatDefaults = {};
+
+  private readDefaults(): void {
+    const currency = this.settings.get("currency");
+    const dateFormat = this.settings.get("dateFormat");
+    this.defaults = { ...(isCurrency(currency) ? { currency } : {}), ...(isDateFormat(dateFormat) ? { dateFormat } : {}) };
+  }
+
+  setDefaults(next: FormatDefaults): void {
+    if (this.readOnly) return;
+    this.transact(() => {
+      if (next.currency !== undefined && isCurrency(next.currency)) this.settings.set("currency", next.currency);
+      if (next.dateFormat !== undefined && isDateFormat(next.dateFormat)) this.settings.set("dateFormat", next.dateFormat);
+    });
+  }
+
+  /** What was typed or pasted, with a slash date read day first when this spreadsheet's dates are. */
+  private typed(raw: string): string {
+    return isDayFirst(this.defaults.dateFormat) && !isFormula(raw) ? dayFirstToIso(raw) ?? raw : raw;
   }
 
   destroy(): void {
@@ -358,7 +392,7 @@ export class SheetStore {
   display(row: number, col: number, sheetId = this.activeSheet): Display {
     const cell = this.getCell(row, col, sheetId);
     const kind = this.dateKindAt(row, col, sheetId);
-    return formatValue(this.getValue(row, col, sheetId), kind && cell?.s?.format !== kind ? { ...cell?.s, format: kind } : cell?.s, cell?.v);
+    return formatValue(this.getValue(row, col, sheetId), kind && cell?.s?.format !== kind ? { ...cell?.s, format: kind } : cell?.s, cell?.v, this.defaults);
   }
 
   /**
@@ -795,7 +829,7 @@ export class SheetStore {
   }
 
   setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet): void {
-    this.transact(() => this.put(sheetId, row, col, { v: raw, s: this.getCell(row, col, sheetId)?.s }));
+    this.transact(() => this.put(sheetId, row, col, { v: this.typed(raw), s: this.getCell(row, col, sheetId)?.s }));
   }
 
   /** Writes a block of raw values starting at a cell, keeping existing styles. */
@@ -808,7 +842,7 @@ export class SheetStore {
           if (col >= MAX_COLS) return;
           const existing = this.cells.get(cellKey(sheetId, row, col));
           if (!raw && !existing) return;
-          this.put(sheetId, row, col, { v: raw ?? undefined, s: existing?.s });
+          this.put(sheetId, row, col, { v: raw ? this.typed(raw) : undefined, s: existing?.s });
         });
       });
     });

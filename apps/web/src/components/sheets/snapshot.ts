@@ -107,7 +107,7 @@ export async function sheetImage(store: SheetStore): Promise<string | null> {
       }
       if (value === null) continue;
       const shown =
-        showFormulas && data?.v?.startsWith("=") ? { text: data.v, align: "left" as const, error: false } : formatValue(value, data?.s, data?.v);
+        showFormulas && data?.v?.startsWith("=") ? { text: data.v, align: "left" as const, error: false } : formatValue(value, data?.s, data?.v, store.defaults);
       if (!shown.text) continue;
       const size = data?.s?.size ? Math.round((data.s.size * 4) / 3) : 13;
       ctx.font = `${data?.s?.italic ? "italic " : ""}${bold ? 600 : 400} ${size}px ${data?.s?.font || family}`;

@@ -1,6 +1,6 @@
 import type { Cell, Workbook } from "exceljs";
 import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
-import { MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
+import { DATE_FORMATS, MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
 import { dateKind, valueText } from "./format";
 import type { SheetStore } from "./store";
@@ -69,6 +69,27 @@ const NUM_FORMATS: Partial<Record<NonNullable<CellStyle["format"]>, string>> = {
   text: "@",
 };
 
+const MONEY_SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£", JPY: "¥", CNY: "¥", INR: "₹", KRW: "₩" };
+
+/** Excel's pattern for a money cell: the symbol where there is a common one, else the code. */
+function moneyFormat(code: string): string {
+  const digits = code === "JPY" || code === "KRW" ? "#,##0" : "#,##0.00";
+  return `"${MONEY_SYMBOL[code] ?? `${code} `}"${digits}`;
+}
+
+const excelDate = (id: string | undefined) => DATE_FORMATS.find((f) => f.id === id)?.excel ?? "yyyy-mm-dd";
+
+/** Which of our date formats an Excel date pattern is closest to. */
+function dateFormatOf(numFmt: string): string | undefined {
+  const p = numFmt.replace(/\[[^\]]*\]|"[^"]*"|\\/g, "").toLowerCase().split(/[ ;]h/)[0]!;
+  const [y, m, d] = [p.indexOf("y"), p.indexOf("m"), p.indexOf("d")];
+  if (y < 0 || m < 0 || d < 0) return undefined;
+  if (p.includes("mmm")) return m < d ? "month-d-y" : p.includes("mmmm") ? "d-month-y" : "d-mon-y";
+  if (y < m) return p.includes("/") ? "ymd-slash" : "iso";
+  if (m < d) return "mdy";
+  return p.includes(".") ? "dmy-dot" : p.includes("-") ? "dmy-dash" : "dmy";
+}
+
 function toArgb(color: string | undefined): string | null {
   if (!color) return null;
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
@@ -110,6 +131,8 @@ export interface XlsxSource {
   getValue: (row: number, col: number, sheetId: string) => unknown;
   /** Whether the cell reads as a date; without it only the cell's own format and text are looked at. */
   dateKindAt?: (row: number, col: number, sheetId: string) => "date" | "datetime" | null;
+  /** The spreadsheet's own currency and date format, for cells that name none. */
+  defaults?: { currency?: string; dateFormat?: string };
   name: string;
 }
 
@@ -171,7 +194,8 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       }
       // A number shown as a date is one in Excel too, once the cell says so.
       const kind = typeof value === "number" ? (store.dateKindAt ? store.dateKindAt(row, col, tab.id) : dateKind(data.s, data.v)) : null;
-      if (kind) cell.numFmt = kind === "date" ? "yyyy-mm-dd" : "yyyy-mm-dd hh:mm";
+      const datePattern = excelDate(data.s?.dateFormat ?? store.defaults?.dateFormat);
+      if (kind) cell.numFmt = kind === "date" ? datePattern : `${datePattern} hh:mm`;
       const s = data.s;
       if (!s) continue;
       const color = toArgb(s.color);
@@ -186,7 +210,7 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       const fill = toArgb(s.bg);
       if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
       if (s.align) cell.alignment = { horizontal: s.align };
-      const numFmt = s.format ? NUM_FORMATS[s.format] : undefined;
+      const numFmt = s.format === "currency" ? moneyFormat(s.currency ?? store.defaults?.currency ?? "USD") : s.format ? NUM_FORMATS[s.format] : undefined;
       if (numFmt && !kind) cell.numFmt = numFmt;
     }
   }
@@ -255,10 +279,19 @@ function cellStyle(cell: Cell): CellStyle | undefined {
   if (numFmt) {
     if (numFmt === "@") style.format = "text";
     else if (numFmt.includes("%")) style.format = "percent";
-    else if (/[$€£¥]/.test(numFmt)) style.format = "currency";
+    else if (/[$€£¥₹₩]|\b[A-Z]{3}\b/.test(numFmt) && !/[ymd]/i.test(numFmt.replace(/\[[^\]]*\]|"[^"]*"/g, ""))) {
+      style.format = "currency";
+      const code = /\b(EUR|GBP|JPY|CHF|SEK|NOK|DKK|PLN|CZK|CAD|MXN|BRL|AUD|NZD|CNY|KRW|INR|SGD|HKD|AED|TRY|ZAR|USD)\b/.exec(numFmt)?.[1];
+      const symbol = /[€£¥₹₩]/.exec(numFmt)?.[0];
+      style.currency = code ?? (symbol ? { "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR", "₩": "KRW" }[symbol] : undefined) ?? "USD";
+    }
     else if (/^#,##0\.0+$/.test(numFmt) || /^0\.0+$/.test(numFmt)) style.format = "number";
     // A formula that gives a date keeps looking like one.
-    else if (/[ymd]/i.test(numFmt.replace(/\[[^\]]*\]|"[^"]*"/g, "")) && cell.formula) style.format = /h/i.test(numFmt) ? "datetime" : "date";
+    else if (/[ymd]/i.test(numFmt.replace(/\[[^\]]*\]|"[^"]*"/g, ""))) {
+      if (cell.formula) style.format = /h/i.test(numFmt) ? "datetime" : "date";
+      const dateFormat = dateFormatOf(numFmt);
+      if (dateFormat && dateFormat !== "iso") style.dateFormat = dateFormat;
+    }
   }
   return Object.keys(style).length ? style : undefined;
 }

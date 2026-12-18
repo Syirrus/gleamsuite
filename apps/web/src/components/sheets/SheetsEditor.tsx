@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ChartColumn, ChartLine, ChartPie, Download, Paintbrush, Table2, Upload } from "lucide-react";
+import { ChartColumn, ChartLine, ChartPie, Download, Globe, Paintbrush, Table2, Upload } from "lucide-react";
 import { extractFormula, toCsv, type AITaskDef } from "@gleamsuite/core";
 import { colToName, parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -10,6 +10,7 @@ import { useCollab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
 import { useTemplateOnOpen } from "@/lib/templates";
+import { FormatDefaultsDialog } from "./FormatDefaultsDialog";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
@@ -63,7 +64,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const toast = useToast();
   const { collab, synced } = state;
   const [store, setStore] = React.useState<SheetStore | null>(null);
-  const [dialog, setDialog] = React.useState<"cf" | "pivot" | null>(null);
+  const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | null>(null);
   const [pendingCsv, setPendingCsv] = React.useState<{ name: string; text: string } | null>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
   /** Cell the AI answer goes into: the active cell when the request was sent. */
@@ -244,6 +245,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   ];
   const formatItems: MenuItem[] = [
     { label: "Conditional formatting", icon: <Paintbrush size={15} />, onSelect: () => setDialog("cf") },
+    { label: "Currency and dates", icon: <Globe size={15} />, disabled: readOnly, onSelect: () => setDialog("formats") },
   ];
 
   const actions = store && (
@@ -285,6 +287,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       </EditorChrome>
 
       {store && dialog === "cf" && <ConditionalFormatDialog store={store} onClose={() => setDialog(null)} />}
+      {store && dialog === "formats" && <FormatDefaultsDialog store={store} onClose={() => setDialog(null)} />}
       {store && dialog === "pivot" && <PivotDialog store={store} onClose={() => setDialog(null)} />}
       <Dialog
         open={pendingCsv !== null}

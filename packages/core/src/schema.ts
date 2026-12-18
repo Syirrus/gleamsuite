@@ -28,6 +28,8 @@ export const SHEETS_COLS = "cols";
 export const SHEETS_CHARTS = "charts";
 export const SHEETS_CF = "cf";
 export const SHEETS_DV = "dv";
+/** Settings for the whole spreadsheet: "currency" and "dateFormat", the defaults for cells that name neither. */
+export const SHEETS_SETTINGS = "settings";
 export const SLIDES_LIST = "slides";
 export const SLIDES_META = "meta";
 
@@ -77,6 +79,10 @@ export interface CellStyle {
   align?: "left" | "center" | "right";
   /** Number format. */
   format?: "auto" | "number" | "percent" | "currency" | "text" | "date" | "datetime";
+  /** ISO code of the currency a money cell shows, such as "EUR". Without one the spreadsheet's default is used. */
+  currency?: string;
+  /** How a date cell is written, one of DATE_FORMATS. Without one the spreadsheet's default is used. */
+  dateFormat?: string;
 }
 
 export interface CellData {

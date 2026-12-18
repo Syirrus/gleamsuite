@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef, formatDate } from "../src/formula";
+import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef, formatDate, formatDateAs, dayFirstToIso } from "../src/formula";
 import { SUPPORTED_FUNCTIONS } from "../src/ai-tasks";
 
 /** Builds an engine from A1-keyed inputs. */
@@ -598,6 +598,27 @@ describe("dates", () => {
     expect(parseLiteral("2026-03-09 12:00")).toBe(46090.5);
     expect(formatDate(46090)).toBe("2026-03-09");
     expect(formatDate(46090.5)).toBe("2026-03-09 12:00");
+  });
+
+  it("reads day-first dates where the text leaves no doubt, and writes dates in other formats", () => {
+    expect(parseLiteral("31/12/2026")).toBe(parseLiteral("2026-12-31"));
+    expect(parseLiteral("09.03.2026")).toBe(46090);
+    expect(parseLiteral("31-12-2026")).toBe(parseLiteral("2026-12-31"));
+    expect(parseLiteral("31/02/2026")).toBe("31/02/2026");
+    expect(dayFirstToIso("03/09/2026")).toBe("2026-09-03");
+    expect(dayFirstToIso("3/9/2026 14:30")).toBe("2026-09-03 14:30");
+    expect(dayFirstToIso("31/02/2026")).toBeNull();
+    expect(dayFirstToIso("hello")).toBeNull();
+    expect(formatDateAs(46090, "dmy")).toBe("09/03/2026");
+    expect(formatDateAs(46090, "mdy")).toBe("03/09/2026");
+    expect(formatDateAs(46090, "dmy-dot")).toBe("09.03.2026");
+    expect(formatDateAs(46090, "ymd-slash")).toBe("2026/03/09");
+    expect(formatDateAs(46090, "d-mon-y")).toBe("9 Mar 2026");
+    expect(formatDateAs(46090, "month-d-y")).toBe("March 9, 2026");
+    expect(formatDateAs(46090.5, "d-month-y")).toBe("9 March 2026 12:00");
+    expect(formatDateAs(46090, "nonsense")).toBe("2026-03-09");
+    expect(parseLiteral("€1,234.50")).toBe(1234.5);
+    expect(parseLiteral("£5")).toBe(5);
   });
 
   it("leaves text that is not a real date alone", () => {

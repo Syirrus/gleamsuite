@@ -1,5 +1,5 @@
 import { parseCellKey, type AIToolCall, type CellRange, type CellStyle } from "@gleamsuite/core";
-import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
+import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
@@ -64,7 +64,14 @@ function colIndex(value: unknown): number {
   return nameToCol(name);
 }
 
-const text = (value: unknown): string => (value === null || value === undefined ? "" : String(value));
+const BARE_CALL = /^\s*([A-Za-z][A-Za-z0-9.]*)\s*\(.*\)\s*$/;
+/** A value for a cell. A function call without its "=" would land as text, so it is sent back instead. */
+const text = (value: unknown): string => {
+  const s = value === null || value === undefined ? "" : String(value);
+  const call = BARE_CALL.exec(s)?.[1]?.toUpperCase();
+  if (call && FUNCTION_NAMES.includes(call)) fail(`"${s.trim().slice(0, 40)}" is a formula, so it must start with "=". For a plain date write it as 2026-03-09.`);
+  return s;
+};
 const hex = (value: unknown, what: string): string =>
   typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fail(`${what} must be a hex colour such as #b3261e.`);
 const quote = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}…` : s);
@@ -163,6 +170,20 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
         if (!["auto", "number", "percent", "currency", "text", "date", "datetime"].includes(f)) fail(`Unknown number_format "${f}".`);
         patch.format = f as CellStyle["format"];
         parts.push(`${f} format`);
+      }
+      if (a.currency !== undefined && a.currency !== null) {
+        const code = String(a.currency).trim().toUpperCase();
+        if (!isCurrency(code)) fail(`currency must be one of: ${CURRENCY_CODES.join(", ")}.`);
+        patch.currency = code;
+        patch.format = "currency";
+        parts.push(`in ${code}`);
+      }
+      if (a.date_format !== undefined && a.date_format !== null) {
+        const id = String(a.date_format);
+        if (!isDateFormat(id)) fail(`date_format must be one of: ${DATE_FORMAT_IDS.join(", ")}.`);
+        patch.dateFormat = id;
+        if (patch.format !== "datetime") patch.format = "date";
+        parts.push(`dates as ${DATE_FORMATS.find((f) => f.id === id)!.label}`);
       }
       if (a.text_color !== undefined) {
         patch.color = hex(a.text_color, "text_color");
@@ -292,6 +313,24 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       }
       return fail("allow must be list, number or anything.");
     }
+    case "set_spreadsheet_formats": {
+      const next: { currency?: string; dateFormat?: string } = {};
+      const parts: string[] = [];
+      if (a.currency !== undefined && a.currency !== null) {
+        const code = String(a.currency).trim().toUpperCase();
+        if (!isCurrency(code)) fail(`currency must be one of: ${CURRENCY_CODES.join(", ")}.`);
+        next.currency = code;
+        parts.push(`currency ${code}`);
+      }
+      if (a.date_format !== undefined && a.date_format !== null) {
+        const id = String(a.date_format);
+        if (!isDateFormat(id)) fail(`date_format must be one of: ${DATE_FORMAT_IDS.join(", ")}.`);
+        next.dateFormat = id;
+        parts.push(`dates as ${DATE_FORMATS.find((f) => f.id === id)!.label}`);
+      }
+      if (!parts.length) fail("Pass currency, date_format or both.");
+      return { summary: `For the whole spreadsheet: ${parts.join(", ")}`, run: (store) => store.setDefaults(next) };
+    }
     case "clean_data": {
       const target = range(a.range);
       const action = String(a.action ?? "");
@@ -402,6 +441,8 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
     return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
   });
   const out = [`Tabs in this file:\n${tabs.join("\n")}`];
+  if (store.defaults.currency || store.defaults.dateFormat)
+    out.push(`Spreadsheet formats: currency ${store.defaults.currency ?? "USD"}, dates shown as ${DATE_FORMATS.find((f) => f.id === (store.defaults.dateFormat ?? "iso"))!.label}.`);
   if (errors.length) {
     const own = errors.filter((e) => e.own).length;
     out.push(

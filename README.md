@@ -10,7 +10,7 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 | --- | --- |
 | **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, starred files, templates, version history, full-text search over names and document contents, filters, per-user storage quotas |
 | **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
-| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), filters, frozen rows, dropdown cells and data validation, charts, conditional formatting, pivot tables, CSV and XLSX import/export |
+| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, filters, frozen rows, dropdown cells and data validation, charts, conditional formatting, pivot tables, CSV and XLSX import/export |
 | **Slides** | Drag-and-drop canvas with rotation, layouts, themes and a master slide, images/video/audio, slide transitions, presenter view with notes and timer, PPTX export, print to PDF |
 | **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
 | **Sharing** | Owner / Editor / Commenter / Viewer roles, inherited from folders; share links with optional password and expiry |
@@ -256,7 +256,7 @@ Honest scope for 0.1, so you know what you are forking:
 - **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
 - **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
 - **Docs headers, footers and page numbers** show once on screen (a document is one long page). In print they repeat on every page in Chrome and Edge; other browsers print them once. Word files always carry them.
-- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts). Dates are read month first (`3/9/2026` is 9 March); `2026-03-09` is always safe.
+- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts). A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language, numbers are typed with a decimal point, and month names are English.
 - **Slides**: transitions (fade, slide in) play when presenting and are not written into PowerPoint files; collaborators see a moved element when the drag ends, not during it.
 - **Comment emails** go to people who are mentioned or who took part in a thread, and only when outgoing mail is set up.
 - **Auth** is email and password. There is no SSO, two-step verification or email verification.

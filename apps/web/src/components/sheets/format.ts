@@ -1,9 +1,34 @@
 import type { CellStyle, ConditionalFormat } from "@gleamsuite/core";
-import { DATE_FUNCTIONS, formatDate, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
+import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
 
 const grouped = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
-const currency = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+
+/** What cells fall back to when they name no currency or date format of their own. */
+export interface FormatDefaults {
+  currency?: string;
+  dateFormat?: string;
+}
+
+const SYMBOL_CODE: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR" };
+const TYPED_SYMBOL = /^[+-]?([$€£¥₹])/;
+const moneyCache = new Map<string, Intl.NumberFormat>();
+
+/** A money formatter in the reader's own number style: €1,234.50 for some, 1.234,50 € for others. */
+export function money(code: string | undefined, decimals?: number): Intl.NumberFormat {
+  const key = `${code ?? "USD"}:${decimals ?? ""}`;
+  let hit = moneyCache.get(key);
+  if (!hit) {
+    const fixed = decimals === undefined ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
+    try {
+      hit = new Intl.NumberFormat(undefined, { style: "currency", currency: code ?? "USD", ...fixed });
+    } catch {
+      hit = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", ...fixed });
+    }
+    moneyCache.set(key, hit);
+  }
+  return hit;
+}
 
 export interface Display {
   text: string;
@@ -20,15 +45,20 @@ export function valueText(value: Scalar): string {
   return value;
 }
 
-function formatNumber(n: number, format: CellStyle["format"], raw: string | undefined, decimals?: number): string {
+function formatNumber(n: number, style: CellStyle | undefined, raw: string | undefined, defaults?: FormatDefaults): string {
+  const format = style?.format;
+  const decimals = style?.decimals;
+  const chosen = style?.currency ?? defaults?.currency;
+  // A typed "€5" keeps its own currency while the cell has no format.
+  const typed = raw && raw.charCodeAt(0) !== 61 && (!format || format === "auto") ? SYMBOL_CODE[TYPED_SYMBOL.exec(raw.trim())?.[1] ?? ""] : undefined;
   if (decimals !== undefined && format !== "text") {
     const d = Math.min(10, Math.max(0, decimals));
     const fixed = { minimumFractionDigits: d, maximumFractionDigits: d };
     const t = raw && raw.charCodeAt(0) !== 61 ? raw.trim() : "";
     if (format === "percent" || (!format || format === "auto") && t.endsWith("%"))
       return new Intl.NumberFormat(undefined, { style: "percent", ...fixed }).format(n);
-    if (format === "currency" || (!format || format === "auto") && /^[+-]?\$/.test(t))
-      return new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", ...fixed }).format(n);
+    if (format === "currency") return money(chosen, d).format(n);
+    if (typed) return money(style?.currency ?? typed, d).format(n);
     return new Intl.NumberFormat(undefined, { useGrouping: format === "number", ...fixed }).format(n);
   }
   switch (format) {
@@ -37,16 +67,13 @@ function formatNumber(n: number, format: CellStyle["format"], raw: string | unde
     case "percent":
       return percent.format(n);
     case "currency":
-      return currency.format(n);
+      return money(chosen).format(n);
     case "text":
       return numberToText(n);
     default: {
-      // Keep the look of what was typed: "12%" stays a percentage, "$5" a currency amount.
-      if (raw && raw.charCodeAt(0) !== 61) {
-        const t = raw.trim();
-        if (t.endsWith("%")) return percent.format(n);
-        if (/^[+-]?\$/.test(t)) return currency.format(n);
-      }
+      // Keep the look of what was typed: "12%" stays a percentage, "$5" or "€5" a currency amount.
+      if (raw && raw.charCodeAt(0) !== 61 && raw.trim().endsWith("%")) return percent.format(n);
+      if (typed) return money(style?.currency ?? typed).format(n);
       const abs = Math.abs(n);
       if (abs !== 0 && (abs >= 1e15 || abs < 1e-7)) return n.toExponential(6).replace(/\.?0+e/, "e");
       return String(Number(n.toPrecision(12)));
@@ -80,14 +107,14 @@ export function dateKind(style: CellStyle | undefined, raw: string | undefined):
   return call[1]!.toUpperCase() === "NOW" ? "datetime" : "date";
 }
 
-export function formatValue(value: Scalar, style: CellStyle | undefined, raw?: string): Display {
+export function formatValue(value: Scalar, style: CellStyle | undefined, raw?: string, defaults?: FormatDefaults): Display {
   let text: string;
   let align: Display["align"] = "left";
   let error = false;
   if (value === null) text = "";
   else if (typeof value === "number") {
     const kind = dateKind(style, raw);
-    text = kind ? formatDate(value, kind === "datetime") : formatNumber(value, style?.format, raw, style?.decimals);
+    text = kind ? formatDateAs(value, style?.dateFormat ?? defaults?.dateFormat, kind === "datetime") : formatNumber(value, style, raw, defaults);
     if (style?.format !== "text") align = "right";
   } else if (typeof value === "boolean") {
     text = value ? "TRUE" : "FALSE";

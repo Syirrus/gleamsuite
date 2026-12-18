@@ -1,4 +1,6 @@
-import { FUNCTION_NAMES } from "./formula";
+import { CURRENCY_CODES, DATE_FORMATS, FUNCTION_NAMES } from "./formula";
+
+const DATE_FORMAT_HELP = DATE_FORMATS.map((f) => `${f.id} (${f.label})`).join(", ");
 /**
  * Module-aware AI tasks. Each task turns structured input from an editor into
  * a system prompt and a user message. Safe to import in the browser: this file
@@ -976,6 +978,18 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "set_spreadsheet_formats",
+      description:
+        "Set the currency and the date format of the whole spreadsheet: what every money and date cell shows unless it has its own. Use this, not format_cells, when the user wants the sheet in euros, pounds, European dates and so on. A day-first date format also makes dates typed like 03/09/2026 read as 3 September.",
+      parameters: {
+        type: "object",
+        properties: {
+          currency: { type: "string", enum: CURRENCY_CODES },
+          date_format: { type: "string", enum: DATE_FORMATS.map((f) => f.id), description: DATE_FORMAT_HELP },
+        },
+      },
+    },
+    {
       name: "clean_data",
       description:
         "Tidy a range on the tab the user is working in. remove_duplicates deletes rows that repeat an earlier row and closes the gaps; trim_whitespace removes extra spaces in text cells; split_to_columns splits the text of the range's first column at commas, tabs or semicolons into the columns to its right.",
@@ -1018,6 +1032,8 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           bold: { type: "boolean" },
           italic: { type: "boolean" },
           number_format: { type: "string", enum: ["auto", "number", "percent", "currency", "text", "date", "datetime"] },
+          currency: { type: "string", enum: CURRENCY_CODES, description: "Show the numbers as money in this currency. Leave out to use the spreadsheet's currency." },
+          date_format: { type: "string", enum: DATE_FORMATS.map((f) => f.id), description: `Show the dates this way: ${DATE_FORMAT_HELP}` },
           text_color: { type: "string", description: "Hex colour such as #b3261e" },
           fill_color: { type: "string", description: "Hex colour such as #ffe08a" },
           align: { type: "string", enum: ["left", "center", "right"] },
@@ -1094,7 +1110,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     "Fixing formulas: when asked to fix errors, or when the request depends on cells that show errors, work it out yourself instead of asking where the problem is. Start from the formulas listed as showing an error (read_workbook lists all of them). A formula with #REF! in its own text lost a cell it used; when what it said before is given, that tells you what it was meant to read. Find where that data is now with read_range and trace_cell, on any tab, write the corrected formula, check it with test_formula, and propose it with set_cells. Repair the formulas whose own text is broken: cells that show an error only because they read a broken cell recover once it is fixed. If the data a formula was meant to read is gone, or you cannot tell which data it meant, call ask_user rather than guessing.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
     "Merging cells is not available in this editor: call cannot_do for that. Filtering hides rows without deleting them, so prefer set_filter over deleting rows when the user wants to see only some of the data.",
-    `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; write one as DATE(2026,3,9) or as text like "2026-03-09", and give a cell the date number_format when a formula's result should read as a date.`,
+    `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; in a cell write a date as the plain value 2026-03-09 (never in another order, and no DATE() unless it is part of a formula starting with "="), inside a formula use DATE(2026,3,9), and give a cell the date number_format when a formula's result should read as a date. How dates and money look is a format, not part of the value: put plain numbers and yyyy-mm-dd dates in cells and choose the look with format_cells (currency, date_format) or set_spreadsheet_formats.`,
     AGENT_RULES,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
     `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "sheet")}`.trim(),

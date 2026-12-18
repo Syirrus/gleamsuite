@@ -29,14 +29,14 @@ export const isError = (v: unknown): v is CellError =>
 
 export const isFormula = (raw: string) => raw.length > 1 && raw.charCodeAt(0) === 61;
 
-const NUMERIC = /^[+-]?\$?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:[eE][+-]?\d+)?%?$/;
+const NUMERIC = /^[+-]?[$€£¥₹]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d*)?(?:[eE][+-]?\d+)?%?$/;
 
-/** Number for numeric-looking text ("12", "1,234.5", "12%", "$5"), otherwise null. */
+/** Number for numeric-looking text ("12", "1,234.5", "12%", "$5", "€5"), otherwise null. */
 export function parseNumeric(text: string): number | null {
   const s = text.trim();
   if (s === "" || !/\d/.test(s) || !NUMERIC.test(s)) return null;
   const percent = s.endsWith("%");
-  const n = Number(s.replace(/[,$%]/g, ""));
+  const n = Number(s.replace(/[,$€£¥₹%]/g, ""));
   if (!Number.isFinite(n)) return null;
   return percent ? n / 100 : n;
 }
@@ -86,15 +86,83 @@ export function formatDate(serial: number, time: boolean = Math.abs(serial - Mat
   return time ? `${day} ${two(p.hour)}:${two(p.minute)}` : day;
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** The ways a date can be shown. `dayFirst` also says how a typed date such as 03/09/2026 is read. */
+export const DATE_FORMATS = [
+  { id: "iso", label: "2026-03-09", excel: "yyyy-mm-dd", dayFirst: false },
+  { id: "dmy", label: "09/03/2026 (day first)", excel: "dd\\/mm\\/yyyy", dayFirst: true },
+  { id: "mdy", label: "03/09/2026 (month first)", excel: "mm\\/dd\\/yyyy", dayFirst: false },
+  { id: "dmy-dot", label: "09.03.2026", excel: "dd\\.mm\\.yyyy", dayFirst: true },
+  { id: "dmy-dash", label: "09-03-2026", excel: "dd\\-mm\\-yyyy", dayFirst: true },
+  { id: "ymd-slash", label: "2026/03/09", excel: "yyyy\\/mm\\/dd", dayFirst: false },
+  { id: "d-mon-y", label: "9 Mar 2026", excel: "d mmm yyyy", dayFirst: true },
+  { id: "d-month-y", label: "9 March 2026", excel: "d mmmm yyyy", dayFirst: true },
+  { id: "month-d-y", label: "March 9, 2026", excel: "mmmm d\\, yyyy", dayFirst: false },
+] as const;
+
+export type DateFormatId = (typeof DATE_FORMATS)[number]["id"];
+export const DATE_FORMAT_IDS: string[] = DATE_FORMATS.map((f) => f.id);
+export const isDateFormat = (v: unknown): v is DateFormatId => typeof v === "string" && DATE_FORMAT_IDS.includes(v);
+export const isDayFirst = (format: unknown): boolean => DATE_FORMATS.some((f) => f.id === format && f.dayFirst);
+
+/** A date in one of DATE_FORMATS; anything unknown reads as "iso". Times are added as 24-hour "14:30". */
+export function formatDateAs(serial: number, format: string | undefined, time?: boolean): string {
+  if (!format || format === "iso" || !isDateFormat(format)) return formatDate(serial, time);
+  if (!Number.isFinite(serial) || Math.abs(serial) > 3_000_000) return String(serial);
+  const p = dateParts(serial);
+  const y = String(p.year).padStart(4, "0");
+  const [m, d] = [two(p.month), two(p.day)];
+  const name = MONTH_NAMES[p.month - 1]!;
+  const day =
+    format === "dmy" ? `${d}/${m}/${y}`
+    : format === "mdy" ? `${m}/${d}/${y}`
+    : format === "dmy-dot" ? `${d}.${m}.${y}`
+    : format === "dmy-dash" ? `${d}-${m}-${y}`
+    : format === "ymd-slash" ? `${y}/${m}/${d}`
+    : format === "d-mon-y" ? `${p.day} ${name.slice(0, 3)} ${y}`
+    : format === "d-month-y" ? `${p.day} ${name} ${y}`
+    : `${name} ${p.day}, ${y}`;
+  return time ?? Math.abs(serial - Math.round(serial)) > 1e-9 ? `${day} ${two(p.hour)}:${two(p.minute)}` : day;
+}
+
+/** Currencies offered for money cells, by ISO code. */
+export const CURRENCIES = [
+  { code: "USD", name: "US dollar" }, { code: "EUR", name: "Euro" }, { code: "GBP", name: "British pound" },
+  { code: "CHF", name: "Swiss franc" }, { code: "SEK", name: "Swedish krona" }, { code: "NOK", name: "Norwegian krone" },
+  { code: "DKK", name: "Danish krone" }, { code: "PLN", name: "Polish złoty" }, { code: "CZK", name: "Czech koruna" },
+  { code: "CAD", name: "Canadian dollar" }, { code: "MXN", name: "Mexican peso" }, { code: "BRL", name: "Brazilian real" },
+  { code: "AUD", name: "Australian dollar" }, { code: "NZD", name: "New Zealand dollar" }, { code: "JPY", name: "Japanese yen" },
+  { code: "CNY", name: "Chinese yuan" }, { code: "KRW", name: "South Korean won" }, { code: "INR", name: "Indian rupee" },
+  { code: "SGD", name: "Singapore dollar" }, { code: "HKD", name: "Hong Kong dollar" }, { code: "AED", name: "UAE dirham" },
+  { code: "TRY", name: "Turkish lira" }, { code: "ZAR", name: "South African rand" },
+] as const;
+export const CURRENCY_CODES: string[] = CURRENCIES.map((x) => x.code);
+export const isCurrency = (v: unknown): v is string => typeof v === "string" && CURRENCY_CODES.includes(v);
+
 const RE_TIME = "(?:[ T](\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?";
 const RE_ISO = new RegExp(`^(\\d{4})-(\\d{1,2})-(\\d{1,2})${RE_TIME}$`);
-const RE_US = new RegExp(`^(\\d{1,2})/(\\d{1,2})/(\\d{4})${RE_TIME}$`);
+const RE_US = new RegExp(`^(\\d{1,2})([/-])(\\d{1,2})\\2(\\d{4})${RE_TIME}$`);
+const RE_DOT = new RegExp(`^(\\d{1,2})\\.(\\d{1,2})\\.(\\d{4})${RE_TIME}$`);
+
+/**
+ * A date typed with slashes or dashes, read day first and rewritten as "2026-09-03" so it means the same to
+ * everyone. Null when the text is not such a date.
+ */
+export function dayFirstToIso(text: string): string | null {
+  const hit = RE_US.exec(text.trim());
+  if (!hit) return null;
+  const [d, m, y] = [Number(hit[1]), Number(hit[3]), Number(hit[4])];
+  const iso = `${y}-${two(m)}-${two(d)}${hit[5] ? ` ${two(Number(hit[5]))}:${hit[6]}${hit[7] ? `:${hit[7]}` : ""}` : ""}`;
+  return parseDate(iso) === null ? null : iso;
+}
 const RE_DMY = /^(\d{1,2}) ([A-Za-z]{3,9})\.? (\d{4})$/;
 const RE_MDY = /^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})$/;
 
 /**
- * Day number for text that is plainly a date: "2026-03-09", "2026-03-09 14:30", "3/9/2026" (month first),
- * "9 Mar 2026", "March 9, 2026". Anything else, including dates that do not exist, is null.
+ * Day number for text that is plainly a date: "2026-03-09", "2026-03-09 14:30", "3/9/2026" (month first, unless
+ * that is impossible as in "31/12/2026"), "31.12.2026" (day first), "9 Mar 2026", "March 9, 2026". Anything else,
+ * including dates that do not exist, is null.
  */
 export function parseDate(text: string): number | null {
   const s = text.trim();
@@ -106,7 +174,11 @@ export function parseDate(text: string): number | null {
     [y, m, d] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
     [h, min, sec] = [Number(hit[4] ?? 0), Number(hit[5] ?? 0), Number(hit[6] ?? 0)];
   } else if ((hit = RE_US.exec(s))) {
-    [m, d, y] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
+    [m, d, y] = [Number(hit[1]), Number(hit[3]), Number(hit[4])];
+    if (m > 12 && d <= 12) [m, d] = [d, m];
+    [h, min, sec] = [Number(hit[5] ?? 0), Number(hit[6] ?? 0), Number(hit[7] ?? 0)];
+  } else if ((hit = RE_DOT.exec(s))) {
+    [d, m, y] = [Number(hit[1]), Number(hit[2]), Number(hit[3])];
     [h, min, sec] = [Number(hit[4] ?? 0), Number(hit[5] ?? 0), Number(hit[6] ?? 0)];
   } else if ((hit = RE_DMY.exec(s)) || (hit = RE_MDY.exec(s))) {
     const dayFirst = /^\d/.test(s);

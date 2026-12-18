@@ -9,6 +9,8 @@ import { IconButton, Menu, Select, useToast } from "@gleamsuite/ui";
 import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { printSheet } from "./print";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
+import { CURRENCIES, DATE_FORMATS } from "@gleamsuite/core/formula";
+import { money } from "./format";
 import { useTopic, type SheetStore } from "./store";
 
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
@@ -133,6 +135,17 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
   useTopic(store, "layout");
   const toast = useToast();
   const style = store.activeStyle;
+  const currencyNow = style.currency ?? store.defaults.currency ?? "USD";
+  const dateNow = style.dateFormat ?? store.defaults.dateFormat ?? "iso";
+  // The menu's value names the currency or date format too, so the right entry shows as chosen.
+  const formatValue =
+    style.format === "currency" ? `currency:${currencyNow}` : style.format === "date" ? `date:${dateNow}` : style.format ?? "auto";
+  const pickFormat = (value: string) => {
+    const [format, detail] = value.split(":") as [NonNullable<CellStyle["format"]>, string | undefined];
+    if (format === "currency") apply({ format, currency: detail, decimals: undefined });
+    else if (format === "date") apply({ format, dateFormat: detail, decimals: undefined });
+    else apply({ format, decimals: undefined });
+  };
 
   const apply = (patch: Partial<CellStyle> | null) => {
     if (!store.applyStyle(patch)) toast("The selection is very large, so only cells with content were formatted");
@@ -201,7 +214,7 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
         label="Format as currency"
         active={style.format === "currency"}
         onMouseDown={keepFocus}
-        onClick={() => apply({ format: style.format === "currency" ? "auto" : "currency", decimals: undefined })}
+        onClick={() => apply({ format: style.format === "currency" ? "auto" : "currency", currency: undefined, decimals: undefined })}
       >
         <DollarSign size={16} />
       </IconButton>
@@ -223,16 +236,28 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
         aria-label="Number format"
         title="More formats"
         className="h-8 text-xs"
-        value={style.format ?? "auto"}
-        onChange={(e) => apply({ format: e.target.value as CellStyle["format"], decimals: undefined })}
+        value={formatValue}
+        onChange={(e) => pickFormat(e.target.value)}
       >
         <option value="auto">Automatic</option>
         <option value="number">Number (1,234.50)</option>
         <option value="percent">Percent (12.5%)</option>
-        <option value="currency">Currency ($1,234.50)</option>
-        <option value="date">Date (2026-03-09)</option>
-        <option value="datetime">Date and time</option>
         <option value="text">Plain text</option>
+        <optgroup label="Currency">
+          {CURRENCIES.map((x) => (
+            <option key={x.code} value={`currency:${x.code}`}>
+              {x.name} ({money(x.code).format(1234.5)})
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Date">
+          {DATE_FORMATS.map((f) => (
+            <option key={f.id} value={`date:${f.id}`}>
+              {f.label}
+            </option>
+          ))}
+          <option value="datetime">Date and time</option>
+        </optgroup>
       </Select>
       <ToolbarDivider />
       <Menu

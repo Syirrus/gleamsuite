@@ -8,7 +8,7 @@ import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from
 import { config } from "../config";
 import { db } from "../db";
 import { currentState, noteEditor, replaceState, saveVersion } from "../rooms";
-import { storage } from "../storage";
+import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
 const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/;
@@ -273,6 +273,40 @@ export async function fileRoutes(app: FastifyInstance) {
       .header("x-content-type-options", "nosniff")
       .header("cache-control", "private, no-cache");
     return reply.send(await storage.get(file.blob_key));
+  });
+
+  /** An old Office or OpenDocument upload, converted to the modern format the editors can import. Needs the optional converter. */
+  app.get("/files/:id/converted", async (req, reply) => {
+    const ctx = await getCtx(req);
+    await requireUser(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (file.kind !== "blob" || !file.blob_key) throw new HttpError(400, "This file does not need converting");
+    const from = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] ?? "").toLowerCase();
+    const to = ({ doc: "docx", odt: "docx", rtf: "docx", xls: "xlsx", ods: "xlsx", ppt: "pptx", odp: "pptx" } as Record<string, string>)[from];
+    if (!to) throw new HttpError(400, "This kind of file cannot be converted");
+    if (!config.convertUrl) {
+      throw new HttpError(
+        501,
+        `Opening .${from} files needs the optional converter, which is not switched on for this workspace. Save the file as .${to} and upload that, or ask your admin to switch the converter on.`,
+      );
+    }
+    if (Number(file.size) > 100 * 1024 ** 2) throw new HttpError(413, "This file is too large to convert");
+    let res: Response;
+    try {
+      res = await fetch(`${config.convertUrl}/convert?from=${from}&to=${to}`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: new Uint8Array(await readAll(file.blob_key)),
+        signal: AbortSignal.timeout(150_000),
+      });
+    } catch {
+      throw new HttpError(502, "The converter could not be reached");
+    }
+    if (!res.ok) throw new HttpError(502, "The file could not be converted. It may be damaged or protected by a password.");
+    const out = Buffer.from(await res.arrayBuffer());
+    reply.header("content-type", "application/octet-stream").header("content-length", out.length).header("cache-control", "private, no-store");
+    return reply.send(out);
   });
 
   /**

@@ -7,6 +7,7 @@ import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { errorMessage } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
+import { useImportOnOpen } from "@/lib/importOnOpen";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
@@ -92,6 +93,18 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
     }
   };
+
+  // A file opened from Drive as a spreadsheet fills the new, empty sheet directly.
+  useImportOnOpen(
+    !!store && !!collab && !collab.readOnly,
+    async (file) => {
+      if (!store) return;
+      if (/\.xlsx$/i.test(file.name)) return onFile(file);
+      const complete = importCsv(store, await file.text(), "current", file.name);
+      toast(complete ? `Imported ${file.name}` : "The file is very large, so only the first part was imported");
+    },
+    (m) => toast(m, "error"),
+  );
 
   const finishCsv = (target: "current" | "new") => {
     if (!store || !pendingCsv) return;

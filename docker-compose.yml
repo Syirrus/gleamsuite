@@ -61,6 +61,7 @@ services:
       STT_BASE_URL: ${STT_BASE_URL:-}
       STT_MODEL: ${STT_MODEL:-}
       STT_API_KEY: ${STT_API_KEY:-}
+      CONVERT_URL: ${CONVERT_URL:-}
     volumes:
       - filedata:/data
     ports:
@@ -82,6 +83,15 @@ services:
       API_INTERNAL_URL: http://api:4000
     ports:
       - "${WEB_PUBLISH_PORT:-3000}:3000"
+
+  # Optional: opens old Office files (.doc, .xls, .ppt). Start it with
+  #   docker compose --profile convert up -d --build
+  # and set CONVERT_URL=http://converter:8080 in .env.
+  converter:
+    build: ./infra/converter
+    profiles: ["convert"]
+    restart: unless-stopped
+    mem_limit: 1g
 
 volumes:
   pgdata:

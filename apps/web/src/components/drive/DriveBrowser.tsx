@@ -9,6 +9,7 @@ import {
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { editorFor, extOf } from "@/lib/importOnOpen";
 import { ShareDialog } from "@/components/editor/ShareDialog";
 import { VersionHistory } from "@/components/editor/VersionHistory";
 import { useUser } from "@/components/shell/AppShell";
@@ -113,6 +114,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
   const open = (file: FileMeta) => {
     if (inTrash) return toast("Restore this item to open it");
+    if (file.kind === "blob" && ["md", "markdown"].includes(extOf(file.name))) return router.push(`/md/${file.id}`);
     if (file.kind === "blob") {
       const previewable = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/.test(file.mime ?? "");
       window.open(`/api/files/${file.id}/download${previewable ? "?inline=1" : ""}`, "_blank", "noopener");
@@ -142,6 +144,27 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     act(() => api(`/files/${fileId}`, { method: "PATCH", body: { parentId: targetId } }), "Moved");
   };
 
+  /** Makes a Document, Spreadsheet or Presentation from an uploaded file and opens it. The upload stays as it is. */
+  const openAs = async (file: FileMeta, kind: "doc" | "sheet" | "slides") => {
+    try {
+      const { file: made } = await api<{ file: FileMeta }>("/files", {
+        body: { name: file.name.replace(/\.[a-z0-9]+$/i, "") || file.name, kind, parentId: file.ownerId === me.id ? file.parentId : null },
+      });
+      router.push(`${fileHref(made)}?import=${file.id}`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  };
+
+  const newMarkdown = async () => {
+    try {
+      const { file } = await uploadFile(new File(["# Untitled\n"], `Untitled ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".")}.md`, { type: "text/markdown" }), folderId, () => {}, new AbortController().signal);
+      router.push(`/md/${file.id}`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  };
+
   const menuItems = (file: FileMeta): MenuItem[] => {
     const owner = file.role === "owner" || file.ownerId === me.id;
     const editable = owner || file.role === "editor";
@@ -160,6 +183,15 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     }
     return [
       { label: "Open", onSelect: () => open(file) },
+      ...(file.kind === "blob" && editorFor(file.name)
+        ? [
+            {
+              label: { doc: "Open as document", sheet: "Open as spreadsheet", slides: "Open as presentation" }[editorFor(file.name)!],
+              icon: <FileText size={15} />,
+              onSelect: () => void openAs(file, editorFor(file.name)!),
+            },
+          ]
+        : []),
       ...(file.kind === "blob" ? [{ label: "Download", icon: <Download size={15} />, onSelect: () => window.open(`/api/files/${file.id}/download`) }] : []),
       { label: "Share", icon: <Share2 size={15} />, onSelect: () => setSharing(file), separator: true },
       { label: "Rename", icon: <Pencil size={15} />, onSelect: () => setRenaming(file), disabled: !editable },
@@ -313,6 +345,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                 { label: "Document", icon: <FileText size={15} />, onSelect: () => setCreating("doc") },
                 { label: "Spreadsheet", icon: <Table2 size={15} />, onSelect: () => setCreating("sheet") },
                 { label: "Presentation", icon: <Presentation size={15} />, onSelect: () => setCreating("slides") },
+                { label: "Markdown file", icon: <FileText size={15} />, onSelect: () => void newMarkdown() },
                 { label: "Folder", icon: <FolderPlus size={15} />, onSelect: () => setCreating("folder"), separator: true },
               ]}
             />

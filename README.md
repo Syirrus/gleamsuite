@@ -56,7 +56,29 @@ suite.example.com {
 }
 ```
 
-### Backing up
+### Opening Office, PDF and Markdown files
+
+Uploaded files stay as they are. To work on one, open its menu in Drive and choose **Open as document**, **Open as spreadsheet** or **Open as presentation**: a new GleamSuite file is made from it, next to the upload.
+
+| Upload | Opens as | What carries over |
+|---|---|---|
+| `.docx` | Document | Text, headings, lists, tables, pictures |
+| `.pdf` | Document | Text only |
+| `.md`, `.txt` | Document | Headings, lists, tables, links, emphasis |
+| `.xlsx`, `.csv` | Spreadsheet | Values, formulas, sheets |
+| `.pptx` | Presentation | Text, titles, rectangles and ellipses, pictures, plain backgrounds, speaker notes. Charts, SmartArt, animations and theme styling are left out. |
+
+Markdown files also open in their own editor (plain text with a live preview); saving adds a version to the file. A Document can be downloaded as Markdown from its File menu.
+
+### Old Office formats
+
+`.doc`, `.xls`, `.ppt`, `.odt`, `.ods`, `.odp` and `.rtf` need an optional converter service (LibreOffice in its own container, about 1.7 GB). It is off by default. To switch it on, add `CONVERT_URL=http://converter:8080` to `.env` and run:
+
+```bash
+docker compose --profile convert up -d --build
+```
+
+## Backing up
 
 Everything lives in two places: the database (all Docs, Sheets and Slides content, names, folders, sharing, accounts) and the file volume (uploads and pictures). One command saves both, plus your `.env`, while the app keeps running:
 
@@ -111,6 +133,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `ALLOW_SIGNUP` | `false` closes registration. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
+| `CONVERT_URL` | Optional converter for old Office formats. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
 
 ### AI providers

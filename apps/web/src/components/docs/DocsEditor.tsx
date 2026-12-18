@@ -19,6 +19,7 @@ import { DOC_FRAGMENT, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { useCollab, type Collab } from "@/lib/collab";
+import { useImportOnOpen } from "@/lib/importOnOpen";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
   suggestionAt, type SuggestionMode, DocImage, PageBreak } from "./extensions";
@@ -135,9 +136,11 @@ function DocsActions({
       ? [
           { label: "Import Word document (.docx)", icon: <FileUp size={icon} />, onSelect: commands.importDocx, disabled: !ready },
           { label: "Import PDF (text only)", icon: <FileUp size={icon} />, onSelect: commands.importPdf, disabled: !ready },
+          { label: "Import Markdown or text (.md, .txt)", icon: <FileUp size={icon} />, onSelect: commands.importMarkdown, disabled: !ready },
         ]
       : []),
     { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: canEdit },
+    { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
     { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
     { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready, separator: true },
   ];
@@ -212,6 +215,8 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const [suggesting, setSuggesting] = React.useState(false);
   const mode = React.useRef<SuggestionMode>({ enabled: false, author: "" });
   const commands = useDocCommands(editor, collab);
+  const toast = useToast();
+  useImportOnOpen(!!editor && !!collab && state.synced && !collab.readOnly, commands.importFile, (m) => toast(m, "error"));
 
   React.useEffect(() => {
     mode.current = { enabled: suggesting && !!collab && !collab.readOnly, author: collab?.user.name ?? "" };

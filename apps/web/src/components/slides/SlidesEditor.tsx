@@ -2,7 +2,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import * as Y from "yjs";
-import { ChevronDown, Download, MonitorPlay, Palette, Play, Plus, Printer, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Download, MonitorPlay, Palette, Play, Plus, Printer, SlidersHorizontal, Upload } from "lucide-react";
 import {
   SLIDE_H,
   SLIDE_W,
@@ -18,6 +18,7 @@ import { Button, Menu, useToast } from "@gleamsuite/ui";
 import { EditorChrome } from "@/components/editor/EditorChrome";
 import { downloadBlob, errorMessage, uploadMedia } from "@/lib/api";
 import { useCollab, useYObserve } from "@/lib/collab";
+import { useImportOnOpen } from "@/lib/importOnOpen";
 import { Filmstrip, type FilmstripPeer } from "./Filmstrip";
 import { Stage } from "./Stage";
 import { SlidesToolbar, type MediaKind } from "./SlidesToolbar";
@@ -30,6 +31,7 @@ import {
   addSlide,
   appendOutline,
   applyLayout,
+  buildSlide,
   clamp,
   clampBox,
   clean,
@@ -486,6 +488,29 @@ export default function SlidesEditor({ id }: { id: string }) {
     }
   };
 
+  const pptxInput = React.useRef<HTMLInputElement>(null);
+  /** Adds the slides of a PowerPoint file; `replace` first empties the deck (used for a deck just created from an upload). */
+  const importPptxFile = async (file: File, replace: boolean) => {
+    if (!collab || !doc || readOnly) return;
+    toast("Importing the presentation");
+    try {
+      const { importPptx } = await import("./importPptx");
+      const result = await importPptx(await file.arrayBuffer(), (image) => uploadMedia(id, image));
+      doc.transact(() => {
+        const arr = slidesArray(doc);
+        if (replace) arr.delete(0, arr.length);
+        arr.push(result.slides.map((s) => buildSlide(s)));
+      }, LOCAL_ORIGIN);
+      const n = result.slides.length;
+      toast(
+        `Imported ${n} ${n === 1 ? "slide" : "slides"}.${result.skipped.length ? ` Left out: ${result.skipped.join(", ")}.` : ""} Fonts, themes and animations are not carried over.`,
+      );
+    } catch (err) {
+      toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
+    }
+  };
+  useImportOnOpen(!!doc && state.synced && !readOnly, (file) => importPptxFile(file, true), (m) => toast(m, "error"));
+
   const exportPdf = () => {
     const url = `/slides/${id}/present?print=1`;
     if (!window.open(url, "_blank")) router.push(url);
@@ -536,6 +561,17 @@ export default function SlidesEditor({ id }: { id: string }) {
 
   const actions = collab && (
     <>
+      <input
+        ref={pptxInput}
+        type="file"
+        accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importPptxFile(file, false);
+        }}
+      />
       <Menu
         trigger={
           <Button variant="ghost" size="sm">
@@ -545,7 +581,8 @@ export default function SlidesEditor({ id }: { id: string }) {
         items={[
           { label: "Theme", icon: <Palette size={14} />, disabled: readOnly, onSelect: () => setDialog({ kind: "theme" }) },
           { label: "Edit master", icon: <SlidersHorizontal size={14} />, disabled: readOnly, onSelect: () => setDialog({ kind: "master" }) },
-          { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, separator: true, onSelect: () => void exportPptx() },
+          { label: "Import PowerPoint (.pptx)", icon: <Upload size={14} />, separator: true, disabled: readOnly, onSelect: () => pptxInput.current?.click() },
+          { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, onSelect: () => void exportPptx() },
           { label: "Print or save as PDF", icon: <Printer size={14} />, onSelect: exportPdf },
         ]}
       />

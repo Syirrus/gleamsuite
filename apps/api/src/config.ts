@@ -46,6 +46,8 @@ export const config = {
   defaultQuotaBytes: num(env.DEFAULT_QUOTA_BYTES, 5 * 1024 ** 3),
   chunkBytes: num(env.UPLOAD_CHUNK_BYTES, 5 * 1024 ** 2),
   /** Longest one AI request may run before it is stopped; 0 means no limit. */
+  /** Optional converter for old Office formats (the `converter` service); empty means they cannot be opened. */
+  convertUrl: (env.CONVERT_URL || "").replace(/\/+$/, ""),
   aiMaxSeconds: num(env.AI_MAX_REQUEST_SECONDS, 600),
   /** Speech-to-text for dictating requests: an OpenAI-compatible /v1/audio/transcriptions service, such as a local Whisper server. */
   stt: env.STT_BASE_URL

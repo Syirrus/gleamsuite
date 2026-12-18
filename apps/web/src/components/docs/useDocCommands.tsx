@@ -13,7 +13,11 @@ export interface DocCommands {
   insertTable: () => void;
   importDocx: () => void;
   importPdf: () => void;
+  importMarkdown: () => void;
+  /** Loads a .docx, .pdf, .md or .txt file into the document. */
+  importFile: (file: File) => Promise<void>;
   exportDocx: () => void;
+  exportMarkdown: () => void;
   print: () => void;
   wordCount: () => void;
   /** Dialogs and hidden file inputs backing the commands; render once. */
@@ -28,6 +32,7 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
   const imageInput = React.useRef<HTMLInputElement>(null);
   const docxInput = React.useRef<HTMLInputElement>(null);
   const pdfInput = React.useRef<HTMLInputElement>(null);
+  const mdInput = React.useRef<HTMLInputElement>(null);
   const [link, setLink] = React.useState<string | null>(null);
   const [embed, setEmbed] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState<{ html: string; name: string } | null>(null);
@@ -72,14 +77,29 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     void insertImageFiles(editor.view, collab.fileId, files, (m) => toast(m, "error"));
   };
 
-  const onImport = (kind: "docx" | "pdf") => async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!editor || !collab || !file) return;
+  const importFile = async (file: File) => {
+    if (!editor || !collab) return;
+    const ext = (file.name.match(/\.([a-z0-9]+)$/i)?.[1] ?? "").toLowerCase();
+    const kind = ext === "pdf" ? "pdf" : ext === "docx" ? "docx" : ext === "md" || ext === "markdown" ? "md" : ext === "txt" ? "txt" : null;
+    if (!kind) return toast("This kind of file cannot be imported into a document", "error");
     toast(kind === "pdf" ? "Importing text from the PDF" : "Importing the document");
     try {
-      const { docxToHtml, pdfToHtml } = await import("./importFiles");
-      const html = kind === "docx" ? await docxToHtml(file, (image) => uploadMedia(collab.fileId, image)) : await pdfToHtml(file);
+      let html: string;
+      if (kind === "md") {
+        const { markdownToHtml } = await import("./markdown");
+        html = markdownToHtml(await file.text());
+      } else if (kind === "txt") {
+        const { escapeHtml } = await import("./markdown");
+        html = (await file.text())
+          .replace(/\r\n?/g, "\n")
+          .split(/\n{2,}/)
+          .filter((p) => p.trim())
+          .map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`)
+          .join("");
+      } else {
+        const { docxToHtml, pdfToHtml } = await import("./importFiles");
+        html = kind === "docx" ? await docxToHtml(file, (image) => uploadMedia(collab.fileId, image)) : await pdfToHtml(file);
+      }
       if (!html.trim()) {
         toast(kind === "pdf" ? "No text was found in this PDF. Scanned pages cannot be imported." : "This file has no content to import.", "error");
         return;
@@ -88,6 +108,23 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
       else setPending({ html, name: file.name });
     } catch (err) {
       toast(`Could not import this file: ${errorMessage(err)}`, "error");
+    }
+  };
+
+  const onImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) void importFile(file);
+  };
+
+  const exportMarkdown = async () => {
+    if (!editor || !collab) return;
+    try {
+      const { docToMarkdown } = await import("./exportMarkdown");
+      const base = collab.file.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Document";
+      downloadBlob(new Blob([docToMarkdown(editor.getJSON())], { type: "text/markdown" }), `${base}.md`);
+    } catch (err) {
+      toast(`Could not export this document: ${errorMessage(err)}`, "error");
     }
   };
 
@@ -126,9 +163,10 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
         type="file"
         accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         hidden
-        onChange={onImport("docx")}
+        onChange={onImport}
       />
-      <input ref={pdfInput} type="file" accept=".pdf,application/pdf" hidden onChange={onImport("pdf")} />
+      <input ref={pdfInput} type="file" accept=".pdf,application/pdf" hidden onChange={onImport} />
+      <input ref={mdInput} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden onChange={onImport} />
 
       <Dialog
         open={link !== null}
@@ -202,7 +240,10 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     insertTable: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
     importDocx: () => docxInput.current?.click(),
     importPdf: () => pdfInput.current?.click(),
+    importMarkdown: () => mdInput.current?.click(),
+    importFile,
     exportDocx: () => void exportDocx(),
+    exportMarkdown: () => void exportMarkdown(),
     print: () => window.print(),
     wordCount,
     dialogs,

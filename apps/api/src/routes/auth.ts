@@ -1,3 +1,4 @@
+import { cleanTheme } from "@gleamsuite/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
@@ -70,8 +71,14 @@ export async function authRoutes(app: FastifyInstance) {
         name: z.string().trim().min(1).max(80).optional(),
         currentPassword: z.string().optional(),
         newPassword: z.string().min(8, "Use at least 8 characters").max(200).optional(),
+        /** Interface theme; null returns to the workspace default. */
+        theme: z.record(z.string(), z.unknown()).nullable().optional(),
       })
       .parse(req.body);
+    if (body.theme !== undefined) {
+      const theme = cleanTheme(body.theme);
+      await db.query("update users set theme = $2::jsonb where id = $1", [user.id, theme ? JSON.stringify(theme) : null]);
+    }
     if (body.name) await db.query("update users set name = $2 where id = $1", [user.id, body.name]);
     if (body.newPassword) {
       const rows = await db.query("select password_hash from users where id = $1", [user.id]);

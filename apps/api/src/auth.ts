@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { colorFor, type User } from "@gleamsuite/core";
+import { cleanTheme, colorFor, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db } from "./db";
 import { HttpError, id, sha256, sign, verify } from "./util";
@@ -42,6 +42,7 @@ export async function toUser(row: any): Promise<User> {
     isAdmin: row.is_admin,
     quotaBytes: Number(row.quota_bytes),
     usedBytes: await usedBytes(row.id),
+    theme: cleanTheme(row.theme),
   };
 }
 

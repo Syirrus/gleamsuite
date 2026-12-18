@@ -7,6 +7,7 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
   const tabs = [
     { href: "/settings", label: "Profile" },
+    { href: "/settings/appearance", label: "Appearance" },
     { href: "/settings/branding", label: "Branding" },
     { href: "/settings/ai", label: "AI" },
     { href: "/settings/usage", label: "AI usage" },

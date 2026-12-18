@@ -80,6 +80,8 @@ export interface User {
   isAdmin: boolean;
   quotaBytes: number;
   usedBytes: number;
+  /** The user's own interface colours, font and size; null for the workspace default. */
+  theme: import("./theme").UserTheme | null;
 }
 
 /** Identity used for presence; guests arriving through a share link have no id. */

@@ -160,6 +160,10 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       create index ai_usage_user on ai_usage(user_id, created_at desc);
     `,
   },
+  {
+    id: "002_user_theme",
+    sql: "alter table users add column theme jsonb",
+  },
 ];
 
 export let db: Db;

@@ -275,6 +275,35 @@ export async function fileRoutes(app: FastifyInstance) {
     return reply.send(await storage.get(file.blob_key));
   });
 
+  /** The user's own items under a folder (or the whole Drive), all levels, for the organising assistant. Names and kinds only. */
+  app.get("/drive/tree", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { folder } = z.object({ folder: z.string().max(64).optional() }).parse(req.query);
+    let name = "My Drive";
+    if (folder) {
+      const { file, role } = await requireAccess(ctx, folder, "editor");
+      if (file.kind !== "folder" || role !== "owner") throw forbidden("Only your own folders can be organised");
+      name = file.name;
+    }
+    const LIMIT = 400;
+    const rows = await db.query<{ id: string; name: string; kind: string; parent_id: string | null }>(
+      `with recursive tree as (
+         select id, name, kind, parent_id, 1 as depth from files
+           where owner_id = $1 and trashed_at is null and parent_id is not distinct from $2
+         union all
+         select f.id, f.name, f.kind, f.parent_id, t.depth + 1 from files f join tree t on f.parent_id = t.id
+           where f.owner_id = $1 and f.trashed_at is null and t.depth < 6
+       ) select id, name, kind, parent_id from tree order by depth, name limit ${LIMIT + 1}`,
+      [user.id, folder ?? null],
+    );
+    return {
+      name,
+      truncated: rows.length > LIMIT,
+      items: rows.slice(0, LIMIT).map((r) => ({ id: r.id, name: r.name, kind: r.kind, parentId: r.parent_id })),
+    };
+  });
+
   /** An old Office or OpenDocument upload, converted to the modern format the editors can import. Needs the optional converter. */
   app.get("/files/:id/converted", async (req, reply) => {
     const ctx = await getCtx(req);

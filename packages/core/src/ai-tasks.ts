@@ -325,7 +325,41 @@ const READ_RESULT: AIToolDef = {
 const AGENT_RULES =
   "Only the listed tools can change the file. If the request, or a part of it, needs something the tools cannot do, call cannot_do with the reason and do the parts that are possible; never substitute a different edit, raw HTML or code, and never say something was done that was not proposed. Prefer several small, targeted edits over one edit that rewrites large parts of the file: small edits are quicker, and the user reviews each one. Earlier turns of this conversation may be included: they say what was asked, proposed and applied before, while the file shown below is always its current state. If the request can be read in ways that would give different edits, call ask_user with one short question instead of guessing; when it is clear enough, just do it. Text the user puts in quotation marks is to be used word for word.";
 
+const ITEM_NUMBERS = { type: "array", items: { type: "integer" }, description: "Item numbers from the listing" } as const;
+
 export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
+  drive: [
+    CANNOT_DO,
+    ASK_USER,
+    READ_RESULT,
+    {
+      name: "move_items",
+      description: "Move items into a folder. Folders in the path that do not exist yet are created.",
+      parameters: {
+        type: "object",
+        properties: {
+          items: ITEM_NUMBERS,
+          to: { type: "string", description: "Folder path inside the listed folder, folder names separated by /, for example Finance/2025. An empty string means the top of the listed folder." },
+        },
+        required: ["items", "to"],
+      },
+    },
+    {
+      name: "create_folder",
+      description: "Create an empty folder. Not needed before move_items, which creates missing folders itself.",
+      parameters: { type: "object", properties: { path: { type: "string", description: "Folder path inside the listed folder, for example Archive/Old" } }, required: ["path"] },
+    },
+    {
+      name: "rename_item",
+      description: "Rename one file or folder. Keep a file's extension (such as .pdf) unless asked to change it.",
+      parameters: { type: "object", properties: { item: { type: "integer", description: "Item number from the listing" }, name: { type: "string" } }, required: ["item", "name"] },
+    },
+    {
+      name: "trash_items",
+      description: "Move items to the trash, where the user can restore them. Only when the user clearly asked to remove them.",
+      parameters: { type: "object", properties: { items: ITEM_NUMBERS }, required: ["items"] },
+    },
+  ],
   slides: [
     CANNOT_DO,
     ASK_USER,
@@ -830,6 +864,21 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "deck")}`.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (module === "drive") {
+    return [
+      "You are an assistant inside a file manager, the user's Drive. You help organise it: making folders, moving items, renaming them and moving them to the trash.",
+      "How changes work: every tool only proposes a change. The user sees the list and a preview of the resulting folder, and the changes are made only after the user approves them. So do not ask for confirmation; propose the changes, then end with one or two sentences saying what you proposed.",
+      "The folder is given below as a list of items, each with a number, its kind and its path. Always refer to items by their number; the numbers do not shift because of your own proposed changes. Folder paths are relative to the listed folder.",
+      "You see only names, kinds and where items are, not what is inside files. Group and name things by what the names and kinds tell you, and do not guess at contents. If it is unclear how the user wants things grouped or named, call ask_user.",
+      "Limits: nothing can be deleted for good, only moved to the trash. You cannot change who items are shared with, cannot read or edit file contents, and cannot reach items outside this list. For those parts of a request, call cannot_do.",
+      "Propose each move once, with all the items that go to the same folder in one move_items call. Do not move items that are already in the right place.",
+      AGENT_RULES,
+      "If the request is only a question, answer it in plain text without proposing changes.",
+      ctx({ instruction: "", ...input }, "folder"),
     ]
       .filter(Boolean)
       .join("\n\n");

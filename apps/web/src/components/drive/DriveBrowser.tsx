@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ChevronRight, Copy, Download, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
-  Pencil, Plus, Presentation, RotateCcw, Share2, Table2, Trash2, Upload, Users, X,
+  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -15,6 +15,8 @@ import { VersionHistory } from "@/components/editor/VersionHistory";
 import { useUser } from "@/components/shell/AppShell";
 import { listingPath, type DriveQuery, type Listing } from "./query";
 import { uploadFile } from "./upload";
+import { AIPanel } from "@/components/editor/AIPanel";
+import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "./agent";
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
 
@@ -163,6 +165,40 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     } catch (err) {
       toast(errorMessage(err), "error");
     }
+  };
+
+  /** The organising assistant: the folder tree it works on, and the steps that take back what it last did. */
+  const [tree, setTree] = React.useState<{ name: string; truncated: boolean; items: TreeItem[] } | null>(null);
+  const [undo, setUndo] = React.useState<DriveOp[] | null>(null);
+  const loadTree = React.useCallback(async () => {
+    setTree(await api(`/drive/tree${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`));
+  }, [folderId]);
+  const assistant = React.useMemo(
+    () =>
+      tree
+        ? createDriveAgent({
+            rootId: folderId,
+            rootName: tree.name,
+            items: tree.items,
+            truncated: tree.truncated,
+            onApplied: async (steps) => {
+              setUndo(steps);
+              await Promise.all([reload(), loadTree()]);
+            },
+          })
+        : null,
+    [tree, folderId, reload, loadTree],
+  );
+  const undoAssistant = async () => {
+    if (!undo) return;
+    try {
+      await runDriveOps(undo);
+      setUndo(null);
+      toast("The assistant's changes were undone");
+    } catch (err) {
+      toast(`Could not undo everything: ${errorMessage(err)}`, "error");
+    }
+    await Promise.all([reload(), tree ? loadTree() : Promise.resolve()]);
   };
 
   const menuItems = (file: FileMeta): MenuItem[] => {
@@ -323,6 +359,19 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               if (e.target.files?.length) startUploads(e.target.files);
               e.target.value = "";
             }} />
+            {undo && (
+              <Button onClick={() => void undoAssistant()} title="Takes back everything the assistant last changed here">
+                <Undo2 size={15} /> Undo assistant changes
+              </Button>
+            )}
+            {!query.view && !query.q && (
+              <Button
+                title="Describe how you want this folder organised. Nothing changes until you approve it."
+                onClick={() => (tree ? setTree(null) : void loadTree().catch((err) => toast(errorMessage(err), "error")))}
+              >
+                <Sparkles size={15} /> Organise
+              </Button>
+            )}
             {query.view !== "shared" && (
               <Button
                 title="Uploaded files only. Documents, spreadsheets and presentations are listed inside the zip."
@@ -509,6 +558,15 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
       {menu && <MenuPopup x={menu.x} y={menu.y} align="end" items={menuItems(menu.file)} onClose={() => setMenu(null)} />}
 
+      {assistant && (
+        <div className="fixed inset-y-0 right-0 z-30 flex shadow-2xl">
+          <AIPanel
+            collab={{ fileId: "", readOnly: false }}
+            config={{ module: "drive", agent: assistant, getInput: () => assistant.getInput() }}
+            onClose={() => setTree(null)}
+          />
+        </div>
+      )}
       {creating && (
         <NameDialog
           title={`New ${KIND_LABEL[creating].toLowerCase()}`}

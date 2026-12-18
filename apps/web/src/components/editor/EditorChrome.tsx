@@ -46,7 +46,9 @@ export interface AgentConfig {
   /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
   describe: (call: AIToolCall) => string;
   /** Applies approved edits in order, as one undo step. */
-  apply: (calls: AIToolCall[]) => void;
+  apply: (calls: AIToolCall[]) => void | Promise<void>;
+  /** Changes are never applied without the user's review, whatever their own setting says. */
+  alwaysReview?: boolean;
   /**
    * The file as it would be with the proposed edits applied, without changing it.
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.

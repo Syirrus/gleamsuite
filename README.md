@@ -56,7 +56,11 @@ suite.example.com {
 }
 ```
 
-### Opening Office, PDF and Markdown files
+### Organising Drive with the assistant
+
+**Organise** in Drive opens the assistant for the folder you are looking at. Describe what you want ("put the spreadsheets in a folder called Finance"); it proposes folders, moves and renames, shows the folder as it would look, and changes nothing until you approve. It sees names and kinds only, never file contents. It can move items to the trash but not delete them, and it cannot change sharing. **Undo assistant changes** takes the last batch back.
+
+## Opening Office, PDF and Markdown files
 
 Uploaded files stay as they are. To work on one, open its menu in Drive and choose **Open as document**, **Open as spreadsheet** or **Open as presentation**: a new GleamSuite file is made from it, next to the upload.
 

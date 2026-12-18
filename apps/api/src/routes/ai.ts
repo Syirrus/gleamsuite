@@ -409,8 +409,9 @@ export async function aiRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
-    // The assistant proposes edits, so it is for people who may edit the file.
-    await requireAccess(ctx, body.fileId, "editor");
+    // The assistant proposes edits, so it is for people who may edit the file. In Drive there is no single file:
+    // the changes it proposes there go through the ordinary file routes, which check each item.
+    if (body.module !== "drive") await requireAccess(ctx, body.fileId, "editor");
     const simple = (await getSetting<boolean>("ai_simple")) === true;
     const tools = agentTools(body.module, simple);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);

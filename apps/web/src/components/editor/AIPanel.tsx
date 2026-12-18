@@ -100,7 +100,7 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
 }
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
-export function AIPanel({ collab, config, onClose }: { collab: Collab; config: AIConfig; onClose: () => void }) {
+export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fileId" | "readOnly">; config: AIConfig; onClose: () => void }) {
   const toast = useToast();
   const tasks = React.useMemo(() => tasksFor(config.module), [config.module]);
   const agent = collab.readOnly ? undefined : config.agent;
@@ -333,9 +333,9 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
           setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
         }
         outcome = record.proposed.length ? "pending" : "none";
-        if (autoApply && record.proposed.length && !changed.length && agent) {
+        if (autoApply && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
           try {
-            agent.apply(record.proposed.map((p) => p.call));
+            await agent.apply(record.proposed.map((p) => p.call));
             outcome = "applied";
             setStaged([]);
             setEnded(null);
@@ -382,8 +382,10 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
       ? null
       : `${ended === "stopped" ? "Stopped. " : ended === "failed" ? "The request failed. " : ""}${
           staged.length
-            ? `${staged.length} ${staged.length === 1 ? "change is" : "changes are"} proposed and ${staged.length === 1 ? "waits" : "wait"} for your approval. Nothing in the file has changed yet.`
-            : "No changes were proposed, so nothing in the file has changed."
+            ? `${staged.length} ${staged.length === 1 ? "change is" : "changes are"} proposed and ${staged.length === 1 ? "waits" : "wait"} for your approval. ${config.module === "drive" ? "Nothing has been changed yet." : "Nothing in the file has changed yet."}`
+            : config.module === "drive"
+              ? "No changes were proposed, so nothing has been changed."
+              : "No changes were proposed, so nothing in the file has changed."
         }`;
 
   const unavailable = status && !status.configured;
@@ -430,7 +432,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                 setStaged([]);
               }}
             >
-              {agent && <option value="agent">Assistant (can edit this file)</option>}
+              {agent && <option value="agent">{config.module === "drive" ? "Assistant (organises this folder)" : "Assistant (can edit this file)"}</option>}
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -439,7 +441,9 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             </Select>
             <Textarea
               rows={3}
-              placeholder={mode === "agent" ? config.module === "slides"
+              placeholder={mode === "agent" ? config.module === "drive"
+                    ? "Tell the assistant how to organise this folder, for example: put the spreadsheets in a folder called Finance"
+                    : config.module === "slides"
                     ? "Tell the assistant what to change, for example: tidy up this slide"
                     : config.module === "docs"
                     ? "Tell the assistant what to change, for example: add a summary at the top"
@@ -540,7 +544,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             )}
             {mode === "agent" && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <label className="flex items-center gap-2">
+                <label className={agent?.alwaysReview ? "hidden" : "flex items-center gap-2"}>
                   <input
                     type="checkbox"
                     checked={autoApply}
@@ -664,9 +668,9 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             <div className="flex gap-2 border-t border-border p-3">
               <Button
                 variant="primary"
-                onClick={() => {
+                onClick={async () => {
                   try {
-                    agent.apply(staged.map((s) => s.call));
+                    await agent.apply(staged.map((s) => s.call));
                     toast(`Applied ${staged.length} ${staged.length === 1 ? "change" : "changes"}. Undo reverts them together.`);
                     setStaged([]);
                     setEnded(null);

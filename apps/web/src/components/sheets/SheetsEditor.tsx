@@ -245,7 +245,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   ];
   const formatItems: MenuItem[] = [
     { label: "Conditional formatting", icon: <Paintbrush size={15} />, onSelect: () => setDialog("cf") },
-    { label: "Currency and dates", icon: <Globe size={15} />, disabled: readOnly, onSelect: () => setDialog("formats") },
+    { label: "Numbers, currency and dates", icon: <Globe size={15} />, disabled: readOnly, onSelect: () => setDialog("formats") },
   ];
 
   const actions = store && (

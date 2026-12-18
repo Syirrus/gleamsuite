@@ -246,7 +246,7 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
         <optgroup label="Currency">
           {CURRENCIES.map((x) => (
             <option key={x.code} value={`currency:${x.code}`}>
-              {x.name} ({money(x.code).format(1234.5)})
+              {x.name} ({money(x.code, undefined, store.defaults.numbers).format(1234.5)})
             </option>
           ))}
         </optgroup>

@@ -41,6 +41,21 @@ export function parseNumeric(text: string): number | null {
   return percent ? n / 100 : n;
 }
 
+const COMMA_NUMBER = /^([+-]?)([$€£¥₹]?)\s*(\d{1,3}(?:[.\u00a0\u202f ]\d{3})+|\d*)(?:,(\d+))?\s*([$€£¥₹]?)(%?)$/;
+
+/**
+ * A number typed the continental way ("12,50", "1.234,50", "12,50 €") rewritten the way cells store numbers
+ * ("12.50", "1234.50", "€12.50"). Null when the text is not such a number. Text without a decimal comma or a
+ * trailing currency sign is left alone, so "12.5" keeps meaning twelve and a half.
+ */
+export function commaNumberToPlain(text: string): string | null {
+  const hit = COMMA_NUMBER.exec(text.trim());
+  if (!hit) return null;
+  const [, sign, lead, whole, frac, trail, pct] = hit;
+  if ((frac === undefined && !trail) || (lead && trail) || (!whole && !frac)) return null;
+  return `${sign}${lead || trail}${whole!.replace(/[^\d]/g, "") || "0"}${frac ? `.${frac}` : ""}${pct}`;
+}
+
 /*
  * Dates are numbers: whole days since 30 December 1899, as in other spreadsheets, with the time of day as the
  * fraction. That makes "date + 7", comparisons and sorting plain arithmetic. They carry no time zone.

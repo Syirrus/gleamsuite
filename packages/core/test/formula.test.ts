@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef, formatDate, formatDateAs, dayFirstToIso } from "../src/formula";
+import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef, formatDate, formatDateAs, dayFirstToIso, commaNumberToPlain } from "../src/formula";
 import { SUPPORTED_FUNCTIONS } from "../src/ai-tasks";
 
 /** Builds an engine from A1-keyed inputs. */
@@ -619,6 +619,24 @@ describe("dates", () => {
     expect(formatDateAs(46090, "nonsense")).toBe("2026-03-09");
     expect(parseLiteral("€1,234.50")).toBe(1234.5);
     expect(parseLiteral("£5")).toBe(5);
+  });
+
+  it("rewrites numbers typed with a decimal comma", () => {
+    expect(commaNumberToPlain("12,50")).toBe("12.50");
+    expect(commaNumberToPlain("1.234,50")).toBe("1234.50");
+    expect(commaNumberToPlain("1 234,5")).toBe("1234.5");
+    expect(commaNumberToPlain("-0,5")).toBe("-0.5");
+    expect(commaNumberToPlain(",5")).toBe("0.5");
+    expect(commaNumberToPlain("12,5%")).toBe("12.5%");
+    expect(commaNumberToPlain("12,50 €")).toBe("€12.50");
+    expect(commaNumberToPlain("1.234 €")).toBe("€1234");
+    expect(commaNumberToPlain("€12,50")).toBe("€12.50");
+    expect(commaNumberToPlain("12.5")).toBeNull();
+    expect(commaNumberToPlain("1.234")).toBeNull();
+    expect(commaNumberToPlain("a,b")).toBeNull();
+    expect(commaNumberToPlain("1,2,3")).toBeNull();
+    expect(commaNumberToPlain("Berlin, Paris")).toBeNull();
+    expect(parseLiteral(commaNumberToPlain("1.234,50")!)).toBe(1234.5);
   });
 
   it("leaves text that is not a real date alone", () => {

@@ -106,7 +106,7 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
               ? `Set ${name(first)} to ${quote(first.value)}`
               : `Clear ${name(first)}`
             : `Set ${writes.length} cells: ${writes.slice(0, 4).map(name).join(", ")}${writes.length > 4 ? ", …" : ""}`,
-        run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, w.sheetId)),
+        run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, w.sheetId, true)),
         writes,
       };
     }
@@ -123,7 +123,7 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       const target = { r1: start.row, c1: start.col, r2: start.row + block.length - 1, c2: start.col + width - 1 };
       return {
         summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target))}`,
-        run: (store) => store.writeBlock(block, start, sheetId),
+        run: (store) => store.writeBlock(block, start, sheetId, true),
         writes: block.flatMap((row, r) => row.map((value, c) => ({ sheetId, row: start.row + r, col: start.col + c, value }))),
       };
     }
@@ -314,7 +314,7 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       return fail("allow must be list, number or anything.");
     }
     case "set_spreadsheet_formats": {
-      const next: { currency?: string; dateFormat?: string } = {};
+      const next: { currency?: string; dateFormat?: string; numbers?: "comma" | "point" } = {};
       const parts: string[] = [];
       if (a.currency !== undefined && a.currency !== null) {
         const code = String(a.currency).trim().toUpperCase();
@@ -328,7 +328,12 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
         next.dateFormat = id;
         parts.push(`dates as ${DATE_FORMATS.find((f) => f.id === id)!.label}`);
       }
-      if (!parts.length) fail("Pass currency, date_format or both.");
+      if (a.numbers !== undefined && a.numbers !== null) {
+        if (a.numbers !== "comma" && a.numbers !== "point") fail('numbers must be "comma" or "point".');
+        next.numbers = a.numbers as "comma" | "point";
+        parts.push(a.numbers === "comma" ? "numbers as 1.234,50" : "numbers as 1,234.50");
+      }
+      if (!parts.length) fail("Pass currency, date_format or numbers.");
       return { summary: `For the whole spreadsheet: ${parts.join(", ")}`, run: (store) => store.setDefaults(next) };
     }
     case "clean_data": {
@@ -441,8 +446,12 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
     return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
   });
   const out = [`Tabs in this file:\n${tabs.join("\n")}`];
-  if (store.defaults.currency || store.defaults.dateFormat)
-    out.push(`Spreadsheet formats: currency ${store.defaults.currency ?? "USD"}, dates shown as ${DATE_FORMATS.find((f) => f.id === (store.defaults.dateFormat ?? "iso"))!.label}.`);
+  if (store.defaults.currency || store.defaults.dateFormat || store.defaults.numbers)
+    out.push(
+      `Spreadsheet formats: currency ${store.defaults.currency ?? "USD"}, dates shown as ${DATE_FORMATS.find((f) => f.id === (store.defaults.dateFormat ?? "iso"))!.label}${
+        store.defaults.numbers === "comma" ? ", numbers shown with a decimal comma (1.234,50); you still write them with a decimal point" : ""
+      }.`,
+    );
   if (errors.length) {
     const own = errors.filter((e) => e.own).length;
     out.push(

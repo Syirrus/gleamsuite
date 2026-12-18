@@ -4,7 +4,7 @@ import {
   SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
+import { MAX_COLS, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display, type FormatDefaults, dateKind } from "./format";
@@ -241,20 +241,36 @@ export class SheetStore {
   private readDefaults(): void {
     const currency = this.settings.get("currency");
     const dateFormat = this.settings.get("dateFormat");
-    this.defaults = { ...(isCurrency(currency) ? { currency } : {}), ...(isDateFormat(dateFormat) ? { dateFormat } : {}) };
+    const numbers = this.settings.get("numbers");
+    this.defaults = {
+      ...(isCurrency(currency) ? { currency } : {}),
+      ...(isDateFormat(dateFormat) ? { dateFormat } : {}),
+      ...(numbers === "comma" || numbers === "point" ? { numbers } : {}),
+    };
   }
 
-  setDefaults(next: FormatDefaults): void {
+  /** `numbers: null` goes back to following each reader's browser. */
+  setDefaults(next: Omit<FormatDefaults, "numbers"> & { numbers?: FormatDefaults["numbers"] | null }): void {
     if (this.readOnly) return;
     this.transact(() => {
+      if (next.numbers === null) this.settings.delete("numbers");
+      else if (next.numbers) this.settings.set("numbers", next.numbers);
       if (next.currency !== undefined && isCurrency(next.currency)) this.settings.set("currency", next.currency);
       if (next.dateFormat !== undefined && isDateFormat(next.dateFormat)) this.settings.set("dateFormat", next.dateFormat);
     });
   }
 
-  /** What was typed or pasted, with a slash date read day first when this spreadsheet's dates are. */
+  /**
+   * What was typed or pasted, rewritten the way cells store it: a slash date read day first when this spreadsheet's
+   * dates are, and "12,50" read as a number when its numbers use a decimal comma.
+   */
   private typed(raw: string): string {
-    return isDayFirst(this.defaults.dateFormat) && !isFormula(raw) ? dayFirstToIso(raw) ?? raw : raw;
+    if (isFormula(raw) || raw.charCodeAt(0) === 39) return raw;
+    if (this.defaults.numbers === "comma") {
+      const plain = commaNumberToPlain(raw);
+      if (plain !== null) return plain;
+    }
+    return isDayFirst(this.defaults.dateFormat) ? dayFirstToIso(raw) ?? raw : raw;
   }
 
   destroy(): void {
@@ -782,6 +798,7 @@ export class SheetStore {
     if (!e) return;
     this.editCaret = null;
     this.editing = null;
+    e.text = this.typed(e.text);
     const rule = this.validationAt(e.row, e.col, e.sheetId);
     const refused = !!rule?.strict && e.text !== "" && !isFormula(e.text) && !allows(rule, e.text, parseLiteral(e.text));
     if (refused) this.onReject(`${rangeToA1({ r1: e.row, c1: e.col, r2: e.row, c2: e.col })} only takes ${describeRule(rule!)}.`);
@@ -828,12 +845,13 @@ export class SheetStore {
     this.cells.set(key, next);
   }
 
-  setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet): void {
-    this.transact(() => this.put(sheetId, row, col, { v: this.typed(raw), s: this.getCell(row, col, sheetId)?.s }));
+  /** `exact` stores the text as given, for values already written the way cells store them (the assistant's). */
+  setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet, exact = false): void {
+    this.transact(() => this.put(sheetId, row, col, { v: exact ? raw : this.typed(raw), s: this.getCell(row, col, sheetId)?.s }));
   }
 
   /** Writes a block of raw values starting at a cell, keeping existing styles. */
-  writeBlock(rows: (string | null | undefined)[][], at: Pos = { row: 0, col: 0 }, sheetId = this.activeSheet): void {
+  writeBlock(rows: (string | null | undefined)[][], at: Pos = { row: 0, col: 0 }, sheetId = this.activeSheet, exact = false): void {
     this.transact(() => {
       rows.forEach((line, r) => {
         line.forEach((raw, c) => {
@@ -842,7 +860,7 @@ export class SheetStore {
           if (col >= MAX_COLS) return;
           const existing = this.cells.get(cellKey(sheetId, row, col));
           if (!raw && !existing) return;
-          this.put(sheetId, row, col, { v: raw ? this.typed(raw) : undefined, s: existing?.s });
+          this.put(sheetId, row, col, { v: raw ? (exact ? raw : this.typed(raw)) : undefined, s: existing?.s });
         });
       });
     });

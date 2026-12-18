@@ -1,33 +1,36 @@
 import type { CellStyle, ConditionalFormat } from "@gleamsuite/core";
 import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
 
-const grouped = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
-
-/** What cells fall back to when they name no currency or date format of their own. */
+/** What cells fall back to when they name no currency or date format of their own, and how numbers are written. */
 export interface FormatDefaults {
   currency?: string;
   dateFormat?: string;
+  /** "comma" writes 1.234,50 and reads a typed 12,50 as a number; "point" writes 1,234.50. Unset follows each reader's browser. */
+  numbers?: "comma" | "point";
+}
+
+/** The language whose number style a spreadsheet asks for; undefined is the reader's own. */
+const localeOf = (numbers: FormatDefaults["numbers"]) => (numbers === "comma" ? "de-DE" : numbers === "point" ? "en-US" : undefined);
+
+const cache = new Map<string, Intl.NumberFormat>();
+function numberFormat(numbers: FormatDefaults["numbers"], options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = `${numbers ?? ""}${JSON.stringify(options)}`;
+  let hit = cache.get(key);
+  if (!hit) cache.set(key, (hit = new Intl.NumberFormat(localeOf(numbers), options)));
+  return hit;
 }
 
 const SYMBOL_CODE: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR" };
 const TYPED_SYMBOL = /^[+-]?([$€£¥₹])/;
-const moneyCache = new Map<string, Intl.NumberFormat>();
 
-/** A money formatter in the reader's own number style: €1,234.50 for some, 1.234,50 € for others. */
-export function money(code: string | undefined, decimals?: number): Intl.NumberFormat {
-  const key = `${code ?? "USD"}:${decimals ?? ""}`;
-  let hit = moneyCache.get(key);
-  if (!hit) {
-    const fixed = decimals === undefined ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
-    try {
-      hit = new Intl.NumberFormat(undefined, { style: "currency", currency: code ?? "USD", ...fixed });
-    } catch {
-      hit = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", ...fixed });
-    }
-    moneyCache.set(key, hit);
+/** A money formatter in the spreadsheet's number style, or the reader's own: €1,234.50 for some, 1.234,50 € for others. */
+export function money(code: string | undefined, decimals?: number, numbers?: FormatDefaults["numbers"]): Intl.NumberFormat {
+  const fixed = decimals === undefined ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
+  try {
+    return numberFormat(numbers, { style: "currency", currency: code ?? "USD", ...fixed });
+  } catch {
+    return numberFormat(numbers, { style: "currency", currency: "USD", ...fixed });
   }
-  return hit;
 }
 
 export interface Display {
@@ -49,6 +52,8 @@ function formatNumber(n: number, style: CellStyle | undefined, raw: string | und
   const format = style?.format;
   const decimals = style?.decimals;
   const chosen = style?.currency ?? defaults?.currency;
+  const numbers = defaults?.numbers;
+  const percent = numberFormat(numbers, { style: "percent", maximumFractionDigits: 2 });
   // A typed "€5" keeps its own currency while the cell has no format.
   const typed = raw && raw.charCodeAt(0) !== 61 && (!format || format === "auto") ? SYMBOL_CODE[TYPED_SYMBOL.exec(raw.trim())?.[1] ?? ""] : undefined;
   if (decimals !== undefined && format !== "text") {
@@ -56,27 +61,27 @@ function formatNumber(n: number, style: CellStyle | undefined, raw: string | und
     const fixed = { minimumFractionDigits: d, maximumFractionDigits: d };
     const t = raw && raw.charCodeAt(0) !== 61 ? raw.trim() : "";
     if (format === "percent" || (!format || format === "auto") && t.endsWith("%"))
-      return new Intl.NumberFormat(undefined, { style: "percent", ...fixed }).format(n);
-    if (format === "currency") return money(chosen, d).format(n);
-    if (typed) return money(style?.currency ?? typed, d).format(n);
-    return new Intl.NumberFormat(undefined, { useGrouping: format === "number", ...fixed }).format(n);
+      return numberFormat(numbers, { style: "percent", ...fixed }).format(n);
+    if (format === "currency") return money(chosen, d, numbers).format(n);
+    if (typed) return money(style?.currency ?? typed, d, numbers).format(n);
+    return numberFormat(numbers, { useGrouping: format === "number", ...fixed }).format(n);
   }
   switch (format) {
     case "number":
-      return grouped.format(n);
+      return numberFormat(numbers, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
     case "percent":
       return percent.format(n);
     case "currency":
-      return money(chosen).format(n);
+      return money(chosen, undefined, numbers).format(n);
     case "text":
       return numberToText(n);
     default: {
       // Keep the look of what was typed: "12%" stays a percentage, "$5" or "€5" a currency amount.
       if (raw && raw.charCodeAt(0) !== 61 && raw.trim().endsWith("%")) return percent.format(n);
-      if (typed) return money(style?.currency ?? typed).format(n);
+      if (typed) return money(style?.currency ?? typed, undefined, numbers).format(n);
       const abs = Math.abs(n);
-      if (abs !== 0 && (abs >= 1e15 || abs < 1e-7)) return n.toExponential(6).replace(/\.?0+e/, "e");
-      return String(Number(n.toPrecision(12)));
+      const plain = abs !== 0 && (abs >= 1e15 || abs < 1e-7) ? n.toExponential(6).replace(/\.?0+e/, "e") : String(Number(n.toPrecision(12)));
+      return numbers === "comma" ? plain.replace(".", ",") : plain;
     }
   }
 }

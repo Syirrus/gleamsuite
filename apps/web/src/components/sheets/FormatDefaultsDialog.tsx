@@ -9,15 +9,16 @@ import type { SheetStore } from "./store";
 export function FormatDefaultsDialog({ store, onClose }: { store: SheetStore; onClose: () => void }) {
   const [currency, setCurrency] = React.useState(store.defaults.currency ?? "USD");
   const [dateFormat, setDateFormat] = React.useState(store.defaults.dateFormat ?? "iso");
+  const [numbers, setNumbers] = React.useState<"comma" | "point" | "">(store.defaults.numbers ?? "");
   const save = () => {
-    store.setDefaults({ currency, dateFormat });
+    store.setDefaults({ currency, dateFormat, numbers: numbers || null });
     onClose();
   };
   return (
     <Dialog
       open
       onClose={onClose}
-      title="Currency and dates"
+      title="Numbers, currency and dates"
       width="max-w-md"
       footer={
         <>
@@ -33,11 +34,27 @@ export function FormatDefaultsDialog({ store, onClose }: { store: SheetStore; on
           These apply to the whole spreadsheet, for everyone who opens it. A cell can still be given its own currency or date format from the
           toolbar.
         </p>
+        <Field
+          label="Numbers"
+          hint={
+            numbers === "comma"
+              ? "A typed 12,50 is read as twelve and a half. Formulas still use a decimal point: =A1*1.5"
+              : numbers === "point"
+                ? "Everyone sees 1,234.50, whatever their browser's language."
+                : "Each person sees numbers in their browser's style. Numbers are typed with a decimal point."
+          }
+        >
+          <Select value={numbers} onChange={(e) => setNumbers(e.target.value as "comma" | "point" | "")}>
+            <option value="">Each reader's own style</option>
+            <option value="point">1,234.50</option>
+            <option value="comma">1.234,50 (decimal comma)</option>
+          </Select>
+        </Field>
         <Field label="Currency">
           <Select value={currency} onChange={(e) => setCurrency(e.target.value)}>
             {CURRENCIES.map((x) => (
               <option key={x.code} value={x.code}>
-                {x.name} ({money(x.code).format(1234.5)})
+                {x.name} ({money(x.code, undefined, numbers || undefined).format(1234.5)})
               </option>
             ))}
           </Select>

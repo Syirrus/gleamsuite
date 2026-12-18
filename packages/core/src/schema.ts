@@ -28,7 +28,7 @@ export const SHEETS_COLS = "cols";
 export const SHEETS_CHARTS = "charts";
 export const SHEETS_CF = "cf";
 export const SHEETS_DV = "dv";
-/** Settings for the whole spreadsheet: "currency" and "dateFormat", the defaults for cells that name neither. */
+/** Settings for the whole spreadsheet: "currency" and "dateFormat", the defaults for cells that name neither, and "numbers" ("comma" or "point"), how numbers are typed and shown. */
 export const SHEETS_SETTINGS = "settings";
 export const SLIDES_LIST = "slides";
 export const SLIDES_META = "meta";

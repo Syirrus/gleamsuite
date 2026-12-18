@@ -47,6 +47,10 @@ export const config = {
   chunkBytes: num(env.UPLOAD_CHUNK_BYTES, 5 * 1024 ** 2),
   /** Longest one AI request may run before it is stopped; 0 means no limit. */
   aiMaxSeconds: num(env.AI_MAX_REQUEST_SECONDS, 600),
+  /** Speech-to-text for dictating requests: an OpenAI-compatible /v1/audio/transcriptions service, such as a local Whisper server. */
+  stt: env.STT_BASE_URL
+    ? { baseUrl: env.STT_BASE_URL.replace(/\/+$/, "").replace(/\/v1$/, ""), model: env.STT_MODEL || "whisper-1", apiKey: env.STT_API_KEY || "" }
+    : null,
   maxMediaBytes: 50 * 1024 ** 2,
   allowSignup: env.ALLOW_SIGNUP !== "false",
   sessionDays: 30,

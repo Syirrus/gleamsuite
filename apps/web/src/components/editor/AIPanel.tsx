@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Sparkles, Square, X } from "lucide-react";
-import { CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { Mic, Sparkles, Square, X } from "lucide-react";
+import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Select, Textarea, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { runAgentStep, runAI } from "@/lib/ai";
@@ -10,6 +10,41 @@ import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
+const AUTO_KEY = "gleamsuite.ai.autoApply";
+
+/** One finished exchange with the assistant, kept so the next request can build on it. */
+interface Turn {
+  ask: string;
+  said: string;
+  proposed: string[];
+  outcome: "applied" | "discarded" | "pending" | "none";
+  question?: string;
+}
+
+/** Earlier turns as plain messages. The file itself is sent fresh each time, so this only carries what was asked and done. */
+function history(turns: Turn[]): AIAgentMessage[] {
+  return turns.slice(-6).flatMap((t): AIAgentMessage[] => [
+    { role: "user", content: t.ask.slice(0, 3000) },
+    {
+      role: "assistant",
+      content: [
+        t.said.slice(0, 1500),
+        t.question ? `I asked the user: ${t.question}` : "",
+        t.proposed.length
+          ? `Edits I proposed (${t.outcome === "applied" ? "the user applied them; they are in the file now" : t.outcome === "discarded" ? "the user discarded them; they are not in the file" : "not applied; they are not in the file"}):\n${t.proposed.map((p) => `- ${p}`).join("\n")}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n") || "(No reply.)",
+    },
+  ]);
+}
+
+/** Passages the user put in quotation marks, long enough to be meant as wording rather than a name. */
+const quoted = (text: string) =>
+  // Quotes are paired off in order first, so the words between two quoted phrases are never mistaken for a quote.
+  [...text.matchAll(/"([^"]*)"|\u201c([^\u201d]*)\u201d/g)].map((m) => (m[1] ?? m[2] ?? "").trim()).filter((q) => q.length >= 15);
+const flat = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
 /** Makes the raw JSON of an edit in progress readable: escaped line breaks and quotes are shown as written. */
 const readable = (json: string) => json.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "  ");
 
@@ -35,6 +70,47 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
   /** Parts of the request the model said it cannot do. */
   const [cannot, setCannot] = React.useState<string[]>([]);
   const [preview, setPreview] = React.useState<React.ReactNode | null>(null);
+  /** The conversation so far, so "make it shorter" or "undo that idea" can refer back. */
+  const [turns, setTurns] = React.useState<Turn[]>([]);
+  /** A question the assistant asked instead of guessing; the next message answers it. */
+  const [question, setQuestion] = React.useState<{ text: string; options: string[] } | null>(null);
+  const [autoApply, setAutoApply] = React.useState(false);
+  const [recording, setRecording] = React.useState<"off" | "on" | "busy">("off");
+  const recorder = React.useRef<MediaRecorder | null>(null);
+  const settle = (outcome: Turn["outcome"]) => setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, outcome }] : t));
+
+  const toggleRecording = async () => {
+    if (recording === "on") return recorder.current?.stop();
+    if (recording === "busy") return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const parts: Blob[] = [];
+      rec.ondataavailable = (e) => void (e.data.size && parts.push(e.data));
+      rec.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecording("busy");
+        try {
+          const type = (rec.mimeType || "audio/webm").split(";")[0]!;
+          const res = await fetch("/api/ai/transcribe", { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body: new Blob(parts, { type }) });
+          const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+          if (!res.ok) throw new Error(data.error ?? `Voice input failed (${res.status})`);
+          // The words land in the box first, so they can be checked and corrected before anything runs.
+          if (data.text) setInstruction((now) => (now.trim() ? `${now.trim()} ${data.text}` : data.text!));
+          else toast("Nothing was heard in the recording", "error");
+        } catch (err) {
+          toast(errorMessage(err), "error");
+        } finally {
+          setRecording("off");
+        }
+      };
+      recorder.current = rec;
+      rec.start();
+      setRecording("on");
+    } catch {
+      toast("The microphone could not be used. Check the browser's permission for this site.", "error");
+    }
+  };
   /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
   const [ended, setEnded] = React.useState<"done" | "stopped" | "failed" | null>(null);
   React.useEffect(() => {
@@ -46,6 +122,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
   }, [running]);
   React.useEffect(() => {
     if (localStorage.getItem(IMAGES_KEY) === "off") setSendImages(false);
+    if (localStorage.getItem(AUTO_KEY) === "on") setAutoApply(true);
   }, []);
   const [status, setStatus] = React.useState<AIPublicConfig | null>(null);
   const abort = React.useRef<AbortController | null>(null);
@@ -55,14 +132,15 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     return () => abort.current?.abort();
   }, []);
 
-  const runAgent = async (signal: AbortSignal) => {
+  const runAgent = async (signal: AbortSignal, record: { said: string; proposed: { call: AIToolCall; summary: string }[]; question?: string }) => {
     if (!agent) return;
     const input = agent.getInput();
     let images: string[] = [];
     if (agent.getImages && sendImages && !blind) images = await agent.getImages().catch(() => []);
-    const messages: AIAgentMessage[] = [{ role: "user", content: instruction, ...(images.length ? { images } : {}) }];
+    const earlier = history(turns);
+    const messages: AIAgentMessage[] = [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
-    const proposed: { call: AIToolCall; summary: string }[] = [];
+    const proposed = record.proposed;
     let said = "";
     let verified = false;
     let limit = MAX_AGENT_ROUNDS;
@@ -85,13 +163,14 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
       } catch (err) {
         if (round > 0 || !images.length || (err as Error).name === "AbortError") throw err;
         // Models without vision reject the request; carry on from the text outline alone.
-        messages[0] = { role: "user", content: instruction };
+        messages[earlier.length] = { role: "user", content: instruction };
         images = [];
         setOutput("");
         setActivity((a) => [...a, `The model did not accept the picture (${errorMessage(err)}). Continuing without it.`]);
         step = await ask();
       }
       if (step.text.trim()) said = before + step.text.trim();
+      record.said = said;
       setOutput(said);
       if (!step.toolCalls.length) {
         // One look at the outcome for models that can see: a picture of the file with the edits applied.
@@ -121,6 +200,15 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         let result: string;
         try {
           if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
+          if (call.name === ASK_USER_TOOL) {
+            const text = String(call.arguments.question ?? "").trim();
+            if (!text) throw new Error("question is empty.");
+            const options = Array.isArray(call.arguments.options) ? call.arguments.options.map(String).filter(Boolean).slice(0, 4) : [];
+            record.question = text;
+            setQuestion({ text, options });
+            // The run ends here; the user's next message is the answer.
+            return;
+          }
           if (call.name === CANNOT_DO_TOOL) {
             const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
             setCannot((c) => [...c, reason]);
@@ -164,11 +252,34 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     setLive(null);
     setEnded(null);
     setCannot([]);
+    setQuestion(null);
     abort.current = new AbortController();
+    const record: { said: string; proposed: { call: AIToolCall; summary: string }[]; question?: string } = { said: "", proposed: [] };
+    const asked = instruction;
+    let outcome: Turn["outcome"] = "none";
     try {
       if (mode === "agent") {
-        await runAgent(abort.current.signal);
+        await runAgent(abort.current.signal, record);
         setEnded("done");
+        // Wording the user put in quotation marks must arrive unchanged.
+        const written = flat(JSON.stringify(record.proposed.map((p) => p.call.arguments)).replace(/\\"/g, '"'));
+        const changed = record.proposed.length ? quoted(asked).filter((q) => !written.includes(flat(q))) : [];
+        if (changed.length) {
+          setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
+        }
+        outcome = record.proposed.length ? "pending" : "none";
+        if (autoApply && record.proposed.length && !changed.length && agent) {
+          try {
+            agent.apply(record.proposed.map((p) => p.call));
+            outcome = "applied";
+            setStaged([]);
+            setEnded(null);
+            setActivity((a) => [...a, `Applied ${record.proposed.length} ${record.proposed.length === 1 ? "change" : "changes"}: ${record.proposed.map((p) => p.summary).join("; ")}. Undo reverts them together.`]);
+          } catch (err) {
+            toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
+          }
+        }
+        setInstruction("");
         return;
       }
       const extra = config.getInput(task);
@@ -186,6 +297,10 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     } finally {
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
+      if (mode === "agent" && (record.said || record.proposed.length || record.question)) {
+        if (outcome === "none" && record.proposed.length) outcome = "pending";
+        setTurns((t) => [...t, { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question }]);
+      }
     }
   };
 
@@ -308,8 +423,51 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                   {mode === "agent" ? "Ask" : "Generate"}
                 </Button>
               )}
+              {status?.voice && !running && (
+                <Button
+                  type="button"
+                  aria-pressed={recording === "on"}
+                  title={recording === "on" ? "Stop recording" : "Speak your request. The words appear in the box so you can check them first."}
+                  disabled={recording === "busy"}
+                  onClick={toggleRecording}
+                >
+                  <Mic size={14} /> {recording === "on" ? "Stop" : recording === "busy" ? "Writing…" : "Speak"}
+                </Button>
+              )}
               {status?.model && <span className="truncate text-xs text-muted">{status.model}</span>}
             </div>
+            {mode === "agent" && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={autoApply}
+                    onChange={(e) => {
+                      setAutoApply(e.target.checked);
+                      localStorage.setItem(AUTO_KEY, e.target.checked ? "on" : "off");
+                    }}
+                  />
+                  Apply changes without asking me
+                </label>
+                {turns.length > 0 && !running && (
+                  <button
+                    type="button"
+                    className="underline hover:text-text"
+                    onClick={() => {
+                      setTurns([]);
+                      setQuestion(null);
+                      setOutput("");
+                      setActivity([]);
+                      setStaged([]);
+                      setEnded(null);
+                      setCannot([]);
+                    }}
+                  >
+                    New conversation
+                  </button>
+                )}
+              </div>
+            )}
           </form>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {running && mode === "agent" && (
@@ -328,7 +486,38 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                 <pre className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans">{live.thinking.slice(-6000)}</pre>
               </details>
             )}
-            {verdict && <p className="mb-2 text-sm font-medium">{verdict}</p>}
+            {mode === "agent" && turns.length > (running ? 0 : 1) && (
+              <details className="mb-2 text-xs text-muted">
+                <summary className="cursor-pointer select-none">
+                  Earlier in this conversation ({turns.length - (running ? 0 : 1)})
+                </summary>
+                <ol className="mt-1 list-decimal space-y-1 pl-5">
+                  {turns.slice(0, running ? undefined : -1).map((t, i) => (
+                    <li key={i} className="break-words">
+                      {t.ask.length > 140 ? `${t.ask.slice(0, 140)}…` : t.ask}
+                      {t.proposed.length > 0 && ` (${t.proposed.length} ${t.proposed.length === 1 ? "change" : "changes"}, ${t.outcome === "pending" ? "not applied" : t.outcome})`}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {question && !running && (
+              <div className="mb-3 rounded-md border border-accent p-2.5 text-sm">
+                <p className="mb-1 text-xs font-medium text-muted">The assistant needs to know</p>
+                <p className="break-words">{question.text}</p>
+                {question.options.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {question.options.map((o) => (
+                      <Button key={o} onClick={() => setInstruction(o)}>
+                        {o}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <p className="mt-2 text-xs text-muted">Type your answer above{question.options.length ? " or pick one" : ""}, then press Ask.</p>
+              </div>
+            )}
+            {verdict && !question && <p className="mb-2 text-sm font-medium">{verdict}</p>}
             {cannot.length > 0 && (
               <div className="mb-3 rounded-md border border-border bg-surface-2 p-2.5 text-sm">
                 <p className="mb-1 text-xs font-medium text-muted">The assistant cannot do this yet</p>
@@ -379,6 +568,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                     toast(`Applied ${staged.length} ${staged.length === 1 ? "change" : "changes"}. Undo reverts them together.`);
                     setStaged([]);
                     setEnded(null);
+                    settle("applied");
                   } catch (err) {
                     toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
                   }
@@ -403,6 +593,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                 onClick={() => {
                   setStaged([]);
                   setEnded(null);
+                  settle("discarded");
                 }}
               >
                 Discard

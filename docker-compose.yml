@@ -58,6 +58,9 @@ services:
       AI_API_KEY: ${AI_API_KEY:-}
       AI_BASE_URL: ${AI_BASE_URL:-}
       AI_MAX_REQUEST_SECONDS: ${AI_MAX_REQUEST_SECONDS:-600}
+      STT_BASE_URL: ${STT_BASE_URL:-}
+      STT_MODEL: ${STT_MODEL:-}
+      STT_API_KEY: ${STT_API_KEY:-}
     volumes:
       - filedata:/data
     ports:

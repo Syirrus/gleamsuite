@@ -110,6 +110,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
 | `ALLOW_SIGNUP` | `false` closes registration. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
+| `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
 
 ### AI providers

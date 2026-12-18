@@ -10,6 +10,7 @@ export type AITaskId =
   | "docs.draft"
   | "docs.rewrite"
   | "docs.summarize"
+  | "docs.talk"
   | "sheets.formula"
   | "sheets.analyze"
   | "slides.layout"
@@ -43,6 +44,7 @@ export const AI_TASKS: AITaskDef[] = [
   { id: "docs.draft", module: "docs", label: "Draft section", placeholder: "Describe the section to write", output: "markdown" },
   { id: "docs.rewrite", module: "docs", label: "Rewrite selection", placeholder: "How should it change? (shorter, friendlier...)", output: "markdown" },
   { id: "docs.summarize", module: "docs", label: "Summarize", placeholder: "Optional focus for the summary", output: "markdown" },
+  { id: "docs.talk", module: "docs", label: "Talk it out: spoken notes to a draft", placeholder: "Dictate or paste your thoughts as they come; they are turned into an organised draft", output: "markdown" },
   { id: "sheets.formula", module: "sheets", label: "Generate formula", placeholder: "Describe what to calculate", output: "formula" },
   { id: "sheets.analyze", module: "sheets", label: "Analyze data", placeholder: "What do you want to know about this data?", output: "markdown" },
   { id: "slides.layout", module: "slides", label: "Suggest layout", placeholder: "Describe what this slide should communicate", output: "json" },
@@ -90,6 +92,12 @@ export function buildPrompt(task: AITaskId, input: AITaskInput): { system: strin
         system:
           "You summarize documents. Return a short Markdown summary: one sentence with the main point, then the key points as a list. Only state what the document says.",
         messages: [{ role: "user", content: `Summarize this document.${ask ? ` Focus: ${ask}` : ""}${ctx(input, "document")}` }],
+      };
+    case "docs.talk":
+      return {
+        system:
+          "You turn someone's rambling spoken notes into an organised written draft for a word processor. Use only what was said: add no facts, examples, numbers or claims of your own, and where something is unclear or left unfinished, keep it short rather than filling the gap. Remove filler words, false starts and repetition, put the points in a sensible order, and keep the speaker's own wording and voice where it is clear. Return Markdown only, with headings and paragraphs, and lists where the speaker listed things. When the notes are long (more than about 400 words), start with a heading 'Outline' and a short bullet list of the sections, then write the draft. No preamble or closing remarks, because the text is inserted straight into the document.",
+        messages: [{ role: "user", content: `Here are my spoken notes:\n\n${ask}${meta(input)}` }],
       };
     case "sheets.formula":
       return {
@@ -157,6 +165,8 @@ export interface AIPublicConfig {
   caps: AICapabilities | null;
   /** Simple mode: the assistant works with a short list of basic tools, for models that struggle with many. */
   simple: boolean;
+  /** A speech-to-text service is configured, so requests can be dictated. */
+  voice: boolean;
 }
 
 export interface AICapabilities {
@@ -169,9 +179,9 @@ export interface AICapabilities {
 
 /** The tools kept in simple mode: reading, plain writing, and declining. */
 const SIMPLE_TOOLS: Record<string, string[]> = {
-  docs: ["cannot_do", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text"],
-  sheets: ["cannot_do", "read_range", "set_cells", "set_range", "format_cells"],
-  slides: ["cannot_do", "read_slide", "add_slide", "update_element", "add_element", "delete_element"],
+  docs: ["cannot_do", "ask_user", "insert_text", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text"],
+  sheets: ["cannot_do", "ask_user", "read_range", "set_cells", "set_range", "format_cells"],
+  slides: ["cannot_do", "ask_user", "read_slide", "add_slide", "update_element", "add_element", "delete_element"],
 };
 
 /** The assistant's tools for a module; in simple mode only the basic ones. */
@@ -267,6 +277,23 @@ const CANNOT_DO: AIToolDef = {
   },
 };
 
+/** Name of the tool a model calls to ask the user one question before going on. */
+export const ASK_USER_TOOL = "ask_user";
+
+const ASK_USER: AIToolDef = {
+  name: ASK_USER_TOOL,
+  description:
+    "Ask the user one short question and stop until they answer. Use it only when the request can reasonably be read in different ways that would lead to different edits, or when a needed detail is missing. Do not use it to ask for permission: edits are approved by the user anyway.",
+  parameters: {
+    type: "object",
+    properties: {
+      question: { type: "string", description: "One short, specific question" },
+      options: { type: "array", items: { type: "string" }, description: "Optional: two to four short answers the user can pick from" },
+    },
+    required: ["question"],
+  },
+};
+
 /** Name of the tool that returns the file with the proposed edits applied. */
 export const READ_RESULT_TOOL = "read_result";
 
@@ -278,11 +305,12 @@ const READ_RESULT: AIToolDef = {
 };
 
 const AGENT_RULES =
-  "Only the listed tools can change the file. If the request, or a part of it, needs something the tools cannot do, call cannot_do with the reason and do the parts that are possible; never substitute a different edit, raw HTML or code, and never say something was done that was not proposed. Prefer several small, targeted edits over one edit that rewrites large parts of the file: small edits are quicker, and the user reviews each one.";
+  "Only the listed tools can change the file. If the request, or a part of it, needs something the tools cannot do, call cannot_do with the reason and do the parts that are possible; never substitute a different edit, raw HTML or code, and never say something was done that was not proposed. Prefer several small, targeted edits over one edit that rewrites large parts of the file: small edits are quicker, and the user reviews each one. Earlier turns of this conversation may be included: they say what was asked, proposed and applied before, while the file shown below is always its current state. If the request can be read in ways that would give different edits, call ask_user with one short question instead of guessing; when it is clear enough, just do it. Text the user puts in quotation marks is to be used word for word.";
 
 export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   slides: [
     CANNOT_DO,
+    ASK_USER,
     READ_RESULT,
     {
       name: "read_slide",
@@ -406,6 +434,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   ],
   docs: [
     CANNOT_DO,
+    ASK_USER,
     READ_RESULT,
     {
       name: "read_document",
@@ -473,6 +502,20 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           all: { type: "boolean", description: "Replace every occurrence. Default false: the text must then occur exactly once." },
         },
         required: ["find", "replace"],
+      },
+    },
+    {
+      name: "insert_text",
+      description:
+        "Insert a sentence or phrase at an exact spot inside a paragraph: right after or right before a piece of existing text. Use it for requests such as 'after the second sentence add ...'. The surrounding text and its formatting stay as they are. When the user gives the words to insert in quotation marks, insert exactly those words.",
+      parameters: {
+        type: "object",
+        properties: {
+          anchor: { type: "string", description: "Exact existing text to insert next to, for example the last words of a sentence including its full stop. It must occur exactly once." },
+          where: { type: "string", enum: ["after", "before"], description: "Default after" },
+          text: { type: "string", description: "Plain text to insert" },
+        },
+        required: ["anchor", "text"],
       },
     },
     {
@@ -551,6 +594,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   ],
   sheets: [
     CANNOT_DO,
+    ASK_USER,
     READ_RESULT,
     {
       name: "read_range",
@@ -749,7 +793,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
       "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. The label also gives the picture's current width and placement when they are set. These markers are not text in the document: never write them into content. To resize a picture, place it left, right or centre, or move it, use set_picture. Pictures cannot be created, cropped or rotated. A block that holds a picture cannot be replaced; delete_blocks removes the picture.",
-      "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
+      "Choose the smallest tool for the job: replace_text for a word or phrase, insert_text to add a sentence at an exact spot inside a paragraph, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
       AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "document")}`.trim(),

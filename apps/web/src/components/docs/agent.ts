@@ -338,6 +338,26 @@ function plan(base: Base, call: AIToolCall): Step {
         },
       };
     }
+    case "insert_text": {
+      const anchor = typeof a.anchor === "string" && a.anchor ? a.anchor : fail("anchor is empty.");
+      const text = typeof a.text === "string" && a.text.trim() ? a.text.trim() : fail("text is empty.");
+      checkContent(text);
+      const before = String(a.where ?? "after").toLowerCase() === "before";
+      const [hit] = findText(base, anchor, false, "use");
+      const at = before ? hit!.from : hit!.to;
+      return {
+        summary: `Insert ${quote(text)} ${before ? "before" : "after"} ${quote(anchor, 32)}`,
+        run: (tr) => {
+          const pos = tr.mapping.map(at, before ? -1 : 1);
+          // One space separates the new words from what is already there.
+          const prev = tr.doc.textBetween(Math.max(0, pos - 1), pos, "\n", " ");
+          const next = tr.doc.textBetween(pos, Math.min(tr.doc.content.size, pos + 1), "\n", " ");
+          const lead = prev && !/\s/.test(prev) ? " " : "";
+          const trail = next && !/[\s.,;:!?)]/.test(next) ? " " : "";
+          tr.insertText(`${lead}${text}${trail}`, pos);
+        },
+      };
+    }
     case "format_text": {
       const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
       const hits = findText(base, find, a.all === true, "format");

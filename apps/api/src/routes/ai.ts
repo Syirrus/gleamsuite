@@ -53,6 +53,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
   return {
     caps,
     simple: (await getSetting<boolean>("ai_simple")) === true,
+    voice: !!config.stt,
     configured: !!c,
     provider: c?.provider ?? null,
     model: c?.model ?? null,
@@ -200,6 +201,35 @@ export async function aiRoutes(app: FastifyInstance) {
     }
   });
 
+  /** Turns a short recording into text, so a request can be spoken. The audio is passed on and not kept. */
+  app.post("/ai/transcribe", { bodyLimit: 25 * 1024 * 1024 }, async (req) => {
+    const user = await requireUser(req);
+    if (!config.stt) throw new HttpError(503, "Voice input is not set up for this workspace");
+    if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
+    const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
+    if (!/^audio\/(webm|ogg|mp4|mpeg|wav|x-wav|x-m4a|aac)$/.test(type)) throw new HttpError(400, "Send the recording as audio");
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "The recording is empty");
+    const form = new FormData();
+    const ext = type.includes("webm") ? "webm" : type.includes("ogg") ? "ogg" : type.includes("wav") ? "wav" : type.includes("mpeg") ? "mp3" : "m4a";
+    form.append("file", new Blob([new Uint8Array(req.body)], { type }), `speech.${ext}`);
+    form.append("model", config.stt.model);
+    form.append("response_format", "json");
+    let res: Response;
+    try {
+      res = await fetch(`${config.stt.baseUrl}/v1/audio/transcriptions`, {
+        method: "POST",
+        headers: config.stt.apiKey ? { authorization: `Bearer ${config.stt.apiKey}` } : {},
+        body: form,
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch {
+      throw new HttpError(502, "The speech-to-text service could not be reached");
+    }
+    if (!res.ok) throw new HttpError(502, `The speech-to-text service answered with an error (${res.status})`);
+    const data = (await res.json().catch(() => null)) as { text?: unknown } | null;
+    return { text: typeof data?.text === "string" ? data.text.trim() : "" };
+  });
+
   app.post("/ai/complete", async (req, reply) => {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
@@ -207,7 +237,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .object({
         task: z.enum(AI_TASKS.map((t) => t.id) as [string, ...string[]]),
         input: z.object({
-          instruction: z.string().max(4000),
+          instruction: z.string().max(40_000),
           context: z.string().max(60_000).optional(),
           meta: z.record(z.string(), z.string().max(500)).optional(),
         }),
@@ -279,7 +309,7 @@ export async function aiRoutes(app: FastifyInstance) {
             ]),
           )
           .min(1)
-          .max(60),
+          .max(90),
       })
       .parse(req.body);
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");

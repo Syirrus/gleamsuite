@@ -56,7 +56,17 @@ suite.example.com {
 }
 ```
 
-### Organising Drive with the assistant
+### Outgoing mail
+
+An admin can connect a mail server (SMTP) in **Settings > Mail**, or set `SMTP_URL` and `MAIL_FROM` in `.env`. With mail on:
+
+- people get an email when a file is shared with them;
+- the sign-in page offers **Forgot your password?**, which sends a link that works once, for one hour;
+- every editor has **Email this file**, which sends a link and, if wanted, a copy as a Word, Excel or PowerPoint file.
+
+GleamSuite only sends mail. It has no inbox.
+
+## Organising Drive with the assistant
 
 **Organise** in Drive opens the assistant for the folder you are looking at. Describe what you want ("put the spreadsheets in a folder called Finance"); it proposes folders, moves and renames, shows the folder as it would look, and changes nothing until you approve. It sees names and kinds only, never file contents. It can move items to the trash but not delete them, and it cannot change sharing. **Undo assistant changes** takes the last batch back.
 
@@ -137,6 +147,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `ALLOW_SIGNUP` | `false` closes registration. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
+| `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
 | `CONVERT_URL` | Optional converter for old Office formats. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
 

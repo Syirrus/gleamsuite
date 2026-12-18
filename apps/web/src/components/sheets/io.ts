@@ -92,6 +92,12 @@ function worksheetName(name: string, taken: Set<string>): string {
 }
 
 export async function exportXlsx(store: SheetStore): Promise<void> {
+  const made = await buildXlsx(store);
+  downloadBlob(made.blob, made.filename);
+}
+
+/** The workbook as an .xlsx file. */
+export async function buildXlsx(store: SheetStore): Promise<{ blob: Blob; filename: string }> {
   const workbook = await newWorkbook();
   const bySheet = new Map<string, { row: number; col: number; data: CellData }[]>();
   store.cells.forEach((data, key) => {
@@ -139,7 +145,7 @@ export async function exportXlsx(store: SheetStore): Promise<void> {
     }
   }
   const buffer = await workbook.xlsx.writeBuffer();
-  downloadBlob(new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), `${safeFileName(store.collab.file.name)}.xlsx`);
+  return { blob: new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), filename: `${safeFileName(store.collab.file.name)}.xlsx` };
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

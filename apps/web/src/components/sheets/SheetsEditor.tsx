@@ -16,7 +16,7 @@ import { DataToolsMenus, EditViewMenus } from "./Menus";
 import { PivotDialog } from "./PivotDialog";
 import { SheetTabs } from "./SheetTabs";
 import { SheetsToolbar } from "./Toolbar";
-import { exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
+import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
 import { rangeSize, SheetStore, useTopic } from "./store";
 import "./sheets.css";
 
@@ -235,6 +235,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     <>
       <EditorChrome
         state={state}
+        email={{ attachment: async () => (store ? buildXlsx(store) : null), label: "Excel file" }}
         actions={actions}
         toolbar={store && !store.readOnly ? <SheetsToolbar store={store} /> : undefined}
         comments={comments}

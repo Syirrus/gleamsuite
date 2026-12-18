@@ -4,6 +4,9 @@ import type { PermissionEntry, ShareLink } from "@gleamsuite/core";
 import { getCtx, grantLink } from "../auth";
 import { requireAccess } from "../access";
 import { db } from "../db";
+import { fileHref, type FileKind } from "@gleamsuite/core";
+import { config } from "../config";
+import { mailReady, sendMail } from "../mail";
 import { HttpError, hashPassword, id, notFound, rateLimiter, verifyPassword } from "../util";
 
 const grantRole = z.enum(["viewer", "commenter", "editor"]);
@@ -43,9 +46,9 @@ export async function sharingRoutes(app: FastifyInstance) {
   app.put("/files/:id/permissions", async (req) => {
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
-    const body = z.object({ email: z.string().trim().toLowerCase().email(), role: grantRole }).parse(req.body);
+    const body = z.object({ email: z.string().trim().toLowerCase().email(), role: grantRole, notify: z.boolean().optional() }).parse(req.body);
     const { file } = await requireAccess(ctx, fileId, "owner");
-    const users = await db.query("select id from users where email = $1", [body.email]);
+    const users = await db.query("select id, email, name from users where email = $1", [body.email]);
     if (!users[0]) throw new HttpError(404, "No account uses that email. Ask them to sign up first, or share a link instead.");
     if (users[0].id === file.owner_id) throw new HttpError(400, "That person already owns this file");
     await db.query(
@@ -53,6 +56,16 @@ export async function sharingRoutes(app: FastifyInstance) {
        on conflict (file_id, user_id) do update set role = excluded.role`,
       [fileId, users[0].id, body.role],
     );
+    // Tell the person by email when mail is set up, unless the owner asked not to.
+    if (body.notify !== false && ctx.user && (await mailReady())) {
+      const what = { viewer: "view", commenter: "comment on", editor: "edit" }[body.role];
+      sendMail({
+        to: users[0].email,
+        subject: `${ctx.user.name} shared "${file.name}" with you`,
+        text: `Hello ${users[0].name},\n\n${ctx.user.name} (${ctx.user.email}) shared "${file.name}" with you. You can ${what} it.\n\nOpen it: ${config.publicWebUrl}${fileHref({ id: file.id, kind: file.kind as FileKind })}`,
+        replyTo: ctx.user.email,
+      }).catch((err) => req.log.error(err, "share notification failed"));
+    }
     return { ok: true };
   });
 

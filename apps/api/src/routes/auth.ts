@@ -4,6 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db";
 import { createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
+import { mailReady } from "../mail";
 import { HttpError, hashPassword, id, rateLimiter, verifyPassword } from "../util";
 
 const credentials = z.object({
@@ -17,7 +18,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/status", async () => {
     const rows = await db.query<{ n: number }>("select count(*)::int as n from users");
     const first = (rows[0]?.n ?? 0) === 0;
-    return { signupOpen: config.allowSignup || first, firstUser: first };
+    return { signupOpen: config.allowSignup || first, firstUser: first, mail: await mailReady() };
   });
 
   app.post("/auth/register", async (req, reply) => {

@@ -20,6 +20,7 @@
     "@types/yazl": "^3.3.1",
     "fastify": "^5.12.0",
     "ioredis": "^6.2.0",
+    "nodemailer": "^7.0.13",
     "pg": "^8.23.0",
     "yazl": "^3.3.1",
     "yjs": "^13.6.33",
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.0",
     "@types/ws": "^8.5.0",
     "lib0": "^0.2.121",

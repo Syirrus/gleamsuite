@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { History, MessageSquare, Share2, Sparkles, Wifi, WifiOff, Eye } from "lucide-react";
+import { History, Mail, MessageSquare, Share2, Sparkles, Wifi, WifiOff, Eye } from "lucide-react";
+import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
@@ -68,8 +69,21 @@ export interface EditorChromeProps {
   toolbar?: React.ReactNode;
   comments?: CommentsConfig;
   ai?: AIConfig;
+  /** Builds a copy of the file that can be attached to an email, with a short label of its format (".docx"). */
+  email?: { attachment: EmailAttachment; label: string };
   /** The editor surface. Rendered only once the document is synced. */
   children: (collab: Collab) => React.ReactNode;
+}
+
+let mailCache: Promise<boolean> | null = null;
+/** Whether outgoing mail is set up, asked once per page. */
+function useMailEnabled(): boolean {
+  const [enabled, setEnabled] = React.useState(false);
+  React.useEffect(() => {
+    mailCache ??= api<{ enabled: boolean }>("/mail/status").then((r) => r.enabled).catch(() => false);
+    mailCache.then(setEnabled);
+  }, []);
+  return enabled;
 }
 
 let brandingCache: Promise<Branding> | null = null;
@@ -86,7 +100,9 @@ function useBranding(): Branding {
  * Frame shared by Docs, Sheets and Slides: logo, editable title, presence,
  * sharing, comments, version history and the AI panel.
  */
-export function EditorChrome({ state, actions, toolbar, comments, ai, children }: EditorChromeProps) {
+export function EditorChrome({ state, actions, toolbar, comments, ai, children, email }: EditorChromeProps) {
+  const mailEnabled = useMailEnabled();
+  const [emailOpen, setEmailOpen] = React.useState(false);
   const { collab, synced, connected, error } = state;
   const branding = useBranding();
   const toast = useToast();
@@ -200,6 +216,11 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children }
           <IconButton label="Version history" onClick={() => setHistoryOpen(true)} disabled={!collab}>
             <History size={17} />
           </IconButton>
+          {mailEnabled && (
+            <IconButton label="Email this file" onClick={() => setEmailOpen(true)} disabled={!collab}>
+              <Mail size={17} />
+            </IconButton>
+          )}
           <Button variant="primary" onClick={() => setShareOpen(true)} disabled={!collab} className="ml-1">
             <Share2 size={15} /> Share
           </Button>
@@ -220,6 +241,9 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children }
         {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} onClose={() => setPanel(null)} />}
       </div>
 
+      {collab && emailOpen && (
+        <EmailDialog fileId={collab.fileId} fileName={name} attachment={email?.attachment} attachmentLabel={email?.label} onClose={() => setEmailOpen(false)} />
+      )}
       {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} canManage={isOwner} onClose={() => setShareOpen(false)} />}
       {collab && historyOpen && (
         <VersionHistory fileId={collab.fileId} kind={collab.file.kind} canEdit={!collab.readOnly} onClose={() => setHistoryOpen(false)} />

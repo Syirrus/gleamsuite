@@ -11,6 +11,7 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
     { href: "/settings/branding", label: "Branding" },
     { href: "/settings/ai", label: "AI" },
     { href: "/settings/usage", label: "AI usage" },
+    ...(isAdmin ? [{ href: "/settings/mail", label: "Mail" }] : []),
     ...(isAdmin ? [{ href: "/settings/users", label: "Users and storage" }] : []),
   ];
   return (

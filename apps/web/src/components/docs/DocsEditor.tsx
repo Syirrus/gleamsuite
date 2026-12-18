@@ -279,6 +279,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   return (
     <EditorChrome
       state={state}
+      email={{ attachment: commands.buildDocx, label: "Word file" }}
       actions={
         collab ? (
           <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} />

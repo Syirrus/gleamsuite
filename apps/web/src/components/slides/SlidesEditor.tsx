@@ -630,6 +630,14 @@ export default function SlidesEditor({ id }: { id: string }) {
   return (
     <EditorChrome
       state={state}
+      email={{
+        attachment: async () => {
+          if (!collab) return null;
+          const { buildPptx } = await import("./exportPptx");
+          return { blob: (await buildPptx(slides, master, collab.file.name)).blob, filename: `${collab.file.name}.pptx` };
+        },
+        label: "PowerPoint file",
+      }}
       actions={actions}
       toolbar={toolbar}
       comments={{

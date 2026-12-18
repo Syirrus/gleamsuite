@@ -18,6 +18,8 @@ export interface DocCommands {
   importFile: (file: File) => Promise<void>;
   exportDocx: () => void;
   exportMarkdown: () => void;
+  /** The document as a Word file, for attaching to an email. */
+  buildDocx: () => Promise<{ blob: Blob; filename: string } | null>;
   print: () => void;
   wordCount: () => void;
   /** Dialogs and hidden file inputs backing the commands; render once. */
@@ -135,13 +137,19 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     setPending(null);
   };
 
+  const buildDocx = async () => {
+    if (!editor || !collab) return null;
+    const { exportDocx: run } = await import("./exportDocx");
+    const blob = await run(editor.getJSON(), collab.file.name);
+    const base = collab.file.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Document";
+    return { blob, filename: `${base}.docx` };
+  };
+
   const exportDocx = async () => {
     if (!editor || !collab) return;
     try {
-      const { exportDocx: run } = await import("./exportDocx");
-      const blob = await run(editor.getJSON(), collab.file.name);
-      const base = collab.file.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Document";
-      downloadBlob(blob, `${base}.docx`);
+      const made = await buildDocx();
+      if (made) downloadBlob(made.blob, made.filename);
     } catch (err) {
       toast(`Could not export this document: ${errorMessage(err)}`, "error");
     }
@@ -244,6 +252,7 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     importFile,
     exportDocx: () => void exportDocx(),
     exportMarkdown: () => void exportMarkdown(),
+    buildDocx,
     print: () => window.print(),
     wordCount,
     dialogs,

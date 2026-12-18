@@ -62,6 +62,8 @@ services:
       STT_MODEL: ${STT_MODEL:-}
       STT_API_KEY: ${STT_API_KEY:-}
       CONVERT_URL: ${CONVERT_URL:-}
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - filedata:/data
     ports:

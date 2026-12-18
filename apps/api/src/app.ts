@@ -14,6 +14,7 @@ import { commentRoutes } from "./routes/comments";
 import { collabRoutes } from "./routes/collab";
 import { aiRoutes } from "./routes/ai";
 import { settingsRoutes } from "./routes/settings";
+import { mailRoutes } from "./routes/mail";
 
 /** Builds the HTTP + WebSocket server without listening. */
 export async function buildApp() {
@@ -60,6 +61,7 @@ export async function buildApp() {
       await api.register(commentRoutes);
       await api.register(aiRoutes);
       await api.register(settingsRoutes);
+      await api.register(mailRoutes);
     },
     { prefix: "/api" },
   );

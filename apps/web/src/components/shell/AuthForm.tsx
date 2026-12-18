@@ -7,7 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 /** Only same-site paths are allowed as a post-login destination. */
 const safeNext = (next: string | undefined) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/drive");
 
-export function AuthForm({ mode, next, signupOpen, firstUser }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean }) {
+export function AuthForm({ mode, next, signupOpen, firstUser, mail }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean }) {
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const target = safeNext(next);
@@ -64,6 +64,13 @@ export function AuthForm({ mode, next, signupOpen, firstUser }: { mode: "login" 
       <Button type="submit" variant="primary" disabled={busy} className="w-full">
         {mode === "login" ? "Sign in" : "Create account"}
       </Button>
+      {mode === "login" && mail && (
+        <p className="text-center text-sm">
+          <Link href="/forgot" className="font-medium text-accent hover:underline">
+            Forgot your password?
+          </Link>
+        </p>
+      )}
       <p className="text-center text-sm text-muted">
         {mode === "login" ? (
           signupOpen && (

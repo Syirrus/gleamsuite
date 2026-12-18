@@ -7,6 +7,7 @@ import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import type { PageSetup } from "./pageSetup";
+import { DOC_FONTS } from "./fonts";
 
 const CONTEXT_LIMIT = 24_000;
 const BLOCK_PREVIEW = 1200;
@@ -457,12 +458,18 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
         style.fontSize = `${Math.round(pt * 2) / 2}pt`;
         parts.push(`${Math.round(pt * 2) / 2} pt`);
       }
+      if (a.font !== undefined && a.font !== null) {
+        const wanted = String(a.font).trim().toLowerCase();
+        if (wanted === "default" || wanted === "none") style.fontFamily = null;
+        else style.fontFamily = (DOC_FONTS.find((f) => f.name.toLowerCase() === wanted) ?? fail(`font must be one of: ${DOC_FONTS.map((f) => f.name).join(", ")}, or "default".`)).family;
+        parts.push(style.fontFamily ? `font ${String(a.font).trim()}` : "default font");
+      }
       let highlight: string | null | undefined;
       if (a.highlight !== undefined && a.highlight !== null) {
         highlight = String(a.highlight).toLowerCase() === "none" ? null : hexColor(a.highlight, "highlight");
         parts.push(highlight ? `highlight ${highlight}` : "no highlight");
       }
-      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, color, highlight, font_size.");
+      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, color, highlight, font_size, font.");
       return {
         summary: `Format ${quote(find)}: ${parts.join(", ")}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
         run: (tr) => {

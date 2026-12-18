@@ -307,6 +307,7 @@ const ELEMENT_STYLE = {
   color: { type: "string", description: "Text colour as hex, for example #1a1a1a" },
   fill: { type: "string", description: 'Background colour of the box as hex, or "none"' },
   rotation: { type: "number", description: "Turn the element clockwise by this many degrees, 0 to 359; 0 is upright" },
+  stroke: { type: "string", description: 'Border colour of a shape as hex, or "none"' },
 };
 
 /** Name of the tool a model calls to decline instead of improvising. */
@@ -437,12 +438,14 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     },
     {
       name: "add_element",
-      description: "Add a text box or a shape to an existing slide. Shapes may contain text.",
+      description:
+        "Add a text box, a shape or a picture to an existing slide. Shapes may contain text. A picture needs src: the web address (https) of an image the user gave or that is already used in this deck; never invent an address.",
       parameters: {
         type: "object",
         properties: {
           slide: { type: "integer", description: SLIDE },
-          type: { type: "string", enum: ["text", "rect", "ellipse"] },
+          type: { type: "string", enum: ["text", "rect", "ellipse", "image"] },
+          src: { type: "string", description: "For a picture: its https address" },
           ...ELEMENT_STYLE,
         },
         required: ["slide", "type", "x", "y", "w", "h"],
@@ -519,6 +522,18 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       name: "duplicate_slide",
       description: "Make a copy of a slide, placed right after it. The copy cannot be edited further in the same request.",
       parameters: { type: "object", properties: { slide: { type: "integer", description: "Slide number" } }, required: ["slide"] },
+    },
+    {
+      name: "set_layout",
+      description: "Change the layout of a slide. Its title and body placeholders are rearranged and keep their text; other elements stay where they are.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          layout: { type: "string", enum: ["title", "title-content", "two-column", "section", "blank"] },
+        },
+        required: ["slide", "layout"],
+      },
     },
     {
       name: "set_theme",
@@ -624,7 +639,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "format_text",
       description:
-        "Change how an exact piece of text looks without changing its words: bold, italic, underline, strikethrough, colour, highlight, font size. Only the properties you pass change.",
+        "Change how an exact piece of text looks without changing its words: bold, italic, underline, strikethrough, colour, highlight, font size, font. Only the properties you pass change.",
       parameters: {
         type: "object",
         properties: {
@@ -637,6 +652,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           color: { type: "string", description: "Text colour as hex, such as #b3261e. Use \"none\" to remove the colour." },
           highlight: { type: "string", description: "Highlight colour as hex, such as #fff2a8. Use \"none\" to remove the highlight." },
           font_size: { type: "number", description: "Font size in points, 6 to 96" },
+          font: { type: "string", description: 'Font name, or "default". One of: Amatic SC, Arial, Caveat, Comfortaa, Comic Sans MS, Courier New, EB Garamond, Georgia, Impact, Lexend, Lobster, Lora, Merriweather, Montserrat, Nunito, Oswald, Pacifico, Playfair Display, Roboto, Roboto Mono, Times New Roman, Trebuchet MS, Verdana' },
         },
         required: ["find"],
       },
@@ -960,6 +976,29 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "clean_data",
+      description:
+        "Tidy a range on the tab the user is working in. remove_duplicates deletes rows that repeat an earlier row and closes the gaps; trim_whitespace removes extra spaces in text cells; split_to_columns splits the text of the range's first column at commas, tabs or semicolons into the columns to its right.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "Range in A1 notation, such as A2:D200" },
+          action: { type: "string", enum: ["remove_duplicates", "trim_whitespace", "split_to_columns"] },
+        },
+        required: ["range", "action"],
+      },
+    },
+    {
+      name: "remove_highlight_rules",
+      description: "Remove conditional highlight rules from the tab the user is working in: those inside a range, or all of them when no range is given.",
+      parameters: { type: "object", properties: { range: { type: "string", description: "Optional range in A1 notation" } } },
+    },
+    {
+      name: "delete_sheet",
+      description: "Delete a whole tab with everything on it. Only when the user clearly asked to remove that tab. Formulas on other tabs that point at it will show #REF!.",
+      parameters: { type: "object", properties: { name: { type: "string", description: "Name of the tab to delete" } }, required: ["name"] },
+    },
+    {
       name: "rename_sheet",
       description: "Rename the tab the user is working in.",
       parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
@@ -1021,7 +1060,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "You are an assistant inside a presentation editor. You help by reading the deck and by proposing edits through the tools.",
       "How edits work: every tool except read_slide only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
-      "Pictures, video and audio already on a slide can be moved, resized, reordered and deleted like any element, but new ones cannot be added and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
+      "Pictures, video and audio already on a slide can be moved, resized, turned, reordered and deleted like any element. A new picture can be added only from a web address the user gave; new video or audio cannot be added, and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
       "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
       "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
       AGENT_RULES,

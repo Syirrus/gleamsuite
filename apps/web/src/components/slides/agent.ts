@@ -23,7 +23,7 @@ import {
   setSlideField,
   slidesArray,
   type SlideData,
-  isTransition, setTransition,
+  isTransition, setTransition, applyLayout,
 } from "./model";
 import { SlideAgentPreview, type SlideChange } from "./AgentPreview";
 import { slideImage } from "./snapshot";
@@ -163,6 +163,10 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
     if (!Number.isFinite(v)) fail("rotation must be a number of degrees.");
     patch.rotation = ((Math.round(v) % 360) + 360) % 360;
   }
+  if (a.stroke !== undefined && a.stroke !== null) {
+    if (typeof a.stroke !== "string" || (a.stroke !== "none" && !COLOR.test(a.stroke))) fail('stroke must be a hex colour or "none".');
+    patch.stroke = a.stroke as string;
+  }
   if (a.fill !== undefined && a.fill !== null) {
     if (typeof a.fill !== "string" || (a.fill !== "none" && !COLOR.test(a.fill))) fail('fill must be a hex colour or "none".');
     patch.fill = a.fill as string;
@@ -182,6 +186,7 @@ function describePatch(patch: Partial<SlideElement>): string {
     patch.align ? `align ${patch.align}` : "",
     patch.color ? `colour ${patch.color}` : "",
     patch.fill ? `fill ${patch.fill}` : "",
+    patch.stroke ? `border ${patch.stroke}` : "",
     patch.rotation !== undefined ? (patch.rotation ? `rotate to ${patch.rotation}°` : "no rotation") : "",
   ].filter(Boolean);
   if (style.length) parts.push(style.join(", "));
@@ -282,13 +287,21 @@ function plan(base: Base, call: AIToolCall): Step {
     }
     case "add_element": {
       const { slide, n } = slideAt(base, a.slide);
-      const type = a.type === "text" || a.type === "rect" || a.type === "ellipse" ? a.type : fail('type must be "text", "rect" or "ellipse".');
+      const type = a.type === "text" || a.type === "rect" || a.type === "ellipse" || a.type === "image" ? a.type : fail('type must be "text", "rect", "ellipse" or "image".');
       const patch = stylePatch(a);
+      if (type === "image") {
+        const src = typeof a.src === "string" ? a.src.trim() : "";
+        // Only a picture the user pointed at, or one this deck already uses, may be added.
+        const known = base.slides.some((s) => s.elements.some((e) => e.src === src));
+        if (!known && !/^https:\/\/[^\s"'<>]+$/i.test(src)) fail("A picture needs src: an https address the user gave.");
+        patch.src = src.slice(0, 2000);
+        delete patch.text;
+      }
       for (const key of ["x", "y", "w", "h"] as const) if (patch[key] === undefined) fail(`${key} is required.`);
       if (type === "text" && !patch.text?.trim()) fail("A text box needs text.");
       const box = clampBox({ x: patch.x!, y: patch.y!, w: patch.w!, h: patch.h! });
       return {
-        summary: `Slide ${n}: add a ${type === "rect" ? "rectangle" : type === "text" ? "text box" : "ellipse"} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(patch.text)}` : ""}`,
+        summary: `Slide ${n}: add a ${type === "rect" ? "rectangle" : type === "text" ? "text box" : type === "image" ? `picture (${quote(patch.src ?? "", 60)})` : "ellipse"} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(patch.text)}` : ""}`,
         needs: [{ slide: slide.id }],
         run: (doc) => {
           const now = liveSlide(doc, slide.id);
@@ -314,6 +327,11 @@ function plan(base: Base, call: AIToolCall): Step {
         needs: [{ slide: slide.id }],
         run: (doc) => setSlideField(doc, slide.id, "background", color),
       };
+    }
+    case "set_layout": {
+      const { slide, n } = slideAt(base, a.slide);
+      const layout = isLayout(a.layout) ? a.layout : fail("layout must be title, title-content, two-column, section or blank.");
+      return { summary: `Slide ${n}: ${layout} layout`, needs: [{ slide: slide.id }], run: (doc) => applyLayout(doc, slide.id, layout) };
     }
     case "set_transition": {
       const raw = String(a.transition ?? "").trim().toLowerCase();

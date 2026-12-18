@@ -292,6 +292,34 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       }
       return fail("allow must be list, number or anything.");
     }
+    case "clean_data": {
+      const target = range(a.range);
+      const action = String(a.action ?? "");
+      const where = rangeToA1(target);
+      if (action === "remove_duplicates") return { summary: `Remove repeated rows in ${where}`, run: (store) => void store.removeDuplicates(target) };
+      if (action === "trim_whitespace") return { summary: `Trim extra spaces in ${where}`, run: (store) => void store.trimWhitespace(target) };
+      if (action === "split_to_columns") return { summary: `Split the text in column ${colToName(target.c1)} of ${where} into columns`, run: (store) => void store.splitToColumns(target) };
+      return fail("action must be remove_duplicates, trim_whitespace or split_to_columns.");
+    }
+    case "remove_highlight_rules": {
+      const target = a.range === undefined || a.range === null || a.range === "" ? null : range(a.range);
+      const inside = (r: CellRange) => !target || (r.r1 >= target.r1 && r.r2 <= target.r2 && r.c1 >= target.c1 && r.c2 <= target.c2);
+      const doomed = store.rules.filter((r) => inside(r.range));
+      if (!doomed.length) fail(target ? `No highlight rule lies inside ${rangeToA1(target)}.` : "This tab has no highlight rules.");
+      return {
+        summary: `Remove ${lines(doomed.length, "highlight rule")}${target ? ` in ${rangeToA1(target)}` : " from this tab"}`,
+        run: (store) => doomed.forEach((r) => store.removeRule(r.id)),
+      };
+    }
+    case "delete_sheet": {
+      const id = tabId(store, active, a.name ?? fail("name is missing."));
+      if (store.sheets.length < 2) fail("The only tab of a workbook cannot be deleted.");
+      const used = store.usedRange(id);
+      return {
+        summary: `Delete the tab ${quote(store.sheetName(id))}${used ? ` and everything on it (${rangeToA1(used)})` : ""}`,
+        run: (store) => store.deleteSheet(id),
+      };
+    }
     case "rename_sheet": {
       const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : fail("name is empty.");
       return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name) };

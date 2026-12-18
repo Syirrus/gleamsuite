@@ -14,8 +14,14 @@ export async function hashPassword(password: string): Promise<string> {
   return `scrypt$${salt.toString("base64")}$${hash.toString("base64")}`;
 }
 
+let dummyHash: Promise<string> | null = null;
+
 export async function verifyPassword(password: string, stored: string | null): Promise<boolean> {
-  if (!stored) return false;
+  if (!stored) {
+    // Do the same work for an address with no account, so timing does not tell the two apart.
+    await verifyPassword(password, await (dummyHash ??= hashPassword(id(16))));
+    return false;
+  }
   const [scheme, salt, hash] = stored.split("$");
   if (scheme !== "scrypt" || !salt || !hash) return false;
   const expected = Buffer.from(hash, "base64");
@@ -94,6 +100,8 @@ export function rateLimiter(limit: number, windowMs: number) {
     const entry = hits.get(key);
     if (!entry || entry.reset < now) {
       if (hits.size > 10_000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+      // Still full of live entries: someone is inventing keys. Refuse new ones until old ones expire.
+      if (hits.size > 50_000) return false;
       hits.set(key, { count: 1, reset: now + windowMs });
       return true;
     }

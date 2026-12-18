@@ -44,9 +44,13 @@ export async function initRooms(): Promise<void> {
     if (!entry) return;
     const payload = new Uint8Array(message.subarray(9));
     const type = message[0];
-    if (type === UPDATE) entry.room.applyRemoteUpdate(payload);
-    else if (type === AWARENESS) entry.room.applyRemoteAwareness(payload);
-    else if (type === RELOAD) dropRoom(fileId, entry);
+    try {
+      if (type === UPDATE) entry.room.applyRemoteUpdate(payload);
+      else if (type === AWARENESS) entry.room.applyRemoteAwareness(payload);
+      else if (type === RELOAD) dropRoom(fileId, entry);
+    } catch (err) {
+      console.error(`[rooms] ignored a bad message for ${fileId}:`, err);
+    }
   });
 }
 
@@ -80,8 +84,16 @@ async function load(fileId: string): Promise<Entry | null> {
       entry.dirty = true;
       entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
     },
-    onEmpty: () => {
+    onEmpty: function retire() {
       void persist(fileId, entry).then(() => {
+        // Saving failed: keep the document in memory and try again, instead of dropping the edits.
+        if (entry.dirty) {
+          entry.timer ??= setTimeout(() => {
+            entry.timer = null;
+            if (entry.room.size === 0) retire();
+          }, 15_000);
+          return;
+        }
         if (entry.room.size === 0 && rooms.get(fileId) === entry) {
           rooms.delete(fileId);
           sub?.unsubscribe(channel(fileId)).catch(() => {});

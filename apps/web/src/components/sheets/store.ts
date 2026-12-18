@@ -386,7 +386,9 @@ export class SheetStore {
   /* --------------------------------- reads --------------------------------- */
 
   get sheets(): SheetTab[] {
-    return this.tabs.toArray();
+    // Two people changing one tab at the same moment can leave it listed twice; the first entry is the tab.
+    const seen = new Set<string>();
+    return this.tabs.toArray().filter((tab) => !seen.has(tab.id) && seen.add(tab.id));
   }
 
   sheetName(id = this.activeSheet): string {
@@ -487,10 +489,16 @@ export class SheetStore {
     if (this.readOnly || index < 0) return;
     const next: SheetTab = { ...this.sheets[index]!, ...patch };
     for (const key of Object.keys(next) as (keyof SheetTab)[]) if (next[key] === undefined) delete next[key];
-    this.doc.transact(() => {
-      this.tabs.delete(index, 1);
-      this.tabs.insert(index, [next]);
-    });
+    this.doc.transact(() => this.replaceTab(id, next));
+  }
+
+  /** Puts a tab's new record in its place. Any second entry for the same tab (left by two people editing at once) goes too. */
+  private replaceTab(id: string, next: SheetTab | null): void {
+    const raw = this.tabs.toArray();
+    const first = raw.findIndex((t) => t.id === id);
+    if (first < 0) return;
+    for (let i = raw.length - 1; i >= first; i--) if (raw[i]!.id === id) this.tabs.delete(i, 1);
+    if (next) this.tabs.insert(first, [next]);
   }
 
   /** How many rows at the top of the active tab stay in place. */
@@ -1152,10 +1160,10 @@ export class SheetStore {
     const index = this.sheets.findIndex((t) => t.id === id);
     if (this.readOnly || index < 0 || !label || this.sheets[index]!.name === label) return;
     if (this.sheets.some((t) => t.id !== id && t.name.toLowerCase() === label.toLowerCase())) return;
-    const old = this.sheets[index]!.name;
+    const tab = this.sheets[index]!;
+    const old = tab.name;
     this.doc.transact(() => {
-      this.tabs.delete(index, 1);
-      this.tabs.insert(index, [{ ...this.sheets[index]!, id, name: label }]);
+      this.replaceTab(id, { ...tab, name: label });
       // Formulas that name the tab are rewritten, so they keep pointing at it.
       for (const [key, data] of [...this.cells]) {
         if (!data?.v || !isFormula(data.v) || !data.v.includes("!")) continue;
@@ -1204,7 +1212,7 @@ export class SheetStore {
     const prefix = `${id}!`;
     // Not tracked by undo, so a later undo cannot bring back cells of a sheet that no longer exists.
     this.doc.transact(() => {
-      this.tabs.delete(index, 1);
+      this.replaceTab(id, null);
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
       for (const key of [...this.cols.keys()]) if (key.startsWith(prefix)) this.cols.delete(key);
       for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);

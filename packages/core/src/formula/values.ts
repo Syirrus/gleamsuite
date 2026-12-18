@@ -46,13 +46,15 @@ const COMMA_NUMBER = /^([+-]?)([$€£¥₹]?)\s*(\d{1,3}(?:[.\u00a0\u202f ]\d{3
 /**
  * A number typed the continental way ("12,50", "1.234,50", "12,50 €") rewritten the way cells store numbers
  * ("12.50", "1234.50", "€12.50"). Null when the text is not such a number. Text without a decimal comma or a
- * trailing currency sign is left alone, so "12.5" keeps meaning twelve and a half.
+ * trailing currency sign is left alone, so "12.5" keeps meaning twelve and a half; "1.500" is 1500.
  */
 export function commaNumberToPlain(text: string): string | null {
   const hit = COMMA_NUMBER.exec(text.trim());
   if (!hit) return null;
   const [, sign, lead, whole, frac, trail, pct] = hit;
-  if ((frac === undefined && !trail) || (lead && trail) || (!whole && !frac)) return null;
+  // "1.500" is fifteen hundred here: the dot groups thousands wherever the comma marks decimals.
+  const grouped = /^\d{1,3}(\.\d{3})+$/.test(whole ?? "");
+  if ((frac === undefined && !trail && !grouped) || (lead && trail) || (!whole && !frac)) return null;
   return `${sign}${lead || trail}${whole!.replace(/[^\d]/g, "") || "0"}${frac ? `.${frac}` : ""}${pct}`;
 }
 

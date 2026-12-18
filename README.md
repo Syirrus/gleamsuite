@@ -278,6 +278,16 @@ Good first areas: more spreadsheet functions, cross-tab references, structural s
 
 Please report vulnerabilities privately through GitHub security advisories rather than public issues.
 
+What an installer should know:
+
+- **The first account is the admin.** Create it right after installing, before the address is reachable by anyone else. Sign-up stays open after that unless `ALLOW_SIGNUP=false` is set.
+- **Use HTTPS on a network.** With a plain `http://` address, sign-in cookies travel unprotected. The API prints a warning at start-up when `PUBLIC_WEB_URL` is not HTTPS.
+- **Set both secrets.** `APP_SECRET` and `POSTGRES_PASSWORD` are required; `./scripts/install.sh` generates them. An install made by hand before the database password became required used `gleam`: put `POSTGRES_PASSWORD=gleam` in `.env` to keep it running, then change it.
+- **Removing access takes effect within a minute**, also for a document someone already has open.
+- **Uploads never run as part of the site.** Files open inside a sandbox or download; HTML pages run cut off from the account and the internet.
+- **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.
+- **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
+
 ## License
 
 [MIT](LICENSE)

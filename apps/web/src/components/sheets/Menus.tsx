@@ -153,8 +153,10 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
   };
   const sortSheet = (ascending: boolean) => {
     const used = store.usedRange();
-    if (!used) toast("This sheet is empty");
-    else store.sortRange(used, col, ascending);
+    // Rows kept in place at the top, and a filter's header row, are headings: they stay where they are.
+    const first = Math.max(store.frozen, (store.filter?.range.r1 ?? -1) + 1);
+    if (!used || used.r2 < first) toast("There is nothing to sort");
+    else store.sortRange({ ...used, r1: Math.max(used.r1, first) }, col, ascending);
     store.focusGrid();
   };
   const sortRange = (ascending: boolean) =>

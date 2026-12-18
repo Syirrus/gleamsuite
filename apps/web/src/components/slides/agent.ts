@@ -291,9 +291,10 @@ function plan(base: Base, call: AIToolCall): Step {
       const patch = stylePatch(a);
       if (type === "image") {
         const src = typeof a.src === "string" ? a.src.trim() : "";
-        // Only a picture the user pointed at, or one this deck already uses, may be added.
-        const known = base.slides.some((s) => s.elements.some((e) => e.src === src));
-        if (!known && !/^https:\/\/[^\s"'<>]+$/i.test(src)) fail("A picture needs src: an https address the user gave.");
+        // Only a picture this deck already uses. An address from anywhere else could carry the deck's text away in it
+        // the moment the preview loads, before anyone approves.
+        const known = base.slides.some((s) => s.elements.some((e) => e.type === "image" && e.src === src));
+        if (!known) fail("A picture can only be one already used in this deck (copy its src). New pictures are added by the user with the toolbar.");
         patch.src = src.slice(0, 2000);
         delete patch.text;
       }

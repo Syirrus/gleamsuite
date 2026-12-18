@@ -11,6 +11,23 @@ import { Color, FontFamily, FontSize, TextStyle } from "@tiptap/extension-text-s
 import { Highlight } from "@tiptap/extension-highlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Youtube } from "@tiptap/extension-youtube";
+
+const VIDEO_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"]);
+const isVideoHost = (src: unknown): boolean => {
+  try {
+    const url = new URL(String(src));
+    return url.protocol === "https:" && VIDEO_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+};
+/** The video embed, for YouTube's own hosts only. The stock check lets look-alike hosts through, and a document can arrive from anyone. */
+const SafeYoutube = Youtube.extend({
+  renderHTML(props) {
+    if (!isVideoHost(props.node.attrs.src)) return ["div", { "data-blocked-embed": "" }, "This embed was removed because it does not come from YouTube."];
+    return this.parent!(props);
+  },
+});
 import { Placeholder, Selection } from "@tiptap/extensions";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
@@ -75,7 +92,7 @@ function DocSurface({
         PageBreak,
         TableOfContents,
         Find,
-        Youtube.configure({ nocookie: true, width: 640, height: 360 }),
+        SafeYoutube.configure({ nocookie: true, width: 640, height: 360 }),
         Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),
         Selection,
         CommentMark,

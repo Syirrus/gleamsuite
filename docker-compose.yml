@@ -1,5 +1,5 @@
 # Full GleamSuite stack. Quick start:  ./scripts/install.sh
-# (or: cp .env.example .env, set APP_SECRET, then `docker compose up -d --build`)
+# (or: cp .env.example .env, set APP_SECRET and POSTGRES_PASSWORD, then `docker compose up -d --build`)
 name: gleamsuite
 
 services:
@@ -8,7 +8,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: gleam
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gleam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (run ./scripts/install.sh to generate one; an install made before this was required used "gleam")}
       POSTGRES_DB: gleamsuite
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -38,7 +38,7 @@ services:
     environment:
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env (run ./scripts/install.sh to generate one)}
       API_PORT: 4000
-      DATABASE_URL: postgres://gleam:${POSTGRES_PASSWORD:-gleam}@postgres:5432/gleamsuite
+      DATABASE_URL: postgres://gleam:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/gleamsuite
       REDIS_URL: redis://redis:6379
       # Files are stored on the `filedata` volume. To use S3-compatible storage
       # (AWS S3, R2, Garage, ...) instead, set S3_ENDPOINT and friends in .env.
@@ -66,6 +66,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - filedata:/data
+    networks: [default, convert]
     ports:
       - "${API_PUBLISH_PORT:-4000}:4000"
     healthcheck:
@@ -94,6 +95,12 @@ services:
     profiles: ["convert"]
     restart: unless-stopped
     mem_limit: 1g
+    # It opens files from anyone, so it sits alone: it reaches neither the database nor the internet.
+    networks: [convert]
+
+networks:
+  convert:
+    internal: true
 
 volumes:
   pgdata:

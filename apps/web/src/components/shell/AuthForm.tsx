@@ -5,7 +5,7 @@ import { Button, Field, Input } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 
 /** Only same-site paths are allowed as a post-login destination. */
-const safeNext = (next: string | undefined) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/drive");
+const safeNext = (next: string | undefined) => (next && /^\/[A-Za-z0-9_-][^\\\s]*$/.test(next) ? next : "/drive");
 
 export function AuthForm({ mode, next, signupOpen, firstUser, mail }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean }) {
   const [error, setError] = React.useState<string | null>(null);

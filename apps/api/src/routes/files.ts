@@ -12,7 +12,12 @@ import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
 const PAGE_MAX_BYTES = 5 * 1024 ** 2;
-const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/;
+// Exact types only: a stored type is whatever the uploader claimed, and a list such as "text/plain, text/html" must never pass.
+const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|text\/plain)$/;
+const cleanMime = (value: string | null | undefined): string | null => {
+  const base = (value ?? "").split(";")[0]!.trim().toLowerCase();
+  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(base) ? base : null;
+};
 const MEDIA_TYPES = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm|x-wav|aac|x-m4a))$/;
 const SELECT = `select ${FILE_COLUMNS}, u.name as owner_name from files f join users u on u.id = f.owner_id`;
 
@@ -48,6 +53,12 @@ async function assertQuota(userId: string, extra: number): Promise<void> {
   const rows = await db.query<{ quota_bytes: number }>("select quota_bytes from users where id = $1", [userId]);
   const quota = Number(rows[0]?.quota_bytes ?? 0);
   if ((await usedBytes(userId)) + extra > quota) throw new HttpError(413, "Storage quota exceeded. Delete files or empty the trash to free space.");
+}
+
+/** Removes uploads that were started more than a day ago and never finished, with the pieces they left behind. */
+export async function sweepUploads(): Promise<void> {
+  const stale = await db.query<{ id: string }>("delete from uploads where created_at < now() - interval '24 hours' returning id");
+  for (const row of stale) await storage.deletePrefix(`tmp/${row.id}/`).catch(() => {});
 }
 
 /** Folder a new item goes into, with a check that the caller may add to it. */
@@ -298,10 +309,12 @@ export async function fileRoutes(app: FastifyInstance) {
     const { inline } = req.query as { inline?: string };
     const { file } = await requireAccess(ctx, fileId, "viewer");
     if (file.kind !== "blob" || !file.blob_key) throw new HttpError(400, "Open this file in its editor and export it from there");
-    const mime = file.mime || "application/octet-stream";
+    const mime = cleanMime(file.mime) ?? "application/octet-stream";
     const showInline = inline === "1" && INLINE_SAFE.test(mime);
+    // Whatever the file turns out to hold, it gets no scripts and no access to this site. (A PDF viewer does not open under a sandbox.)
+    if (mime !== "application/pdf") reply.header("content-security-policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
     reply
-      .header("content-type", showInline ? mime : "application/octet-stream")
+      .header("content-type", showInline ? (mime === "text/plain" ? "text/plain; charset=utf-8" : mime) : "application/octet-stream")
       .header("content-length", Number(file.size))
       .header("content-disposition", contentDisposition(file.name, showInline))
       .header("x-content-type-options", "nosniff")
@@ -674,6 +687,7 @@ export async function fileRoutes(app: FastifyInstance) {
       .header("content-type", "application/octet-stream")
       .header("content-length", Number(rows[0].size))
       .header("content-disposition", contentDisposition(file.name))
+      .header("content-security-policy", "sandbox; default-src 'none'")
       .header("x-content-type-options", "nosniff");
     return reply.send(await storage.get(rows[0].blob_key));
   });
@@ -692,11 +706,17 @@ export async function fileRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     const parent = await resolveParent(ctx, body.parentId);
-    await assertQuota(user.id, body.size);
+    // Uploads that were started and not finished hold their space too, so starting many cannot go past the quota.
+    const pending = await db.query<{ n: number; bytes: number }>(
+      "select count(*)::int as n, coalesce(sum(size), 0)::float8 as bytes from uploads where user_id = $1 and created_at > now() - interval '24 hours'",
+      [user.id],
+    );
+    if ((pending[0]?.n ?? 0) >= 200) throw new HttpError(429, "Too many uploads in progress. Wait for some to finish.");
+    await assertQuota(user.id, body.size + Number(pending[0]?.bytes ?? 0));
     const uploadId = id();
     const chunks = Math.max(1, Math.ceil(body.size / config.chunkBytes));
     await db.query("insert into uploads (id, user_id, parent_id, name, mime, size, chunks) values ($1,$2,$3,$4,$5,$6,$7)", [
-      uploadId, user.id, parent?.id ?? null, body.name, body.mime ?? null, body.size, chunks,
+      uploadId, user.id, parent?.id ?? null, body.name, cleanMime(body.mime), body.size, chunks,
     ]);
     return { uploadId, chunkSize: config.chunkBytes, chunks };
   });

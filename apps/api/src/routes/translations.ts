@@ -39,7 +39,9 @@ export async function translationRoutes(app: FastifyInstance) {
     if (file.kind !== "doc") throw new HttpError(400, "Only documents can be translated this way");
     const own = (await db.query<Row>("select * from translations where file_id = $1", [fileId]))[0];
     if (own?.source_id) {
-      const source = (await db.query<{ name: string }>("select name from files where id = $1", [own.source_id]))[0];
+      // Named only for someone who can open the original.
+      const visible = await resolveAccess(ctx, own.source_id).catch(() => null);
+      const source = visible?.role ? { name: visible.file.name } : undefined;
       throw new HttpError(400, `This document is itself a translation. Open the original${source ? ` ("${source.name}")` : ""} and translate from there, so every language follows the same original.`);
     }
     const existing = await db.query<{ id: string }>(

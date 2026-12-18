@@ -137,7 +137,8 @@ export async function mailRoutes(app: FastifyInstance) {
         attachments: body.attachment ? [{ filename: body.attachment.filename.replace(/[\\/\r\n]+/g, " "), content: Buffer.from(body.attachment.base64, "base64") }] : undefined,
       });
     } catch (err) {
-      throw new HttpError(502, `The mail server did not accept the message: ${(err as Error).message}`);
+      req.log.error(err, "emailing a file failed");
+      throw new HttpError(502, user.isAdmin ? `The mail server did not accept the message: ${(err as Error).message}` : "The mail server did not accept the message. Ask a workspace admin to check the mail settings.");
     }
     return { ok: true, sent: body.to.length, id: id(6) };
   });

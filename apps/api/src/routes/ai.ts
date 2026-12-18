@@ -270,6 +270,10 @@ function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running
   };
 }
 
+/** The service's address stays with admins: it can name internal hosts or carry credentials. */
+const aiErrorFor = (user: { isAdmin: boolean }, message: string) =>
+  user.isAdmin ? message : message.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"')]+/gi, "the AI service");
+
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/config", async (req) => {
     const ctx = await getCtx(req);
@@ -446,7 +450,7 @@ export async function aiRoutes(app: FastifyInstance) {
       if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
       else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
-        send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
+        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : "The AI request failed" });
       }
     } finally {
       finish();
@@ -555,7 +559,7 @@ export async function aiRoutes(app: FastifyInstance) {
       if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
       else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
-        send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
+        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : "The AI request failed" });
       }
     } finally {
       finish();

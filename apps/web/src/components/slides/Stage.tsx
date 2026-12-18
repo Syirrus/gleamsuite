@@ -261,6 +261,20 @@ export function Stage({
         else bottom = top + h;
         active.h.length = 0;
       }
+      if (turn) {
+        // The box was worked out along the element's own edges. Its centre moved along those edges too, so the
+        // move is turned back to the slide before the box is placed: the edge opposite the handle stays put.
+        const mx = (left + right) / 2 - (o.x + o.w / 2);
+        const my = (top + bottom) / 2 - (o.y + o.h / 2);
+        const cx = o.x + o.w / 2 + mx * Math.cos(turn) - my * Math.sin(turn);
+        const cy = o.y + o.h / 2 + mx * Math.sin(turn) + my * Math.cos(turn);
+        const w = right - left;
+        const h = bottom - top;
+        left = cx - w / 2;
+        top = cy - h / 2;
+        right = left + w;
+        bottom = top + h;
+      }
       next[o.id] = {
         ...o, x: Math.round(left), y: Math.round(top), w: Math.round(right - left), h: Math.round(bottom - top),
       };

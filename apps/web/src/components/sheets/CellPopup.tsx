@@ -48,7 +48,8 @@ export function CellPopup({ store, target, onClose }: { store: SheetStore; targe
   if (target.kind === "list") {
     const values = store.validationAt(target.row, target.col)?.values ?? [];
     const pick = (value: string) => {
-      store.setRaw(target.row, target.col, value);
+      // Written exactly as listed, so a choice such as "12,50" still equals its list entry afterwards.
+      store.setRaw(target.row, target.col, value, undefined, true);
       onClose();
       store.focusGrid();
     };

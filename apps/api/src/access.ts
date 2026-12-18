@@ -88,6 +88,19 @@ export async function resolveAccess(ctx: Ctx, fileId: string): Promise<{ file: F
 export async function requireAccess(ctx: Ctx, fileId: string, needed: Role) {
   const access = await resolveAccess(ctx, fileId);
   if (!access || !access.role) throw notFound();
+  // Trashing a file withdraws it from everyone it was shared with; only owners still reach it, to restore or delete it.
+  if (access.file.trashed_at && access.role !== "owner") throw notFound();
   if (!roleAtLeast(access.role, needed)) throw forbidden();
   return access as { file: FileRow; role: Role; chain: FileRow[] };
+}
+
+/**
+ * The role a person or a set of unlocked share links has on a file right now, or null: when access was removed,
+ * the link expired or was deleted, the file was trashed or deleted, or the account was deactivated.
+ */
+export async function liveRole(userId: string | null, linkIds: string[], fileId: string): Promise<Role | null> {
+  if (userId && !(await db.query("select 1 from users where id = $1 and disabled_at is null", [userId]))[0]) return null;
+  const access = await resolveAccess({ user: userId ? ({ id: userId } as Ctx["user"]) : null, linkIds }, fileId);
+  if (!access || !access.role || access.file.trashed_at) return null;
+  return access.role;
 }

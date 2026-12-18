@@ -516,7 +516,16 @@ export default function SlidesEditor({ id }: { id: string }) {
       toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
     }
   };
-  useImportOnOpen(!!doc && state.synced && !readOnly, (file) => importPptxFile(file, true), (m) => toast(m, "error"));
+  // A link can carry ?import=, so a deck that already has content is only replaced after asking.
+  useImportOnOpen(
+    !!doc && state.synced && !readOnly,
+    async (file) => {
+      const untouched = slides.length <= 1 && !slides[0]?.elements.some((e) => !e.role);
+      if (!untouched && !window.confirm(`Replace every slide in this presentation with "${file.name}"?`)) return;
+      await importPptxFile(file, true);
+    },
+    (m) => toast(m, "error"),
+  );
 
   // A deck made from a template is filled once, and only while it is still a single slide with nothing added to it.
   useTemplateOnOpen(!!doc && state.synced && !readOnly, "slides", (template) => {

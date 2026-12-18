@@ -17,6 +17,8 @@ export interface Template {
     dropdown?: { col: number; values: string[] };
     /** Columns shown as money. */
     currency?: number[];
+    /** Cells shown as a percentage, as [row, column]. */
+    percent?: [number, number][];
   };
   /** Slides: the title slide, then one slide per entry. */
   slides?: { title: string; subtitle: string; outline: { title: string; bullets: string[]; notes: string }[] };
@@ -134,6 +136,7 @@ export const TEMPLATES: Template[] = [
       ],
       widths: [280, 100, 110, 120],
       currency: [2, 3],
+      percent: [[6, 3]],
     },
   },
   {

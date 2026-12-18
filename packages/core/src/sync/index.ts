@@ -19,6 +19,8 @@ export const MESSAGE_QUERY_AWARENESS = 3;
 
 /** Close codes the web client reacts to. */
 export const CLOSE_RELOAD = 4001; // document was replaced (version restore): discard local state
+const MAX_AWARENESS_BYTES = 16 * 1024;
+const MAX_CLIENTS_PER_CONN = 4;
 export const CLOSE_UNAUTHORIZED = 4003; // ticket missing, invalid or expired
 
 export interface SyncConnection {
@@ -30,6 +32,8 @@ interface ConnState {
   canWrite: boolean;
   /** Awareness client ids announced over this connection. */
   clients: Set<number>;
+  /** Who the server knows this connection as; written over the name a client sends with its presence. */
+  user?: unknown;
 }
 
 export interface RoomEvents {
@@ -95,8 +99,8 @@ export class Room {
   }
 
   /** Registers a connection and sends it the opening handshake. */
-  connect(conn: SyncConnection, canWrite: boolean): void {
-    this.conns.set(conn, { canWrite, clients: new Set() });
+  connect(conn: SyncConnection, canWrite: boolean, user?: unknown): void {
+    this.conns.set(conn, { canWrite, clients: new Set(), user });
 
     const enc = encoding.createEncoder();
     encoding.writeVarUint(enc, MESSAGE_SYNC);
@@ -136,7 +140,8 @@ export class Room {
       }
       if (encoding.length(enc) > 1) conn.send(encoding.toUint8Array(enc));
     } else if (type === MESSAGE_AWARENESS) {
-      awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), conn);
+      const update = this.ownAwareness(conn, state, decoding.readVarUint8Array(decoder));
+      if (update) awarenessProtocol.applyAwarenessUpdate(this.awareness, update, conn);
     } else if (type === MESSAGE_QUERY_AWARENESS) {
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, MESSAGE_AWARENESS);
@@ -146,6 +151,35 @@ export class Room {
       );
       conn.send(encoding.toUint8Array(enc));
     }
+  }
+
+  /**
+   * Presence sent by a client, limited to what is its own: small, about a few client ids of this connection only,
+   * and carrying the identity the server knows it by instead of whatever name it sent. Null drops the message.
+   */
+  private ownAwareness(conn: SyncConnection, state: { clients: Set<number>; user?: unknown }, update: Uint8Array): Uint8Array | null {
+    if (update.byteLength > MAX_AWARENESS_BYTES) return null;
+    const decoder = decoding.createDecoder(update);
+    const out = encoding.createEncoder();
+    const count = decoding.readVarUint(decoder);
+    if (count > MAX_CLIENTS_PER_CONN) return null;
+    encoding.writeVarUint(out, count);
+    const fresh = new Set<number>();
+    for (let i = 0; i < count; i++) {
+      const clientId = decoding.readVarUint(decoder);
+      const clock = decoding.readVarUint(decoder);
+      const parsed: unknown = JSON.parse(decoding.readVarString(decoder));
+      if (!state.clients.has(clientId)) {
+        for (const [other, s] of this.conns) if (other !== conn && s.clients.has(clientId)) return null;
+        fresh.add(clientId);
+      }
+      if (parsed !== null && typeof parsed === "object" && state.user !== undefined) (parsed as { user?: unknown }).user = state.user;
+      encoding.writeVarUint(out, clientId);
+      encoding.writeVarUint(out, clock);
+      encoding.writeVarString(out, JSON.stringify(parsed));
+    }
+    if (state.clients.size + fresh.size > MAX_CLIENTS_PER_CONN) return null;
+    return encoding.toUint8Array(out);
   }
 
   disconnect(conn: SyncConnection): void {

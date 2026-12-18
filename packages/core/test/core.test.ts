@@ -93,7 +93,7 @@ describe("sync room", () => {
 describe("openai-compatible provider", () => {
   it("adds /v1 to a bare host and rejects empty replies", async () => {
     const { normalizeBaseUrl, OpenAICompatibleProvider } = await import("../src/ai/openai-compatible");
-    expect(normalizeBaseUrl("http://192.168.1.110:1234")).toBe("http://192.168.1.110:1234/v1");
+    expect(normalizeBaseUrl("http://192.0.2.10:1234")).toBe("http://192.0.2.10:1234/v1");
     expect(normalizeBaseUrl("http://host:1234/")).toBe("http://host:1234/v1");
     expect(normalizeBaseUrl("https://openrouter.ai/api/v1/")).toBe("https://openrouter.ai/api/v1");
 

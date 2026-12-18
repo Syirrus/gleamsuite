@@ -441,13 +441,13 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "add_element",
       description:
-        "Add a text box, a shape or a picture to an existing slide. Shapes may contain text. A picture needs src: the web address (https) of an image the user gave or that is already used in this deck; never invent an address.",
+        "Add a text box, a shape or a picture to an existing slide. Shapes may contain text. A picture needs src, copied exactly from a picture already in this deck; pictures from anywhere else cannot be added.",
       parameters: {
         type: "object",
         properties: {
           slide: { type: "integer", description: SLIDE },
           type: { type: "string", enum: ["text", "rect", "ellipse", "image"] },
-          src: { type: "string", description: "For a picture: its https address" },
+          src: { type: "string", description: "For a picture: the src of a picture already in this deck" },
           ...ELEMENT_STYLE,
         },
         required: ["slide", "type", "x", "y", "w", "h"],
@@ -1077,7 +1077,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "You are an assistant inside a presentation editor. You help by reading the deck and by proposing edits through the tools.",
       "How edits work: every tool except read_slide only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
-      "Pictures, video and audio already on a slide can be moved, resized, turned, reordered and deleted like any element. A new picture can be added only from a web address the user gave; new video or audio cannot be added, and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
+      "Pictures, video and audio already on a slide can be moved, resized, turned, reordered and deleted like any element. A picture already in the deck can be placed again on any slide; new pictures, video or audio cannot be added, and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
       "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
       "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
       AGENT_RULES,

@@ -101,7 +101,13 @@ export function replaceMatches(editor: Editor, replacement: string, all: boolean
     if (replacement) tr.insertText(replacement, match.from, match.to);
     else tr.delete(match.from, match.to);
   }
-  // After a single replacement the next match takes the same place in the list.
   editor.view.dispatch(tr.setMeta(findKey, { current: state.current }));
+  if (!all) {
+    // Move on to the first match after the new text, so text that was just put in is never replaced again.
+    const after = targets[0]!.from + replacement.length;
+    const matches = findKey.getState(editor.state)?.matches ?? [];
+    const next = matches.findIndex((m) => m.from >= after);
+    editor.view.dispatch(editor.state.tr.setMeta(findKey, { current: next < 0 ? 0 : next }));
+  }
   return targets.length;
 }

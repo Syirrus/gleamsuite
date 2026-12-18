@@ -3,9 +3,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db";
-import { createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
+import { SESSION_COOKIE, createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
 import { mailReady, sendResetLink } from "../mail";
-import { HttpError, hashPassword, id, rateLimiter, verifyPassword } from "../util";
+import { HttpError, hashPassword, id, rateLimiter, sha256, verifyPassword } from "../util";
 
 const credentials = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -13,6 +13,9 @@ const credentials = z.object({
 });
 
 const allowAttempt = rateLimiter(10, 10 * 60 * 1000);
+// These do not depend on the caller's address, which a caller can make up.
+const allowAccount = rateLimiter(20, 10 * 60 * 1000);
+const allowSignups = rateLimiter(40, 60 * 60 * 1000);
 
 export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/status", async () => {
@@ -23,30 +26,27 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/auth/register", async (req, reply) => {
     const body = credentials.extend({ name: z.string().trim().min(1).max(80) }).parse(req.body);
-    if (!allowAttempt(`register:${req.ip}`)) throw new HttpError(429, "Too many attempts. Try again later.");
+    if (!allowAttempt(`register:${req.ip}`) || !allowSignups("all")) throw new HttpError(429, "Too many attempts. Try again later.");
     const count = await db.query<{ n: number }>("select count(*)::int as n from users");
     const first = (count[0]?.n ?? 0) === 0;
     if (!config.allowSignup && !first) throw new HttpError(403, "Sign-ups are closed for this workspace");
     const existing = await db.query("select 1 from users where email = $1", [body.email]);
     if (existing.length) throw new HttpError(409, "An account with that email already exists");
     const userId = id();
-    // The first account owns the workspace.
-    await db.query("insert into users (id, email, name, password_hash, is_admin, quota_bytes) values ($1, $2, $3, $4, $5, $6)", [
-      userId,
-      body.email,
-      body.name,
-      await hashPassword(body.password),
-      first,
-      config.defaultQuotaBytes,
-    ]);
+    // The first account owns the workspace. Decided inside the insert, so two sign-ups at once cannot both get it.
+    await db.query(
+      `insert into users (id, email, name, password_hash, is_admin, quota_bytes)
+       select $1, $2, $3, $4, not exists (select 1 from users), $5`,
+      [userId, body.email, body.name, await hashPassword(body.password), config.defaultQuotaBytes],
+    );
     await createSession(reply, userId);
     const rows = await db.query("select * from users where id = $1", [userId]);
     return { user: await toUser(rows[0]) };
   });
 
   app.post("/auth/login", async (req, reply) => {
-    const body = z.object({ email: z.string().trim().toLowerCase(), password: z.string() }).parse(req.body);
-    if (!allowAttempt(`login:${req.ip}:${body.email}`)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
+    const body = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200) }).parse(req.body);
+    if (!allowAttempt(`login:${req.ip}:${body.email}`) || !allowAccount(`login:${body.email}`)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
     const rows = await db.query("select * from users where email = $1", [body.email]);
     const ok = await verifyPassword(body.password, rows[0]?.password_hash ?? null);
     if (!rows[0] || !ok) throw new HttpError(401, "Wrong email or password");
@@ -86,10 +86,15 @@ export async function authRoutes(app: FastifyInstance) {
     if (body.notifyComments !== undefined) await db.query("update users set notify_comments = $2 where id = $1", [user.id, body.notifyComments]);
     if (body.newPassword) {
       const rows = await db.query("select password_hash from users where id = $1", [user.id]);
+      if (!allowAccount(`password:${user.id}`)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
       if (!(await verifyPassword(body.currentPassword ?? "", rows[0].password_hash))) {
         throw new HttpError(400, "Current password is incorrect");
       }
       await db.query("update users set password_hash = $2 where id = $1", [user.id, await hashPassword(body.newPassword)]);
+      // The old password stops working everywhere else: other browsers are signed out and pending reset links die.
+      const current = req.cookies[SESSION_COOKIE];
+      await db.query("delete from sessions where user_id = $1 and id <> $2", [user.id, current ? sha256(current) : ""]);
+      await db.query("delete from password_resets where user_id = $1", [user.id]);
     }
     const rows = await db.query("select * from users where id = $1", [user.id]);
     return { user: await toUser(rows[0]) };

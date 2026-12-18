@@ -11,6 +11,7 @@ import { HttpError, hashPassword, id, notFound, rateLimiter, verifyPassword } fr
 
 const grantRole = z.enum(["viewer", "commenter", "editor"]);
 const allowUnlock = rateLimiter(10, 10 * 60 * 1000);
+const allowLink = rateLimiter(30, 10 * 60 * 1000);
 
 const toLink = (row: any): ShareLink => ({
   id: row.id,
@@ -32,13 +33,13 @@ export async function sharingRoutes(app: FastifyInstance) {
        from permissions p join users u on u.id = p.user_id where p.file_id = $1 order by u.name`,
       [fileId],
     );
-    // Link tokens are credentials: only people who can already edit get to see them.
-    const links = role === "owner" || role === "editor"
+    // Link tokens are credentials and email addresses are private: both are for the owner only.
+    const links = role === "owner"
       ? (await db.query("select * from share_links where file_id = $1 order by created_at", [fileId])).map(toLink)
       : [];
     return {
-      owner: { id: owner.id, name: owner.name, email: role === "owner" || ctx.user ? owner.email : "" },
-      permissions: ctx.user ? permissions : [],
+      owner: { id: owner.id, name: owner.name, email: role === "owner" ? owner.email : "" },
+      permissions: role === "owner" ? permissions : ctx.user ? permissions.map((p) => ({ ...p, email: "" })) : [],
       links,
     };
   });
@@ -134,7 +135,8 @@ export async function sharingRoutes(app: FastifyInstance) {
       throw new HttpError(404, "This link does not exist or has expired");
     }
     if (link.password_hash) {
-      if (!allowUnlock(`${req.ip}:${link.id}`)) throw new HttpError(429, "Too many attempts. Try again later.");
+      // The second limit is per link whatever the caller's address, which a caller can make up.
+      if (!allowUnlock(`${req.ip}:${link.id}`) || !allowLink(link.id)) throw new HttpError(429, "Too many attempts. Try again later.");
       if (!(await verifyPassword(body.password ?? "", link.password_hash))) throw new HttpError(401, "Wrong password");
     }
     grantLink(req, reply, link.id);

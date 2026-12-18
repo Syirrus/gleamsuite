@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { canEdit, colorFor, isEditorKind, type Collaborator, type Role } from "@gleamsuite/core";
 import { CLOSE_UNAUTHORIZED, CLOSE_RELOAD, type SyncConnection } from "@gleamsuite/core/sync";
 import { getCtx } from "../auth";
-import { requireAccess, toMeta } from "../access";
+import { liveRole, requireAccess, toMeta } from "../access";
 import { config } from "../config";
 import { currentEpoch, getRoom, noteEditor } from "../rooms";
 import { HttpError, id, sign, verify } from "../util";
@@ -11,11 +11,20 @@ interface Ticket {
   fileId: string;
   role: Role;
   userId: string | null;
+  /** The share links this browser had unlocked, so access can be checked again without its cookies. */
+  linkIds: string[];
+  /** Who this is, as other people see them. Set here, never taken from the client. */
+  user: Collaborator;
   epoch: number;
   exp: number;
 }
 
 const TICKET_TTL_MS = 12 * 60 * 60 * 1000;
+/** How often an open connection's access is looked up again. */
+const RECHECK_MS = 60_000;
+/** Per connection, in any ten seconds. Far above what editing produces. */
+const MAX_MESSAGES = 4000;
+const MAX_BYTES = 48 * 1024 * 1024;
 
 export async function collabRoutes(app: FastifyInstance) {
   /** Issues a signed ticket for the WebSocket; the socket itself carries no cookies. */
@@ -28,7 +37,10 @@ export async function collabRoutes(app: FastifyInstance) {
     const user: Collaborator = ctx.user
       ? { id: ctx.user.id, name: ctx.user.name, color: ctx.user.color }
       : { id: null, name: "Guest", color: colorFor(id(4)) };
-    const ticket: Ticket = { fileId, role, userId: ctx.user?.id ?? null, epoch: await currentEpoch(fileId), exp: Date.now() + TICKET_TTL_MS };
+    const ticket: Ticket = {
+      fileId, role, userId: ctx.user?.id ?? null, linkIds: ctx.linkIds.slice(0, 50), user,
+      epoch: await currentEpoch(fileId), exp: Date.now() + TICKET_TTL_MS,
+    };
     return { ticket: sign(ticket), wsUrl: config.publicWsUrl, role, user, file: toMeta(file, role) };
   });
 
@@ -39,7 +51,7 @@ export async function collabRoutes(app: FastifyInstance) {
       socket.close(CLOSE_UNAUTHORIZED, "invalid ticket");
       return;
     }
-    const writable = canEdit(ticket.role);
+    let writable = false;
     const conn: SyncConnection = {
       send: (data) => {
         if (socket.readyState === socket.OPEN) socket.send(data, { binary: true });
@@ -51,10 +63,21 @@ export async function collabRoutes(app: FastifyInstance) {
     let queue: Uint8Array[] | null = [];
     let room: Awaited<ReturnType<typeof getRoom>> = null;
     let closed = false;
+    let windowStart = Date.now();
+    let messages = 0;
+    let volume = 0;
 
     socket.on("message", (data: Buffer | ArrayBuffer | Buffer[]) => {
       const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? Buffer.from(data) : data;
       const message = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const now = Date.now();
+      if (now - windowStart > 10_000) [windowStart, messages, volume] = [now, 0, 0];
+      messages++;
+      volume += message.byteLength;
+      if (messages > MAX_MESSAGES || volume > MAX_BYTES || (queue && queue.length >= 200)) {
+        socket.close(1008, "too much traffic");
+        return;
+      }
       if (queue) queue.push(message);
       else {
         try {
@@ -70,21 +93,39 @@ export async function collabRoutes(app: FastifyInstance) {
       if (socket.readyState === socket.OPEN) socket.ping();
     }, 30_000);
 
+    // Access can be taken away while the document is open: look it up again every minute.
+    const recheck = setInterval(() => {
+      void liveRole(ticket.userId, ticket.linkIds ?? [], fileId)
+        .then((role) => {
+          if (closed) return;
+          if (!role) socket.close(CLOSE_UNAUTHORIZED, "access removed");
+          // A changed role takes effect by reloading with a fresh ticket.
+          else if (canEdit(role) !== writable) socket.close(CLOSE_RELOAD, "access changed");
+        })
+        .catch(() => {});
+    }, RECHECK_MS);
+
     socket.on("close", () => {
       closed = true;
       clearInterval(alive);
+      clearInterval(recheck);
       room?.room.disconnect(conn);
     });
     socket.on("error", () => socket.terminate());
 
     void (async () => {
       try {
+        // The ticket says who this is; what they may do is looked up now, so a kept ticket stops working with the access.
+        const role = await liveRole(ticket.userId, ticket.linkIds ?? [], fileId);
+        if (closed) return;
+        if (!role) return socket.close(CLOSE_UNAUTHORIZED, "access removed");
+        writable = canEdit(role);
         room = await getRoom(fileId);
         if (closed) return;
         if (!room) return socket.close(CLOSE_UNAUTHORIZED, "file not found");
         // A stale ticket means the document was replaced after this client loaded it.
         if (room.epoch !== ticket.epoch) return socket.close(CLOSE_RELOAD, "document replaced");
-        room.room.connect(conn, writable);
+        room.room.connect(conn, writable, ticket.user);
         const pending = queue ?? [];
         queue = null;
         for (const message of pending) room.room.receive(conn, message);

@@ -24,7 +24,17 @@ export async function buildApp() {
   await initRooms();
 
   const app = Fastify({
-    logger: { level: config.isProd ? "info" : "warn" },
+    logger: {
+      level: config.isProd ? "info" : "warn",
+      // Tickets and share-link tokens travel in addresses; they are not written to the log.
+      serializers: {
+        req: (req) => ({
+          method: req.method,
+          url: String(req.url ?? "").replace(/([?&]ticket=)[^&]+/, "$1…").replace(/(\/api\/links\/)[^/?]+/, "$1…"),
+          remoteAddress: req.ip,
+        }),
+      },
+    },
     trustProxy: true,
     bodyLimit: 1024 * 1024,
   });
@@ -33,7 +43,7 @@ export async function buildApp() {
   app.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
 
   await app.register(cookie);
-  await app.register(websocket, { options: { maxPayload: 64 * 1024 * 1024 } });
+  await app.register(websocket, { options: { maxPayload: 16 * 1024 * 1024 } });
 
   app.setErrorHandler((err: any, req, reply) => {
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });

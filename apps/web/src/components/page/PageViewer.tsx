@@ -16,6 +16,8 @@ export function PageViewer({ id }: { id: string }) {
   const [problems, setProblems] = React.useState<string[]>([]);
   const [round, setRound] = React.useState(0);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  const loads = React.useRef(0);
+  const [left, setLeft] = React.useState(false);
 
   React.useEffect(() => {
     api<{ file: FileMeta }>(`/files/${id}`)
@@ -73,6 +75,8 @@ export function PageViewer({ id }: { id: string }) {
           variant="ghost"
           onClick={() => {
             setProblems([]);
+            loads.current = 0;
+            setLeft(false);
             setRound((r) => r + 1);
           }}
         >
@@ -94,10 +98,23 @@ export function PageViewer({ id }: { id: string }) {
           </ul>
         </div>
       )}
+      {left && (
+        <p className="m-auto max-w-md px-6 text-center text-sm text-muted">
+          The page tried to go to another address, so it was closed. Reload to open it again.
+        </p>
+      )}
       <iframe
         key={round}
         ref={frame}
         title={file.name}
+        hidden={left}
+        // A page may load once. A second load means it sent itself somewhere else, with whatever was typed into it.
+        onLoad={(e) => {
+          if (++loads.current === 2) {
+            e.currentTarget.src = "about:blank";
+            setLeft(true);
+          }
+        }}
         src={`/api/files/${file.id}/page`}
         // No allow-same-origin: the page gets an origin of its own and cannot reach this site as the viewer.
         sandbox="allow-scripts"

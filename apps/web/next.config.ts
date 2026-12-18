@@ -9,6 +9,21 @@ const config: NextConfig = {
   poweredByHeader: false,
   // Development only: other names this machine is opened by (a network address, a Tailscale name), comma separated.
   allowedDevOrigins: (process.env.DEV_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
+  // No other site may put GleamSuite in a frame, and browsers never guess a file's type.
+  async headers() {
+    return [
+      {
+        // Not /api: files and pages served from there carry stricter rules of their own, which these would replace.
+        source: "/((?!api/).*)",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
+  },
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },

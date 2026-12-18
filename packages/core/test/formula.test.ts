@@ -632,7 +632,9 @@ describe("dates", () => {
     expect(commaNumberToPlain("1.234 €")).toBe("€1234");
     expect(commaNumberToPlain("€12,50")).toBe("€12.50");
     expect(commaNumberToPlain("12.5")).toBeNull();
-    expect(commaNumberToPlain("1.234")).toBeNull();
+    expect(commaNumberToPlain("1.234")).toBe("1234");
+    expect(commaNumberToPlain("1.234.567")).toBe("1234567");
+    expect(commaNumberToPlain("1.23")).toBeNull();
     expect(commaNumberToPlain("a,b")).toBeNull();
     expect(commaNumberToPlain("1,2,3")).toBeNull();
     expect(commaNumberToPlain("Berlin, Paris")).toBeNull();

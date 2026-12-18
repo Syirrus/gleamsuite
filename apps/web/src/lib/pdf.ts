@@ -9,7 +9,11 @@ export function usePdfDownload(): boolean {
   React.useEffect(() => {
     known ??= api<{ pdf: boolean }>("/convert/status").then(
       (res) => res.pdf,
-      () => false,
+      () => {
+        // One failed check must not hide the menu item until the page is reloaded.
+        known = null;
+        return false;
+      },
     );
     let live = true;
     void known.then((pdf) => {

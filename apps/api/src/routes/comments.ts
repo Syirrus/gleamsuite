@@ -6,7 +6,10 @@ import { ancestry, requireAccess } from "../access";
 import { config } from "../config";
 import { db } from "../db";
 import { mailReady, sendMail, workspaceName } from "../mail";
-import { HttpError, forbidden, id, notFound } from "../util";
+import { HttpError, forbidden, id, notFound, rateLimiter } from "../util";
+
+const allowComment = rateLimiter(30, 5 * 60 * 1000);
+const allowFileComments = rateLimiter(200, 5 * 60 * 1000);
 
 const toComment = (row: any): Comment => ({
   id: row.id,
@@ -40,22 +43,30 @@ async function peopleWithAccess(fileId: string): Promise<Person[]> {
   );
 }
 
+const sendOne = (message: Parameters<typeof sendMail>[0]) => sendMail(message).catch((err) => console.error("[comments] a notice was not sent:", (err as Error).message));
+
 const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_]/u.test(ch);
 
 /** The people a comment mentions: "@Full Name" or "@email", for people who can open the file. */
 export function mentioned(body: string, people: Person[]): Person[] {
   const text = body.toLowerCase();
-  return people.filter((p) =>
-    [p.name, p.email].some((label) => {
+  // Where each person is named, and how long the name is there. At one place only the longest name counts,
+  // so "@Ann Lee" does not also reach someone called Ann.
+  const hits: { person: Person; at: number; length: number }[] = [];
+  for (const person of people) {
+    for (const label of [person.name, person.email]) {
       const needle = `@${label.trim().toLowerCase()}`;
-      if (needle.length < 2) return false;
+      if (needle.length < 2) continue;
       for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
-        // "@Ann" must not match inside "@Anna".
-        if (!isWordChar(text[i + needle.length])) return true;
+        // "@Ann" must not match inside "@Anna", and the "@" inside an email address is not a mention.
+        if (!isWordChar(text[i + needle.length]) && !isWordChar(text[i - 1])) hits.push({ person, at: i, length: needle.length });
       }
-      return false;
-    }),
-  );
+    }
+  }
+  const longest = new Map<number, number>();
+  for (const hit of hits) longest.set(hit.at, Math.max(longest.get(hit.at) ?? 0, hit.length));
+  const found = new Set(hits.filter((hit) => hit.length === longest.get(hit.at)).map((hit) => hit.person));
+  return people.filter((p) => found.has(p));
 }
 
 const EDITOR_PATH: Record<string, string> = { doc: "docs", sheet: "sheets", slides: "slides" };
@@ -79,7 +90,8 @@ async function notify(fileId: string, comment: { body: string; quote: string | n
   const link = EDITOR_PATH[file.kind] ? `${config.publicWebUrl}/${EDITOR_PATH[file.kind]}/${fileId}` : `${config.publicWebUrl}/drive`;
   for (const person of to) {
     const mention = reasons.get(person.id) === "mention";
-    await sendMail({
+    // One address the mail server refuses must not stop the others.
+    await sendOne({
       to: person.email,
       subject: `${author.name} ${mention ? "mentioned you in" : "replied in"} "${file.name}"`,
       text: [
@@ -119,6 +131,8 @@ export async function commentRoutes(app: FastifyInstance) {
   app.post("/files/:id/comments", async (req) => {
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
+    // Each comment can send mail, so nobody posts them in bulk.
+    if (!allowComment(`${ctx.user?.id ?? `guest:${req.ip}`}:${fileId}`) || !allowFileComments(fileId)) throw new HttpError(429, "Too many comments at once. Wait a few minutes.");
     const body = z
       .object({
         body: z.string().trim().min(1).max(5000),

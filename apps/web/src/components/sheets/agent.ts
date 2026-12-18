@@ -64,7 +64,8 @@ function colIndex(value: unknown): number {
   return nameToCol(name);
 }
 
-const BARE_CALL = /^\s*([A-Za-z][A-Za-z0-9.]*)\s*\(.*\)\s*$/;
+// No space before the bracket: "DATE(2026,3,9)" is a call, "Max (kg)" is a label.
+const BARE_CALL = /^\s*([A-Za-z][A-Za-z0-9.]*)\(.*\)\s*$/;
 /** A value for a cell. A function call without its "=" would land as text, so it is sent back instead. */
 const text = (value: unknown): string => {
   const s = value === null || value === undefined ? "" : String(value);

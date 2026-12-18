@@ -1,6 +1,6 @@
 import type { Cell, Workbook } from "exceljs";
 import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
-import { DATE_FORMATS, MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
+import { DATE_FORMATS, MAX_COLS, formatDate, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
 import { dateKind, valueText } from "./format";
 import type { SheetStore } from "./store";
@@ -27,7 +27,12 @@ export function exportCsv(store: SheetStore): void {
   if (used) {
     for (let r = 0; r <= used.r2; r++) {
       const row: string[] = [];
-      for (let c = 0; c <= used.c2; c++) row.push(valueText(store.getValue(r, c)));
+      for (let c = 0; c <= used.c2; c++) {
+        const value = store.getValue(r, c);
+        // A date is written as a date (2026-03-09), not as the day number behind it.
+        const kind = typeof value === "number" ? store.dateKindAt(r, c) : null;
+        row.push(kind ? formatDate(value as number, kind === "datetime") : valueText(value));
+      }
       rows.push(row);
     }
   }
@@ -119,7 +124,16 @@ export async function exportXlsx(store: SheetStore): Promise<void> {
 
 /** The workbook as an .xlsx file. */
 export const buildXlsx = (store: SheetStore) =>
-  buildXlsxFrom({ cells: store.cells, sheets: store.sheets, cols: store.cols, getValue: (r, c, id) => store.getValue(r, c, id), name: store.collab.file.name });
+  buildXlsxFrom({
+    cells: store.cells,
+    sheets: store.sheets,
+    cols: store.cols,
+    getValue: (r, c, id) => store.getValue(r, c, id),
+    name: store.collab.file.name,
+    dv: store.dv,
+    defaults: store.defaults,
+    dateKindAt: (r, c, id) => store.dateKindAt(r, c, id),
+  });
 
 /** What the .xlsx writer needs: the open editor's store, or the saved state of a spreadsheet that is not open. */
 export interface XlsxSource {

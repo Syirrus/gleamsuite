@@ -101,9 +101,11 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
 
   // A file opened from Drive as a spreadsheet fills the new, empty sheet directly.
   useImportOnOpen(
-    !!store && !!collab && !collab.readOnly,
+    !!store && !!collab && state.synced && !collab.readOnly,
     async (file) => {
       if (!store) return;
+      // A link can carry ?import=, so a spreadsheet that already has content is only changed after asking.
+      if (store.cells.size > 0 && !window.confirm(`Import "${file.name}" into this spreadsheet? It already has content.`)) return;
       if (/\.xlsx$/i.test(file.name)) return onFile(file);
       const complete = importCsv(store, await file.text(), "current", file.name);
       toast(complete ? `Imported ${file.name}` : "The file is very large, so only the first part was imported");
@@ -121,6 +123,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       sheet.rows.forEach((row, r) => row.forEach((text, c) => text && store.setRaw(r, c, text)));
       store.applyStyle({ bold: true }, false, { r1: 0, c1: 0, r2: 0, c2: width - 1 });
       for (const col of sheet.currency ?? []) store.applyStyle({ format: "currency" }, false, { r1: 1, c1: col, r2: last, c2: col });
+      for (const [r, c] of sheet.percent ?? []) store.applyStyle({ format: "percent" }, false, { r1: r, c1: c, r2: r, c2: c });
       sheet.widths?.forEach((w, col) => store.setColWidth(col, w));
       if (sheet.dropdown) store.setValidation({ r1: 1, c1: sheet.dropdown.col, r2: 200, c2: sheet.dropdown.col }, { kind: "list", values: sheet.dropdown.values, strict: true });
       store.setFrozen(1);

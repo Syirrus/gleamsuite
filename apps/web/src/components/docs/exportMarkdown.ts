@@ -105,7 +105,19 @@ function block(node: JSONContent): string {
   }
 }
 
+/** The headings of the document as a nested list, standing in for its table of contents. */
+function contents(doc: JSONContent): string {
+  return (doc.content ?? [])
+    .filter((n) => n.type === "heading" && Number(n.attrs?.level) <= 3)
+    .map((n) => ({ level: Number(n.attrs?.level), text: plainText(n).trim() }))
+    .filter((h) => h.text)
+    .map((h) => `${"  ".repeat(h.level - 1)}- ${h.text}`)
+    .join("\n");
+}
+
+const plainText = (node: JSONContent): string => node.text ?? (node.content ?? []).map(plainText).join("");
+
 /** Writes a document as Markdown. Colours, fonts, sizes, alignment and picture placement have no Markdown form and are left out. */
 export function docToMarkdown(doc: JSONContent): string {
-  return (doc.content ?? []).map(block).filter((b) => b.trim()).join("\n\n") + "\n";
+  return (doc.content ?? []).map((n) => (n.type === "toc" ? contents(doc) : block(n))).filter((b) => b.trim()).join("\n\n") + "\n";
 }

@@ -644,6 +644,28 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "insert_table_of_contents",
+      description: "Put a table of contents just before a block. It lists the document's headings (levels 1 to 3) and keeps itself up to date, so never type one by hand.",
+      parameters: {
+        type: "object",
+        properties: { before_block: { type: "integer", description: "The block the table of contents goes in front of" } },
+        required: ["before_block"],
+      },
+    },
+    {
+      name: "set_page_setup",
+      description:
+        "Set the text printed at the top (header) and bottom (footer) of every page, and whether pages are numbered. They show in print, PDF and Word export. Give only what should change; an empty string removes a header or footer.",
+      parameters: {
+        type: "object",
+        properties: {
+          header: { type: "string" },
+          footer: { type: "string" },
+          page_numbers: { type: "boolean" },
+        },
+      },
+    },
+    {
       name: "set_picture",
       description:
         "Change a picture that is already in the document: its size, where it sits, or its position in the document. For a photo in the top right corner, as on a resume, use placement right, a width of about 20 to 30, and move_before_block 1.",

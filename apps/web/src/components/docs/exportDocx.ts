@@ -45,6 +45,8 @@ function imageType(mime: string, src: string): "png" | "jpg" | "gif" | "bmp" | n
 
 class Converter {
   private instances = 0;
+  /** The document's headings, for a table of contents. */
+  headings: { level: number; text: string }[] = [];
 
   constructor(private readonly d: Docx) {}
 
@@ -244,6 +246,11 @@ class Converter {
       }
       case "pageBreak":
         return [this.paragraph([new this.d.PageBreak()], null, ctx, false, { spacing: { after: 0 } })];
+      case "toc":
+        return [
+          this.paragraph([new TextRun({ text: "Contents", bold: true })], null, ctx, false),
+          ...this.headings.map((h) => this.paragraph([new TextRun({ text: h.text })], null, ctx, false, { indent: { left: 360 * (h.level - 1) }, spacing: { after: 40 } })),
+        ];
       case "horizontalRule":
         return [
           this.paragraph([], null, ctx, false, {
@@ -273,9 +280,34 @@ class Converter {
 }
 
 /** Converts the editor's JSON document to a .docx file. */
-export async function exportDocx(json: JSONContent, title: string): Promise<Blob> {
+export async function exportDocx(json: JSONContent, title: string, page?: { header: string; footer: string; numbers: boolean }): Promise<Blob> {
   const d = await import("docx");
   const converter = new Converter(d);
+  const plain = (node: JSONContent): string => node.text ?? (node.content ?? []).map(plain).join("");
+  converter.headings = (json.content ?? [])
+    .filter((n) => n.type === "heading" && Number(n.attrs?.level) <= 3)
+    .map((n) => ({ level: Number(n.attrs?.level), text: plain(n).trim() }))
+    .filter((h) => h.text);
+  const small = { size: 18, color: "555555" };
+  const headers = page?.header
+    ? { default: new d.Header({ children: [new d.Paragraph({ alignment: d.AlignmentType.CENTER, children: [new d.TextRun({ text: page.header, ...small })] })] }) }
+    : undefined;
+  const footers =
+    page && (page.footer || page.numbers)
+      ? {
+          default: new d.Footer({
+            children: [
+              new d.Paragraph({
+                tabStops: [{ type: d.TabStopType.RIGHT, position: d.TabStopPosition.MAX }],
+                children: [
+                  new d.TextRun({ text: page.footer, ...small }),
+                  ...(page.numbers ? [new d.TextRun({ children: ["\tPage ", d.PageNumber.CURRENT], ...small })] : []),
+                ],
+              }),
+            ],
+          }),
+        }
+      : undefined;
   const children = await converter.blocks(json.content, { indent: 0, quote: false });
 
   const doc = new d.Document({
@@ -294,7 +326,7 @@ export async function exportDocx(json: JSONContent, title: string): Promise<Blob
         },
       ],
     },
-    sections: [{ children: children.length ? children : [new d.Paragraph({})] }],
+    sections: [{ ...(headers ? { headers } : {}), ...(footers ? { footers } : {}), children: children.length ? children : [new d.Paragraph({})] }],
   });
   return d.Packer.toBlob(doc);
 }

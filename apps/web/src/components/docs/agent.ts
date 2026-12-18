@@ -6,6 +6,7 @@ import type { AIToolCall } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
+import type { PageSetup } from "./pageSetup";
 
 const CONTEXT_LIMIT = 24_000;
 const BLOCK_PREVIEW = 1200;
@@ -43,6 +44,8 @@ function label(node: PMNode): string {
       return "line";
     case "pageBreak":
       return "page break";
+    case "toc":
+      return "table of contents";
     default:
       return node.type.name;
   }
@@ -174,8 +177,16 @@ function findText(base: Base, find: string, all: boolean, verb: string): { from:
   return hits;
 }
 
+/** The header, footer and page numbering, which live beside the text. */
+export interface PageSetupAccess {
+  get: () => PageSetup;
+  set: (patch: Partial<PageSetup>) => void;
+}
+
 interface Step {
   summary: string;
+  /** A change outside the text, made when the edits are applied. */
+  effect?: () => void;
   /** Applies the edit to a transaction that started from the base document. */
   run: (tr: Transaction, editor: Editor) => void;
 }
@@ -278,7 +289,7 @@ export function insertMatching(editor: Editor, tr: Transaction, from: number, to
 
 const blockName = (a: Block, b: Block) => (a.n === b.n ? `block ${a.n}` : `blocks ${a.n}-${b.n}`);
 
-function plan(base: Base, call: AIToolCall): Step {
+function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
   const a = call.arguments;
   switch (call.name) {
     case "insert_content": {
@@ -524,6 +535,29 @@ function plan(base: Base, call: AIToolCall): Step {
         run: (tr) => void tr.insert(tr.mapping.map(block.from, -1), tr.doc.type.schema.nodes.pageBreak!.create()),
       };
     }
+    case "insert_table_of_contents": {
+      const block = blockAt(base, a.before_block, "before_block");
+      const type = base.doc.type.schema.nodes.toc ?? fail("A table of contents is not available in this document.");
+      if (base.blocks.some((b) => b.label === "table of contents")) fail("The document already has a table of contents; it updates itself.");
+      return {
+        summary: `Table of contents before block ${block.n} (${quote(block.text, 28)})`,
+        run: (tr) => void tr.insert(tr.mapping.map(block.from, -1), type.create()),
+      };
+    }
+    case "set_page_setup": {
+      const access = page ?? fail("Page setup is not available here.");
+      const patch: Partial<PageSetup> = {};
+      if (typeof a.header === "string") patch.header = a.header;
+      if (typeof a.footer === "string") patch.footer = a.footer;
+      if (typeof a.page_numbers === "boolean") patch.numbers = a.page_numbers;
+      const parts = [
+        patch.header !== undefined && (patch.header ? `header ${quote(patch.header)}` : "no header"),
+        patch.footer !== undefined && (patch.footer ? `footer ${quote(patch.footer)}` : "no footer"),
+        patch.numbers !== undefined && (patch.numbers ? "page numbers on" : "page numbers off"),
+      ].filter(Boolean);
+      if (!parts.length) fail("Give header, footer or page_numbers.");
+      return { summary: `Page setup: ${parts.join(", ")}`, run: () => {}, effect: () => access.set(patch) };
+    }
     case "replace_text": {
       const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
       const replace = typeof a.replace === "string" ? a.replace : fail("replace must be text.");
@@ -585,7 +619,7 @@ function diffBlocks(before: PMNode, after: PMNode, html: (node: PMNode) => strin
 }
 
 /** Connects the editing assistant to a document. */
-export function createDocAgent(editor: Editor, title: () => string): AgentConfig {
+export function createDocAgent(editor: Editor, title: () => string, page?: PageSetupAccess): AgentConfig {
   const snapshot = (): Base => {
     const { from, to } = editor.state.selection;
     return { doc: editor.state.doc, blocks: blocksOf(editor.state.doc), selection: { from, to } };
@@ -598,6 +632,10 @@ export function createDocAgent(editor: Editor, title: () => string): AgentConfig
       const { from, to } = base.selection;
       const selected = base.doc.textBetween(from, to, " ").trim();
       const meta: Record<string, string> = { title: title() };
+      const setup = page?.get();
+      if (setup?.header) meta.header = setup.header;
+      if (setup?.footer) meta.footer = setup.footer;
+      if (setup?.numbers) meta["page numbers"] = "on";
       if (selected) meta.selection = selected.slice(0, 400);
       const at = base.blocks.find((b) => base.selection.to >= b.from && base.selection.to <= b.to);
       if (at) meta.cursor = `in block ${at.n}`;
@@ -638,11 +676,11 @@ export function createDocAgent(editor: Editor, title: () => string): AgentConfig
       }
       return out.join("\n");
     },
-    describe: (call) => plan(base, call).summary,
+    describe: (call) => plan(base, call, page).summary,
     preview: (calls) => {
       const tr = editor.state.tr;
       // The edits are positioned against the document the assistant read, so the preview starts from it too.
-      if (editor.state.doc.eq(base.doc)) for (const call of calls) plan(base, call).run(tr, editor);
+      if (editor.state.doc.eq(base.doc)) for (const call of calls) plan(base, call, page).run(tr, editor);
       else fail("The document changed after the assistant read it. Ask again so it works from the current text.");
       const serializer = DOMSerializer.fromSchema(editor.schema);
       const html = (node: PMNode) => {
@@ -660,10 +698,11 @@ export function createDocAgent(editor: Editor, title: () => string): AgentConfig
       if (!editor.state.doc.eq(base.doc)) {
         fail("The document changed after the assistant read it. Ask again so it works from the current text.");
       }
-      const steps = calls.map((call) => plan(base, call));
+      const steps = calls.map((call) => plan(base, call, page));
       const tr = editor.state.tr;
       for (const step of steps) step.run(tr, editor);
-      editor.view.dispatch(tr.scrollIntoView());
+      if (tr.docChanged) editor.view.dispatch(tr.scrollIntoView());
+      for (const step of steps) step.effect?.();
       editor.commands.focus();
     },
   };

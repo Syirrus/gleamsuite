@@ -386,6 +386,83 @@ export const DocImage = Image.extend({
   },
 });
 
+interface Heading {
+  level: number;
+  text: string;
+  pos: number;
+}
+
+/** The headings a table of contents lists: levels 1 to 3 that have text. */
+export function headingsOf(doc: PMNode): Heading[] {
+  const out: Heading[] = [];
+  doc.forEach((node, pos) => {
+    const level = Number(node.attrs.level);
+    if (node.type.name === "heading" && level <= 3 && node.textContent.trim()) out.push({ level, text: node.textContent.trim(), pos });
+  });
+  return out;
+}
+
+/** A table of contents: lists the document's headings and keeps itself up to date. Click an entry to go there. */
+export const TableOfContents = Node.create({
+  name: "toc",
+  group: "block",
+  atom: true,
+  selectable: true,
+  parseHTML() {
+    return [{ tag: "div[data-toc]" }];
+  },
+  renderHTML() {
+    return ["div", { "data-toc": "", class: "doc-toc" }];
+  },
+  addNodeView() {
+    return ({ editor }) => {
+      const dom = document.createElement("div");
+      dom.className = "doc-toc";
+      dom.setAttribute("data-toc", "");
+      dom.contentEditable = "false";
+      let shown = "";
+      const draw = () => {
+        const headings = headingsOf(editor.state.doc);
+        const key = JSON.stringify(headings);
+        if (key === shown) return;
+        shown = key;
+        dom.replaceChildren();
+        const title = document.createElement("div");
+        title.className = "doc-toc-title";
+        title.textContent = "Contents";
+        dom.append(title);
+        if (!headings.length) {
+          const empty = document.createElement("div");
+          empty.className = "doc-toc-empty";
+          empty.textContent = "Headings you add to the document will be listed here.";
+          dom.append(empty);
+        }
+        for (const h of headings) {
+          const entry = document.createElement("a");
+          entry.className = "doc-toc-entry";
+          entry.dataset.level = String(h.level);
+          entry.textContent = h.text;
+          entry.href = "#";
+          entry.addEventListener("click", (e) => {
+            e.preventDefault();
+            const at = editor.view.nodeDOM(h.pos);
+            if (at instanceof HTMLElement) at.scrollIntoView({ block: "start", behavior: "smooth" });
+          });
+          dom.append(entry);
+        }
+      };
+      draw();
+      editor.on("update", draw);
+      return {
+        dom,
+        ignoreMutation: () => true,
+        stopEvent: (event) => event.type === "click" && (event.target as HTMLElement).classList.contains("doc-toc-entry"),
+        destroy: () => editor.off("update", draw),
+      };
+    };
+  },
+});
+
 /** A forced page break: a marker line on screen, a new page in print, PDF and Word export. */
 export const PageBreak = Node.create({
   name: "pageBreak",

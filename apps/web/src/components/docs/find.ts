@@ -1,0 +1,107 @@
+import { Extension, type Editor } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+
+export interface Match {
+  from: number;
+  to: number;
+}
+
+interface FindState {
+  query: string;
+  matchCase: boolean;
+  matches: Match[];
+  /** Which match is the current one. */
+  current: number;
+  deco: DecorationSet;
+}
+
+type FindMeta = Partial<Pick<FindState, "query" | "matchCase" | "current">>;
+
+export const findKey = new PluginKey<FindState>("find");
+const LEAF = "\ufffc";
+
+/** Every place the text occurs. A match stays inside one paragraph, heading, list item or table cell. */
+export function findMatches(doc: PMNode, query: string, matchCase: boolean): Match[] {
+  const out: Match[] = [];
+  if (!query) return out;
+  const needle = matchCase ? query : query.toLowerCase();
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const raw = node.textBetween(0, node.content.size, undefined, LEAF);
+    const text = matchCase ? raw : raw.toLowerCase();
+    // Lower-casing can change a string's length in a few scripts; positions would then be off, so skip such blocks.
+    if (text.length !== raw.length) return false;
+    for (let i = text.indexOf(needle); i >= 0 && out.length < 5000; i = text.indexOf(needle, i + needle.length)) {
+      out.push({ from: pos + 1 + i, to: pos + 1 + i + needle.length });
+    }
+    return false;
+  });
+  return out;
+}
+
+function decorate(doc: PMNode, matches: Match[], current: number): DecorationSet {
+  return DecorationSet.create(
+    doc,
+    matches.map((m, i) => Decoration.inline(m.from, m.to, { class: i === current ? "doc-find doc-find-current" : "doc-find" })),
+  );
+}
+
+/** Highlights the matches of the find bar. It holds no text of its own and changes nothing in the document. */
+export const Find = Extension.create({
+  name: "find",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<FindState>({
+        key: findKey,
+        state: {
+          init: () => ({ query: "", matchCase: false, matches: [], current: 0, deco: DecorationSet.empty }),
+          apply(tr, prev) {
+            const meta = tr.getMeta(findKey) as FindMeta | undefined;
+            if (!meta && !tr.docChanged) return prev;
+            const query = meta?.query ?? prev.query;
+            const matchCase = meta?.matchCase ?? prev.matchCase;
+            const searched = tr.docChanged || query !== prev.query || matchCase !== prev.matchCase;
+            const matches = searched ? findMatches(tr.doc, query, matchCase) : prev.matches;
+            let current = meta?.current ?? (query !== prev.query || matchCase !== prev.matchCase ? 0 : prev.current);
+            current = matches.length ? ((current % matches.length) + matches.length) % matches.length : 0;
+            return { query, matchCase, matches, current, deco: decorate(tr.doc, matches, current) };
+          },
+        },
+        props: {
+          decorations: (state) => findKey.getState(state)?.deco ?? null,
+        },
+      }),
+    ];
+  },
+});
+
+export function setFind(editor: Editor, meta: FindMeta): void {
+  editor.view.dispatch(editor.state.tr.setMeta(findKey, meta));
+}
+
+/** Brings the current match into view without moving the cursor. */
+export function showMatch(editor: Editor): void {
+  const state = findKey.getState(editor.state);
+  const match = state?.matches[state.current];
+  if (!match) return;
+  const at = editor.view.domAtPos(match.from).node;
+  const el = at instanceof HTMLElement ? at : at.parentElement;
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+/** Replaces the current match, or every match; returns how many were replaced. */
+export function replaceMatches(editor: Editor, replacement: string, all: boolean): number {
+  const state = findKey.getState(editor.state);
+  if (!state?.matches.length || !editor.isEditable) return 0;
+  const targets = all ? state.matches : [state.matches[state.current]!];
+  const tr = editor.state.tr;
+  for (const match of [...targets].reverse()) {
+    if (replacement) tr.insertText(replacement, match.from, match.to);
+    else tr.delete(match.from, match.to);
+  }
+  // After a single replacement the next match takes the same place in the list.
+  editor.view.dispatch(tr.setMeta(findKey, { current: state.current }));
+  return targets.length;
+}

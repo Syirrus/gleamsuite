@@ -20,6 +20,8 @@ import * as Y from "yjs";
 import type { FileKind } from "./types";
 
 export const DOC_FRAGMENT = "content";
+/** Y.Map with a document's page setup: header, footer (text) and numbers (whether pages are numbered). */
+export const DOC_PAGE = "page";
 export const SHEETS_TABS = "sheets";
 export const SHEETS_CELLS = "cells";
 export const SHEETS_COLS = "cols";

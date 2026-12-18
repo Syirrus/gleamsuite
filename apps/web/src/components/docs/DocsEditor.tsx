@@ -15,7 +15,7 @@ import { Placeholder, Selection } from "@tiptap/extensions";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
   Video,
-  Languages,
+  Languages, ListTree, PanelTop, Search,
 } from "lucide-react";
 import { DOC_FRAGMENT, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -24,7 +24,10 @@ import { useCollab, type Collab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
-  suggestionAt, type SuggestionMode, DocImage, PageBreak } from "./extensions";
+  suggestionAt, type SuggestionMode, DocImage, PageBreak, TableOfContents } from "./extensions";
+import { Find } from "./find";
+import { FindBar } from "./FindBar";
+import { PageSetupDialog, PageStrips, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
 import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
@@ -35,10 +38,19 @@ import "./docs.css";
 
 const AI_CONTEXT_LIMIT = 12_000;
 
+type Panel = "find" | "page" | null;
+
 function DocSurface({
-  collab, mode, onEditor,
-}: { collab: Collab; mode: React.RefObject<SuggestionMode>; onEditor: (editor: Editor | null) => void }) {
+  collab, mode, onEditor, panel, onPanel,
+}: {
+  collab: Collab;
+  mode: React.RefObject<SuggestionMode>;
+  onEditor: (editor: Editor | null) => void;
+  panel: Panel;
+  onPanel: (panel: Panel) => void;
+}) {
   const toast = useToast();
+  const setup = usePageSetup(collab.doc);
 
   const editor = useEditor(
     {
@@ -59,6 +71,8 @@ function DocSurface({
         TableKit.configure({ table: { resizable: true } }),
         DocImage.configure({ allowBase64: false }),
         PageBreak,
+        TableOfContents,
+        Find,
         Youtube.configure({ nocookie: true, width: 640, height: 360 }),
         Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),
         Selection,
@@ -98,7 +112,22 @@ function DocSurface({
     return () => onEditor(null);
   }, [editor, onEditor]);
 
+  // Find opens with the usual shortcut in place of the browser's own search, which cannot replace.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        onPanel("find");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onPanel]);
+
   return (
+    <div className="relative h-full">
+    {panel === "find" && editor && <FindBar editor={editor} onClose={() => onPanel(null)} />}
+    {panel === "page" && <PageSetupDialog doc={collab.doc} onClose={() => onPanel(null)} />}
     <div className="docs-scroll">
       <div
         className="docs-paper"
@@ -109,15 +138,19 @@ function DocSurface({
           }
         }}
       >
-        <EditorContent editor={editor} />
+        <PageStrips setup={setup} onEdit={collab.readOnly ? undefined : () => onPanel("page")}>
+          <EditorContent editor={editor} />
+        </PageStrips>
       </div>
+    </div>
     </div>
   );
 }
 
 function DocsActions({
-  editor, collab, commands, suggesting, onSuggesting, translation,
+  editor, collab, commands, suggesting, onSuggesting, translation, onPanel,
 }: {
+  onPanel: (panel: Panel) => void;
   translation: TranslationUI;
   editor: Editor | null;
   collab: Collab;
@@ -151,7 +184,14 @@ function DocsActions({
     { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: true },
     { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
     { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
-    { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready, separator: true },
+    {
+      label: canEdit ? "Find and replace" : "Find",
+      icon: <Search size={icon} />,
+      onSelect: () => onPanel("find"),
+      disabled: !ready,
+      separator: true,
+    },
+    { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready },
     { label: spellLabel(spell), onSelect: toggleSpell },
   ];
 
@@ -161,6 +201,12 @@ function DocsActions({
     { label: "Video embed", icon: <Video size={icon} />, onSelect: commands.openEmbed },
     { label: "Link", icon: <Link2 size={icon} />, onSelect: commands.openLink },
     { label: "Horizontal line", icon: <Minus size={icon} />, onSelect: () => editor?.chain().focus().setHorizontalRule().run() },
+    {
+      label: "Table of contents",
+      icon: <ListTree size={icon} />,
+      onSelect: () => editor?.chain().focus().insertContent([{ type: "toc" }, { type: "paragraph" }]).run(),
+    },
+    { label: "Header, footer and page numbers", icon: <PanelTop size={icon} />, onSelect: () => onPanel("page") },
     {
       label: "Page break",
       icon: <FileText size={icon} />,
@@ -229,6 +275,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const mode = React.useRef<SuggestionMode>({ enabled: false, author: "" });
   const commands = useDocCommands(editor, collab);
   const toast = useToast();
+  const [panel, setPanel] = React.useState<Panel>(null);
   useImportOnOpen(!!editor && !!collab && state.synced && !collab.readOnly, commands.importFile, (m) => toast(m, "error"));
 
   React.useEffect(() => {
@@ -265,7 +312,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const ai = React.useMemo<AIConfig>(
     () => ({
       module: "docs",
-      agent: editor && collab && !collab.readOnly ? createDocAgent(editor, () => collab.file.name) : undefined,
+      agent: editor && collab && !collab.readOnly ? createDocAgent(editor, () => collab.file.name, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
       getInput: (task) => {
         const meta = { title: collab?.file.name ?? "" };
         if (!editor) return { context: "", meta };
@@ -304,7 +351,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
       email={{ attachment: commands.buildDocx, label: "Word file" }}
       actions={
         collab ? (
-          <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} translation={translation} />
+          <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} translation={translation} onPanel={setPanel} />
         ) : undefined
       }
       toolbar={editor && collab && !collab.readOnly ? <DocsToolbar editor={editor} commands={commands} /> : undefined}
@@ -315,7 +362,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
         <div className="flex h-full flex-col">
           {translation.banner}
           <div className="min-h-0 flex-1">
-            <DocSurface collab={c} mode={mode} onEditor={setEditor} />
+            <DocSurface collab={c} mode={mode} onEditor={setEditor} panel={panel} onPanel={setPanel} />
           </div>
         </div>
       )}

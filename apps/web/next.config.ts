@@ -7,6 +7,8 @@ const config: NextConfig = {
   outputFileTracingRoot: path.join(__dirname, "../../"),
   transpilePackages: ["@gleamsuite/core", "@gleamsuite/ui"],
   poweredByHeader: false,
+  // Development only: other names this machine is opened by (a network address, a Tailscale name), comma separated.
+  allowedDevOrigins: (process.env.DEV_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),
   experimental: {
     optimizePackageImports: ["lucide-react"],
   },

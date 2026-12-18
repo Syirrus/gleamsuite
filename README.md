@@ -183,7 +183,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `DATABASE_URL` | Postgres connection string. Empty = embedded PGlite in `DATA_DIR`. |
 | `REDIS_URL` | Needed only with more than one API replica. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (AWS S3, R2, Garage). Empty = local disk. |
-| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. |
+| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
 | `ALLOW_SIGNUP` | `false` closes registration. |

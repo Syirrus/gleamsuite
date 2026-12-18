@@ -64,7 +64,7 @@ export function useCollab(fileId: string): CollabState {
       }
       if (cancelled) return;
 
-      provider = new WebsocketProvider(ticket.wsUrl, fileId, doc, { params: { ticket: ticket.ticket } });
+      provider = new WebsocketProvider(reachable(ticket.wsUrl), fileId, doc, { params: { ticket: ticket.ticket } });
       provider.awareness.setLocalStateField("user", ticket.user);
       provider.on("sync", (synced: boolean) => {
         if (synced) setState((s) => ({ ...s, synced: true }));
@@ -142,4 +142,23 @@ export function useYObserve(type: Y.AbstractType<any> | null | undefined): numbe
     return () => type.unobserveDeep(bump);
   }, [type]);
   return version;
+}
+
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+
+/**
+ * The live-editing address as this browser can reach it. The server is often configured with "localhost", which is
+ * right on the machine that runs it and wrong on a phone or another computer, where localhost is that device
+ * itself. Someone who reached this page by another name reaches the live connection by that same name.
+ */
+export function reachable(wsUrl: string, page: Pick<Location, "hostname" | "protocol"> = window.location): string {
+  try {
+    const url = new URL(wsUrl);
+    if (LOOPBACK.test(url.hostname) && !LOOPBACK.test(page.hostname)) url.hostname = page.hostname;
+    // A page served over https may not open an unencrypted connection.
+    if (page.protocol === "https:" && url.protocol === "ws:") url.protocol = "wss:";
+    return url.toString().replace(/\/+$/, "");
+  } catch {
+    return wsUrl;
+  }
 }

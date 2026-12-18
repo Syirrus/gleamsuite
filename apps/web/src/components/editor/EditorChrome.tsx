@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { History, Mail, MessageSquare, Share2, Sparkles, Wifi, WifiOff, Eye } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, History, Mail, MessageSquare, Share2, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
@@ -175,7 +175,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
     <div className="flex h-dvh flex-col bg-bg">
       {/* On phones the menus drop to a row of their own under the name and the buttons. */}
       <header className="no-print flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3">
-        <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1 hover:bg-surface-2">
+        <Link href="/drive" aria-label="Back to Drive" className="my-1 rounded-md p-1 hover:bg-surface-2">
           <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
         </Link>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
@@ -242,8 +242,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
       </header>
 
       {toolbar && collab && synced && (
-        // On phones the toolbar is one row that scrolls sideways, so it does not push the file off the screen.
-        <div className="no-print flex shrink-0 items-center gap-0.5 border-b border-border bg-surface px-3 py-1 max-md:overflow-x-auto max-md:[&>*]:shrink-0 md:flex-wrap">{toolbar}</div>
+        <ToolbarRow>{toolbar}</ToolbarRow>
       )}
 
       <div className="flex min-h-0 flex-1">
@@ -270,4 +269,53 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
 /** Small labelled group divider for toolbars. */
 export function ToolbarDivider() {
   return <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />;
+}
+
+/**
+ * The editor's toolbar. On a wide screen it wraps; on a phone it is one row that scrolls sideways. Wherever tools
+ * are out of view, that edge fades and shows an arrow, which also scrolls the row when pressed.
+ */
+function ToolbarRow({ children }: { children: React.ReactNode }) {
+  const row = React.useRef<HTMLDivElement>(null);
+  const [more, setMore] = React.useState({ left: false, right: false });
+  const measure = React.useCallback(() => {
+    const el = row.current;
+    if (!el) return;
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  }, []);
+  React.useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    measure();
+    // The row's width changes with the window; its contents change as tools appear (a table's tools, for one).
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+    const contents = new MutationObserver(measure);
+    contents.observe(el, { childList: true, subtree: true });
+    return () => {
+      sizes.disconnect();
+      contents.disconnect();
+    };
+  }, [measure]);
+  const step = (dir: 1 | -1) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.75, behavior: "smooth" });
+  const arrow = "absolute inset-y-0 flex w-10 items-center text-text md:hidden";
+  return (
+    <div className="no-print relative shrink-0 border-b border-border bg-surface">
+      <div ref={row} onScroll={measure} className="gs-no-scrollbar flex items-center gap-0.5 px-3 py-1 max-md:overflow-x-auto max-md:[&>*]:shrink-0 md:flex-wrap">
+        {children}
+      </div>
+      {more.left && (
+        <button type="button" aria-label="Show earlier tools" onClick={() => step(-1)} className={cn(arrow, "left-0 justify-start bg-linear-to-r from-surface from-55% to-transparent pl-1.5")}>
+          <ChevronLeft size={18} />
+        </button>
+      )}
+      {more.right && (
+        <button type="button" aria-label="Show more tools" onClick={() => step(1)} className={cn(arrow, "right-0 justify-end bg-linear-to-l from-surface from-55% to-transparent pr-1.5")}>
+          <ChevronRight size={18} />
+        </button>
+      )}
+    </div>
+  );
 }

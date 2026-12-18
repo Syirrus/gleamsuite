@@ -56,7 +56,16 @@ suite.example.com {
 }
 ```
 
-### Working with several files in Drive
+### Translations of a document
+
+In Docs, **File > Translate into a linked document** makes a copy beside the original and has the AI translate it, keeping the formatting. Make one per language. The original is not changed.
+
+- Documents that have translations show a language menu in the header to move between them.
+- Each translation is an ordinary document with its own history, sharing and comments.
+- When the original changes, the translation shows a notice the next time it is opened. **Update translation** hands the changed paragraphs to the assistant, which proposes the edits for you to apply; paragraphs that did not change are left alone.
+- Changes flow one way, from the original to its translations. Pictures and very long tables are left untranslated.
+
+## Working with several files in Drive
 
 Tick the box beside files or folders (or the box in the header for all of them) to **Move to** a folder, **Cut** or **Copy** them and **Paste here** in another folder, or **Move to trash**. In the trash, ticked items can be restored or deleted for good. Folders cannot be copied yet.
 

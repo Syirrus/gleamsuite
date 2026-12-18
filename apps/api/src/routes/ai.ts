@@ -431,7 +431,8 @@ export async function aiRoutes(app: FastifyInstance) {
     const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: task.label, model: config.model });
 
     try {
-      for await (const chunk of provider.stream({ ...prompt, signal: abort.signal, thinking })) {
+      for await (const chunk of // Translating is mechanical, so the model is asked not to think about it: much faster on local models.
+      provider.stream({ ...prompt, signal: abort.signal, thinking: task.id === "docs.translate" ? "off" : thinking })) {
         if (chunk.type === "delta" || chunk.type === "thinking") send(chunk);
         else if (chunk.type === "done") {
           await db.query(

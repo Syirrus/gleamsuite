@@ -11,6 +11,7 @@ export type AITaskId =
   | "docs.rewrite"
   | "docs.summarize"
   | "docs.talk"
+  | "docs.translate"
   | "sheets.formula"
   | "sheets.analyze"
   | "slides.layout"
@@ -38,6 +39,8 @@ export interface AITaskDef {
   placeholder: string;
   /** How the editor should treat the answer. */
   output: "markdown" | "formula" | "json" | "text";
+  /** Used by a feature of its own, so it is not offered in the assistant's list. */
+  hidden?: boolean;
 }
 
 export const AI_TASKS: AITaskDef[] = [
@@ -45,6 +48,7 @@ export const AI_TASKS: AITaskDef[] = [
   { id: "docs.rewrite", module: "docs", label: "Rewrite selection", placeholder: "How should it change? (shorter, friendlier...)", output: "markdown" },
   { id: "docs.summarize", module: "docs", label: "Summarize", placeholder: "Optional focus for the summary", output: "markdown" },
   { id: "docs.talk", module: "docs", label: "Talk it out: spoken notes to a draft", placeholder: "Dictate or paste your thoughts as they come; they are turned into an organised draft", output: "markdown" },
+  { id: "docs.translate", module: "docs", label: "Translate", placeholder: "", output: "text", hidden: true },
   { id: "sheets.formula", module: "sheets", label: "Generate formula", placeholder: "Describe what to calculate", output: "formula" },
   { id: "sheets.analyze", module: "sheets", label: "Analyze data", placeholder: "What do you want to know about this data?", output: "markdown" },
   { id: "slides.layout", module: "slides", label: "Suggest layout", placeholder: "Describe what this slide should communicate", output: "json" },
@@ -53,7 +57,7 @@ export const AI_TASKS: AITaskDef[] = [
 ];
 
 export function tasksFor(module: AIModule): AITaskDef[] {
-  return AI_TASKS.filter((t) => t.module === module);
+  return AI_TASKS.filter((t) => t.module === module && !t.hidden);
 }
 
 export const SUPPORTED_FUNCTIONS = [
@@ -92,6 +96,18 @@ export function buildPrompt(task: AITaskId, input: AITaskInput): { system: strin
         system:
           "You summarize documents. Return a short Markdown summary: one sentence with the main point, then the key points as a list. Only state what the document says.",
         messages: [{ role: "user", content: `Summarize this document.${ask ? ` Focus: ${ask}` : ""}${ctx(input, "document")}` }],
+      };
+    case "docs.translate":
+      return {
+        system: `You translate parts of a document into ${input.meta?.language || "English"}. The input is a list of parts. Each part starts with a line holding only its marker, like [[1]], followed by that part as HTML.
+
+Rules:
+- Translate the text of every part. Keep the meaning, tone and level of formality.
+- Keep every HTML tag and attribute exactly as it is, in the same place around the same words. Do not add or remove tags.
+- Leave numbers, names of people and products, web addresses, email addresses and code unchanged.
+- Text that is already in the target language stays as it is.
+- Return every part, in the same order, each starting with its own marker line. Return nothing else: no comments, no code fences.`,
+        messages: [{ role: "user", content: input.context ?? "" }],
       };
     case "docs.talk":
       return {

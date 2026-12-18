@@ -108,6 +108,18 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   const toast = useToast();
   const peers = usePeers(collab?.awareness);
   const [panel, setPanel] = React.useState<"comments" | "ai" | null>(null);
+  /** A request another part of the editor hands to the assistant, which opens with it filled in. */
+  const [seed, setSeed] = React.useState<{ text: string } | null>(null);
+  React.useEffect(() => {
+    const ask = (e: Event) => {
+      const text = (e as CustomEvent<string>).detail;
+      if (typeof text !== "string" || !text) return;
+      setSeed({ text });
+      setPanel("ai");
+    };
+    window.addEventListener("gs:ai-ask", ask);
+    return () => window.removeEventListener("gs:ai-ask", ask);
+  }, []);
   const [shareOpen, setShareOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [name, setName] = React.useState("");
@@ -238,7 +250,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
         {collab && panel === "comments" && (
           <CommentsPanel collab={collab} config={comments ?? {}} onClose={() => setPanel(null)} />
         )}
-        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} onClose={() => setPanel(null)} />}
+        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} seed={seed} onClose={() => setPanel(null)} />}
       </div>
 
       {collab && emailOpen && (

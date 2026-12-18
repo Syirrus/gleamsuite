@@ -130,7 +130,15 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
 }
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
-export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fileId" | "readOnly">; config: AIConfig; onClose: () => void }) {
+export function AIPanel({
+  collab, config, onClose, seed,
+}: {
+  collab: Pick<Collab, "fileId" | "readOnly">;
+  config: AIConfig;
+  onClose: () => void;
+  /** A request filled in by another part of the editor; the user still presses Ask. */
+  seed?: { text: string } | null;
+}) {
   const toast = useToast();
   const tasks = React.useMemo(() => tasksFor(config.module), [config.module]);
   const agent = collab.readOnly ? undefined : config.agent;
@@ -140,6 +148,11 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
   const [activity, setActivity] = React.useState<string[]>([]);
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
+  React.useEffect(() => {
+    if (!seed) return;
+    if (agent) setMode("agent");
+    setInstruction(seed.text);
+  }, [seed, agent]);
   const [output, setOutput] = React.useState("");
   const [running, setRunning] = React.useState(false);
   const [sendImages, setSendImages] = React.useState(true);
@@ -369,6 +382,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
         if (autoApply && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
           try {
             await agent.apply(record.proposed.map((p) => p.call));
+            window.dispatchEvent(new Event("gs:ai-applied"));
             outcome = "applied";
             setStaged([]);
             setEnded(null);
@@ -729,6 +743,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
                 onClick={async () => {
                   try {
                     await agent.apply(staged.map((s) => s.call));
+                    window.dispatchEvent(new Event("gs:ai-applied"));
                     toast(`Applied ${staged.length} ${staged.length === 1 ? "change" : "changes"}. Undo reverts them together.`);
                     setStaged([]);
                     setEnded(null);

@@ -15,6 +15,7 @@ import { Placeholder, Selection } from "@tiptap/extensions";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
   Video,
+  Languages,
 } from "lucide-react";
 import { DOC_FRAGMENT, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -29,6 +30,7 @@ import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
 import { createDocAgent, insertMatching } from "./agent";
+import { useTranslation, type TranslationUI } from "./Translation";
 import "./docs.css";
 
 const AI_CONTEXT_LIMIT = 12_000;
@@ -114,8 +116,9 @@ function DocSurface({
 }
 
 function DocsActions({
-  editor, collab, commands, suggesting, onSuggesting,
+  editor, collab, commands, suggesting, onSuggesting, translation,
 }: {
+  translation: TranslationUI;
   editor: Editor | null;
   collab: Collab;
   commands: DocCommands;
@@ -144,7 +147,8 @@ function DocsActions({
           { label: "Import Markdown or text (.md, .txt)", icon: <FileUp size={icon} />, onSelect: commands.importMarkdown, disabled: !ready },
         ]
       : []),
-    { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: canEdit },
+    { label: "Translate into a linked document", icon: <Languages size={icon} />, onSelect: translation.start, disabled: !ready, separator: true },
+    { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: true },
     { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
     { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
     { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready, separator: true },
@@ -209,6 +213,8 @@ function DocsActions({
           items={modeItems}
         />
       )}
+      {translation.chip}
+      {translation.dialog}
       {commands.dialogs}
     </>
   );
@@ -218,6 +224,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const state = useCollab(fileId);
   const { collab } = state;
   const [editor, setEditor] = React.useState<Editor | null>(null);
+  const translation = useTranslation(state.collab ?? null, editor);
   const [suggesting, setSuggesting] = React.useState(false);
   const mode = React.useRef<SuggestionMode>({ enabled: false, author: "" });
   const commands = useDocCommands(editor, collab);
@@ -297,14 +304,21 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
       email={{ attachment: commands.buildDocx, label: "Word file" }}
       actions={
         collab ? (
-          <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} />
+          <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} translation={translation} />
         ) : undefined
       }
       toolbar={editor && collab && !collab.readOnly ? <DocsToolbar editor={editor} commands={commands} /> : undefined}
       comments={comments}
       ai={ai}
     >
-      {(c) => <DocSurface collab={c} mode={mode} onEditor={setEditor} />}
+      {(c) => (
+        <div className="flex h-full flex-col">
+          {translation.banner}
+          <div className="min-h-0 flex-1">
+            <DocSurface collab={c} mode={mode} onEditor={setEditor} />
+          </div>
+        </div>
+      )}
     </EditorChrome>
   );
 }

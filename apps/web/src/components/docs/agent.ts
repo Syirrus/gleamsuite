@@ -218,7 +218,7 @@ function markdown(value: unknown): string {
   return value as string;
 }
 
-function fragment(editor: Editor, html: string): Fragment {
+export function fragment(editor: Editor, html: string): Fragment {
   const content = createNodeFromContent(html, editor.schema, { slice: true });
   return content instanceof Fragment ? content : Fragment.from(content);
 }

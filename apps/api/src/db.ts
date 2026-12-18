@@ -169,6 +169,16 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     sql: "alter table users add column disabled_at timestamptz",
   },
   {
+    id: "005_translations",
+    sql: `create table translations (
+      file_id text primary key references files(id) on delete cascade,
+      source_id text references files(id) on delete set null,
+      language text not null,
+      source_blocks jsonb,
+      synced_at timestamptz
+    )`,
+  },
+  {
     id: "003_password_resets",
     sql: `create table password_resets (
       token_hash text primary key,

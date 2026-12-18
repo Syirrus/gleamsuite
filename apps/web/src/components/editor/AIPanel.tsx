@@ -2,8 +2,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { Sparkles, Square, X } from "lucide-react";
-import { CANNOT_DO_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
-import { Button, IconButton, Select, Textarea, useToast } from "@gleamsuite/ui";
+import { CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { Button, Dialog, IconButton, Select, Textarea, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
@@ -34,6 +34,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
   const [elapsed, setElapsed] = React.useState(0);
   /** Parts of the request the model said it cannot do. */
   const [cannot, setCannot] = React.useState<string[]>([]);
+  const [preview, setPreview] = React.useState<React.ReactNode | null>(null);
   /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
   const [ended, setEnded] = React.useState<"done" | "stopped" | "failed" | null>(null);
   React.useEffect(() => {
@@ -63,6 +64,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
     const proposed: { call: AIToolCall; summary: string }[] = [];
     let said = "";
+    let verified = false;
     for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
       const before = said ? `${said}\n\n` : "";
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
@@ -83,13 +85,34 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         if (round > 0 || !images.length || (err as Error).name === "AbortError") throw err;
         // Models without vision reject the request; carry on from the text outline alone.
         messages[0] = { role: "user", content: instruction };
+        images = [];
         setOutput("");
         setActivity((a) => [...a, `The model did not accept the picture (${errorMessage(err)}). Continuing without it.`]);
         step = await ask();
       }
       if (step.text.trim()) said = before + step.text.trim();
       setOutput(said);
-      if (!step.toolCalls.length) return;
+      if (!step.toolCalls.length) {
+        // One look at the outcome for models that can see: a picture of the file with the edits applied.
+        if (verified || !images.length || !proposed.length || !agent.preview) return;
+        verified = true;
+        let picture: string | null = null;
+        try {
+          picture = (await agent.preview(proposed.map((p) => p.call)).image?.()) ?? null;
+        } catch {
+          /* no picture, no check */
+        }
+        if (!picture) return;
+        messages.push({ role: "assistant", content: step.text.trim() || "The edits are proposed." });
+        messages.push({
+          role: "user",
+          content:
+            "This picture shows the result with your proposed changes applied. Compare it with the request. If something is wrong, such as overlapping or cut-off text or an element in the wrong place, propose corrections with the tools. If it is fine, reply with one short sentence and call no tools.",
+          images: [picture],
+        });
+        setActivity((a) => [...a, "Showed the model a picture of the result to check"]);
+        continue;
+      }
       messages.push({ role: "assistant", content: step.text, toolCalls: step.toolCalls, providerData: step.providerData });
       for (const call of step.toolCalls) {
         let result: string;
@@ -99,6 +122,10 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
             setCannot((c) => [...c, reason]);
             result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
+          } else if (call.name === READ_RESULT_TOOL) {
+            if (!agent.preview) throw new Error("A result preview is not available for this file.");
+            result = proposed.length ? agent.preview(proposed.map((p) => p.call)).text : "Nothing is proposed yet, so the file is unchanged.";
+            setActivity((a) => [...a, "Checked the result of its proposed changes"]);
           } else if (isReadTool(call.name)) {
             result = agent.read(call);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
@@ -342,9 +369,25 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
               >
                 Apply {staged.length} {staged.length === 1 ? "change" : "changes"}
               </Button>
+              {agent.preview && (
+                <Button
+                  onClick={() => {
+                    try {
+                      setPreview(agent.preview!(staged.map((s) => s.call)).view);
+                    } catch (err) {
+                      toast(`Could not build the preview: ${errorMessage(err)}`, "error");
+                    }
+                  }}
+                >
+                  Preview
+                </Button>
+              )}
               <Button onClick={() => setStaged([])}>Discard</Button>
             </div>
           )}
+          <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">
+            <div className="max-h-[70vh] overflow-y-auto">{preview}</div>
+          </Dialog>
           {mode === "task" && output && !running && (
             <div className="flex gap-2 border-t border-border p-3">
               {config.onApply && !collab.readOnly && (

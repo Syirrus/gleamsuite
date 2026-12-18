@@ -1,8 +1,10 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
-import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
+import * as React from "react";
+import { DOMSerializer, Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { AIToolCall } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 
 const CONTEXT_LIMIT = 24_000;
@@ -304,6 +306,34 @@ function plan(base: Base, call: AIToolCall): Step {
   }
 }
 
+/** Lines up the blocks of two versions of the document: which stayed, which are new, which are gone. */
+function diffBlocks(before: PMNode, after: PMNode, html: (node: PMNode) => string): PreviewBlock[] {
+  const a: PMNode[] = [];
+  const b: PMNode[] = [];
+  before.forEach((n) => void a.push(n));
+  after.forEach((n) => void b.push(n));
+  if (a.length * b.length > 1_500_000) return b.map((n) => ({ html: html(n), change: "same" }));
+  // Longest common run of unchanged blocks, so everything outside it counts as removed or added.
+  const lcs = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      lcs[i]![j] = a[i]!.eq(b[j]!) ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+    }
+  }
+  const out: PreviewBlock[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i]!.eq(b[j]!)) {
+      out.push({ html: html(b[j]!), change: "same" });
+      i++;
+      j++;
+    } else if (i < a.length && (j >= b.length || lcs[i + 1]![j]! >= lcs[i]![j + 1]!)) out.push({ html: html(a[i++]!), change: "removed" });
+    else out.push({ html: html(b[j++]!), change: "added" });
+  }
+  return out;
+}
+
 /** Connects the editing assistant to a document. */
 export function createDocAgent(editor: Editor, title: () => string): AgentConfig {
   const snapshot = (): Base => {
@@ -359,6 +389,22 @@ export function createDocAgent(editor: Editor, title: () => string): AgentConfig
       return out.join("\n");
     },
     describe: (call) => plan(base, call).summary,
+    preview: (calls) => {
+      const tr = editor.state.tr;
+      // The edits are positioned against the document the assistant read, so the preview starts from it too.
+      if (editor.state.doc.eq(base.doc)) for (const call of calls) plan(base, call).run(tr, editor);
+      else fail("The document changed after the assistant read it. Ask again so it works from the current text.");
+      const serializer = DOMSerializer.fromSchema(editor.schema);
+      const html = (node: PMNode) => {
+        const holder = document.createElement("div");
+        holder.appendChild(serializer.serializeNode(node));
+        return holder.innerHTML;
+      };
+      return {
+        text: numbered(blocksOf(tr.doc)),
+        view: React.createElement(DocAgentPreview, { blocks: diffBlocks(base.doc, tr.doc, html) }),
+      };
+    },
     apply: (calls) => {
       // Positions were worked out against the document the assistant read.
       if (!editor.state.doc.eq(base.doc)) {

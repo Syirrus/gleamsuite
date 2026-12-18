@@ -1,4 +1,5 @@
-import type * as Y from "yjs";
+import * as React from "react";
+import * as Y from "yjs";
 import { layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import {
@@ -21,6 +22,7 @@ import {
   slidesArray,
   type SlideData,
 } from "./model";
+import { SlideAgentPreview, type SlideChange } from "./AgentPreview";
 import { slideImage } from "./snapshot";
 
 const OUTLINE_LIMIT = 40_000;
@@ -374,6 +376,34 @@ export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApp
       return slideBlock(base, n - 1, Infinity);
     },
     describe: (call) => plan(base, call).summary,
+    preview: (calls) => {
+      // The edits run on a private copy of the deck; the real one is untouched.
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+      const before = readSlides(copy);
+      const inserted: Inserted = new Map();
+      copy.transact(() => {
+        for (const call of calls) plan(base, call).run(copy, inserted);
+      });
+      const after = readSlides(copy);
+      copy.destroy();
+      const same = (a: SlideData, b: SlideData) => JSON.stringify(a) === JSON.stringify(b);
+      const changes: SlideChange[] = [];
+      after.forEach((slide, i) => {
+        const was = before.find((s) => s.id === slide.id) ?? null;
+        if (!was || !same(was, slide)) changes.push({ number: i + 1, before: was, after: slide });
+      });
+      for (const was of before) if (!after.some((s) => s.id === was.id)) changes.push({ number: null, before: was, after: null });
+      const kept = (list: SlideData[], other: SlideData[]) => list.filter((s) => other.some((o) => o.id === s.id)).map((s) => s.id).join();
+      const currentId = base.slides[base.current]?.id;
+      const shown = after.find((s) => s.id === currentId) ?? changes.find((c) => c.after)?.after ?? after[0];
+      const result: Base = { slides: after, master: base.master, current: Math.max(0, after.findIndex((s) => s.id === shown?.id)) };
+      return {
+        text: outline(result),
+        view: React.createElement(SlideAgentPreview, { changes, master: base.master, moved: kept(before, after) !== kept(after, before) }),
+        image: shown ? () => slideImage(shown, base.master) : undefined,
+      };
+    },
     apply: (calls) => {
       const steps = calls.map((call) => plan(base, call));
       const now = readSlides(doc);

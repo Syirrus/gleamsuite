@@ -238,12 +238,23 @@ const CANNOT_DO: AIToolDef = {
   },
 };
 
+/** Name of the tool that returns the file with the proposed edits applied. */
+export const READ_RESULT_TOOL = "read_result";
+
+const READ_RESULT: AIToolDef = {
+  name: READ_RESULT_TOOL,
+  description:
+    "Read the file as it would be with every change you have proposed so far applied. Use it to check your work before you finish. The numbers and labels in this result are for checking only: keep using the original ones in further edits.",
+  parameters: { type: "object", properties: {} },
+};
+
 const AGENT_RULES =
   "Only the listed tools can change the file. If the request, or a part of it, needs something the tools cannot do, call cannot_do with the reason and do the parts that are possible; never substitute a different edit, raw HTML or code, and never say something was done that was not proposed. Prefer several small, targeted edits over one edit that rewrites large parts of the file: small edits are quicker, and the user reviews each one.";
 
 export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   slides: [
     CANNOT_DO,
+    READ_RESULT,
     {
       name: "read_slide",
       description: "Read one slide in full: every element with its label, position, style and complete text, plus the speaker notes.",
@@ -327,6 +338,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   ],
   docs: [
     CANNOT_DO,
+    READ_RESULT,
     {
       name: "read_document",
       description:
@@ -407,6 +419,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   ],
   sheets: [
     CANNOT_DO,
+    READ_RESULT,
     {
       name: "read_range",
       description:

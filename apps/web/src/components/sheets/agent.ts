@@ -1,6 +1,8 @@
 import type { AIToolCall, CellRange, CellStyle } from "@gleamsuite/core";
 import { colToName, nameToCol, parseA1, parseRangeA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import * as React from "react";
+import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { sheetImage } from "./snapshot";
 import type { SheetStore } from "./store";
 
@@ -51,6 +53,8 @@ const lines = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 interface Step {
   summary: string;
   run: (store: SheetStore) => void;
+  /** Raw values the step writes, when it is a plain write; lets the result be shown before it is applied. */
+  writes?: { row: number; col: number; value: string }[];
 }
 
 function plan(call: AIToolCall): Step {
@@ -73,6 +77,7 @@ function plan(call: AIToolCall): Step {
               : `Clear ${refToA1(first.row, first.col)}`
             : `Set ${writes.length} cells: ${writes.slice(0, 4).map((w) => refToA1(w.row, w.col)).join(", ")}${writes.length > 4 ? ", …" : ""}`,
         run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value)),
+        writes,
       };
     }
     case "set_range": {
@@ -87,6 +92,7 @@ function plan(call: AIToolCall): Step {
       return {
         summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${rangeToA1(target)}`,
         run: (store) => store.writeBlock(block, start),
+        writes: block.flatMap((row, r) => row.map((value, c) => ({ row: start.row + r, col: start.col + c, value }))),
       };
     }
     case "insert_rows": {
@@ -190,6 +196,36 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
     imagesLabel: "Show the model a picture of the visible cells",
     read: (call) => readRange(store, call),
     describe: (call) => plan(call).summary,
+    preview: (calls) => {
+      const steps = calls.map(plan);
+      // Later writes to a cell win. Rows or columns being inserted or deleted are not simulated: they are listed.
+      const cells = new Map<string, CellChange>();
+      const other: string[] = [];
+      for (const step of steps) {
+        if (!step.writes) {
+          other.push(step.summary);
+          continue;
+        }
+        for (const w of step.writes) {
+          const ref = refToA1(w.row, w.col);
+          const before = cells.get(ref)?.before ?? store.getRaw(w.row, w.col, sheetId);
+          cells.set(ref, { cell: ref, before, after: w.value });
+        }
+      }
+      const changed = [...cells.values()].filter((c) => c.before !== c.after);
+      const lines = changed.slice(0, 400).map((c) => `${c.cell}: ${c.before || "(empty)"} -> ${c.after || "(empty)"}`);
+      const text = [
+        changed.length ? `Cells that would change (${changed.length}):\n${lines.join("\n")}` : "No cell values would change.",
+        other.length ? `Also proposed, not reflected in the values above:\n${other.map((o) => `- ${o}`).join("\n")}` : "",
+        other.length ? "Cell addresses above do not account for inserted or deleted rows and columns." : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      return {
+        text,
+        view: React.createElement(SheetAgentPreview, { cells: changed.slice(0, 200), more: Math.max(0, changed.length - 200), other }),
+      };
+    },
     apply: (calls) => {
       const steps = calls.map(plan);
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);

@@ -47,6 +47,11 @@ export interface AgentConfig {
   describe: (call: AIToolCall) => string;
   /** Applies approved edits in order, as one undo step. */
   apply: (calls: AIToolCall[]) => void;
+  /**
+   * The file as it would be with the proposed edits applied, without changing it.
+   * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
+   */
+  preview?: (calls: AIToolCall[]) => { text: string; view: React.ReactNode; image?: () => Promise<string | null> };
   /** Pictures of what the user is looking at, for models that accept images. Data URLs. */
   getImages?: () => Promise<string[]>;
   /** Label of the switch that turns the pictures on or off. */

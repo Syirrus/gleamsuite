@@ -148,6 +148,7 @@ export function AIPanel({
   const [activity, setActivity] = React.useState<string[]>([]);
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
+  const form = React.useRef<HTMLFormElement>(null);
   React.useEffect(() => {
     if (!seed) return;
     if (agent) setMode("agent");
@@ -489,7 +490,7 @@ export function AIPanel({
         </div>
       ) : (
         <>
-          <form onSubmit={run} className="space-y-2 border-b border-border p-3">
+          <form ref={form} onSubmit={run} className="space-y-2 border-b border-border p-3">
             <Select
               aria-label="Task"
               className="w-full"
@@ -686,13 +687,20 @@ export function AIPanel({
                 {question.options.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {question.options.map((o) => (
-                      <Button key={o} onClick={() => setInstruction(o)}>
+                      <Button
+                        key={o}
+                        onClick={() => {
+                          // Picking an answer sends it: the box is filled, then the form is submitted once it holds the text.
+                          setInstruction(o);
+                          setTimeout(() => form.current?.requestSubmit(), 0);
+                        }}
+                      >
                         {o}
                       </Button>
                     ))}
                   </div>
                 )}
-                <p className="mt-2 text-xs text-muted">Type your answer above{question.options.length ? " or pick one" : ""}, then press Ask.</p>
+                <p className="mt-2 text-xs text-muted">{question.options.length ? "Pick one to send it, or type your own answer above and press Ask." : "Type your answer above, then press Ask."}</p>
               </div>
             )}
             {verdict && !question && <p className="mb-2 text-sm font-medium">{verdict}</p>}

@@ -2,7 +2,7 @@ import type { AIPublicConfig } from "@gleamsuite/core";
 import { AIForm } from "@/components/settings/AIForm";
 import { requireUser, serverApi } from "@/lib/server";
 
-const NONE: AIPublicConfig = { configured: false, provider: null, model: null, baseUrl: null, hasApiKey: false, source: "none", caps: null, simple: false, voice: false };
+const NONE: AIPublicConfig = { configured: false, provider: null, model: null, baseUrl: null, hasApiKey: false, source: "none", caps: null, simple: false, voice: false, refsLocalOnly: false, refsAllowed: true };
 
 export default async function AIPage() {
   const user = await requireUser("/settings/ai");

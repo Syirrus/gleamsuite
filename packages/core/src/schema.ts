@@ -270,6 +270,58 @@ function xmlText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, out
   out.push("\n");
 }
 
+/**
+ * A file's content as readable text, for use as reference material: a document as its text, a spreadsheet as
+ * rows per sheet tab with their row numbers, a presentation slide by slide.
+ */
+export function referenceText(kind: FileKind, doc: Y.Doc, limit = 20_000): { text: string; truncated: boolean } {
+  let text: string;
+  if (kind === "sheet") {
+    const bySheet = new Map<string, Map<number, Map<number, string>>>();
+    doc.getMap<CellData>(SHEETS_CELLS).forEach((cell, key) => {
+      const at = parseCellKey(key);
+      if (!at || !cell?.v) return;
+      let rows = bySheet.get(at.sheetId);
+      if (!rows) bySheet.set(at.sheetId, (rows = new Map()));
+      let row = rows.get(at.row);
+      if (!row) rows.set(at.row, (row = new Map()));
+      row.set(at.col, cell.v);
+    });
+    const parts: string[] = [];
+    doc.getArray<SheetTab | Y.Map<unknown>>(SHEETS_TABS).forEach((tab) => {
+      const id = String(tab instanceof Y.Map ? tab.get("id") : tab.id);
+      const name = String(tab instanceof Y.Map ? tab.get("name") : tab.name);
+      const rows = bySheet.get(id);
+      if (!rows) return;
+      parts.push(`Sheet "${name}" (${rows.size} rows with content)`);
+      for (const r of [...rows.keys()].sort((a, b) => a - b)) {
+        const row = rows.get(r)!;
+        const last = Math.max(...row.keys());
+        parts.push(`${r + 1}: ${Array.from({ length: last + 1 }, (_, c) => (row.get(c) ?? "").replace(/\s+/g, " ")).join(" | ")}`);
+      }
+      parts.push("");
+    });
+    text = parts.join("\n");
+  } else if (kind === "slides") {
+    const parts: string[] = [];
+    doc.getArray<Y.Map<unknown>>(SLIDES_LIST).forEach((slide, i) => {
+      parts.push(`Slide ${i + 1}:`);
+      const elements = slide.get("elements") as Y.Map<SlideElement> | undefined;
+      const list: SlideElement[] = [];
+      elements?.forEach((e) => list.push(e));
+      for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) if (e.text?.trim()) parts.push(e.text.trim());
+      const notes = slide.get("notes");
+      if (typeof notes === "string" && notes.trim()) parts.push(`Speaker notes: ${notes.trim()}`);
+      parts.push("");
+    });
+    text = parts.join("\n");
+  } else {
+    text = extractText(kind, doc, limit + 1);
+  }
+  text = text.trim();
+  return text.length > limit ? { text: text.slice(0, limit), truncated: true } : { text, truncated: false };
+}
+
 /** Plain text of a collaborative document, used for full-text search. */
 export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string {
   const out: string[] = [];

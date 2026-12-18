@@ -1,9 +1,9 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Mic, Sparkles, Square, X } from "lucide-react";
-import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
-import { Button, Dialog, IconButton, Select, Textarea, useToast } from "@gleamsuite/ui";
+import { Mic, Paperclip, Sparkles, Square, X } from "lucide-react";
+import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { Button, Dialog, IconButton, Input, Select, Textarea, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
@@ -50,6 +50,55 @@ const readable = (json: string) => json.replace(/\\n/g, "\n").replace(/\\"/g, '"
 
 const MAX_AGENT_ROUNDS = 8;
 
+const MAX_REFS = 8;
+
+/** Lets the user pick other Drive files to give the assistant as reference material. */
+function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string; chosen: string[]; onPick: (file: FileMeta) => void; onClose: () => void }) {
+  const [q, setQ] = React.useState("");
+  const [files, setFiles] = React.useState<FileMeta[] | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    const timer = setTimeout(
+      () => {
+        api<{ files: FileMeta[] }>(q.trim() ? `/files?q=${encodeURIComponent(q.trim())}` : "/files?view=recent")
+          .then((r) => live && setFiles(r.files.filter((f) => f.id !== exclude)))
+          .catch(() => live && setFiles([]));
+      },
+      q ? 250 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [q, exclude]);
+  return (
+    <Dialog open onClose={onClose} title="Attach files as reference" footer={<Button onClick={onClose}>Done</Button>}>
+      <Input autoFocus placeholder="Search your Drive by name or content" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" />
+      <p className="mt-2 text-xs text-muted">{q.trim() ? "Search results" : "Recently opened"}. A folder stands for the files directly inside it.</p>
+      <ul className="mt-2 max-h-72 overflow-y-auto">
+        {files === null && <li className="p-2 text-sm text-muted">Loading…</li>}
+        {files?.length === 0 && <li className="p-2 text-sm text-muted">No files found.</li>}
+        {files?.map((f) => {
+          const on = chosen.includes(f.id);
+          return (
+            <li key={f.id}>
+              <button
+                type="button"
+                disabled={on}
+                onClick={() => onPick(f)}
+                className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-surface-2 disabled:opacity-60"
+              >
+                <span className="min-w-0 truncate">{f.name}</span>
+                <span className="shrink-0 text-xs text-muted">{on ? "Attached" : { doc: "Document", sheet: "Spreadsheet", slides: "Presentation", folder: "Folder", blob: "File" }[f.kind]}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Dialog>
+  );
+}
+
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({ collab, config, onClose }: { collab: Collab; config: AIConfig; onClose: () => void }) {
   const toast = useToast();
@@ -75,6 +124,20 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
   /** A question the assistant asked instead of guessing; the next message answers it. */
   const [question, setQuestion] = React.useState<{ text: string; options: string[] } | null>(null);
   const [autoApply, setAutoApply] = React.useState(false);
+  /** Other Drive files attached as reference material: the ids the user picked, and what each stands for. */
+  const [refIds, setRefIds] = React.useState<string[]>([]);
+  const [refInfo, setRefInfo] = React.useState<AIReferenceInfo[]>([]);
+  const [picking, setPicking] = React.useState(false);
+  React.useEffect(() => {
+    if (!refIds.length) return setRefInfo([]);
+    let live = true;
+    api<{ files: AIReferenceInfo[] }>("/ai/references", { body: { ids: refIds } })
+      .then((r) => live && setRefInfo(r.files))
+      .catch((err) => live && toast(errorMessage(err), "error"));
+    return () => {
+      live = false;
+    };
+  }, [refIds, toast]);
   const [recording, setRecording] = React.useState<"off" | "on" | "busy">("off");
   const recorder = React.useRef<MediaRecorder | null>(null);
   const settle = (outcome: Turn["outcome"]) => setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, outcome }] : t));
@@ -140,6 +203,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     const earlier = history(turns);
     const messages: AIAgentMessage[] = [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
+    const sent = refInfo.filter((r) => r.readable && r.words > 0);
+    if (sent.length) setActivity((a) => [...a, `Sent as reference: ${sent.map((r) => r.name).join(", ")}`]);
     const proposed = record.proposed;
     let said = "";
     let verified = false;
@@ -149,7 +214,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), messages },
           {
             signal,
             onDelta: (t) => setOutput(before + t),
@@ -436,6 +501,43 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
               )}
               {status?.model && <span className="truncate text-xs text-muted">{status.model}</span>}
             </div>
+            {mode === "agent" && status?.refsAllowed !== false && (
+              <div className="space-y-1 text-xs text-muted">
+                {refInfo.length > 0 && (
+                  <>
+                    <ul className="space-y-0.5">
+                      {refInfo.map((r) => (
+                        <li key={r.id} className="flex items-center gap-1.5">
+                          <a
+                            href={r.kind === "blob" ? `/api/files/${r.id}/download?inline=1` : fileHref({ id: r.id, kind: r.kind } as FileMeta)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="min-w-0 truncate text-text underline-offset-2 hover:underline"
+                          >
+                            {r.name}
+                          </a>
+                          <span className="shrink-0">
+                            {!r.readable ? "cannot be read as text, not sent" : r.words === 0 ? "empty" : `${r.words.toLocaleString()} words${r.truncated ? ", first part only" : ""}`}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p>
+                      The text of these files is sent to {status?.model ?? "the model"}
+                      {status?.baseUrl ? ` at ${status.baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : status?.provider ? ` (${status.provider})` : ""} with each request.{" "}
+                      <button type="button" className="underline hover:text-text" onClick={() => setRefIds([])}>
+                        Remove all
+                      </button>
+                    </p>
+                  </>
+                )}
+                {!running && (
+                  <button type="button" className="inline-flex items-center gap-1 underline hover:text-text" onClick={() => setPicking(true)}>
+                    <Paperclip size={12} /> Attach other files as reference
+                  </button>
+                )}
+              </div>
+            )}
             {mode === "agent" && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                 <label className="flex items-center gap-2">
@@ -599,6 +701,17 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                 Discard
               </Button>
             </div>
+          )}
+          {picking && (
+            <ReferencePicker
+              exclude={collab.fileId}
+              chosen={refIds}
+              onClose={() => setPicking(false)}
+              onPick={(f) => {
+                if (refIds.length >= MAX_REFS) return toast(`Up to ${MAX_REFS} files or folders can be attached`, "error");
+                setRefIds((ids) => (ids.includes(f.id) ? ids : [...ids, f.id]));
+              }}
+            />
           )}
           <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">
             <div className="max-h-[70vh] overflow-y-auto">{preview}</div>

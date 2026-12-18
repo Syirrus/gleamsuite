@@ -167,6 +167,24 @@ export interface AIPublicConfig {
   simple: boolean;
   /** A speech-to-text service is configured, so requests can be dictated. */
   voice: boolean;
+  /** The admin allows other files as reference material only when the AI endpoint is on the local network. */
+  refsLocalOnly: boolean;
+  /** Whether other files may be attached as reference material with the current endpoint. */
+  refsAllowed: boolean;
+}
+
+/** One file attached to an assistant request as reference material, as the app measured it. */
+export interface AIReferenceInfo {
+  id: string;
+  name: string;
+  kind: string;
+  /** False when the file's content cannot be read as text (a picture, a PDF, an Office upload). */
+  readable: boolean;
+  words: number;
+  /** Only the first part is sent because the file is long. */
+  truncated: boolean;
+  /** Set when this file came from an attached folder. */
+  folder?: string;
 }
 
 export interface AICapabilities {

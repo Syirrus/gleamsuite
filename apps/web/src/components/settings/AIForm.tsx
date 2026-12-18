@@ -83,6 +83,30 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           <input
             type="checkbox"
             className="mt-1"
+            checked={status.refsLocalOnly}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { refsLocalOnly: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Keep other files on this network</span>
+            <span className="block text-muted">
+              People can attach other Drive files to an assistant request as reference material. With this on, that only works while the AI
+              service runs on this machine or the local network, so file contents are never sent to an outside service.
+              {status.refsLocalOnly && !status.refsAllowed && " The current service is outside this network, so attaching is switched off."}
+            </span>
+          </span>
+        </label>
+      )}
+
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
             checked={status.simple}
             disabled={busy}
             onChange={(e) =>

@@ -8,6 +8,7 @@ import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/e
 import { errorMessage } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
+import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
@@ -57,6 +58,7 @@ function SheetBody({ store }: { store: SheetStore }) {
 
 export default function SheetsEditor({ fileId }: { fileId: string }) {
   const state = useCollab(fileId);
+  const pdf = usePdfDownload();
   const toast = useToast();
   const { collab, synced } = state;
   const [store, setStore] = React.useState<SheetStore | null>(null);
@@ -200,6 +202,22 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
         if (store) exportXlsx(store).catch((err) => toast(`Could not export: ${errorMessage(err)}`, "error"));
       },
     },
+    ...(pdf
+      ? [
+          {
+            label: "Download as PDF",
+            icon: <Download size={15} />,
+            onSelect: () => {
+              if (!store || !state.collab) return;
+              const name = state.collab.file.name;
+              toast("Making the PDF");
+              buildXlsx(store)
+                .then((made) => downloadAsPdf(made.blob, "xlsx", name))
+                .catch((err) => toast(`Could not make the PDF: ${errorMessage(err)}`, "error"));
+            },
+          },
+        ]
+      : []),
   ];
   const insertItems: MenuItem[] = [
     { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },

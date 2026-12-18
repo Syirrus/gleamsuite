@@ -20,6 +20,7 @@ import { EditorChrome } from "@/components/editor/EditorChrome";
 import { downloadBlob, errorMessage, uploadMedia } from "@/lib/api";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
+import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
 import { Filmstrip, type FilmstripPeer } from "./Filmstrip";
 import { Stage } from "./Stage";
 import { SlidesToolbar, type MediaKind } from "./SlidesToolbar";
@@ -516,6 +517,19 @@ export default function SlidesEditor({ id }: { id: string }) {
   };
   useImportOnOpen(!!doc && state.synced && !readOnly, (file) => importPptxFile(file, true), (m) => toast(m, "error"));
 
+  const pdf = usePdfDownload();
+  const downloadPdf = async () => {
+    if (!collab) return;
+    toast("Making the PDF");
+    try {
+      const { buildPptx } = await import("./exportPptx");
+      const { blob } = await buildPptx(slides, master, collab.file.name);
+      await downloadAsPdf(blob, "pptx", collab.file.name);
+    } catch (err) {
+      toast(`Could not make the PDF: ${errorMessage(err)}`, "error");
+    }
+  };
+
   const exportPdf = () => {
     const url = `/slides/${id}/present?print=1`;
     if (!window.open(url, "_blank")) router.push(url);
@@ -588,6 +602,7 @@ export default function SlidesEditor({ id }: { id: string }) {
           { label: "Edit master", icon: <SlidersHorizontal size={14} />, disabled: readOnly, onSelect: () => setDialog({ kind: "master" }) },
           { label: "Import PowerPoint (.pptx)", icon: <Upload size={14} />, separator: true, disabled: readOnly, onSelect: () => pptxInput.current?.click() },
           { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, onSelect: () => void exportPptx() },
+          ...(pdf ? [{ label: "Download as PDF", icon: <Download size={14} />, onSelect: () => void downloadPdf() }] : []),
           { label: "Print or save as PDF", icon: <Printer size={14} />, onSelect: exportPdf },
           { label: spellLabel(spell), separator: true, onSelect: toggleSpell },
         ]}

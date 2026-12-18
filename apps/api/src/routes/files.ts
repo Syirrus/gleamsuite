@@ -339,6 +339,32 @@ export async function fileRoutes(app: FastifyInstance) {
     };
   });
 
+  /** Whether "Download as PDF" is available: it needs the optional converter. */
+  app.get("/convert/status", async () => ({ pdf: !!config.convertUrl }));
+
+  /** Turns a Word, Excel or PowerPoint file the editor just built into a PDF. Nothing is stored. */
+  app.post("/convert/pdf", { bodyLimit: 60 * 1024 * 1024 }, async (req, reply) => {
+    await requireUser(req);
+    const { from } = z.object({ from: z.enum(["docx", "xlsx", "pptx"]) }).parse(req.query);
+    if (!config.convertUrl) throw new HttpError(501, "Download as PDF needs the optional converter, which is not switched on for this workspace. Use Print or save as PDF instead.");
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "No file was sent");
+    let res: Response;
+    try {
+      res = await fetch(`${config.convertUrl}/convert?from=${from}&to=pdf`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: new Uint8Array(req.body),
+        signal: AbortSignal.timeout(150_000),
+      });
+    } catch {
+      throw new HttpError(502, "The converter could not be reached");
+    }
+    if (!res.ok) throw new HttpError(502, "The PDF could not be made. Use Print or save as PDF instead.");
+    const out = Buffer.from(await res.arrayBuffer());
+    reply.header("content-type", "application/pdf").header("content-length", out.length).header("cache-control", "private, no-store");
+    return reply.send(out);
+  });
+
   /** An old Office or OpenDocument upload, converted to the modern format the editors can import. Needs the optional converter. */
   app.get("/files/:id/converted", async (req, reply) => {
     const ctx = await getCtx(req);

@@ -22,6 +22,7 @@ import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { useCollab, type Collab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
+import { usePdfDownload } from "@/lib/pdf";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
   suggestionAt, type SuggestionMode, DocImage, PageBreak, TableOfContents } from "./extensions";
@@ -167,6 +168,7 @@ function DocsActions({
   const canEdit = !collab.readOnly;
   const ready = !!editor;
   const [spell, toggleSpell] = useSpellcheck();
+  const pdf = usePdfDownload();
   React.useEffect(() => {
     if (editor && !editor.isDestroyed) editor.view.dom.spellcheck = spell;
   }, [editor, spell]);
@@ -183,6 +185,7 @@ function DocsActions({
     { label: "Translate into a linked document", icon: <Languages size={icon} />, onSelect: translation.start, disabled: !ready, separator: true },
     { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: true },
     { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
+    ...(pdf ? [{ label: "Download as PDF", icon: <Download size={icon} />, onSelect: commands.exportPdf, disabled: !ready }] : []),
     { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
     {
       label: canEdit ? "Find and replace" : "Find",

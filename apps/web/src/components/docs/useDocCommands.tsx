@@ -17,6 +17,7 @@ export interface DocCommands {
   /** Loads a .docx, .pdf, .md or .txt file into the document. */
   importFile: (file: File) => Promise<void>;
   exportDocx: () => void;
+  exportPdf: () => void;
   exportMarkdown: () => void;
   /** The document as a Word file, for attaching to an email. */
   buildDocx: () => Promise<{ blob: Blob; filename: string } | null>;
@@ -156,6 +157,18 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     }
   };
 
+  const exportPdf = async () => {
+    if (!editor || !collab) return;
+    toast("Making the PDF");
+    try {
+      const made = await buildDocx();
+      const { downloadAsPdf } = await import("@/lib/pdf");
+      if (made) await downloadAsPdf(made.blob, "docx", collab.file.name);
+    } catch (err) {
+      toast(`Could not make the PDF: ${errorMessage(err)}`, "error");
+    }
+  };
+
   const wordCount = () => {
     if (!editor) return;
     const text = editor.getText({ blockSeparator: "\n" });
@@ -252,6 +265,7 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     importMarkdown: () => mdInput.current?.click(),
     importFile,
     exportDocx: () => void exportDocx(),
+    exportPdf: () => void exportPdf(),
     exportMarkdown: () => void exportMarkdown(),
     buildDocx,
     print: () => window.print(),

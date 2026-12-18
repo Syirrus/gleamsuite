@@ -1,5 +1,6 @@
 // Small HTTP wrapper around LibreOffice's headless converter.
 // POST /convert?from=doc&to=docx with the file as the request body; the answer is the converted file.
+// Modern files (docx, xlsx, pptx) can also be turned into PDF, for "Download as PDF".
 import { Buffer } from "node:buffer";
 import http from "node:http";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -9,7 +10,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const ALLOWED = { doc: "docx", odt: "docx", rtf: "docx", xls: "xlsx", ods: "xlsx", ppt: "pptx", odp: "pptx" };
+const ALLOWED = { doc: ["docx"], odt: ["docx"], rtf: ["docx"], xls: ["xlsx"], ods: ["xlsx"], ppt: ["pptx"], odp: ["pptx"], docx: ["pdf"], xlsx: ["pdf"], pptx: ["pdf"] };
 const MAX_BYTES = 100 * 1024 * 1024;
 const TIMEOUT_MS = 90_000;
 
@@ -59,7 +60,7 @@ http
     if (req.method !== "POST" || url.pathname !== "/convert") return send(404, "Not found");
     const from = url.searchParams.get("from") ?? "";
     const to = url.searchParams.get("to") ?? "";
-    if (ALLOWED[from] !== to) return send(400, "This conversion is not supported");
+    if (!Object.hasOwn(ALLOWED, from) || !ALLOWED[from].includes(to)) return send(400, "This conversion is not supported");
     const chunks = [];
     let size = 0;
     req.on("data", (c) => {

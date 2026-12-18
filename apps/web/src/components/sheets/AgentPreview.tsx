@@ -5,13 +5,20 @@ export interface CellChange {
   cell: string;
   before: string;
   after: string;
+  /** What a formula that is there now shows. */
+  showed?: string;
+  /** What the new formula would show. */
+  shows?: string;
 }
+
+const Shown = ({ value, error }: { value?: string; error?: boolean }) =>
+  value ? <span className={error ? "block text-xs text-danger" : "block text-xs text-muted"}>shows {value}</span> : null;
 
 /** Cell values the proposed edits would write, next to what is there now, plus edits that cannot be shown as values. */
 export function SheetAgentPreview({ cells, more, other }: { cells: CellChange[]; more: number; other: string[] }) {
   return (
     <div className="space-y-3 text-sm">
-      <p className="text-xs text-muted">Nothing has been applied yet. Formulas are shown as written; their results appear after Apply.</p>
+      <p className="text-xs text-muted">Nothing has been applied yet. Formulas are shown as written, with what they show underneath.</p>
       {cells.length > 0 && (
         <table className="w-full border-collapse text-left">
           <thead>
@@ -25,8 +32,12 @@ export function SheetAgentPreview({ cells, more, other }: { cells: CellChange[];
             {cells.map((c) => (
               <tr key={c.cell}>
                 <td className="border-b border-border py-1 pr-3 font-medium">{c.cell}</td>
-                <td className="break-all border-b border-border py-1 pr-3 text-muted">{c.before || "(empty)"}</td>
-                <td className="break-all border-b border-border py-1">{c.after || "(empty)"}</td>
+                <td className="break-all border-b border-border py-1 pr-3 text-muted">{c.before || "(empty)"}
+                  <Shown value={c.showed} error={c.showed?.startsWith("#")} />
+                </td>
+                <td className="break-all border-b border-border py-1">{c.after || "(empty)"}
+                  <Shown value={c.shows} error={c.shows?.startsWith("#")} />
+                </td>
               </tr>
             ))}
           </tbody>

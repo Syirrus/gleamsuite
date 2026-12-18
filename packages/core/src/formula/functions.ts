@@ -1,5 +1,5 @@
 import {
-  ERR, compareValues, dateParts, dateSerial, formatDate, isError, numberToText, parseDate, parseNumeric, toBool, toNumber, toText,
+  ERR, compareValues, dateParts, dateSerial, isError, numberToText, parseDate, parseNumeric, toBool, toNumber, toText,
   type CellError, type Scalar,
 } from "./values";
 
@@ -532,6 +532,8 @@ export const FUNCTIONS: Record<string, FormulaFunction> = {
   MINIFS: conditionalMany("min"),
   SUMPRODUCT: (args) => {
     if (!args.length) return ERR.NA;
+    // A broken argument is the error to show, not a complaint about sizes.
+    for (const arg of args) if (!isMatrix(arg) && isError(arg)) return arg;
     const ms = args.map(matrix);
     let sum = 0;
     for (let r = 0; r < ms[0]!.length; r++) {

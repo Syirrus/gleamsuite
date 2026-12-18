@@ -337,9 +337,14 @@ export function AIPanel({
             result = proposed.length ? agent.preview(proposed.map((p) => p.call)).text : "Nothing is proposed yet, so the file is unchanged.";
             setActivity((a) => [...a, "Checked the result of its proposed changes"]);
           } else if (isReadTool(call.name)) {
-            result = agent.read(call);
+            result = await agent.read(call);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
-            setActivity((a) => [...a, `Read ${String(what)}`]);
+            const did =
+              call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
+              : call.name === "trace_cell" ? `Traced ${String(call.arguments.cell)}`
+              : call.name === "read_workbook" ? "Looked over every tab"
+              : `Read ${String(what)}`;
+            setActivity((a) => [...a, did]);
           } else {
             const summary = agent.describe(call);
             const key = JSON.stringify([call.name, call.arguments]);

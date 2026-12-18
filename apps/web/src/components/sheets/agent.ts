@@ -1,8 +1,9 @@
-import type { AIToolCall, CellRange, CellStyle } from "@gleamsuite/core";
-import { colToName, nameToCol, parseA1, parseRangeA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
+import { parseCellKey, type AIToolCall, type CellRange, type CellStyle } from "@gleamsuite/core";
+import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
+import { valueText } from "./format";
 import { sheetImage } from "./snapshot";
 import type { SheetStore } from "./store";
 
@@ -23,6 +24,26 @@ function range(value: unknown): CellRange {
   const r = typeof value === "string" ? parseRangeA1(value.replace(/\$/g, "").trim().toUpperCase()) : null;
   return r ?? fail(`"${String(value)}" is not a valid range. Use A1 notation such as A1:C10.`);
 }
+
+/** Splits "Sales!B2" or "'Q1 totals'!A1:C9" into the tab name and the cells. */
+function splitTab(value: unknown): { tab?: string; cells: unknown } {
+  if (typeof value !== "string") return { cells: value };
+  const hit = /^\s*(?:'((?:[^']|'')+)'|([^'!]+))!(.*)$/.exec(value);
+  return hit ? { tab: (hit[1]?.replace(/''/g, "'") ?? hit[2]!).trim(), cells: hit[3] } : { cells: value };
+}
+
+/** The tab a tool call is about: the one it names, in `sheet` or in front of the cells, else the tab the user is on. */
+function tabId(store: SheetStore, active: string, ...names: unknown[]): string {
+  const name = names.find((n) => typeof n === "string" && n.trim());
+  if (name === undefined) return active;
+  const wanted = String(name).trim().toLowerCase();
+  const tab = store.sheets.find((t) => t.name.toLowerCase() === wanted);
+  return tab?.id ?? fail(`There is no tab named "${String(name).trim()}". The tabs are: ${store.sheets.map((t) => t.name).join(", ")}.`);
+}
+
+/** A cell or range as the user and the model read it: with the tab name unless it is the tab the user is on. */
+const label = (store: SheetStore, active: string, sheetId: string, a1: string) =>
+  sheetId === active ? a1 : `${quoteSheetName(store.sheetName(sheetId))}!${a1}`;
 
 function count(value: unknown): number {
   if (value === undefined || value === null) return 1;
@@ -54,10 +75,10 @@ interface Step {
   summary: string;
   run: (store: SheetStore) => void;
   /** Raw values the step writes, when it is a plain write; lets the result be shown before it is applied. */
-  writes?: { row: number; col: number; value: string }[];
+  writes?: { sheetId: string; row: number; col: number; value: string }[];
 }
 
-function plan(call: AIToolCall): Step {
+function plan(call: AIToolCall, store: SheetStore, active: string): Step {
   const a = call.arguments;
   switch (call.name) {
     case "set_cells": {
@@ -66,22 +87,26 @@ function plan(call: AIToolCall): Step {
       if (list.length > MAX_WRITE_CELLS) fail(`Too many cells in one call (limit ${MAX_WRITE_CELLS}).`);
       const writes = list.map((item) => {
         const entry = (item ?? {}) as Record<string, unknown>;
-        return { ...cell(entry.cell), value: text(entry.value) };
+        const at = splitTab(entry.cell);
+        return { sheetId: tabId(store, active, at.tab, a.sheet), ...cell(at.cells), value: text(entry.value) };
       });
       const first = writes[0]!;
+      const name = (w: (typeof writes)[number]) => label(store, active, w.sheetId, refToA1(w.row, w.col));
       return {
         summary:
           writes.length === 1
             ? first.value
-              ? `Set ${refToA1(first.row, first.col)} to ${quote(first.value)}`
-              : `Clear ${refToA1(first.row, first.col)}`
-            : `Set ${writes.length} cells: ${writes.slice(0, 4).map((w) => refToA1(w.row, w.col)).join(", ")}${writes.length > 4 ? ", …" : ""}`,
-        run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value)),
+              ? `Set ${name(first)} to ${quote(first.value)}`
+              : `Clear ${name(first)}`
+            : `Set ${writes.length} cells: ${writes.slice(0, 4).map(name).join(", ")}${writes.length > 4 ? ", …" : ""}`,
+        run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, w.sheetId)),
         writes,
       };
     }
     case "set_range": {
-      const start = cell(a.start, "start cell");
+      const at = splitTab(a.start);
+      const sheetId = tabId(store, active, at.tab, a.sheet);
+      const start = cell(at.cells, "start cell");
       const rows = Array.isArray(a.rows) ? a.rows : fail("rows must be a list of rows.");
       if (!rows.length) fail("rows is empty.");
       const block = rows.map((row) => (Array.isArray(row) ? row.map(text) : fail("Each row must be a list of values.")));
@@ -90,9 +115,9 @@ function plan(call: AIToolCall): Step {
       if (block.length * width > MAX_WRITE_CELLS) fail(`Too many cells in one call (limit ${MAX_WRITE_CELLS}).`);
       const target = { r1: start.row, c1: start.col, r2: start.row + block.length - 1, c2: start.col + width - 1 };
       return {
-        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${rangeToA1(target)}`,
-        run: (store) => store.writeBlock(block, start),
-        writes: block.flatMap((row, r) => row.map((value, c) => ({ row: start.row + r, col: start.col + c, value }))),
+        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target))}`,
+        run: (store) => store.writeBlock(block, start, sheetId),
+        writes: block.flatMap((row, r) => row.map((value, c) => ({ sheetId, row: start.row + r, col: start.col + c, value }))),
       };
     }
     case "insert_rows": {
@@ -234,43 +259,172 @@ function plan(call: AIToolCall): Step {
   }
 }
 
-function readRange(store: SheetStore, call: AIToolCall): string {
-  if (call.name !== "read_range") fail(`Unknown tool "${call.name}".`);
-  const r = range(call.arguments.range);
-  const used = store.usedRange();
-  if (!used) return "The sheet is empty.";
+/** One cell as the model reads it: what was typed, what it shows, and what a broken formula used to say. */
+function cellLine(store: SheetStore, active: string, sheetId: string, row: number, col: number): string {
+  const at = label(store, active, sheetId, refToA1(row, col));
+  const data = store.getCell(row, col, sheetId);
+  const raw = data?.v ?? "";
+  if (!raw) return `${at}: (empty)`;
+  const shown = store.display(row, col, sheetId).text;
+  if (!isFormula(raw)) return `${at}: ${shown}`;
+  return `${at}: ${raw}  (shows ${shown})${data?.was ? `  [before a cell it used was deleted it read: ${data.was}]` : ""}`;
+}
+
+function readRange(store: SheetStore, active: string, call: AIToolCall): string {
+  const at = splitTab(call.arguments.range);
+  const sheetId = tabId(store, active, at.tab, call.arguments.sheet);
+  const r = range(at.cells);
+  const used = store.usedRange(sheetId);
+  const where = sheetId === active ? "The sheet" : `The tab ${store.sheetName(sheetId)}`;
+  if (!used) return `${where} is empty.`;
   const clip = { r1: r.r1, c1: r.c1, r2: Math.min(r.r2, used.r2), c2: Math.min(r.c2, used.c2) };
-  if (clip.r2 < clip.r1 || clip.c2 < clip.c1) return `${rangeToA1(r)} is empty. Data on this sheet ends at ${refToA1(used.r2, used.c2)}.`;
+  if (clip.r2 < clip.r1 || clip.c2 < clip.c1) return `${rangeToA1(r)} is empty. Data on this tab ends at ${refToA1(used.r2, used.c2)}.`;
   if ((clip.r2 - clip.r1 + 1) * (clip.c2 - clip.c1 + 1) > MAX_READ_CELLS) fail(`That range is too large. Read at most ${MAX_READ_CELLS} cells at a time.`);
   const out: string[] = [];
   for (let row = clip.r1; row <= clip.r2; row++) {
     for (let col = clip.c1; col <= clip.c2; col++) {
-      const raw = store.getRaw(row, col);
-      if (!raw) continue;
-      const shown = store.display(row, col).text;
-      out.push(raw.startsWith("=") ? `${refToA1(row, col)}: ${raw}  (shows ${shown})` : `${refToA1(row, col)}: ${shown}`);
+      if (store.getRaw(row, col, sheetId)) out.push(cellLine(store, active, sheetId, row, col));
     }
   }
   return out.length ? out.join("\n") : `${rangeToA1(r)} is empty.`;
 }
 
+const MAX_ERROR_CELLS = 150;
+
+/**
+ * Every tab with its size and headers, and the formulas that show an error, on any tab. This is what lets the
+ * assistant find and repair broken formulas without being told where they are.
+ */
+export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_ERROR_CELLS): string {
+  const formulas = new Map<string, number>();
+  const errors: { sheetId: string; row: number; col: number; own: boolean }[] = [];
+  store.cells.forEach((data, key) => {
+    if (!data?.v || !isFormula(data.v)) return;
+    const pos = parseCellKey(key);
+    if (!pos) return;
+    formulas.set(pos.sheetId, (formulas.get(pos.sheetId) ?? 0) + 1);
+    if (isError(store.getValue(pos.row, pos.col, pos.sheetId))) errors.push({ ...pos, own: hasBrokenRef(data.v) });
+  });
+  const order = new Map(store.sheets.map((t, i) => [t.id, i]));
+  errors.sort((x, y) => Number(y.own) - Number(x.own) || order.get(x.sheetId)! - order.get(y.sheetId)! || x.row - y.row || x.col - y.col);
+  const tabs = store.sheets.map((t) => {
+    const used = store.usedRange(t.id);
+    const mark = t.id === active ? " (the tab the user is on)" : "";
+    if (!used) return `- ${t.name}${mark}: empty`;
+    const headers: string[] = [];
+    for (let c = used.c1; c <= Math.min(used.c2, used.c1 + 14); c++) {
+      const h = store.display(used.r1, c, t.id).text;
+      if (h) headers.push(`${colToName(c)}=${quote(h)}`);
+    }
+    const bad = errors.filter((e) => e.sheetId === t.id).length;
+    return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
+  });
+  const out = [`Tabs in this file:\n${tabs.join("\n")}`];
+  if (errors.length) {
+    const own = errors.filter((e) => e.own).length;
+    out.push(
+      `Formulas showing an error (${errors.length}; ${own} have a broken reference in their own text, the rest may only be reading a broken cell):\n` +
+        errors.slice(0, maxErrors).map((e) => cellLine(store, "", e.sheetId, e.row, e.col)).join("\n") +
+        (errors.length > maxErrors ? `\n…and ${errors.length - maxErrors} more. Read the tabs with read_range to see them.` : ""),
+    );
+  } else out.push("No formula shows an error.");
+  return out.join("\n\n");
+}
+
+/** The cell a trace_cell or test_formula call is about. */
+function target(store: SheetStore, active: string, call: AIToolCall) {
+  const at = splitTab(call.arguments.cell);
+  const sheetId = tabId(store, active, at.tab, call.arguments.sheet);
+  return { sheetId, ...cell(at.cells) };
+}
+
+async function traceCell(store: SheetStore, active: string, call: AIToolCall): Promise<string> {
+  const at = target(store, active, call);
+  const [reads, readBy] = await Promise.all([store.ask({ kind: "precedents", ...at }), store.ask({ kind: "dependents", ...at })]);
+  const out = [cellLine(store, active, at.sheetId, at.row, at.col)];
+  if (reads.ranges.length) {
+    out.push("It reads:");
+    for (const r of reads.ranges.slice(0, 40)) {
+      if (r.r1 === r.r2 && r.c1 === r.c2) {
+        out.push(`- ${cellLine(store, active, r.sheetId, r.r1, r.c1)}`);
+        continue;
+      }
+      const values: string[] = [];
+      let total = 0;
+      for (let row = r.r1; row <= r.r2 && total < 5000; row++) {
+        for (let col = r.c1; col <= r.c2; col++) {
+          total++;
+          if (values.length < 12) values.push(store.display(row, col, r.sheetId).text || "(empty)");
+        }
+      }
+      out.push(`- ${label(store, active, r.sheetId, rangeToA1(r))} (${lines(total, "cell")}): ${values.join(", ")}${total > values.length ? ", …" : ""}`);
+    }
+  } else out.push(isFormula(store.getRaw(at.row, at.col, at.sheetId)) ? "It reads no cells." : "It is not a formula.");
+  if (readBy.cells.length) {
+    out.push(`It is read by ${lines(readBy.cells.length, "formula")}:`);
+    for (const c of readBy.cells.slice(0, 40)) out.push(`- ${cellLine(store, active, c.sheetId, c.row, c.col)}`);
+    if (readBy.cells.length > 40) out.push(`- …and ${readBy.cells.length - 40} more`);
+  } else out.push("No formula reads it.");
+  return out.join("\n");
+}
+
+async function testFormula(store: SheetStore, active: string, call: AIToolCall): Promise<string> {
+  const at = target(store, active, call);
+  const formula = text(call.arguments.formula).trim();
+  if (!isFormula(formula)) fail('formula must start with "=".');
+  const result = await store.ask({ kind: "try", ...at, raw: formula });
+  const where = label(store, active, at.sheetId, refToA1(at.row, at.col));
+  const shows = valueText(result.value) || "(empty)";
+  return [
+    `In ${where}, ${formula} would show ${shows}.${isError(result.value) ? " That is an error, so this formula is not right yet." : ""}`,
+    `It shows ${store.display(at.row, at.col, at.sheetId).text || "(empty)"} now.`,
+    result.changed ? `${lines(result.changed, "other cell")} would change with it${result.errors ? `, ${result.errors} of them showing an error` : ", none showing an error"}.` : "No other cell would change.",
+    "Nothing was changed: this was only a test. Propose the formula with set_cells if it is right.",
+  ].join(" ");
+}
+
 /** Connects the editing assistant to a sheet. Edits run against the tab that was active when the run started. */
 export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getInput"]): AgentConfig {
   let sheetId = store.activeSheet;
+  /** What a proposed formula would show, by tab, cell and formula. Filled in as formulas are proposed. */
+  const trials = new Map<string, string>();
   return {
     getInput: () => {
       sheetId = store.activeSheet;
-      return getInput();
+      const input = getInput();
+      // The whole file in outline, so a request about "the errors" or another tab needs no pointing.
+      return { ...input, context: [input.context, workbookMap(store, sheetId, 40)].filter(Boolean).join("\n\n") };
     },
     getImages: async () => {
       const image = await sheetImage(store);
       return image ? [image] : [];
     },
     imagesLabel: "Show the model a picture of the visible cells",
-    read: (call) => readRange(store, call),
-    describe: (call) => plan(call).summary,
+    read: (call) => {
+      switch (call.name) {
+        case "read_workbook":
+          return workbookMap(store, sheetId);
+        case "trace_cell":
+          return traceCell(store, sheetId, call);
+        case "test_formula":
+          return testFormula(store, sheetId, call);
+        default:
+          return readRange(store, sheetId, call);
+      }
+    },
+    describe: (call) => {
+      const step = plan(call, store, sheetId);
+      // Work out what proposed formulas would show, ready for the preview.
+      for (const w of step.writes ?? []) {
+        const key = `${w.sheetId}!${w.row},${w.col}=${w.value}`;
+        if (!isFormula(w.value) || trials.has(key) || trials.size > 2000) continue;
+        trials.set(key, "");
+        void store.ask({ kind: "try", sheetId: w.sheetId, row: w.row, col: w.col, raw: w.value }).then((r) => trials.set(key, valueText(r.value)));
+      }
+      return step.summary;
+    },
     preview: (calls) => {
-      const steps = calls.map(plan);
+      const steps = calls.map((call) => plan(call, store, sheetId));
       // Later writes to a cell win. Rows or columns being inserted or deleted are not simulated: they are listed.
       const cells = new Map<string, CellChange>();
       const other: string[] = [];
@@ -280,13 +434,21 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
           continue;
         }
         for (const w of step.writes) {
-          const ref = refToA1(w.row, w.col);
-          const before = cells.get(ref)?.before ?? store.getRaw(w.row, w.col, sheetId);
-          cells.set(ref, { cell: ref, before, after: w.value });
+          const ref = label(store, sheetId, w.sheetId, refToA1(w.row, w.col));
+          const before = cells.get(ref)?.before ?? store.getRaw(w.row, w.col, w.sheetId);
+          const formula = isFormula(before);
+          cells.set(ref, {
+            cell: ref,
+            before,
+            after: w.value,
+            showed: cells.get(ref)?.showed ?? (formula ? store.display(w.row, w.col, w.sheetId).text : undefined),
+            shows: trials.get(`${w.sheetId}!${w.row},${w.col}=${w.value}`) || undefined,
+          });
         }
       }
       const changed = [...cells.values()].filter((c) => c.before !== c.after);
-      const lines = changed.slice(0, 400).map((c) => `${c.cell}: ${c.before || "(empty)"} -> ${c.after || "(empty)"}`);
+      const side = (raw: string, shown?: string) => `${raw || "(empty)"}${shown ? ` (shows ${shown})` : ""}`;
+      const lines = changed.slice(0, 400).map((c) => `${c.cell}: ${side(c.before, c.showed)} -> ${side(c.after, c.shows)}`);
       const text = [
         changed.length ? `Cells that would change (${changed.length}):\n${lines.join("\n")}` : "No cell values would change.",
         other.length ? `Also proposed, not reflected in the values above:\n${other.map((o) => `- ${o}`).join("\n")}` : "",
@@ -300,7 +462,7 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       };
     },
     apply: (calls) => {
-      const steps = calls.map(plan);
+      const steps = calls.map((call) => plan(call, store, sheetId));
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);
       store.batch(() => steps.forEach((step) => step.run(store)));
       store.focusGrid();

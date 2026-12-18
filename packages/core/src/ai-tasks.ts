@@ -227,7 +227,7 @@ export interface AICapabilities {
 /** The tools kept in simple mode: reading, plain writing, and declining. */
 const SIMPLE_TOOLS: Record<string, string[]> = {
   docs: ["cannot_do", "ask_user", "insert_text", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text"],
-  sheets: ["cannot_do", "ask_user", "read_range", "set_cells", "set_range", "format_cells"],
+  sheets: ["cannot_do", "ask_user", "read_range", "read_workbook", "test_formula", "set_cells", "set_range", "format_cells"],
   slides: ["cannot_do", "ask_user", "read_slide", "add_slide", "update_element", "add_element", "delete_element"],
 };
 
@@ -680,11 +680,47 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "read_range",
       description:
-        "Read cells from the active sheet. Returns each non-empty cell with what was typed into it (formulas start with =) and the value it shows. Use it to look at data that is not in the sample.",
+        "Read cells from any tab. Returns each non-empty cell with what was typed into it (formulas start with =) and the value it shows; a formula broken by a deletion also comes with what it said before. Use it to look at data that is not in the sample.",
       parameters: {
         type: "object",
-        properties: { range: { type: "string", description: "Range in A1 notation, for example A1:F40" } },
+        properties: {
+          range: { type: "string", description: "Range in A1 notation, for example A1:F40" },
+          sheet: { type: "string", description: "Name of the tab to read. Leave out for the tab the user is on." },
+        },
         required: ["range"],
+      },
+    },
+    {
+      name: "read_workbook",
+      description:
+        "Look over the whole file: every tab with its size and header row, and every formula that shows an error, on any tab, with its text and what it said before it broke. Use it first when asked to find or fix errors.",
+      parameters: { type: "object", properties: {} },
+    },
+    {
+      name: "trace_cell",
+      description:
+        "Show what a cell depends on and what depends on it, across tabs: the cells and ranges its formula reads with their values, and the formulas that read it. Use it to find where an error comes from and what a fix would affect.",
+      parameters: {
+        type: "object",
+        properties: {
+          cell: { type: "string", description: `Cell in ${A1}` },
+          sheet: { type: "string", description: "Name of the tab. Leave out for the tab the user is on." },
+        },
+        required: ["cell"],
+      },
+    },
+    {
+      name: "test_formula",
+      description:
+        "Try a formula in a cell without changing the sheet. Returns what it would show and how many other cells would change or show an error. Use it to check a corrected formula before proposing it with set_cells.",
+      parameters: {
+        type: "object",
+        properties: {
+          cell: { type: "string", description: `Cell the formula would go in, in ${A1}` },
+          formula: { type: "string", description: 'The formula to try, starting with "="' },
+          sheet: { type: "string", description: "Name of the tab. Leave out for the tab the user is on." },
+        },
+        required: ["cell", "formula"],
       },
     },
     {
@@ -705,6 +741,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
               required: ["cell", "value"],
             },
           },
+          sheet: { type: "string", description: "Name of the tab to write to. Leave out for the tab the user is on." },
         },
         required: ["cells"],
       },
@@ -717,6 +754,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
         properties: {
           start: { type: "string", description: `Top-left cell in ${A1}` },
           rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+          sheet: { type: "string", description: "Name of the tab to write to. Leave out for the tab the user is on." },
         },
         required: ["start", "rows"],
       },
@@ -856,7 +894,8 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   ],
 };
 
-export const isReadTool = (name: string) => name.startsWith("read_");
+/** Tools that only look: they run at once and change nothing. */
+export const isReadTool = (name: string) => name.startsWith("read_") || name === "trace_cell" || name === "test_formula";
 
 /** System prompt for an agent run in a module, with the document context appended. */
 export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, simple = false): string {
@@ -915,8 +954,10 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
   if (module !== "sheets") throw new Error(`The assistant cannot edit ${module} files yet`);
   return [
     "You are an assistant inside a spreadsheet editor. You help by reading the sheet and by proposing edits through the tools.",
-    "How edits work: every tool except read_range only proposes a change. Proposed changes are shown to the user as a list and applied, in order, only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
+    "How edits work: read_range, read_workbook, trace_cell and test_formula only look and change nothing. Every other tool only proposes a change. Proposed changes are shown to the user as a list and applied, in order, only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
     "When a picture is attached, it shows the part of the sheet the user is looking at, with column letters and row numbers, the selection outlined, and any charts. Use it to understand layout, formatting and charts; take exact values from the sheet data and read_range, not from the picture.",
+    "The file can have several tabs; they are listed below with the formulas that show an error. You can read any tab and write cells on any tab by naming it (the sheet argument, or Sales!B2); the other edits apply to the tab the user is on.",
+    "Fixing formulas: when asked to fix errors, or when the request depends on cells that show errors, work it out yourself instead of asking where the problem is. Start from the formulas listed as showing an error (read_workbook lists all of them). A formula with #REF! in its own text lost a cell it used; when what it said before is given, that tells you what it was meant to read. Find where that data is now with read_range and trace_cell, on any tab, write the corrected formula, check it with test_formula, and propose it with set_cells. Repair the formulas whose own text is broken: cells that show an error only because they read a broken cell recover once it is fixed. If the data a formula was meant to read is gone, or you cannot tell which data it meant, call ask_user rather than guessing.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
     "Merging cells and filters are not available in this editor: call cannot_do for those.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; write one as DATE(2026,3,9) or as text like "2026-03-09", and give a cell the date number_format when a formula's result should read as a date.`,

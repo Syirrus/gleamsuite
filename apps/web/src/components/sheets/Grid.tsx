@@ -3,7 +3,7 @@ import * as React from "react";
 import { useSpellcheck } from "@/lib/spellcheck";
 import type { CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
-import { formatValue, matchesRule } from "./format";
+import { matchesRule, type Display } from "./format";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
 import { ChartLayer } from "./Charts";
 
@@ -481,7 +481,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
         break;
       }
       if (value === null && !bg) continue;
-      const shown: ReturnType<typeof formatValue> =
+      const shown: Display =
         showFormulas && data?.v?.startsWith("=")
           ? { text: data.v, align: "left", error: false }
           : store.display(r, c);

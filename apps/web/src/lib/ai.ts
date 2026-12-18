@@ -53,6 +53,8 @@ export interface AgentStep {
   text: string;
   toolCalls: AIToolCall[];
   providerData?: unknown;
+  /** Tokens this turn read and wrote: together, how much of the model's context the conversation now fills. */
+  usage?: { inputTokens: number; outputTokens: number };
 }
 
 /**
@@ -115,7 +117,10 @@ export async function runAgentStep(
         step.toolCalls.push(event.call);
         [editingName, editing] = ["", ""];
       }
-      else if (event.type === "done") step.providerData = event.providerData;
+      else if (event.type === "done") {
+        step.providerData = event.providerData;
+        step.usage = event.usage;
+      }
       else if (event.type === "error") throw new Error(event.message);
     }
   }

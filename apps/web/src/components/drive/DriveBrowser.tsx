@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ChevronRight, Copy, Download, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
+  ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
   Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
@@ -19,6 +19,63 @@ import { AIPanel } from "@/components/editor/AIPanel";
 import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "./agent";
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
+const CLIP_KEY = "gleamsuite.drive.clip";
+const COLS = "grid-cols-[1.25rem_minmax(0,1fr)_9rem_8rem_6rem_2.5rem]";
+
+/** Picks the folder to move the ticked items into. Folders being moved, and what is inside them, are left out. */
+function MoveDialog({ ids, onClose, onMove }: { ids: string[]; onClose: () => void; onMove: (target: string | null) => void }) {
+  const [items, setItems] = React.useState<TreeItem[] | null>(null);
+  const [target, setTarget] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    api<{ items: TreeItem[] }>("/drive/tree")
+      .then((r) => setItems(r.items))
+      .catch(() => setItems([]));
+  }, []);
+  const rows = React.useMemo(() => {
+    const out: { id: string; name: string; depth: number }[] = [];
+    const folders = (items ?? []).filter((i) => i.kind === "folder" && !ids.includes(i.id));
+    const walk = (parent: string | null, depth: number) => {
+      for (const f of folders.filter((x) => (x.parentId ?? null) === parent).sort((a, b) => a.name.localeCompare(b.name))) {
+        out.push({ id: f.id, name: f.name, depth });
+        if (depth < 20) walk(f.id, depth + 1);
+      }
+    };
+    walk(null, 1);
+    return out;
+  }, [items, ids]);
+  const row = (id: string | null, name: string, depth: number) => (
+    <li key={id ?? "root"}>
+      <button
+        type="button"
+        onClick={() => setTarget(id)}
+        aria-pressed={target === id}
+        style={{ paddingLeft: 12 + depth * 18 }}
+        className={cn("flex w-full items-center gap-2 rounded-md py-1.5 pr-3 text-left text-sm hover:bg-surface-2", target === id && "bg-accent/15 font-medium text-accent hover:bg-accent/15")}
+      >
+        <Folder size={16} className="shrink-0" fill="currentColor" fillOpacity={0.18} />
+        <span className="truncate">{name}</span>
+      </button>
+    </li>
+  );
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Move ${ids.length} ${ids.length === 1 ? "item" : "items"} to`}
+      width="max-w-md"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={() => onMove(target)}>
+            Move here
+          </Button>
+        </>
+      }
+    >
+      {items === null ? <p className="text-sm text-muted">Loading folders…</p> : <ul className="max-h-80 overflow-y-auto">{[row(null, "My Drive", 0), ...rows.map((r) => row(r.id, r.name, r.depth))]}</ul>}
+    </Dialog>
+  );
+}
 
 const KIND_LABEL: Record<FileKind, string> = { folder: "Folder", doc: "Document", sheet: "Spreadsheet", slides: "Presentation", blob: "File" };
 
@@ -64,6 +121,11 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const me = useUser();
   const [listing, setListing] = React.useState(initial);
   const [selected, setSelected] = React.useState<string | null>(null);
+  /** Items ticked for an action on several at once. */
+  const [checked, setChecked] = React.useState<Set<string>>(() => new Set());
+  /** Items cut or copied, waiting to be pasted; kept for the browser tab so it survives opening another folder. */
+  const [clip, setClipState] = React.useState<{ mode: "cut" | "copy"; ids: string[] } | null>(null);
+  const [moving, setMoving] = React.useState(false);
   const [menu, setMenu] = React.useState<{ file: FileMeta; x: number; y: number } | null>(null);
   const [creating, setCreating] = React.useState<Exclude<FileKind, "blob"> | null>(null);
   const [renaming, setRenaming] = React.useState<FileMeta | null>(null);
@@ -81,7 +143,27 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   // New items can be added at the top level or in folders the user can edit.
   const canAdd = isPlainFolder && (!listing.folder || listing.folder.role === "owner" || listing.folder.role === "editor");
 
-  React.useEffect(() => setListing(initial), [initial]);
+  React.useEffect(() => {
+    setListing(initial);
+    setChecked(new Set());
+  }, [initial]);
+  React.useEffect(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(CLIP_KEY) ?? "null");
+      if (saved && Array.isArray(saved.ids) && saved.ids.length) setClipState(saved);
+    } catch {
+      /* nothing saved */
+    }
+  }, []);
+  const setClip = (next: { mode: "cut" | "copy"; ids: string[] } | null) => {
+    setClipState(next);
+    try {
+      if (next) sessionStorage.setItem(CLIP_KEY, JSON.stringify(next));
+      else sessionStorage.removeItem(CLIP_KEY);
+    } catch {
+      /* private mode: the clipboard then lasts until the page is left */
+    }
+  };
 
   const reload = React.useCallback(async () => {
     try {
@@ -99,6 +181,42 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       await reload();
     } catch (err) {
       toast(errorMessage(err), "error");
+    }
+  };
+
+  const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
+  /** Runs one action on several items, one after another, and says how many worked. */
+  const bulk = async (ids: string[], fn: (id: string) => Promise<unknown>, done: (n: number) => string) => {
+    let ok = 0;
+    let firstError: unknown;
+    for (const id of ids) {
+      try {
+        await fn(id);
+        ok++;
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+    if (ok) toast(done(ok));
+    if (firstError) toast(`${count(ids.length - ok)} could not be changed: ${errorMessage(firstError)}`, "error");
+    setChecked(new Set());
+    await reload();
+  };
+  const paste = async () => {
+    if (!clip) return;
+    const { mode, ids } = clip;
+    if (mode === "cut") {
+      setClip(null);
+      await bulk(ids, (id) => api(`/files/${id}`, { method: "PATCH", body: { parentId: folderId } }), (n) => `Moved ${count(n)} here`);
+    } else {
+      await bulk(
+        ids,
+        async (id) => {
+          const { file: made } = await api<{ file: FileMeta }>(`/files/${id}/copy`, { method: "POST" });
+          if ((made.parentId ?? null) !== folderId) await api(`/files/${made.id}`, { method: "PATCH", body: { parentId: folderId } });
+        },
+        (n) => `Copied ${count(n)} here`,
+      );
     }
   };
 
@@ -446,7 +564,92 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </div>
       )}
 
-      <div className="mx-6 grid grid-cols-[minmax(0,1fr)_9rem_8rem_6rem_2.5rem] items-center gap-3 border-b border-border px-3 pb-2">
+      {(checked.size > 0 || (clip && canAdd)) && (
+        <div className="mx-6 mb-2 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
+          {checked.size > 0 ? (
+            <>
+              <span className="mr-2 font-medium">{checked.size} selected</span>
+              {inTrash ? (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => bulk([...checked], (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: false } }), (n) => `Restored ${count(n)}`)}>
+                    <RotateCcw size={15} /> Restore
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="text-danger"
+                    onClick={() => {
+                      if (window.confirm(`Delete ${count(checked.size)} forever? This cannot be undone.`)) void bulk([...checked], (id) => api(`/files/${id}`, { method: "DELETE" }), (n) => `Deleted ${count(n)}`);
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete forever
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => setMoving(true)}>
+                    <FolderInput size={15} /> Move to
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setClip({ mode: "cut", ids: [...checked] });
+                      setChecked(new Set());
+                      toast(`${count(checked.size)} cut. Open the folder they should go to, then choose Paste here.`);
+                    }}
+                  >
+                    <Scissors size={15} /> Cut
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setClip({ mode: "copy", ids: [...checked] });
+                      setChecked(new Set());
+                      toast(`${count(checked.size)} copied. Open the folder the copies should go to, then choose Paste here.`);
+                    }}
+                  >
+                    <Copy size={15} /> Copy
+                  </Button>
+                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => bulk([...checked], (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: true } }), (n) => `Moved ${count(n)} to trash`)}>
+                    <Trash2 size={15} /> Move to trash
+                  </Button>
+                </>
+              )}
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setChecked(new Set())}>
+                Clear
+              </Button>
+            </>
+          ) : (
+            clip && (
+              <>
+                <span className="mr-2">
+                  {count(clip.ids.length)} {clip.mode === "cut" ? "cut" : "copied"}
+                </span>
+                <Button size="sm" variant="primary" onClick={() => void paste()}>
+                  <ClipboardPaste size={15} /> Paste here
+                </Button>
+                <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setClip(null)}>
+                  Cancel
+                </Button>
+              </>
+            )
+          )}
+        </div>
+      )}
+
+      <div className={cn("mx-6 grid items-center gap-3 border-b border-border px-3 pb-2", COLS)}>
+        <input
+          type="checkbox"
+          aria-label="Select all"
+          className="size-4 accent-[var(--accent)]"
+          checked={files.length > 0 && checked.size === files.length}
+          ref={(el) => {
+            if (el) el.indeterminate = checked.size > 0 && checked.size < files.length;
+          }}
+          onChange={(e) => setChecked(e.target.checked ? new Set(files.map((f) => f.id)) : new Set())}
+        />
         {sortHeader("name", "Name", "")}
         <span className="hidden text-xs font-semibold uppercase tracking-wide text-muted sm:block">Owner</span>
         {sortHeader("updatedAt", "Modified", "hidden sm:block")}
@@ -502,12 +705,31 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                 setMenu({ file, x: e.clientX, y: e.clientY });
               }}
               className={cn(
-                "grid h-full cursor-default grid-cols-[minmax(0,1fr)_9rem_8rem_6rem_2.5rem] items-center gap-3 border-b border-border px-3 text-sm outline-none",
+                "grid h-full cursor-default items-center gap-3 border-b border-border px-3 text-sm outline-none",
+                COLS,
                 "hover:bg-surface-2 focus-visible:bg-surface-2",
-                selected === file.id && "bg-accent/10 hover:bg-accent/10",
+                (selected === file.id || checked.has(file.id)) && "bg-accent/10 hover:bg-accent/10",
+                clip?.mode === "cut" && clip.ids.includes(file.id) && "opacity-50",
                 dropTarget === file.id && "bg-accent/15 ring-2 ring-inset ring-accent",
               )}
             >
+              <input
+                type="checkbox"
+                aria-label={`Select ${file.name}`}
+                className="size-4 accent-[var(--accent)]"
+                checked={checked.has(file.id)}
+                onClick={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) =>
+                  setChecked((set) => {
+                    const next = new Set(set);
+                    if (e.target.checked) next.add(file.id);
+                    else next.delete(file.id);
+                    return next;
+                  })
+                }
+              />
               <span className="flex min-w-0 items-center gap-3">
                 <KindIcon file={file} />
                 <span className="truncate font-medium" title={file.name}>
@@ -530,6 +752,17 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               </IconButton>
             </div>
           )}
+        />
+      )}
+
+      {moving && (
+        <MoveDialog
+          ids={[...checked]}
+          onClose={() => setMoving(false)}
+          onMove={(target) => {
+            setMoving(false);
+            void bulk([...checked], (id) => api(`/files/${id}`, { method: "PATCH", body: { parentId: target } }), (n) => `Moved ${count(n)}`);
+          }}
         />
       )}
 

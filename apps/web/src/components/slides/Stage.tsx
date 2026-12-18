@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useSpellcheck } from "@/lib/spellcheck";
 import { Play, Square } from "lucide-react";
 import { SLIDE_H, SLIDE_W, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import { SlideView, boxCss, textCss } from "./SlideView";
@@ -384,6 +385,7 @@ export function Stage({
 
 function TextEditor({ el, master, onDone }: { el: SlideElement; master: MasterSlide; onDone: (text: string) => void }) {
   const ref = React.useRef<HTMLTextAreaElement>(null);
+  const [spell] = useSpellcheck();
   const done = React.useRef(false);
   const shape = isShape(el);
 
@@ -415,6 +417,7 @@ function TextEditor({ el, master, onDone }: { el: SlideElement; master: MasterSl
     >
       <textarea
         ref={ref}
+        spellCheck={spell}
         aria-label="Element text"
         defaultValue={el.text ?? ""}
         data-centered={shape}

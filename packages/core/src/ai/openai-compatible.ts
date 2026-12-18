@@ -21,9 +21,10 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   async *stream(request: AICompletionRequest): AsyncIterable<AIChunk> {
-    let res: Response;
-    try {
-      res = await fetch(`${this.baseUrl}/chat/completions`, {
+    // The thinking level goes out as `reasoning_effort`. Servers that do not know the field refuse the request,
+    // so it is then sent once more without it.
+    const send = (effort: string | undefined) =>
+      fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
         signal: request.signal,
         headers: {
@@ -34,6 +35,7 @@ export class OpenAICompatibleProvider implements AIProvider {
           model: this.model,
           stream: true,
           stream_options: { include_usage: true },
+          ...(effort ? { reasoning_effort: effort } : {}),
           messages: [{ role: "system", content: request.system }, ...request.messages.map(toWire)],
           ...(request.tools?.length
             ? {
@@ -45,6 +47,14 @@ export class OpenAICompatibleProvider implements AIProvider {
             : {}),
         }),
       });
+    const effort = request.thinking === "off" ? "none" : request.thinking;
+    let res: Response;
+    try {
+      res = await send(effort);
+      if (effort && res.status === 400) {
+        const detail = await res.clone().text().catch(() => "");
+        if (/reasoning|effort|unknown|unrecognized|unsupported|extra/i.test(detail)) res = await send(undefined);
+      }
     } catch (err) {
       if ((err as Error).name === "AbortError") throw err;
       throw new AIError(`Could not reach the AI endpoint at ${this.baseUrl}.`, 502);

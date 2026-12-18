@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import type { AIProviderId, AIPublicConfig } from "@gleamsuite/core";
+import { AI_THINKING_LEVELS, type AIProviderId, type AIPublicConfig } from "@gleamsuite/core";
 import { Button, Field, Input, Select, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { AdminOnly } from "./SettingsNav";
@@ -100,6 +100,66 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
             </span>
           </span>
         </label>
+      )}
+      {isAdmin && status.configured && (
+        <div className="grid gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-2">
+          <Field
+            label="Thinking level"
+            hint="How hard the model thinks before it answers, for everyone. What each level does depends on the model: many local models only tell Off from the rest, and some cannot switch thinking off. Lower is faster and uses less of the context."
+          >
+            <Select
+              value={status.thinking}
+              disabled={busy}
+              onChange={(e) =>
+                run(async () => {
+                  setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { thinking: e.target.value } }));
+                })
+              }
+            >
+              {AI_THINKING_LEVELS.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field
+            label="Context size (tokens)"
+            hint={
+              status.contextSource === "service"
+                ? `The AI service reports ${status.contextTokens?.toLocaleString()} tokens for this model. The size itself is set where the model is loaded; type a number here only to override what people are shown.`
+                : status.contextSource === "admin"
+                  ? "Set here. Clear the box and save to go back to what the AI service reports."
+                  : status.contextSource === "model"
+                    ? `This model's published size is ${status.contextTokens?.toLocaleString()} tokens.`
+                    : "The AI service does not say how much the model can hold. Type the model's context size so people can see how much room a conversation has left."
+            }
+          >
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const raw = new FormData(e.currentTarget).get("context")?.toString().replace(/[,\s]/g, "") ?? "";
+                const n = raw ? Number(raw) : null;
+                if (n !== null && (!Number.isInteger(n) || n < 1000)) return;
+                run(async () => {
+                  setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { contextTokens: n } }));
+                });
+              }}
+            >
+              <Input
+                name="context"
+                inputMode="numeric"
+                key={`${status.contextSource}:${status.contextTokens}`}
+                defaultValue={status.contextSource === "admin" ? String(status.contextTokens) : ""}
+                placeholder={status.contextTokens ? status.contextTokens.toLocaleString() : "for example 32768"}
+              />
+              <Button type="submit" disabled={busy}>
+                Save
+              </Button>
+            </form>
+          </Field>
+        </div>
       )}
 
       {isAdmin && status.configured && (

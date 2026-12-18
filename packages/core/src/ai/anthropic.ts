@@ -32,6 +32,8 @@ export class AnthropicProvider implements AIProvider {
       max_tokens: request.maxTokens ?? 16000,
       system: request.system,
       messages: toAnthropicMessages(request.messages),
+      // Current Claude models always think; the level sets how much. "Off" is the lowest the API accepts.
+      ...(request.thinking ? { output_config: { effort: request.thinking === "off" ? ("low" as const) : request.thinking } } : {}),
       ...(request.tools?.length
         ? {
             tools: request.tools.map((t) => ({

@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { useTopic, type SheetStore } from "./store";
@@ -128,6 +129,7 @@ const SHORTCUTS: [string, string][] = [
 
 /** Data and Tools menus, shown after Format. */
 export function DataToolsMenus({ store }: { store: SheetStore }) {
+  const [spell, toggleSpell] = useSpellcheck();
   useTopic(store, "sel");
   useTopic(store, "data");
   const toast = useToast();
@@ -186,6 +188,7 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
   ];
   const tools: MenuItem[] = [
     { label: "Selection statistics", onSelect: () => setDialog("stats") },
+    { label: spellLabel(spell), onSelect: toggleSpell },
     { label: "Keyboard shortcuts", separator: true, onSelect: () => setDialog("keys") },
   ];
 

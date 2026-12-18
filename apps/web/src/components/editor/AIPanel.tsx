@@ -1,15 +1,45 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Mic, Paperclip, Sparkles, Square, X } from "lucide-react";
+import { ChevronDown, Mic, Paperclip, Sparkles, Square, X } from "lucide-react";
 import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
-import { Button, Dialog, IconButton, Input, Select, Textarea, useToast } from "@gleamsuite/ui";
+import { Button, Dialog, IconButton, Input, Select, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
+
+const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n));
+
+/** The model's reasoning as it arrives: one line while closed, the full text sliding open on a click. */
+function Thinking({ text, active }: { text: string; active: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  const box = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const el = box.current;
+    if (open && el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [text, open]);
+  const last = text.trimEnd().split("\n").pop() ?? "";
+  return (
+    <div className="gs-rise mb-2 rounded-lg border border-border bg-surface-2 text-xs text-muted">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left">
+        <span className={cn("size-1.5 shrink-0 rounded-full bg-accent", active && "gs-pulse")} />
+        <span className="shrink-0 font-medium text-text">{active ? "Thinking" : "Thought"}</span>
+        <span className="min-w-0 flex-1 truncate italic">{open ? `${text.length.toLocaleString()} characters` : last.slice(-80)}</span>
+        <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />
+      </button>
+      <div className={cn("gs-collapse", open && "gs-open")}>
+        <div>
+          <div ref={box} className="gs-fade-top max-h-56 overflow-y-auto whitespace-pre-wrap break-words px-2.5 pb-2 pt-3 leading-relaxed">
+            {text.slice(-6000)}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 const AUTO_KEY = "gleamsuite.ai.autoApply";
 
 /** One finished exchange with the assistant, kept so the next request can build on it. */
@@ -188,6 +218,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
     if (localStorage.getItem(AUTO_KEY) === "on") setAutoApply(true);
   }, []);
   const [status, setStatus] = React.useState<AIPublicConfig | null>(null);
+  /** Tokens the conversation filled as of the last model turn. */
+  const [used, setUsed] = React.useState(0);
   const abort = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
@@ -234,6 +266,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
         setActivity((a) => [...a, `The model did not accept the picture (${errorMessage(err)}). Continuing without it.`]);
         step = await ask();
       }
+      if (step.usage) setUsed(step.usage.inputTokens + step.usage.outputTokens);
       if (step.text.trim()) said = before + step.text.trim();
       record.said = said;
       setOutput(said);
@@ -389,11 +422,12 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
         }`;
 
   const unavailable = status && !status.configured;
+  const full = status?.contextTokens ? Math.min(100, Math.round((used / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
 
   return (
-    <aside className="no-print flex w-80 shrink-0 flex-col border-l border-border bg-surface" aria-label="AI assistant">
+    <aside className="no-print flex w-[22rem] max-w-[92vw] shrink-0 flex-col border-l border-border bg-surface text-text" aria-label="AI assistant">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Sparkles size={15} className="text-accent" /> AI assistant
@@ -403,6 +437,31 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
         </IconButton>
       </header>
 
+      {!unavailable && (status?.contextTokens || used > 0) && (
+        <div
+          className="border-b border-border px-4 py-1.5 text-xs text-muted"
+          title="How much of what the model can hold this conversation uses: the file outline, attached files, your requests and its answers. Start a new conversation to empty it."
+        >
+          <div className="flex justify-between gap-2">
+            <span>Context{mode === "agent" && turns.length > 0 ? ` · ${turns.length} ${turns.length === 1 ? "request" : "requests"}` : ""}</span>
+            <span className="tabular-nums">
+              {used > 0 ? compact(used) : "0"}
+              {status?.contextTokens ? ` of ${compact(status.contextTokens)} tokens` : " tokens used"}
+            </span>
+          </div>
+          {status?.contextTokens ? (
+            <>
+              <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+                <div
+                  className={cn("h-full rounded-full transition-[width] duration-500 ease-out", full >= 80 ? "bg-danger" : "bg-accent")}
+                  style={{ width: `${Math.max(used > 0 ? 2 : 0, full)}%` }}
+                />
+              </div>
+              {full >= 80 && <p className="mt-1 text-danger">Nearly full. Start a new conversation to make room.</p>}
+            </>
+          ) : null}
+        </div>
+      )}
       {unavailable ? (
         <div className="p-4 text-sm text-muted">
           <p>No AI provider is configured for this workspace.</p>
@@ -561,6 +620,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
                     className="underline hover:text-text"
                     onClick={() => {
                       setTurns([]);
+                      setUsed(0);
                       setQuestion(null);
                       setOutput("");
                       setActivity([]);
@@ -577,21 +637,19 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
           </form>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {running && mode === "agent" && (
-              <p className="mb-2 text-xs text-muted" role="status">
-                Step {live?.step ?? 1} of up to {MAX_AGENT_ROUNDS} · {clock} · {phase}
+              <p className="mb-2 flex items-center gap-2 text-xs text-muted" role="status">
+                <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
+                <span className="min-w-0 break-words">
+                  Step {live?.step ?? 1} of up to {MAX_AGENT_ROUNDS} · <span className="tabular-nums">{clock}</span> · {phase}
+                </span>
               </p>
             )}
             {running && live?.edit && (
-              <pre className="mb-2 max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-md border border-border bg-surface-2 p-2 font-sans text-xs text-muted">
+              <pre className="gs-rise mb-2 max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-2 p-2 font-sans text-xs text-muted">
                 {readable(live.edit.text).slice(-700)}
               </pre>
             )}
-            {live?.thinking && (
-              <details className="mb-2 text-xs text-muted">
-                <summary className="cursor-pointer select-none">The model&apos;s thinking ({live.thinking.length.toLocaleString()} characters)</summary>
-                <pre className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans">{live.thinking.slice(-6000)}</pre>
-              </details>
-            )}
+            {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
             {mode === "agent" && turns.length > (running ? 0 : 1) && (
               <details className="mb-2 text-xs text-muted">
                 <summary className="cursor-pointer select-none">
@@ -608,7 +666,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
               </details>
             )}
             {question && !running && (
-              <div className="mb-3 rounded-md border border-accent p-2.5 text-sm">
+              <div className="gs-rise mb-3 rounded-lg border border-accent bg-accent/5 p-2.5 text-sm">
                 <p className="mb-1 text-xs font-medium text-muted">The assistant needs to know</p>
                 <p className="break-words">{question.text}</p>
                 {question.options.length > 0 && (
@@ -625,7 +683,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
             )}
             {verdict && !question && <p className="mb-2 text-sm font-medium">{verdict}</p>}
             {cannot.length > 0 && (
-              <div className="mb-3 rounded-md border border-border bg-surface-2 p-2.5 text-sm">
+              <div className="gs-rise mb-3 rounded-lg border border-border bg-surface-2 p-2.5 text-sm">
                 <p className="mb-1 text-xs font-medium text-muted">The assistant cannot do this yet</p>
                 {cannot.map((reason, i) => (
                   <p key={i} className="break-words">
@@ -642,8 +700,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
               </ul>
             )}
             {staged.length > 0 && (
-              <div className="mb-3 rounded-md border border-border">
-                <p className="border-b border-border px-2.5 py-1.5 text-xs font-medium text-muted">
+              <div className="gs-rise mb-3 overflow-hidden rounded-lg border border-border">
+                <p className="border-b border-border bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-muted">
                   Proposed changes{running ? "" : " (not applied yet)"}
                 </p>
                 <ol className="list-decimal space-y-1 py-2 pl-8 pr-2.5 text-sm">
@@ -658,14 +716,14 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
             {output ? (
               <>
                 {verdict && <p className="mb-1 text-xs text-muted">What the model said:</p>}
-                <pre className="whitespace-pre-wrap break-words font-sans text-sm">{output}</pre>
+                <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-text">{output}</pre>
               </>
             ) : staged.length > 0 ? null : (
               <p className="text-sm text-muted">{running ? (mode === "agent" ? "" : "Thinking...") : verdict ? "" : mode === "agent" ? "The assistant lists the changes it wants to make. Nothing changes until you apply them." : "The answer appears here. You decide whether it goes into the file."}</p>
             )}
           </div>
           {mode === "agent" && staged.length > 0 && !running && agent && (
-            <div className="flex gap-2 border-t border-border p-3">
+            <div className="gs-rise flex flex-wrap gap-2 border-t border-border p-3">
               <Button
                 variant="primary"
                 onClick={async () => {
@@ -721,7 +779,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Pick<Collab, "fil
             <div className="max-h-[70vh] overflow-y-auto">{preview}</div>
           </Dialog>
           {mode === "task" && output && !running && (
-            <div className="flex gap-2 border-t border-border p-3">
+            <div className="gs-rise flex flex-wrap gap-2 border-t border-border p-3">
               {config.onApply && !collab.readOnly && (
                 <Button variant="primary" onClick={() => config.onApply!(task, output)}>
                   {config.applyLabel?.(task) ?? "Insert"}

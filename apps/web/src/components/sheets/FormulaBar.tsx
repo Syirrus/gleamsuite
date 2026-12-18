@@ -1,10 +1,12 @@
 "use client";
 import * as React from "react";
+import { useSpellcheck } from "@/lib/spellcheck";
 import { parseRangeA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { handleEditorKey, useRefCaret } from "./Grid";
 import { useTopic, type SheetStore } from "./store";
 
 export function FormulaBar({ store }: { store: SheetStore }) {
+  const [spell] = useSpellcheck();
   useTopic(store, "sel");
   useTopic(store, "edit");
   useTopic(store, "data");
@@ -54,7 +56,7 @@ export function FormulaBar({ store }: { store: SheetStore }) {
         aria-label="Cell content"
         value={value}
         readOnly={store.readOnly}
-        spellCheck={false}
+        spellCheck={spell && !value.startsWith("=")}
         autoComplete="off"
         placeholder={store.readOnly ? "" : "Type a value or a formula starting with ="}
         onFocus={() => store.startEdit(undefined, true)}

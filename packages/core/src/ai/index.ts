@@ -17,6 +17,8 @@ export interface AIProviderConfig {
   baseUrl?: string;
 }
 
+import type { AIThinkingLevel } from "../ai-tasks";
+
 export interface AICompletionRequest {
   system: string;
   messages: (AIMessage | AIAgentMessage)[];
@@ -24,6 +26,8 @@ export interface AICompletionRequest {
   tools?: AIToolDef[];
   maxTokens?: number;
   signal?: AbortSignal;
+  /** How much the model should think before answering; left out, the model or service decides. */
+  thinking?: Exclude<AIThinkingLevel, "default">;
 }
 
 export interface AIUsage {

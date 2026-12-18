@@ -1,6 +1,6 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
 import * as React from "react";
-import { DOMSerializer, Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
+import { DOMSerializer, Fragment, Slice, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { AIToolCall } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
@@ -223,6 +223,59 @@ function fragment(editor: Editor, html: string): Fragment {
   return content instanceof Fragment ? content : Fragment.from(content);
 }
 
+/** The font, size and colour of the text just before a position (or, at the very start, just after it). */
+function styleNear(doc: PMNode, pos: number): Mark | null {
+  const textStyle = doc.type.schema.marks.textStyle;
+  if (!textStyle) return null;
+  const at = Math.max(0, Math.min(pos, doc.content.size));
+  let seen = false;
+  let found: Mark | null = null;
+  doc.nodesBetween(Math.max(0, at - 4000), at, (node) => {
+    if (!node.isText) return;
+    seen = true;
+    found = node.marks.find((m) => m.type === textStyle) ?? null;
+  });
+  if (!seen) {
+    doc.nodesBetween(at, Math.min(doc.content.size, at + 4000), (node) => {
+      if (!node.isText || seen) return;
+      seen = true;
+      found = node.marks.find((m) => m.type === textStyle) ?? null;
+    });
+  }
+  const mark = found as Mark | null;
+  return mark && Object.values(mark.attrs).some((v) => v !== null && v !== undefined && v !== "") ? mark : null;
+}
+
+/**
+ * Runs an edit that adds content between `from` and `to`, then gives the new text the font, size and colour of the
+ * text at `source`, so it looks like what surrounds it. Text that brings its own style keeps it; headings keep
+ * their own size, and code keeps its own font.
+ */
+export function matchingStyle(tr: Transaction, from: number, to: number, source: number, edit: () => void): void {
+  const mark = styleNear(tr.doc, source);
+  const first = tr.steps.length;
+  edit();
+  if (!mark) return;
+  const map = tr.mapping.slice(first);
+  const start = map.map(from, -1);
+  const end = map.map(to, 1);
+  const todo: { from: number; to: number; heading: boolean }[] = [];
+  tr.doc.nodesBetween(start, end, (node, pos, parent) => {
+    if (!node.isText || node.marks.some((m) => m.type === mark.type || m.type.name === "code") || parent?.type.name === "codeBlock") return;
+    todo.push({ from: Math.max(pos, start), to: Math.min(pos + node.nodeSize, end), heading: parent?.type.name === "heading" });
+  });
+  const filled = (attrs: Record<string, unknown>) => Object.values(attrs).some((v) => v !== null && v !== undefined && v !== "");
+  for (const t of todo) {
+    const attrs = t.heading ? { ...mark.attrs, fontSize: null } : mark.attrs;
+    if (filled(attrs)) tr.addMark(t.from, t.to, mark.type.create(attrs));
+  }
+}
+
+/** Puts HTML in place of a range, styled like the text around it. Used when an AI answer is inserted by hand. */
+export function insertMatching(editor: Editor, tr: Transaction, from: number, to: number, html: string): void {
+  matchingStyle(tr, from, to, to, () => void tr.replaceRange(from, to, new Slice(fragment(editor, html), 0, 0)));
+}
+
 const blockName = (a: Block, b: Block) => (a.n === b.n ? `block ${a.n}` : `blocks ${a.n}-${b.n}`);
 
 function plan(base: Base, call: AIToolCall): Step {
@@ -242,7 +295,7 @@ function plan(base: Base, call: AIToolCall): Step {
           summary: `Insert at the cursor: ${quote(md)}`,
           run: (tr, editor) => {
             const pos = tr.mapping.map(at, 1);
-            tr.replaceRange(pos, pos, new Slice(fragment(editor, unwrapSingleParagraph(markdownToHtml(md))), 0, 0));
+            insertMatching(editor, tr, pos, pos, unwrapSingleParagraph(markdownToHtml(md)));
           },
         };
       }
@@ -262,7 +315,10 @@ function plan(base: Base, call: AIToolCall): Step {
       } else return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
       return {
         summary: `Insert ${where}: ${quote(md)}`,
-        run: (tr, editor) => void tr.insert(tr.mapping.map(at, 1), fragment(editor, markdownToHtml(md))),
+        run: (tr, editor) => {
+          const pos = tr.mapping.map(at, 1);
+          matchingStyle(tr, pos, pos, pos, () => void tr.insert(pos, fragment(editor, markdownToHtml(md))));
+        },
       };
     }
     case "replace_blocks": {
@@ -274,8 +330,12 @@ function plan(base: Base, call: AIToolCall): Step {
       }
       return {
         summary: `Replace ${blockName(first, last)} (${quote(first.text, 28)}) with ${quote(md)}`,
-        run: (tr, editor) =>
-          void tr.replaceWith(tr.mapping.map(first.from, 1), tr.mapping.map(last.to, -1), fragment(editor, markdownToHtml(md))),
+        run: (tr, editor) => {
+          const from = tr.mapping.map(first.from, 1);
+          const to = tr.mapping.map(last.to, -1);
+          // The replaced blocks' own style is the one to keep.
+          matchingStyle(tr, from, to, to, () => void tr.replaceWith(from, to, fragment(editor, markdownToHtml(md))));
+        },
       };
     }
     case "set_picture": {
@@ -488,12 +548,7 @@ function plan(base: Base, call: AIToolCall): Step {
       const md = markdown(a.markdown);
       return {
         summary: `Replace the selection (${quote(base.doc.textBetween(from, to, " "), 28)}) with ${quote(md)}`,
-        run: (tr, editor) =>
-          void tr.replaceRange(
-            tr.mapping.map(from, 1),
-            tr.mapping.map(to, -1),
-            new Slice(fragment(editor, unwrapSingleParagraph(markdownToHtml(md))), 0, 0),
-          ),
+        run: (tr, editor) => insertMatching(editor, tr, tr.mapping.map(from, 1), tr.mapping.map(to, -1), unwrapSingleParagraph(markdownToHtml(md))),
       };
     }
     default:

@@ -56,7 +56,19 @@ suite.example.com {
 }
 ```
 
-### Managing people and AI requests
+### Working with several files in Drive
+
+Tick the box beside files or folders (or the box in the header for all of them) to **Move to** a folder, **Cut** or **Copy** them and **Paste here** in another folder, or **Move to trash**. In the trash, ticked items can be restored or deleted for good. Folders cannot be copied yet.
+
+## Spell checking
+
+Docs, Sheets and Slides underline misspelt words as you type, using the browser's own spelling checker and dictionaries. Switch it off or on under File (Docs), Tools (Sheets) or Deck (Slides); the choice is remembered in that browser. Formulas in Sheets are not checked.
+
+## Thinking level and context
+
+In **Settings > AI**, an admin sets the **thinking level** for everyone (Model default, Off, Low, Medium, High). What each level does depends on the model: many local models only tell Off from the rest. The assistant panel shows how much of the model's **context** the conversation uses. The size is read from LM Studio when it is the AI service, and is known for Claude models; for other services an admin can type it in. The size itself is set where the model is loaded.
+
+## Managing people and AI requests
 
 **Settings > Admin: people and AI** (admins only) shows:
 

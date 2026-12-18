@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { useRouter } from "next/navigation";
 import * as Y from "yjs";
 import { ChevronDown, Download, MonitorPlay, Palette, Play, Plus, Printer, SlidersHorizontal, Upload } from "lucide-react";
@@ -141,8 +142,10 @@ function parseOutlineAnswer(text: string): OutlineEntry[] | null {
 
 function NotesBox({ value, readOnly, onChange }: { value: string; readOnly: boolean; onChange: (v: string) => void }) {
   const [draft, setDraft] = React.useState<string | null>(null);
+  const [spell] = useSpellcheck();
   return (
     <textarea
+      spellCheck={spell}
       aria-label="Speaker notes"
       placeholder={readOnly ? "No speaker notes" : "Speaker notes"}
       readOnly={readOnly}
@@ -165,6 +168,7 @@ export default function SlidesEditor({ id }: { id: string }) {
   const readOnly = collab?.readOnly ?? true;
   const router = useRouter();
   const toast = useToast();
+  const [spell, toggleSpell] = useSpellcheck();
 
   const slidesY = React.useMemo(() => (doc ? slidesArray(doc) : null), [doc]);
   const metaY = React.useMemo(() => (doc ? metaMap(doc) : null), [doc]);
@@ -584,6 +588,7 @@ export default function SlidesEditor({ id }: { id: string }) {
           { label: "Import PowerPoint (.pptx)", icon: <Upload size={14} />, separator: true, disabled: readOnly, onSelect: () => pptxInput.current?.click() },
           { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, onSelect: () => void exportPptx() },
           { label: "Print or save as PDF", icon: <Printer size={14} />, onSelect: exportPdf },
+          { label: spellLabel(spell), separator: true, onSelect: toggleSpell },
         ]}
       />
       <Menu

@@ -130,12 +130,60 @@ const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.m
 /** A small solid red square, for asking the model what it sees. */
 const TEST_PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsIty/VMZxQi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKkKwEPXi+AaQAAAABJRU5ErkJggg==";
 
+const THINKING = ["default", "off", "low", "medium", "high"] as const;
+async function thinkingLevel(): Promise<(typeof THINKING)[number]> {
+  const v = await getSetting<string>("ai_thinking");
+  return THINKING.includes(v as never) ? (v as (typeof THINKING)[number]) : "default";
+}
+/** The level as the providers take it: nothing for "default". */
+const thinkingFor = async () => {
+  const level = await thinkingLevel();
+  return level === "default" ? undefined : level;
+};
+
+const contextCache = new Map<string, { at: number; tokens: number | null }>();
+/**
+ * How many tokens the active model can hold. An admin's number wins; otherwise LM Studio is asked what the loaded
+ * model was started with, and Claude models use their published size. Other services do not say, so it stays unknown.
+ */
+async function contextWindow(c: AIProviderConfig | null): Promise<{ tokens: number | null; source: AIPublicConfig["contextSource"] }> {
+  const set = Number(await getSetting<number>("ai_context"));
+  if (Number.isFinite(set) && set > 0) return { tokens: set, source: "admin" };
+  if (!c) return { tokens: null, source: null };
+  if (c.provider === "anthropic") return { tokens: /haiku-4/.test(c.model) ? 200_000 : 1_000_000, source: "model" };
+  if (!c.baseUrl) return { tokens: null, source: null };
+  const key = `${c.baseUrl}|${c.model}`;
+  const hit = contextCache.get(key);
+  if (hit && Date.now() - hit.at < 60_000) return { tokens: hit.tokens, source: hit.tokens ? "service" : null };
+  let tokens: number | null = null;
+  try {
+    const res = await fetch(`${new URL(c.baseUrl).origin}/api/v0/models`, {
+      headers: c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {},
+      signal: AbortSignal.timeout(2500),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: { id?: string; loaded_context_length?: number; max_context_length?: number }[] };
+      const model = json.data?.find((m) => m.id === c.model);
+      const n = Number(model?.loaded_context_length ?? model?.max_context_length);
+      if (Number.isFinite(n) && n > 0) tokens = n;
+    }
+  } catch {
+    /* not LM Studio, or not reachable: unknown */
+  }
+  contextCache.set(key, { at: Date.now(), tokens });
+  return { tokens, source: tokens ? "service" : null };
+}
+
 async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): Promise<AIPublicConfig> {
   const c = resolved.config;
   const stored = c ? await getSetting<StoredCaps>("ai_caps") : null;
   const caps = c && stored?.key === capsKey(c) ? { tools: stored.tools, vision: stored.vision, testedAt: stored.testedAt } : null;
+  const context = await contextWindow(c);
   return {
     caps,
+    thinking: await thinkingLevel(),
+    contextTokens: context.tokens,
+    contextSource: context.source,
     simple: (await getSetting<boolean>("ai_simple")) === true,
     voice: !!config.stt,
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
@@ -256,7 +304,20 @@ export async function aiRoutes(app: FastifyInstance) {
 
   app.put("/settings/ai/mode", async (req) => {
     await requireAdmin(req);
-    const body = z.object({ simple: z.boolean().optional(), refsLocalOnly: z.boolean().optional() }).parse(req.body);
+    const body = z
+      .object({
+        simple: z.boolean().optional(),
+        refsLocalOnly: z.boolean().optional(),
+        thinking: z.enum(THINKING).optional(),
+        /** The model's context size in tokens; null goes back to what the service reports. */
+        contextTokens: z.number().int().min(1000).max(10_000_000).nullable().optional(),
+      })
+      .parse(req.body);
+    if (body.thinking !== undefined) await setSetting("ai_thinking", body.thinking);
+    if (body.contextTokens !== undefined) {
+      if (body.contextTokens === null) await deleteSetting("ai_context");
+      else await setSetting("ai_context", body.contextTokens);
+    }
     if (body.simple !== undefined) await setSetting("ai_simple", body.simple);
     if (body.refsLocalOnly !== undefined) await setSetting("ai_refs_local", body.refsLocalOnly);
     return await publicConfig(await resolveConfig());
@@ -366,10 +427,11 @@ export async function aiRoutes(app: FastifyInstance) {
     const provider = createProvider(config);
     const prompt = buildPrompt(task.id, body.input);
 
+    const thinking = await thinkingFor();
     const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: task.label, model: config.model });
 
     try {
-      for await (const chunk of provider.stream({ ...prompt, signal: abort.signal })) {
+      for await (const chunk of provider.stream({ ...prompt, signal: abort.signal, thinking })) {
         if (chunk.type === "delta" || chunk.type === "thinking") send(chunk);
         else if (chunk.type === "done") {
           await db.query(
@@ -474,10 +536,11 @@ export async function aiRoutes(app: FastifyInstance) {
       if (refs.block) system += `\n\n${refs.block}`;
     }
 
+    const thinking = await thinkingFor();
     const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
 
     try {
-      for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal })) {
+      for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal, thinking })) {
         if (chunk.type !== "done") send(chunk);
         else {
           await db.query(

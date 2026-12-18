@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Collaboration } from "@tiptap/extension-collaboration";
@@ -27,7 +28,7 @@ import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
-import { createDocAgent } from "./agent";
+import { createDocAgent, insertMatching } from "./agent";
 import "./docs.css";
 
 const AI_CONTEXT_LIMIT = 12_000;
@@ -129,6 +130,10 @@ function DocsActions({
 
   const canEdit = !collab.readOnly;
   const ready = !!editor;
+  const [spell, toggleSpell] = useSpellcheck();
+  React.useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dom.spellcheck = spell;
+  }, [editor, spell]);
   const icon = 14;
 
   const fileItems: MenuItem[] = [
@@ -143,6 +148,7 @@ function DocsActions({
     { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
     { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
     { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready, separator: true },
+    { label: spellLabel(spell), onSelect: toggleSpell },
   ];
 
   const insertItems: MenuItem[] = [
@@ -267,8 +273,17 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
           ? (task, text) => {
               const html = unwrapSingleParagraph(markdownToHtml(text));
               if (!html) return;
-              if (task.id === "docs.rewrite") editor.chain().focus().insertContent(html).run();
-              else editor.chain().focus().insertContentAt(editor.state.selection.to, html).run();
+              // The answer takes the font, size and colour of the text it lands in.
+              const { from, to } = editor.state.selection;
+              const start = task.id === "docs.rewrite" ? from : to;
+              editor
+                .chain()
+                .focus()
+                .command(({ tr }) => {
+                  insertMatching(editor, tr, start, to, html);
+                  return true;
+                })
+                .run();
             }
           : undefined,
       applyLabel: (task) => (task.id === "docs.rewrite" ? "Replace selection" : "Insert"),

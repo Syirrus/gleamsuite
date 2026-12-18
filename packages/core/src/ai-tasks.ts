@@ -153,6 +153,16 @@ export function extractJson<T = unknown>(text: string): T | null {
 export type AIProviderId = "anthropic" | "openai" | "ollama" | "custom";
 
 /** What the settings UI may know about the active AI configuration (never the key). */
+/** How hard the model thinks. What each level does depends on the model: many local models only tell off from on. */
+export type AIThinkingLevel = "default" | "off" | "low" | "medium" | "high";
+export const AI_THINKING_LEVELS: { id: AIThinkingLevel; label: string }[] = [
+  { id: "default", label: "Model default" },
+  { id: "off", label: "Off" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+];
+
 export interface AIPublicConfig {
   configured: boolean;
   provider: AIProviderId | null;
@@ -171,6 +181,12 @@ export interface AIPublicConfig {
   refsLocalOnly: boolean;
   /** Whether other files may be attached as reference material with the current endpoint. */
   refsAllowed: boolean;
+  /** How hard the model is asked to think, set by an admin. */
+  thinking: AIThinkingLevel;
+  /** How many tokens the model can hold in one conversation; null when it is not known. */
+  contextTokens: number | null;
+  /** Where that number comes from: reported by the AI service, typed in by an admin, or the model's published size. */
+  contextSource: "service" | "admin" | "model" | null;
 }
 
 /** One file attached to an assistant request as reference material, as the app measured it. */

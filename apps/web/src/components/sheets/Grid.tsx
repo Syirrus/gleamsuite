@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { useSpellcheck } from "@/lib/spellcheck";
 import type { CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
 import { formatValue, matchesRule } from "./format";
@@ -666,6 +667,7 @@ function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: n
   const ref = React.useRef<HTMLInputElement>(null);
   const editing = store.editing!;
   const inBar = editing.inBar;
+  const [spell] = useSpellcheck();
   useRefCaret(store, ref);
 
   React.useLayoutEffect(() => {
@@ -685,7 +687,8 @@ function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: n
       value={editing.text}
       readOnly={inBar}
       tabIndex={-1}
-      spellCheck={false}
+      // Formulas are not prose: function names and cell references would all be underlined.
+      spellCheck={spell && !editing.text.startsWith("=")}
       autoComplete="off"
       onChange={(e) => {
         store.setEditText(e.target.value);

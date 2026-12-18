@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AI_TASKS, buildPrompt, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
+import { AGENT_TOOLS, AI_TASKS, buildAgentSystem, buildPrompt, type AIAgentMessage, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
@@ -96,7 +96,22 @@ export async function aiRoutes(app: FastifyInstance) {
         maxTokens: 2000,
         signal: AbortSignal.timeout(45_000),
       });
-      return { ok: true, reply: text.trim().slice(0, 200) };
+      // A second, tiny request shows whether the model can call tools, which the editing assistant needs.
+      let tools = false;
+      try {
+        for await (const chunk of createProvider(config).stream({
+          system: "You are a connection test. Call the ping tool once.",
+          messages: [{ role: "user", content: "Call the ping tool now." }],
+          tools: [{ name: "ping", description: "Connection test. Call it once.", parameters: { type: "object", properties: {} } }],
+          maxTokens: 2000,
+          signal: AbortSignal.timeout(45_000),
+        })) {
+          if (chunk.type === "tool_call" && chunk.call.name === "ping") tools = true;
+        }
+      } catch {
+        tools = false;
+      }
+      return { ok: true, reply: text.trim().slice(0, 200), tools };
     } catch (err) {
       throw new HttpError(502, err instanceof Error ? err.message : "The provider could not be reached");
     }
@@ -138,12 +153,90 @@ export async function aiRoutes(app: FastifyInstance) {
     try {
       for await (const chunk of provider.stream({ ...prompt, signal: abort.signal })) {
         if (chunk.type === "delta") send(chunk);
-        else {
+        else if (chunk.type === "done") {
           await db.query(
             "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
             [id(), user.id, task.module, task.id, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
           );
           send({ type: "done", usage: chunk.usage, model: chunk.model });
+        }
+      }
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        if (!(err instanceof AIError)) req.log.error(err);
+        send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
+      }
+    } finally {
+      reply.raw.end();
+    }
+  });
+
+  /**
+   * One step of an editing assistant run. The browser owns the loop: it sends the
+   * conversation so far, runs the tool calls it gets back against the open file,
+   * and calls again with the results until the model stops calling tools.
+   */
+  app.post("/ai/agent", { bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
+    const body = z
+      .object({
+        module: z.enum(["docs", "sheets", "slides", "drive"]),
+        fileId: z.string(),
+        context: z.string().max(60_000).optional(),
+        meta: z.record(z.string(), z.string().max(500)).optional(),
+        messages: z
+          .array(
+            z.union([
+              z.object({
+                role: z.literal("user"),
+                content: z.string().max(8000),
+                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(2).optional(),
+              }),
+              z.object({
+                role: z.literal("assistant"),
+                content: z.string().max(60_000),
+                toolCalls: z.array(toolCall).max(50).optional(),
+                providerData: z.unknown().optional(),
+              }),
+              z.object({ role: z.literal("tool"), toolCallId: z.string().max(200), name: z.string().max(100), content: z.string().max(60_000) }),
+            ]),
+          )
+          .min(1)
+          .max(60),
+      })
+      .parse(req.body);
+    if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
+    // The assistant proposes edits, so it is for people who may edit the file.
+    await requireAccess(ctx, body.fileId, "editor");
+    const tools = AGENT_TOOLS[body.module];
+    if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
+    const { config } = await resolveConfig();
+    if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
+    const provider = createProvider(config);
+    const system = buildAgentSystem(body.module, { context: body.context, meta: body.meta });
+
+    const abort = new AbortController();
+    req.raw.on("close", () => abort.abort());
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+      connection: "keep-alive",
+    });
+    const send = (event: AIStreamEvent) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+
+    try {
+      for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal })) {
+        if (chunk.type !== "done") send(chunk);
+        else {
+          await db.query(
+            "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
+            [id(), user.id, body.module, `${body.module}.agent`, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
+          );
+          send(chunk);
         }
       }
     } catch (err) {

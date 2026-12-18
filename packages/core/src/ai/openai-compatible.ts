@@ -1,4 +1,5 @@
 import type { AIProviderId } from "../ai-tasks";
+import type { AIAgentMessage, AIMessage, AIToolCall } from "../ai-tasks";
 import type { AIChunk, AICompletionRequest, AIProvider } from "./index";
 import { AIError } from "./index";
 
@@ -33,7 +34,15 @@ export class OpenAICompatibleProvider implements AIProvider {
           model: this.model,
           stream: true,
           stream_options: { include_usage: true },
-          messages: [{ role: "system", content: request.system }, ...request.messages],
+          messages: [{ role: "system", content: request.system }, ...request.messages.map(toWire)],
+          ...(request.tools?.length
+            ? {
+                tools: request.tools.map((t) => ({
+                  type: "function",
+                  function: { name: t.name, description: t.description, parameters: t.parameters },
+                })),
+              }
+            : {}),
         }),
       });
     } catch (err) {
@@ -43,12 +52,16 @@ export class OpenAICompatibleProvider implements AIProvider {
     if (!res.ok || !res.body) {
       const detail = (await res.text().catch(() => "")).slice(0, 300);
       if (res.status === 401) throw new AIError("The AI endpoint rejected the API key.", 401);
+      if (request.tools?.length && res.status === 400 && /tool|function/i.test(detail)) {
+        throw new AIError("This model or endpoint does not support tool calling, which the assistant needs to edit files.", 400);
+      }
       throw new AIError(`AI endpoint returned ${res.status}. ${detail}`.trim(), res.status);
     }
 
     const usage = { inputTokens: 0, outputTokens: 0 };
     let model = this.model;
     let chars = 0;
+    const pending = new Map<number, { id: string; name: string; args: string }>();
 
     // Some servers ignore `stream` or answer an unknown route with a plain 200 JSON body.
     if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) {
@@ -59,7 +72,21 @@ export class OpenAICompatibleProvider implements AIProvider {
       } catch {
         /* not JSON */
       }
-      const text = json?.choices?.[0]?.message?.content;
+      const message = json?.choices?.[0]?.message;
+      const text = message?.content;
+      const calls = Array.isArray(message?.tool_calls) ? (message.tool_calls as any[]) : [];
+      if (calls.length) {
+        if (typeof text === "string" && text) yield { type: "delta", text };
+        for (const [i, c] of calls.entries()) {
+          yield { type: "tool_call", call: toCall(c?.id, c?.function?.name, c?.function?.arguments, i) };
+        }
+        yield {
+          type: "done",
+          model: json.model ?? model,
+          usage: { inputTokens: json.usage?.prompt_tokens ?? 0, outputTokens: json.usage?.completion_tokens ?? 0 },
+        };
+        return;
+      }
       if (typeof text !== "string" || !text) {
         const detail = String(json?.error?.message ?? json?.error ?? raw).slice(0, 200);
         throw new AIError(`${this.emptyHint()} ${detail}`.trim(), 502);
@@ -99,10 +126,22 @@ export class OpenAICompatibleProvider implements AIProvider {
         }
         if (json.error) throw new AIError(String(json.error.message ?? "AI endpoint error"), 502);
         if (json.model) model = json.model;
-        const text = json.choices?.[0]?.delta?.content;
+        const delta = json.choices?.[0]?.delta;
+        const text = delta?.content;
         if (typeof text === "string" && text) {
           chars += text.length;
           yield { type: "delta", text };
+        }
+        // Tool calls arrive in pieces: the name first, then the JSON arguments as text fragments.
+        if (Array.isArray(delta?.tool_calls)) {
+          for (const part of delta.tool_calls as any[]) {
+            const index = typeof part.index === "number" ? part.index : pending.size;
+            const slot = pending.get(index) ?? { id: "", name: "", args: "" };
+            if (part.id) slot.id = part.id;
+            if (part.function?.name) slot.name += part.function.name;
+            if (typeof part.function?.arguments === "string") slot.args += part.function.arguments;
+            pending.set(index, slot);
+          }
         }
         if (json.usage) {
           usage.inputTokens = json.usage.prompt_tokens ?? 0;
@@ -110,7 +149,9 @@ export class OpenAICompatibleProvider implements AIProvider {
         }
       }
     }
-    if (!chars) throw new AIError(this.emptyHint(), 502);
+    const calls = [...pending.entries()].sort((a, b) => a[0] - b[0]).filter(([, c]) => c.name);
+    for (const [i, c] of calls) yield { type: "tool_call", call: toCall(c.id, c.name, c.args, i) };
+    if (!chars && !calls.length) throw new AIError(this.emptyHint(), 502);
     // Some servers never report usage; estimate so per-user tracking still works.
     if (!usage.outputTokens) usage.outputTokens = Math.ceil(chars / 4);
     if (!usage.inputTokens) {
@@ -123,6 +164,44 @@ export class OpenAICompatibleProvider implements AIProvider {
   private emptyHint(): string {
     return `The AI endpoint at ${this.baseUrl} answered without any text. Check the base URL (it usually ends in /v1) and the model id.`;
   }
+}
+
+function toCall(id: unknown, name: unknown, args: unknown, index: number): AIToolCall {
+  let parsed: Record<string, unknown> = {};
+  if (args && typeof args === "object") parsed = args as Record<string, unknown>;
+  else if (typeof args === "string" && args.trim()) {
+    try {
+      const value = JSON.parse(args);
+      if (value && typeof value === "object" && !Array.isArray(value)) parsed = value;
+      else parsed = { __invalid: args };
+    } catch {
+      // Reported back to the model as a failed call so it can try again.
+      parsed = { __invalid: args.slice(0, 500) };
+    }
+  }
+  return { id: typeof id === "string" && id ? id : `call_${index}`, name: String(name ?? ""), arguments: parsed };
+}
+
+function toWire(m: AIMessage | AIAgentMessage): Record<string, unknown> {
+  if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId, content: m.content };
+  if (m.role === "assistant" && "toolCalls" in m && m.toolCalls?.length) {
+    return {
+      role: "assistant",
+      content: m.content || null,
+      tool_calls: m.toolCalls.map((c) => ({
+        id: c.id,
+        type: "function",
+        function: { name: c.name, arguments: JSON.stringify(c.arguments) },
+      })),
+    };
+  }
+  if (m.role === "user" && "images" in m && m.images?.length) {
+    return {
+      role: "user",
+      content: [{ type: "text", text: m.content }, ...m.images.map((url) => ({ type: "image_url", image_url: { url } }))],
+    };
+  }
+  return { role: m.role, content: m.content };
 }
 
 /** Trim trailing slashes and add the conventional /v1 when the URL has no path at all. */

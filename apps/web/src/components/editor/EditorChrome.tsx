@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { History, MessageSquare, Share2, Sparkles, Wifi, WifiOff, Eye } from "lucide-react";
-import type { AIModule, AITaskDef, AITaskInput, Branding, Comment } from "@gleamsuite/core";
+import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -33,6 +33,24 @@ export interface AIConfig {
   onApply?: (task: AITaskDef, text: string) => void;
   /** Label of the apply button per task; defaults to "Insert". */
   applyLabel?: (task: AITaskDef) => string;
+  /** Lets the assistant read the file and propose edits through tool calls. */
+  agent?: AgentConfig;
+}
+
+/** How an editor runs the assistant's tool calls. Edits are only applied after the user approves them. */
+export interface AgentConfig {
+  /** Document context sent with every step. */
+  getInput: () => Pick<AITaskInput, "context" | "meta">;
+  /** Runs a read-only tool and returns its result for the model. May throw with a message for the model. */
+  read: (call: AIToolCall) => string;
+  /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
+  describe: (call: AIToolCall) => string;
+  /** Applies approved edits in order, as one undo step. */
+  apply: (calls: AIToolCall[]) => void;
+  /** Pictures of what the user is looking at, for models that accept images. Data URLs. */
+  getImages?: () => Promise<string[]>;
+  /** Label of the switch that turns the pictures on or off. */
+  imagesLabel?: string;
 }
 
 export interface EditorChromeProps {

@@ -88,8 +88,14 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
               disabled={busy || !status.configured}
               onClick={() =>
                 run(async () => {
-                  const res = await api<{ reply: string }>("/settings/ai/test", { method: "POST" });
-                  toast(`Connection works. The model replied: ${res.reply || "(empty)"}`);
+                  const res = await api<{ reply: string; tools: boolean }>("/settings/ai/test", { method: "POST" });
+                  toast(
+                    `Connection works. The model replied: ${res.reply || "(empty)"}. ${
+                      res.tools
+                        ? "It supports tool calling, so the assistant can edit files."
+                        : "It did not call a tool, so the assistant that edits files may not work with this model."
+                    }`,
+                  );
                 })
               }
             >

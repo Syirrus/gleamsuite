@@ -352,6 +352,7 @@ export function Grid({ store }: { store: SheetStore }) {
       aria-readonly={store.readOnly}
       className="relative h-full w-full overflow-auto bg-surface outline-none"
       data-painting={store.paint ? true : undefined}
+      data-nogridlines={store.view.gridlines ? undefined : true}
       style={{ zoom: store.zoom }}
       onScroll={updateView}
       onKeyDown={onKeyDown}
@@ -456,6 +457,7 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize }: Hea
 const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { store: SheetStore; view: View; metrics: Metrics }) {
   useTopic(store, "data");
   const rules = store.rules;
+  const showFormulas = store.view.formulas;
   const { offsets } = metrics;
   const c1 = Math.min(view.c1, metrics.colCount - 1);
   const r1 = Math.min(view.r1, metrics.rowCount - 1);
@@ -478,7 +480,10 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
         break;
       }
       if (value === null && !bg) continue;
-      const shown = formatValue(value, data?.s, data?.v);
+      const shown: ReturnType<typeof formatValue> =
+        showFormulas && data?.v?.startsWith("=")
+          ? { text: data.v, align: "left", error: false }
+          : formatValue(value, data?.s, data?.v);
       (cells ??= []).push(
         <div
           key={c}

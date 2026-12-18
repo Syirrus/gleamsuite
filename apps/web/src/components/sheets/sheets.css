@@ -95,3 +95,11 @@
 [data-painting] .gs-cells {
   cursor: copy;
 }
+
+/* View > Gridlines off. */
+[data-nogridlines] .gs-cells {
+  background-image: none;
+}
+[data-nogridlines] .gs-vline {
+  display: none;
+}

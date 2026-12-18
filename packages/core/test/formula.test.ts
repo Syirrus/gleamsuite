@@ -447,3 +447,20 @@ describe("shiftFormula", () => {
     expect(shiftFormula("=B2", 0, -5)).toBe("=#REF!");
   });
 });
+
+describe("restructureFormula", () => {
+  it("moves references when rows or columns are inserted", async () => {
+    const { restructureFormula } = await import("../src/formula");
+    expect(restructureFormula("=A1+A5+$B$7", "row", 2, 2)).toBe("=A1+A7+$B$9");
+    expect(restructureFormula("=SUM(A1:A5)", "row", 2, 1)).toBe("=SUM(A1:A6)");
+    expect(restructureFormula("=B1+C1", "col", 1, 1)).toBe("=C1+D1");
+    expect(restructureFormula('="A5"&A5', "row", 0, 1)).toBe('="A5"&A6');
+  });
+  it("shrinks ranges and marks deleted references", async () => {
+    const { restructureFormula } = await import("../src/formula");
+    expect(restructureFormula("=A1+A3+A5", "row", 2, -1)).toBe("=A1+#REF!+A4");
+    expect(restructureFormula("=SUM(A1:A5)", "row", 3, -2)).toBe("=SUM(A1:A3)");
+    expect(restructureFormula("=SUM(A2:A3)", "row", 1, -2)).toBe("=SUM(#REF!)");
+    expect(restructureFormula("=SUM(B:D)", "col", 2, -1)).toBe("=SUM(B:C)");
+  });
+});

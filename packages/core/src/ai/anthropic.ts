@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { AIAgentMessage, AIMessage } from "../ai-tasks";
 import type { AIChunk, AICompletionRequest, AIProvider } from "./index";
 import { AIError } from "./index";
 
@@ -30,7 +31,16 @@ export class AnthropicProvider implements AIProvider {
       model: this.model,
       max_tokens: request.maxTokens ?? 16000,
       system: request.system,
-      messages: request.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: toAnthropicMessages(request.messages),
+      ...(request.tools?.length
+        ? {
+            tools: request.tools.map((t) => ({
+              name: t.name,
+              description: t.description,
+              input_schema: t.parameters as Anthropic.Tool.InputSchema,
+            })),
+          }
+        : {}),
     };
     try {
       const stream = this.useFallbacks
@@ -49,8 +59,19 @@ export class AnthropicProvider implements AIProvider {
       if (message.stop_reason === "refusal") {
         throw new AIError("The model declined this request.", 422);
       }
+      let calledTools = false;
+      for (const block of message.content) {
+        if (block.type !== "tool_use") continue;
+        calledTools = true;
+        yield {
+          type: "tool_call",
+          call: { id: block.id, name: block.name, arguments: (block.input ?? {}) as Record<string, unknown> },
+        };
+      }
       yield {
         type: "done",
+        // Reasoning blocks must go back unchanged with the tool results, so the whole turn is handed to the caller.
+        ...(calledTools ? { providerData: message.content } : {}),
         model: message.model,
         usage: { inputTokens: message.usage.input_tokens, outputTokens: message.usage.output_tokens },
       };
@@ -71,4 +92,39 @@ export class AnthropicProvider implements AIProvider {
       throw err;
     }
   }
+}
+
+/** Maps the suite's messages to the Messages API: tool results travel as user turns. */
+function toAnthropicMessages(messages: (AIMessage | AIAgentMessage)[]): Anthropic.MessageParam[] {
+  const out: Anthropic.MessageParam[] = [];
+  for (const m of messages) {
+    if (m.role === "tool") {
+      const block: Anthropic.ToolResultBlockParam = { type: "tool_result", tool_use_id: m.toolCallId, content: m.content };
+      const last = out[out.length - 1];
+      // Results of one assistant turn belong in a single user message.
+      if (last?.role === "user" && Array.isArray(last.content) && last.content.every((b) => b.type === "tool_result")) {
+        last.content.push(block);
+      } else out.push({ role: "user", content: [block] });
+    } else if (m.role === "assistant" && "toolCalls" in m && m.toolCalls?.length) {
+      const content: Anthropic.ContentBlockParam[] = Array.isArray(m.providerData)
+        ? (m.providerData as Anthropic.ContentBlockParam[])
+        : [
+            ...(m.content ? [{ type: "text" as const, text: m.content }] : []),
+            ...m.toolCalls.map((c) => ({ type: "tool_use" as const, id: c.id, name: c.name, input: c.arguments })),
+          ];
+      out.push({ role: "assistant", content });
+    } else if (m.role === "user" && "images" in m && m.images?.length) {
+      const images: Anthropic.ImageBlockParam[] = [];
+      for (const url of m.images) {
+        const match = /^data:(image\/(?:jpeg|png|gif|webp));base64,(.+)$/.exec(url);
+        if (!match) continue;
+        images.push({
+          type: "image",
+          source: { type: "base64", media_type: match[1] as "image/jpeg" | "image/png" | "image/gif" | "image/webp", data: match[2]! },
+        });
+      }
+      out.push({ role: "user", content: [...images, { type: "text", text: m.content }] });
+    } else out.push({ role: m.role, content: m.content });
+  }
+  return out;
 }

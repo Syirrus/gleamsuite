@@ -255,3 +255,71 @@ export function shiftFormula(raw: string, dRow: number, dCol: number): string {
   }
   return out + src.slice(last);
 }
+
+/**
+ * Rewrites the references of a formula after rows or columns were inserted
+ * (delta > 0) or deleted (delta < 0) at `index`. Unlike shiftFormula this moves
+ * absolute references too. References to deleted cells become #REF!; a range
+ * that only loses part of itself shrinks.
+ */
+export function restructureFormula(raw: string, axis: "row" | "col", index: number, delta: number): string {
+  if (!isFormula(raw) || delta === 0) return raw;
+  const src = raw.slice(1);
+  let tokens: Token[];
+  try {
+    tokens = tokenize(src);
+  } catch {
+    return raw;
+  }
+  const removed = delta < 0 ? -delta : 0;
+  const gone = (n: number) => removed > 0 && n >= index && n < index + removed;
+  /** New coordinate; `edge` says which way a deleted range endpoint collapses. */
+  const map = (n: number, edge: "start" | "end" | null): number | null => {
+    if (delta > 0) return n >= index ? n + delta : n;
+    if (gone(n)) return edge === "start" ? index : edge === "end" ? index - 1 : null;
+    return n >= index + removed ? n - removed : n;
+  };
+  const coord = (tk: Token & { t: "ref" }) => (axis === "row" ? tk.row : tk.col);
+  const refs = tokens.filter((tk) => tk.t === "ref" || tk.t === "cols");
+  let out = "=";
+  let last = 0;
+  for (let i = 0; i < refs.length; i++) {
+    const tk = refs[i]!;
+    out += src.slice(last, tk.pos);
+    last = tk.end;
+    if (tk.t === "cols") {
+      if (axis === "row") {
+        out += src.slice(tk.pos, tk.end);
+        continue;
+      }
+      const c1 = map(tk.c1, "start")!;
+      const c2 = map(tk.c2, "end")!;
+      out += c2 < c1 || c1 >= MAX_COLS || c2 >= MAX_COLS ? "#REF!" : `${tk.abs1 ? "$" : ""}${colToName(c1)}:${tk.abs2 ? "$" : ""}${colToName(c2)}`;
+      continue;
+    }
+    if (tk.t !== "ref") continue;
+    const next = refs[i + 1];
+    const prev = refs[i - 1];
+    const startsRange = next?.t === "ref" && src.slice(tk.end, next.pos).trim() === ":";
+    const endsRange = prev?.t === "ref" && src.slice(prev.end, tk.pos).trim() === ":";
+    if (startsRange && next.t === "ref") {
+      const a = map(coord(tk), "start")!;
+      const b = map(coord(next), "end")!;
+      if (b < a) {
+        // The whole range was deleted.
+        out += "#REF!";
+        last = next.end;
+        i++;
+        continue;
+      }
+    }
+    const n = map(coord(tk), startsRange ? "start" : endsRange ? "end" : null);
+    const row = axis === "row" ? n : tk.row;
+    const col = axis === "col" ? n : tk.col;
+    out +=
+      row === null || col === null || row >= MAX_ROWS || col >= MAX_COLS
+        ? "#REF!"
+        : `${tk.absCol ? "$" : ""}${colToName(col)}${tk.absRow ? "$" : ""}${row + 1}`;
+  }
+  return out + src.slice(last);
+}

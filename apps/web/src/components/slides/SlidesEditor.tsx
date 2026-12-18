@@ -52,6 +52,7 @@ import {
   type OutlineEntry,
   type SlideData,
 } from "./model";
+import { createSlideAgent, type SlideAgentState } from "./agent";
 import "./slides.css";
 
 const CLIP_TYPE = "application/x-gleamsuite-slides";
@@ -514,6 +515,22 @@ export default function SlidesEditor({ id }: { id: string }) {
     }
   };
 
+  const agentState = React.useRef<SlideAgentState>({ slides, master, currentId, selection: liveSelection, title: "" });
+  React.useEffect(() => {
+    agentState.current = { slides, master, currentId: current?.id ?? null, selection: liveSelection, title: collab?.file.name ?? "" };
+  });
+  const agentApplied = React.useRef<(id: string | null) => void>(() => {});
+  React.useEffect(() => {
+    agentApplied.current = (id) => {
+      setSelection([]);
+      if (id) goTo(id);
+    };
+  });
+  const agent = React.useMemo(
+    () => (doc && canEdit ? createSlideAgent(doc, () => agentState.current, (id) => agentApplied.current(id)) : undefined),
+    [doc, canEdit],
+  );
+
   const titleOf = (slide: SlideData) =>
     (slide.elements.find((e) => e.role === "title")?.text ?? slide.elements.find((e) => e.text)?.text ?? "").split("\n")[0] ?? "";
 
@@ -586,6 +603,7 @@ export default function SlidesEditor({ id }: { id: string }) {
       }}
       ai={{
         module: "slides",
+        agent,
         getInput: (task) =>
           task.id === "slides.outline"
             ? { context: slides.map((s, i) => `${i + 1}. ${titleOf(s) || "(untitled)"}`).join("\n") }

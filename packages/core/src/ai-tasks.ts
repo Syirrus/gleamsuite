@@ -167,7 +167,377 @@ export interface AIUsageRow {
 }
 
 /** Events of the `/api/ai/complete` server-sent stream. */
+/* ----------------------------- Agent (tool calling) ----------------------------- */
+
+/** A tool the model may call. `parameters` is a JSON Schema object. */
+export interface AIToolDef {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface AIToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** Conversation turns of an agent run: the assistant may call tools and receives their results. */
+export type AIAgentMessage =
+  | {
+      role: "user";
+      content: string;
+      /** Pictures for models that accept image input, as data URLs (data:image/jpeg;base64,...). */
+      images?: string[];
+    }
+  | {
+      role: "assistant";
+      content: string;
+      toolCalls?: AIToolCall[];
+      /** Opaque provider payload (for example reasoning blocks) that must be sent back unchanged. */
+      providerData?: unknown;
+    }
+  | { role: "tool"; toolCallId: string; name: string; content: string };
+
+const A1 = "A1 notation, for example B7";
+
+/** Tools per module. Tools named read_* only read; every other tool proposes an edit the user approves. */
+const BLOCK = "Block number from the numbered document, starting at 1";
+const MARKDOWN =
+  "Content as Markdown: headings (#, ##), paragraphs, bullet and numbered lists, tables, **bold**, *italic*, links";
+
+const SLIDE = "Slide number from the deck outline, starting at 1";
+const ELEMENT = "Element label from the deck outline, for example e2";
+const ELEMENT_STYLE = {
+  text: { type: "string", description: "Plain text. Separate lines or bullet points with a line break; no Markdown." },
+  x: { type: "number", description: "Left edge in pixels (slide is 960 wide)" },
+  y: { type: "number", description: "Top edge in pixels (slide is 540 high)" },
+  w: { type: "number", description: "Width in pixels" },
+  h: { type: "number", description: "Height in pixels" },
+  font_size: { type: "number", description: "Font size in pixels, 8 to 120" },
+  bold: { type: "boolean" },
+  italic: { type: "boolean" },
+  align: { type: "string", enum: ["left", "center", "right"] },
+  color: { type: "string", description: "Text colour as hex, for example #1a1a1a" },
+  fill: { type: "string", description: 'Background colour of the box as hex, or "none"' },
+};
+
+export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
+  slides: [
+    {
+      name: "read_slide",
+      description: "Read one slide in full: every element with its label, position, style and complete text, plus the speaker notes.",
+      parameters: { type: "object", properties: { slide: { type: "integer", description: SLIDE } }, required: ["slide"] },
+    },
+    {
+      name: "add_slide",
+      description:
+        "Add a new slide with its text. Put all of the slide's content in this one call: a slide added in this run cannot be changed by later calls.",
+      parameters: {
+        type: "object",
+        properties: {
+          after_slide: { type: "integer", description: "Slide number to insert after; 0 puts it first. Default: at the end." },
+          layout: { type: "string", enum: ["title", "title-content", "two-column", "section", "blank"] },
+          title: { type: "string" },
+          subtitle: { type: "string", description: "Only for the title layout" },
+          body: { type: "string", description: "Body text; one line per bullet point. Left column in the two-column layout." },
+          body_right: { type: "string", description: "Right column, only for the two-column layout" },
+          notes: { type: "string", description: "Speaker notes" },
+        },
+        required: ["layout"],
+      },
+    },
+    {
+      name: "update_element",
+      description: "Change the text, position, size or style of an existing element. Only the fields you pass change.",
+      parameters: {
+        type: "object",
+        properties: { slide: { type: "integer", description: SLIDE }, element: { type: "string", description: ELEMENT }, ...ELEMENT_STYLE },
+        required: ["slide", "element"],
+      },
+    },
+    {
+      name: "add_element",
+      description: "Add a text box or a shape to an existing slide. Shapes may contain text.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          type: { type: "string", enum: ["text", "rect", "ellipse"] },
+          ...ELEMENT_STYLE,
+        },
+        required: ["slide", "type", "x", "y", "w", "h"],
+      },
+    },
+    {
+      name: "delete_element",
+      description: "Remove an element from a slide.",
+      parameters: {
+        type: "object",
+        properties: { slide: { type: "integer", description: SLIDE }, element: { type: "string", description: ELEMENT } },
+        required: ["slide", "element"],
+      },
+    },
+    {
+      name: "set_notes",
+      description: "Replace the speaker notes of a slide.",
+      parameters: {
+        type: "object",
+        properties: { slide: { type: "integer", description: SLIDE }, notes: { type: "string" } },
+        required: ["slide", "notes"],
+      },
+    },
+    {
+      name: "move_slide",
+      description: "Move a slide to another place in the deck.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          after_slide: { type: "integer", description: "The slide ends up right after this slide number; 0 makes it the first slide." },
+        },
+        required: ["slide", "after_slide"],
+      },
+    },
+    {
+      name: "delete_slide",
+      description: "Delete a slide.",
+      parameters: { type: "object", properties: { slide: { type: "integer", description: SLIDE } }, required: ["slide"] },
+    },
+  ],
+  docs: [
+    {
+      name: "read_document",
+      description:
+        "Read blocks of the document in full, with their numbers. Use it when the numbered document you were given is cut short or a block is shortened.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_block: { type: "integer", description: "First block to read, default 1" },
+          last_block: { type: "integer", description: "Last block to read, default the end of the document" },
+        },
+      },
+    },
+    {
+      name: "insert_content",
+      description:
+        "Insert new content at a position: the start or end of the document, before or after a numbered block, or at the user's cursor.",
+      parameters: {
+        type: "object",
+        properties: {
+          position: { type: "string", enum: ["start", "end", "before_block", "after_block", "cursor"] },
+          block: { type: "integer", description: `${BLOCK}. Required for before_block and after_block.` },
+          markdown: { type: "string", description: MARKDOWN },
+        },
+        required: ["position", "markdown"],
+      },
+    },
+    {
+      name: "replace_blocks",
+      description: "Replace one block, or a run of consecutive blocks, with new content. Use it to rewrite a paragraph or a section.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_block: { type: "integer", description: BLOCK },
+          last_block: { type: "integer", description: "Last block to replace; default is the same as first_block" },
+          markdown: { type: "string", description: MARKDOWN },
+        },
+        required: ["first_block", "markdown"],
+      },
+    },
+    {
+      name: "delete_blocks",
+      description: "Delete one block or a run of consecutive blocks.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_block: { type: "integer", description: BLOCK },
+          last_block: { type: "integer", description: "Last block to delete; default is the same as first_block" },
+        },
+        required: ["first_block"],
+      },
+    },
+    {
+      name: "replace_text",
+      description:
+        "Find an exact piece of text and replace it, keeping the formatting around it. Best for small edits such as fixing a word, a name or a number. The text must match exactly, including capitals.",
+      parameters: {
+        type: "object",
+        properties: {
+          find: { type: "string", description: "Exact text to find, within one paragraph" },
+          replace: { type: "string", description: "Plain text to put in its place; empty string removes the text" },
+          all: { type: "boolean", description: "Replace every occurrence. Default false: the text must then occur exactly once." },
+        },
+        required: ["find", "replace"],
+      },
+    },
+    {
+      name: "replace_selection",
+      description: "Replace the text the user has selected. Only available when the request says there is a selection.",
+      parameters: {
+        type: "object",
+        properties: { markdown: { type: "string", description: MARKDOWN } },
+        required: ["markdown"],
+      },
+    },
+  ],
+  sheets: [
+    {
+      name: "read_range",
+      description:
+        "Read cells from the active sheet. Returns each non-empty cell with what was typed into it (formulas start with =) and the value it shows. Use it to look at data that is not in the sample.",
+      parameters: {
+        type: "object",
+        properties: { range: { type: "string", description: "Range in A1 notation, for example A1:F40" } },
+        required: ["range"],
+      },
+    },
+    {
+      name: "set_cells",
+      description:
+        "Write values or formulas into individual cells. Use this to put text, a number or a formula at a position. Existing content of those cells is replaced.",
+      parameters: {
+        type: "object",
+        properties: {
+          cells: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                cell: { type: "string", description: `Cell in ${A1}` },
+                value: { type: "string", description: 'Text, a number, or a formula starting with "=". Empty string clears the cell.' },
+              },
+              required: ["cell", "value"],
+            },
+          },
+        },
+        required: ["cells"],
+      },
+    },
+    {
+      name: "set_range",
+      description: "Write a block of rows starting at a cell, for tables and lists. Each inner array is one row, left to right.",
+      parameters: {
+        type: "object",
+        properties: {
+          start: { type: "string", description: `Top-left cell in ${A1}` },
+          rows: { type: "array", items: { type: "array", items: { type: "string" } } },
+        },
+        required: ["start", "rows"],
+      },
+    },
+    {
+      name: "insert_rows",
+      description: "Insert empty rows. Rows at and below the position move down and formulas are adjusted.",
+      parameters: {
+        type: "object",
+        properties: {
+          before_row: { type: "integer", description: "1-based row number the new rows are inserted above" },
+          count: { type: "integer", description: "How many rows, default 1" },
+        },
+        required: ["before_row"],
+      },
+    },
+    {
+      name: "insert_columns",
+      description: "Insert empty columns. Columns at and right of the position move right and formulas are adjusted.",
+      parameters: {
+        type: "object",
+        properties: {
+          before_column: { type: "string", description: "Column letter the new columns are inserted left of, for example C" },
+          count: { type: "integer", description: "How many columns, default 1" },
+        },
+        required: ["before_column"],
+      },
+    },
+    {
+      name: "delete_rows",
+      description: "Delete whole rows. Rows below move up.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_row: { type: "integer", description: "1-based number of the first row to delete" },
+          count: { type: "integer", description: "How many rows, default 1" },
+        },
+        required: ["first_row"],
+      },
+    },
+    {
+      name: "delete_columns",
+      description: "Delete whole columns. Columns to the right move left.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_column: { type: "string", description: "Letter of the first column to delete" },
+          count: { type: "integer", description: "How many columns, default 1" },
+        },
+        required: ["first_column"],
+      },
+    },
+    {
+      name: "format_cells",
+      description: "Change how a range looks. Only the properties you pass are changed.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "Range in A1 notation" },
+          bold: { type: "boolean" },
+          italic: { type: "boolean" },
+          number_format: { type: "string", enum: ["auto", "number", "percent", "currency", "text"] },
+          text_color: { type: "string", description: "Hex colour such as #b3261e" },
+          fill_color: { type: "string", description: "Hex colour such as #ffe08a" },
+          align: { type: "string", enum: ["left", "center", "right"] },
+        },
+        required: ["range"],
+      },
+    },
+  ],
+};
+
+export const isReadTool = (name: string) => name.startsWith("read_");
+
+/** System prompt for an agent run in a module, with the document context appended. */
+export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">): string {
+  if (module === "docs") {
+    return [
+      "You are an assistant inside a word processor. You help by reading the document and by proposing edits through the tools.",
+      "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
+      "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
+      "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
+      "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
+      `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "document")}`.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (module === "slides") {
+    return [
+      "You are an assistant inside a presentation editor. You help by reading the deck and by proposing edits through the tools.",
+      "How edits work: every tool except read_slide only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
+      "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
+      "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
+      "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
+      "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
+      `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "deck")}`.trim(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  }
+  if (module !== "sheets") throw new Error(`The assistant cannot edit ${module} files yet`);
+  return [
+    "You are an assistant inside a spreadsheet editor. You help by reading the sheet and by proposing edits through the tools.",
+    "How edits work: every tool except read_range only proposes a change. Proposed changes are shown to the user as a list and applied, in order, only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
+    "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
+    `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. There are no cross-sheet references.`,
+    "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
+    `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "sheet")}`.trim(),
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
 export type AIStreamEvent =
   | { type: "delta"; text: string }
-  | { type: "done"; usage: { inputTokens: number; outputTokens: number }; model: string }
+  | { type: "tool_call"; call: AIToolCall }
+  | { type: "done"; usage: { inputTokens: number; outputTokens: number }; model: string; providerData?: unknown }
   | { type: "error"; message: string };

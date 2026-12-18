@@ -28,6 +28,7 @@ import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
+import { createDocAgent } from "./agent";
 import "./docs.css";
 
 const AI_CONTEXT_LIMIT = 12_000;
@@ -242,6 +243,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const ai = React.useMemo<AIConfig>(
     () => ({
       module: "docs",
+      agent: editor && collab && !collab.readOnly ? createDocAgent(editor, () => collab.file.name) : undefined,
       getInput: (task) => {
         const meta = { title: collab?.file.name ?? "" };
         if (!editor) return { context: "", meta };

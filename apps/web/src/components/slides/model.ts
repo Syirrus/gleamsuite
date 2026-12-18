@@ -86,7 +86,7 @@ function findSlide(doc: Y.Doc, id: string): { slide: Y.Map<unknown>; index: numb
   return null;
 }
 
-function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map<unknown> {
+export function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map<unknown> {
   const slide = new Y.Map<unknown>();
   slide.set("id", data.id ?? newId());
   slide.set("layout", data.layout);

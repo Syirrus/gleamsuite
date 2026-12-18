@@ -4,7 +4,7 @@ import {
   SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, isFormula, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
+import { MAX_COLS, isFormula, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, restructureFormula, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display } from "./format";
@@ -552,6 +552,11 @@ export class SheetStore {
     this.doc.transact(fn, this);
   }
 
+  /** Runs several edits as one change, so a single undo reverts all of them. */
+  batch(fn: () => void): void {
+    this.transact(fn);
+  }
+
   private put(sheetId: string, row: number, col: number, data: CellData | null | undefined): void {
     const key = cellKey(sheetId, row, col);
     const v = data?.v ? data.v : undefined;
@@ -614,8 +619,7 @@ export class SheetStore {
   }
 
   /** Merges a style into the selection; null removes all formatting. Returns false when only filled cells were styled. */
-  applyStyle(patch: Partial<CellStyle> | null, replace = false): boolean {
-    const range = this.range;
+  applyStyle(patch: Partial<CellStyle> | null, replace = false, range = this.range): boolean {
     const sheetId = this.activeSheet;
     const dense = rangeSize(range) <= DENSE_LIMIT;
     this.transact(() => {
@@ -924,6 +928,239 @@ export class SheetStore {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
     this.charts.delete(index, 1);
+  }
+
+  /* ------------------------------ view options ------------------------------ */
+
+  /** Display options for this user only; not stored in the document. */
+  view = { formulaBar: true, gridlines: true, formulas: false };
+
+  /** True while the toolbar's find box is open. */
+  findOpen = false;
+
+  setFindOpen(open: boolean): void {
+    this.findOpen = open;
+    this.emit("layout");
+  }
+
+  setView(patch: Partial<SheetStore["view"]>): void {
+    this.view = { ...this.view, ...patch };
+    this.emit("layout");
+    this.emit("data");
+  }
+
+  /* ------------------------------ rows and columns --------------------------- */
+
+  /**
+   * Inserts (count > 0) or deletes (count < 0) whole rows or columns at `index`,
+   * moving cells, column widths, charts and rules, and rewriting formulas that refer to them.
+   */
+  restructure(axis: "row" | "col", index: number, count: number): void {
+    if (this.readOnly || count === 0) return;
+    const sheetId = this.activeSheet;
+    const prefix = `${sheetId}!`;
+    const removed = count < 0 ? -count : 0;
+    const limit = axis === "row" ? MAX_GRID_ROWS : MAX_COLS;
+    const move = (n: number): number | null => {
+      if (count > 0) return n >= index ? n + count : n;
+      if (n >= index && n < index + removed) return null;
+      return n >= index + removed ? n - removed : n;
+    };
+    const moveRange = (r: CellRange): CellRange | null => {
+      const lo = axis === "row" ? r.r1 : r.c1;
+      const hi = axis === "row" ? r.r2 : r.c2;
+      const a = move(lo) ?? index;
+      const b = move(hi) ?? index - 1;
+      if (b < a) return null;
+      return axis === "row" ? { ...r, r1: a, r2: b } : { ...r, c1: a, c2: b };
+    };
+
+    this.transact(() => {
+      const entries: { row: number; col: number; data: CellData }[] = [];
+      for (const [key, data] of [...this.cells]) {
+        if (!key.startsWith(prefix)) continue;
+        const pos = parseCellKey(key);
+        if (!pos) continue;
+        this.cells.delete(key);
+        const n = move(axis === "row" ? pos.row : pos.col);
+        if (n === null || n >= limit) continue;
+        const v = data.v && isFormula(data.v) ? restructureFormula(data.v, axis, index, count) : data.v;
+        entries.push({ row: axis === "row" ? n : pos.row, col: axis === "col" ? n : pos.col, data: { v, s: data.s } });
+      }
+      for (const e of entries) this.put(sheetId, e.row, e.col, e.data);
+
+      if (axis === "col") {
+        const widths: [number, number][] = [];
+        for (const [key, width] of [...this.cols]) {
+          if (!key.startsWith(prefix)) continue;
+          this.cols.delete(key);
+          const n = move(Number(key.slice(prefix.length)));
+          if (n !== null && n < MAX_COLS) widths.push([n, width]);
+        }
+        for (const [col, width] of widths) this.cols.set(`${prefix}${col}`, width);
+      }
+      for (let i = this.charts.length - 1; i >= 0; i--) {
+        const chart = this.charts.get(i);
+        if (chart.sheetId !== sheetId) continue;
+        const range = moveRange(chart.range);
+        this.charts.delete(i, 1);
+        if (range) this.charts.insert(i, [{ ...chart, range }]);
+      }
+      for (let i = this.cf.length - 1; i >= 0; i--) {
+        const rule = this.cf.get(i);
+        if (rule.sheetId !== sheetId) continue;
+        const range = moveRange(rule.range);
+        this.cf.delete(i, 1);
+        if (range) this.cf.insert(i, [{ ...rule, range }]);
+      }
+    });
+  }
+
+  /** Rows or columns covered by the selection, as [first, count]. */
+  selectedLines(axis: "row" | "col"): [number, number] {
+    const r = this.range;
+    return axis === "row" ? [r.r1, r.r2 - r.r1 + 1] : [r.c1, r.c2 - r.c1 + 1];
+  }
+
+  /* ---------------------------------- data ---------------------------------- */
+
+  /** The selection when it spans several cells, otherwise everything with content. */
+  dataTarget(): CellRange | null {
+    const r = this.range;
+    if (r.r1 !== r.r2 || r.c1 !== r.c2) return this.dataSelection();
+    return this.usedRange();
+  }
+
+  private readRows(range: CellRange): (CellData | undefined)[][] {
+    const rows: (CellData | undefined)[][] = [];
+    for (let row = range.r1; row <= range.r2; row++) {
+      const line: (CellData | undefined)[] = [];
+      for (let col = range.c1; col <= range.c2; col++) line.push(this.getCell(row, col));
+      rows.push(line);
+    }
+    return rows;
+  }
+
+  /** Writes rows back into a range; `from[i]` is the row each line came from, so relative formulas follow. */
+  private writeRows(range: CellRange, rows: (CellData | undefined)[][], from: number[]): void {
+    const sheetId = this.activeSheet;
+    this.transact(() => {
+      for (let i = 0; i <= range.r2 - range.r1; i++) {
+        const line = rows[i];
+        const row = range.r1 + i;
+        for (let j = 0; j <= range.c2 - range.c1; j++) {
+          const data = line?.[j];
+          const v = data?.v && isFormula(data.v) ? shiftFormula(data.v, row - from[i]!, 0) : data?.v;
+          this.put(sheetId, row, range.c1 + j, data ? { v, s: data.s } : null);
+        }
+      }
+    });
+  }
+
+  /** Sorts the rows of a range by one column. Numbers come before text; blanks stay last. */
+  sortRange(range: CellRange, col: number, ascending: boolean): void {
+    if (this.readOnly) return;
+    const rows = this.readRows(range).map((cells, i) => ({ cells, from: range.r1 + i, key: this.getValue(range.r1 + i, col) }));
+    const rank = (v: Scalar) => (v === null || v === "" ? 3 : typeof v === "number" ? 0 : typeof v === "string" ? 1 : 2);
+    rows.sort((a, b) => {
+      const ra = rank(a.key);
+      const rb = rank(b.key);
+      if (ra === 3 || rb === 3) return ra - rb || a.from - b.from;
+      let cmp = ra - rb;
+      if (cmp === 0) {
+        cmp =
+          typeof a.key === "number" && typeof b.key === "number"
+            ? a.key - b.key
+            : String(typeof a.key === "object" ? "" : a.key).localeCompare(String(typeof b.key === "object" ? "" : b.key), undefined, {
+                numeric: true,
+                sensitivity: "base",
+              });
+      }
+      return (ascending ? cmp : -cmp) || a.from - b.from;
+    });
+    this.writeRows(range, rows.map((r) => r.cells), rows.map((r) => r.from));
+  }
+
+  /** Removes rows that repeat an earlier row of the range and closes the gaps. Returns how many were removed. */
+  removeDuplicates(range: CellRange): number {
+    if (this.readOnly) return 0;
+    const seen = new Set<string>();
+    const keep: { cells: (CellData | undefined)[]; from: number }[] = [];
+    this.readRows(range).forEach((cells, i) => {
+      const row = range.r1 + i;
+      const key = cells.map((_, j) => this.display(row, range.c1 + j).text).join("\u0001");
+      if (seen.has(key)) return;
+      seen.add(key);
+      keep.push({ cells, from: row });
+    });
+    const removed = range.r2 - range.r1 + 1 - keep.length;
+    if (removed > 0) {
+      const from = keep.map((k) => k.from);
+      while (from.length <= range.r2 - range.r1) from.push(0);
+      this.writeRows(range, keep.map((k) => k.cells), from);
+    }
+    return removed;
+  }
+
+  /** Trims leading, trailing and repeated spaces in the text cells of a range. Returns how many cells changed. */
+  trimWhitespace(range: CellRange): number {
+    let changed = 0;
+    const sheetId = this.activeSheet;
+    this.transact(() => {
+      for (const { row, col, data } of this.existing(range, sheetId)) {
+        if (!data.v || isFormula(data.v)) continue;
+        const next = data.v.trim().replace(/[ \t]{2,}/g, " ");
+        if (next === data.v) continue;
+        this.put(sheetId, row, col, { v: next, s: data.s });
+        changed++;
+      }
+    });
+    return changed;
+  }
+
+  /** Splits the text in the first column of a range into the columns to its right. Returns the rows split. */
+  splitToColumns(range: CellRange): number {
+    const texts: { row: number; raw: string }[] = [];
+    for (let row = range.r1; row <= range.r2; row++) {
+      const raw = this.getRaw(row, range.c1);
+      if (raw && !isFormula(raw)) texts.push({ row, raw });
+    }
+    const sample = texts.map((t) => t.raw).join("\n");
+    const sep = [",", "\t", ";", "|"].find((d) => sample.includes(d)) ?? " ";
+    let split = 0;
+    const sheetId = this.activeSheet;
+    this.transact(() => {
+      for (const { row, raw } of texts) {
+        const parts = raw.split(sep).map((p) => p.trim());
+        if (parts.length < 2) continue;
+        split++;
+        parts.forEach((part, i) => {
+          const col = range.c1 + i;
+          if (col < MAX_COLS) this.put(sheetId, row, col, { v: part, s: this.getCell(row, col)?.s });
+        });
+      }
+    });
+    return split;
+  }
+
+  /** Count, sum and friends for the numbers in the selection. */
+  stats(range = this.dataSelection()): { cells: number; numbers: number; sum: number; min: number; max: number } {
+    let cells = 0;
+    let numbers = 0;
+    let sum = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const { row, col } of this.existing(range, this.activeSheet)) {
+      const v = this.getValue(row, col);
+      if (v === null || v === "") continue;
+      cells++;
+      if (typeof v !== "number") continue;
+      numbers++;
+      sum += v;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    return { cells, numbers, sum, min, max };
   }
 
   addRule(rule: Omit<ConditionalFormat, "id" | "sheetId">): void {

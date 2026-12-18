@@ -8,7 +8,7 @@ import {
 
 export * from "./refs";
 export * from "./values";
-export { shiftFormula, parseFormula, FormulaSyntaxError } from "./parser";
+export { shiftFormula, restructureFormula, parseFormula, FormulaSyntaxError } from "./parser";
 export { FUNCTION_NAMES, criterion } from "./functions";
 
 export interface CellInput {

@@ -96,7 +96,9 @@ function SizeTool({ value, onChange }: { value: number; onChange: (pt: number) =
 }
 
 function FindTool({ store }: { store: SheetStore }) {
-  const [open, setOpen] = React.useState(false);
+  useTopic(store, "layout");
+  const open = store.findOpen;
+  const setOpen = (value: boolean) => store.setFindOpen(value);
   const toast = useToast();
   if (!open) {
     return (

@@ -1,5 +1,5 @@
 "use client";
-import type { AIStreamEvent, AITaskId, AITaskInput } from "@gleamsuite/core";
+import type { AIAgentMessage, AIModule, AIStreamEvent, AIToolCall, AITaskId, AITaskInput } from "@gleamsuite/core";
 
 /**
  * Runs an AI task and streams the answer. Resolves with the full text.
@@ -47,4 +47,57 @@ export async function runAI(
     }
   }
   return text;
+}
+
+export interface AgentStep {
+  text: string;
+  toolCalls: AIToolCall[];
+  providerData?: unknown;
+}
+
+/**
+ * Runs one model turn of the editing assistant. The caller executes the returned
+ * tool calls and calls again with their results until no tool calls come back.
+ */
+export async function runAgentStep(
+  body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; messages: AIAgentMessage[] },
+  opts: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<AgentStep> {
+  const res = await fetch("/api/ai/agent", {
+    method: "POST",
+    credentials: "same-origin",
+    signal: opts.signal,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) {
+    let message = `AI request failed (${res.status})`;
+    try {
+      message = (await res.json()).error ?? message;
+    } catch {}
+    throw new Error(message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const step: AgentStep = { text: "", toolCalls: [] };
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf("\n\n")) >= 0) {
+      const line = buffer.slice(0, i).trim();
+      buffer = buffer.slice(i + 2);
+      if (!line.startsWith("data:")) continue;
+      const event = JSON.parse(line.slice(5)) as AIStreamEvent;
+      if (event.type === "delta") {
+        step.text += event.text;
+        opts.onDelta?.(step.text);
+      } else if (event.type === "tool_call") step.toolCalls.push(event.call);
+      else if (event.type === "done") step.providerData = event.providerData;
+      else if (event.type === "error") throw new Error(event.message);
+    }
+  }
+  return step;
 }

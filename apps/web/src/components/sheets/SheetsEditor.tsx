@@ -8,13 +8,15 @@ import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/e
 import { errorMessage } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
+import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
 import { Grid } from "./Grid";
+import { DataToolsMenus, EditViewMenus } from "./Menus";
 import { PivotDialog } from "./PivotDialog";
 import { SheetTabs } from "./SheetTabs";
 import { SheetsToolbar } from "./Toolbar";
 import { exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
-import { rangeSize, SheetStore } from "./store";
+import { rangeSize, SheetStore, useTopic } from "./store";
 import "./sheets.css";
 
 const AI_SAMPLE_ROWS = 60;
@@ -37,6 +39,19 @@ function sampleForAI(store: SheetStore): string {
     csv += `\n(sample of a sheet with ${used.r2 + 1} rows and ${used.c2 + 1} columns)`;
   }
   return csv;
+}
+
+function SheetBody({ store }: { store: SheetStore }) {
+  useTopic(store, "layout");
+  return (
+    <div className="gs-sheets flex h-full flex-col">
+      {store.view.formulaBar && <FormulaBar store={store} />}
+      <div className="min-h-0 flex-1">
+        <Grid store={store} />
+      </div>
+      <SheetTabs store={store} />
+    </div>
+  );
 }
 
 export default function SheetsEditor({ fileId }: { fileId: string }) {
@@ -113,8 +128,15 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     },
   };
 
+  const agentInput = React.useRef<AIConfig["getInput"]>(() => ({}));
+  const agent = React.useMemo(
+    () => (store && !store.readOnly ? createSheetAgent(store, () => agentInput.current({} as AITaskDef)) : undefined),
+    [store],
+  );
+
   const ai: AIConfig = {
     module: "sheets",
+    agent,
     getInput: () => {
       if (!store) return {};
       const { row, col } = store.anchor;
@@ -151,6 +173,8 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     },
   };
 
+  agentInput.current = ai.getInput;
+
   const readOnly = !store || store.readOnly;
   const fileItems: MenuItem[] = [
     { label: "Import CSV or XLSX", icon: <Upload size={15} />, disabled: readOnly, onSelect: () => fileInput.current?.click() },
@@ -176,8 +200,10 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const actions = store && (
     <>
       <Menu trigger={<Button variant="ghost" size="sm">File</Button>} items={fileItems} />
+      <EditViewMenus store={store} />
       <Menu trigger={<Button variant="ghost" size="sm">Insert</Button>} items={insertItems} />
       <Menu trigger={<Button variant="ghost" size="sm">Format</Button>} items={formatItems} />
+      <DataToolsMenus store={store} />
       <input
         ref={fileInput}
         type="file"
@@ -203,13 +229,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       >
         {() =>
           store ? (
-            <div className="gs-sheets flex h-full flex-col">
-              <FormulaBar store={store} />
-              <div className="min-h-0 flex-1">
-                <Grid store={store} />
-              </div>
-              <SheetTabs store={store} />
-            </div>
+            <SheetBody store={store} />
           ) : null
         }
       </EditorChrome>

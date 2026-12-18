@@ -1,0 +1,387 @@
+import type * as Y from "yjs";
+import { layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
+import type { AgentConfig } from "@/components/editor/EditorChrome";
+import {
+  LINE_HEIGHT,
+  LOCAL_ORIGIN,
+  TEXT_PAD_X,
+  TEXT_PAD_Y,
+  buildSlide,
+  clamp,
+  clampBox,
+  clean,
+  hasText,
+  isLayout,
+  moveSlide,
+  nextZ,
+  putElements,
+  readSlides,
+  removeElements,
+  setSlideField,
+  slidesArray,
+  type SlideData,
+} from "./model";
+import { slideImage } from "./snapshot";
+
+const OUTLINE_LIMIT = 40_000;
+const TEXT_PREVIEW = 300;
+
+const fail = (message: string): never => {
+  throw new Error(message);
+};
+
+/** What the editor shows right now; read whenever the assistant starts or applies. */
+export interface SlideAgentState {
+  slides: SlideData[];
+  master: MasterSlide;
+  currentId: string | null;
+  selection: string[];
+  title: string;
+}
+
+interface Base {
+  slides: SlideData[];
+  master: MasterSlide;
+  current: number;
+}
+
+/** Slides added while applying, so several new slides after the same slide keep their order. */
+type Inserted = Map<string, string>;
+
+interface Step {
+  summary: string;
+  /** Slides and elements that must still exist when the edit is applied. */
+  needs: { slide: string; element?: string }[];
+  run: (doc: Y.Doc, inserted: Inserted) => string | void;
+}
+
+const quote = (s: string, n = 44) => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  return `"${flat.length > n ? `${flat.slice(0, n)}…` : flat}"`;
+};
+
+const kind = (el: SlideElement) => (el.role ? `${el.role} text` : el.type === "rect" ? "rectangle" : el.type);
+
+function elementLine(el: SlideElement, index: number, limit: number): string {
+  const style = [
+    el.fontSize ? `size ${el.fontSize}` : "",
+    el.bold ? "bold" : "",
+    el.italic ? "italic" : "",
+    el.align ? `align ${el.align}` : "",
+    el.color ? `color ${el.color}` : "",
+    el.fill ? `fill ${el.fill}` : "",
+    el.rotation ? `rotated ${el.rotation}°` : "",
+  ].filter(Boolean);
+  const text = el.text ?? "";
+  const shown = text.length > limit ? `${text.slice(0, limit)}… (shortened, ${text.length} characters)` : text;
+  return `  e${index + 1} ${kind(el)}, x=${el.x} y=${el.y} w=${el.w} h=${el.h}${style.length ? `, ${style.join(" ")}` : ""}${
+    hasText(el) ? `: ${JSON.stringify(shown)}` : ""
+  }`;
+}
+
+function slideBlock(base: Base, index: number, limit: number): string {
+  const slide = base.slides[index]!;
+  const lines = [
+    `Slide ${index + 1} (layout: ${slide.layout})${index === base.current ? ", the slide the user is looking at" : ""}`,
+    ...slide.elements.map((el, i) => elementLine(el, i, limit)),
+  ];
+  if (!slide.elements.length) lines.push("  (no elements)");
+  if (slide.notes.trim()) {
+    const notes = slide.notes.trim();
+    lines.push(`  notes: ${JSON.stringify(notes.length > limit ? `${notes.slice(0, limit)}…` : notes)}`);
+  }
+  return lines.join("\n");
+}
+
+function outline(base: Base): string {
+  const out: string[] = [];
+  let size = 0;
+  for (let i = 0; i < base.slides.length; i++) {
+    const block = slideBlock(base, i, TEXT_PREVIEW);
+    if (size + block.length > OUTLINE_LIMIT) {
+      out.push(`(Cut short: the deck has ${base.slides.length} slides. Call read_slide for slides ${i + 1} onwards.)`);
+      break;
+    }
+    out.push(block);
+    size += block.length + 2;
+  }
+  return out.join("\n\n");
+}
+
+function slideAt(base: Base, value: unknown, what = "slide"): { slide: SlideData; n: number } {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > base.slides.length) fail(`${what} must be a slide number from 1 to ${base.slides.length}.`);
+  return { slide: base.slides[n - 1]!, n };
+}
+
+function elementAt(slide: SlideData, n: number, value: unknown): { el: SlideElement; label: string } {
+  const raw = String(value ?? "").trim();
+  const index = /^e?(\d+)$/i.exec(raw);
+  const el = index ? slide.elements[Number(index[1]) - 1] : slide.elements.find((e) => e.id === raw);
+  if (!el) fail(`Slide ${n} has no element "${raw}". Its elements are e1 to e${slide.elements.length}.`);
+  return { el: el!, label: `e${slide.elements.indexOf(el!) + 1}` };
+}
+
+const COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** Reads the style and geometry arguments shared by add_element and update_element. */
+function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
+  const patch: Partial<SlideElement> = {};
+  for (const key of ["x", "y", "w", "h"] as const) {
+    if (a[key] === undefined || a[key] === null) continue;
+    const v = Number(a[key]);
+    if (!Number.isFinite(v)) fail(`${key} must be a number.`);
+    patch[key] = Math.round(v);
+  }
+  if (a.text !== undefined && a.text !== null) {
+    if (typeof a.text !== "string") fail("text must be text.");
+    patch.text = (a.text as string).slice(0, 4000);
+  }
+  if (a.font_size !== undefined && a.font_size !== null) {
+    const v = Number(a.font_size);
+    if (!Number.isFinite(v)) fail("font_size must be a number.");
+    patch.fontSize = clamp(Math.round(v), 8, 120);
+  }
+  if (typeof a.bold === "boolean") patch.bold = a.bold;
+  if (typeof a.italic === "boolean") patch.italic = a.italic;
+  if (a.align !== undefined && a.align !== null) {
+    if (a.align !== "left" && a.align !== "center" && a.align !== "right") fail('align must be "left", "center" or "right".');
+    patch.align = a.align as "left" | "center" | "right";
+  }
+  if (a.color !== undefined && a.color !== null) {
+    if (typeof a.color !== "string" || !COLOR.test(a.color)) fail("color must be a hex colour such as #1a1a1a.");
+    patch.color = a.color as string;
+  }
+  if (a.fill !== undefined && a.fill !== null) {
+    if (typeof a.fill !== "string" || (a.fill !== "none" && !COLOR.test(a.fill))) fail('fill must be a hex colour or "none".');
+    patch.fill = a.fill as string;
+  }
+  return patch;
+}
+
+function describePatch(patch: Partial<SlideElement>): string {
+  const parts: string[] = [];
+  if (patch.text !== undefined) parts.push(`set text to ${quote(patch.text)}`);
+  const box = (["x", "y", "w", "h"] as const).filter((k) => patch[k] !== undefined);
+  if (box.length) parts.push(`${box.some((k) => k === "w" || k === "h") ? "move/resize" : "move"} (${box.map((k) => `${k}=${patch[k]}`).join(" ")})`);
+  const style = [
+    patch.fontSize !== undefined ? `size ${patch.fontSize}` : "",
+    patch.bold !== undefined ? (patch.bold ? "bold" : "not bold") : "",
+    patch.italic !== undefined ? (patch.italic ? "italic" : "not italic") : "",
+    patch.align ? `align ${patch.align}` : "",
+    patch.color ? `colour ${patch.color}` : "",
+    patch.fill ? `fill ${patch.fill}` : "",
+  ].filter(Boolean);
+  if (style.length) parts.push(style.join(", "));
+  return parts.join("; ");
+}
+
+/** Shrinks the font until the text is likely to fit its box. An estimate: exact widths depend on the font. */
+function fitText(el: SlideElement): SlideElement {
+  if (!el.text) return el;
+  let size = el.fontSize ?? 20;
+  const width = el.w - TEXT_PAD_X * 2;
+  const height = el.h - TEXT_PAD_Y * 2;
+  const lines = (s: number) => el.text!.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil((line.length * s * 0.52) / width)), 0);
+  while (size > 12 && lines(size) * size * LINE_HEIGHT > height) size -= 2;
+  return size === (el.fontSize ?? 20) ? el : { ...el, fontSize: size };
+}
+
+const optionalText = (value: unknown, name: string): string | undefined => {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") fail(`${name} must be text.`);
+  return (value as string).slice(0, 4000);
+};
+
+function liveSlide(doc: Y.Doc, id: string): SlideData | undefined {
+  return readSlides(doc).find((s) => s.id === id);
+}
+
+function plan(base: Base, call: AIToolCall): Step {
+  const a = call.arguments;
+  switch (call.name) {
+    case "add_slide": {
+      if (!isLayout(a.layout)) fail('layout must be "title", "title-content", "two-column", "section" or "blank".');
+      const layout = a.layout as SlideLayout;
+      const title = optionalText(a.title, "title");
+      const subtitle = optionalText(a.subtitle, "subtitle");
+      const bodies = [optionalText(a.body, "body"), optionalText(a.body_right, "body_right")];
+      const notes = optionalText(a.notes, "notes") ?? "";
+      if (layout === "blank" && (title || bodies[0])) fail('The blank layout has no text boxes. Use "title-content" for a slide with a title and text.');
+      let anchor: string;
+      let where: string;
+      if (a.after_slide === undefined || a.after_slide === null) [anchor, where] = ["end", "at the end"];
+      else if (Number(a.after_slide) === 0) [anchor, where] = ["start", "as the first slide"];
+      else {
+        const at = slideAt(base, a.after_slide, "after_slide");
+        [anchor, where] = [at.slide.id, `after slide ${at.n}`];
+      }
+      return {
+        summary: `Add a ${layout} slide ${where}${title ? `: ${quote(title)}` : ""}`,
+        needs: anchor === "end" || anchor === "start" ? [] : [{ slide: anchor }],
+        run: (doc, inserted) => {
+          let body = 0;
+          const elements = layoutElements(layout).map((el) =>
+            fitText({
+              ...el,
+              text: (el.role === "title" ? title : el.role === "subtitle" ? subtitle : bodies[body++]) ?? "",
+            }),
+          );
+          const id = newId();
+          const arr = slidesArray(doc);
+          const after = inserted.get(anchor) ?? (anchor === "end" || anchor === "start" ? null : anchor);
+          let index = anchor === "end" ? arr.length : 0;
+          if (after) {
+            const found = arr.toArray().findIndex((s) => s.get("id") === after);
+            index = found < 0 ? arr.length : found + 1;
+          }
+          arr.insert(index, [buildSlide({ id, layout, background: "", notes, elements })]);
+          inserted.set(anchor, id);
+          return id;
+        },
+      };
+    }
+    case "update_element": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label } = elementAt(slide, n, a.element);
+      const patch = stylePatch(a);
+      if (!Object.keys(patch).length) fail("Nothing to change: pass at least one field besides slide and element.");
+      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.bold !== undefined)) {
+        fail(`${label} is ${el.type === "image" ? "an image" : `a ${el.type} element`} and has no text; only its position and size can change.`);
+      }
+      return {
+        summary: `Slide ${n}, ${label} (${kind(el)}): ${describePatch(patch)}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
+          if (!now) return;
+          const next = { ...now, ...patch };
+          putElements(doc, slide.id, [clean({ ...next, ...clampBox(next) })]);
+        },
+      };
+    }
+    case "add_element": {
+      const { slide, n } = slideAt(base, a.slide);
+      const type = a.type === "text" || a.type === "rect" || a.type === "ellipse" ? a.type : fail('type must be "text", "rect" or "ellipse".');
+      const patch = stylePatch(a);
+      for (const key of ["x", "y", "w", "h"] as const) if (patch[key] === undefined) fail(`${key} is required.`);
+      if (type === "text" && !patch.text?.trim()) fail("A text box needs text.");
+      const box = clampBox({ x: patch.x!, y: patch.y!, w: patch.w!, h: patch.h! });
+      return {
+        summary: `Slide ${n}: add a ${type === "rect" ? "rectangle" : type === "text" ? "text box" : "ellipse"} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(patch.text)}` : ""}`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id);
+          if (now) putElements(doc, slide.id, [clean({ ...patch, ...box, id: newId(), type, z: nextZ(now) })]);
+        },
+      };
+    }
+    case "delete_element": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label } = elementAt(slide, n, a.element);
+      return {
+        summary: `Slide ${n}: delete ${label} (${kind(el)}${el.text ? ` ${quote(el.text, 28)}` : ""})`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => removeElements(doc, slide.id, [el.id]),
+      };
+    }
+    case "set_notes": {
+      const { slide, n } = slideAt(base, a.slide);
+      const notes = optionalText(a.notes, "notes") ?? fail("notes is required.");
+      return {
+        summary: `Slide ${n}: ${notes.trim() ? `set speaker notes to ${quote(notes)}` : "clear the speaker notes"}`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => setSlideField(doc, slide.id, "notes", notes),
+      };
+    }
+    case "move_slide": {
+      const { slide, n } = slideAt(base, a.slide);
+      const first = Number(a.after_slide) === 0;
+      const target = first ? null : slideAt(base, a.after_slide, "after_slide");
+      if (target?.n === n) fail("A slide cannot be moved after itself.");
+      return {
+        summary: `Move slide ${n} ${target ? `after slide ${target.n}` : "to the start"}`,
+        needs: [{ slide: slide.id }, ...(target ? [{ slide: target.slide.id }] : [])],
+        run: (doc) => {
+          const ids = slidesArray(doc).toArray().map((s) => s.get("id"));
+          const from = ids.indexOf(slide.id);
+          const anchor = target ? ids.indexOf(target.slide.id) : -1;
+          if (from < 0 || (target && anchor < 0)) return;
+          // Removing the slide first shifts everything after it one place up.
+          moveSlide(doc, from, anchor < from ? anchor + 1 : anchor);
+        },
+      };
+    }
+    case "delete_slide": {
+      const { slide, n } = slideAt(base, a.slide);
+      return {
+        summary: `Delete slide ${n}`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => {
+          const arr = slidesArray(doc);
+          const index = arr.toArray().findIndex((s) => s.get("id") === slide.id);
+          // A deck keeps at least one slide.
+          if (index >= 0 && arr.length > 1) arr.delete(index, 1);
+        },
+      };
+    }
+    default:
+      return fail(`Unknown tool "${call.name}".`);
+  }
+}
+
+/** Connects the editing assistant to a deck. `state` returns what the editor shows at the moment it is called. */
+export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApplied: (newSlideId: string | null) => void): AgentConfig {
+  const snapshot = (): Base => {
+    const s = state();
+    return { slides: s.slides, master: s.master, current: Math.max(0, s.slides.findIndex((x) => x.id === s.currentId)) };
+  };
+  let base = snapshot();
+
+  return {
+    getInput: () => {
+      base = snapshot();
+      const s = state();
+      const current = base.slides[base.current];
+      const meta: Record<string, string> = {
+        title: s.title,
+        "current slide": `${base.current + 1} of ${base.slides.length}`,
+        theme: `background ${base.master.background}, title colour ${base.master.titleColor}, text colour ${base.master.bodyColor}, accent ${base.master.accent}`,
+      };
+      const selected = current?.elements.flatMap((el, i) => (s.selection.includes(el.id) ? [`e${i + 1}`] : [])) ?? [];
+      if (selected.length) meta["selected on the current slide"] = selected.join(", ");
+      return { context: outline(base), meta };
+    },
+    getImages: async () => {
+      const current = snapshot();
+      const slide = current.slides[current.current];
+      const image = slide ? await slideImage(slide, current.master) : null;
+      return image ? [image] : [];
+    },
+    imagesLabel: "Show the model a picture of this slide",
+    read: (call) => {
+      if (call.name !== "read_slide") fail(`Unknown tool "${call.name}".`);
+      const { n } = slideAt(base, call.arguments.slide);
+      return slideBlock(base, n - 1, Infinity);
+    },
+    describe: (call) => plan(base, call).summary,
+    apply: (calls) => {
+      const steps = calls.map((call) => plan(base, call));
+      const now = readSlides(doc);
+      for (const step of steps) {
+        for (const need of step.needs) {
+          const slide = now.find((s) => s.id === need.slide);
+          if (!slide || (need.element && !slide.elements.some((e) => e.id === need.element))) {
+            fail("A slide or element the assistant wanted to change is gone. Ask again so it works from the current deck.");
+          }
+        }
+      }
+      const inserted: Inserted = new Map();
+      let firstNew: string | null = null;
+      doc.transact(() => {
+        for (const step of steps) firstNew ??= step.run(doc, inserted) ?? null;
+      }, LOCAL_ORIGIN);
+      onApplied(firstNew);
+    },
+  };
+}

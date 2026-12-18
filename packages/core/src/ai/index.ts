@@ -5,7 +5,7 @@
  * yields text deltas and finishes with token usage. The rest of the suite only
  * talks to this interface, so adding a provider means adding one file here.
  */
-import type { AIMessage, AIProviderId } from "../ai-tasks";
+import type { AIAgentMessage, AIMessage, AIProviderId, AIToolCall, AIToolDef } from "../ai-tasks";
 import { AnthropicProvider } from "./anthropic";
 import { OpenAICompatibleProvider } from "./openai-compatible";
 
@@ -19,7 +19,9 @@ export interface AIProviderConfig {
 
 export interface AICompletionRequest {
   system: string;
-  messages: AIMessage[];
+  messages: (AIMessage | AIAgentMessage)[];
+  /** Tools the model may call. Calls arrive as `tool_call` chunks; the caller runs them and sends the results back. */
+  tools?: AIToolDef[];
   maxTokens?: number;
   signal?: AbortSignal;
 }
@@ -31,7 +33,8 @@ export interface AIUsage {
 
 export type AIChunk =
   | { type: "delta"; text: string }
-  | { type: "done"; usage: AIUsage; model: string };
+  | { type: "tool_call"; call: AIToolCall }
+  | { type: "done"; usage: AIUsage; model: string; providerData?: unknown };
 
 export interface AIProvider {
   readonly id: AIProviderId;
@@ -87,7 +90,7 @@ export async function complete(provider: AIProvider, request: AICompletionReques
   let usage: AIUsage = { inputTokens: 0, outputTokens: 0 };
   for await (const chunk of provider.stream(request)) {
     if (chunk.type === "delta") text += chunk.text;
-    else usage = chunk.usage;
+    else if (chunk.type === "done") usage = chunk.usage;
   }
   return { text, usage };
 }

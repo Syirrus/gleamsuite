@@ -8,13 +8,13 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 
 | Area | What you get |
 | --- | --- |
-| **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, version history, full-text search over names and document contents, filters, per-user storage quotas |
-| **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments, suggestion mode, DOCX import/export, PDF text import, print to PDF |
-| **Sheets** | Virtualized grid, formula engine running in a Web Worker (SUM, IF, VLOOKUP and about 35 more), charts, conditional formatting, pivot tables, CSV and XLSX import/export |
-| **Slides** | Drag-and-drop canvas, layouts, themes and a master slide, images/video/audio, presenter view with notes and timer, PPTX export, print to PDF |
+| **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, starred files, templates, version history, full-text search over names and document contents, filters, per-user storage quotas |
+| **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
+| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), filters, frozen rows, dropdown cells and data validation, charts, conditional formatting, pivot tables, CSV and XLSX import/export |
+| **Slides** | Drag-and-drop canvas with rotation, layouts, themes and a master slide, images/video/audio, slide transitions, presenter view with notes and timer, PPTX export, print to PDF |
 | **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
 | **Sharing** | Owner / Editor / Commenter / Viewer roles, inherited from folders; share links with optional password and expiry |
-| **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; module-aware tasks; per-user token usage |
+| **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; an assistant in Docs, Sheets, Slides and Drive that edits from a plain request and shows its changes before applying them, including finding and fixing broken formulas across tabs; per-user token usage |
 | **Branding** | Workspace name and header logo (SVG/PNG/JPG, separate dark-mode logo) from a settings page |
 
 ## Quick start with Docker
@@ -126,9 +126,9 @@ Uploaded files stay as they are. To work on one, open its menu in Drive and choo
 
 Markdown files also open in their own editor (plain text with a live preview); saving adds a version to the file. A Document can be downloaded as Markdown from its File menu.
 
-### Old Office formats
+### Old Office formats and Download as PDF
 
-`.doc`, `.xls`, `.ppt`, `.odt`, `.ods`, `.odp` and `.rtf` need an optional converter service (LibreOffice in its own container, about 1.7 GB). It is off by default. To switch it on, add `CONVERT_URL=http://converter:8080` to `.env` and run:
+`.doc`, `.xls`, `.ppt`, `.odt`, `.ods`, `.odp` and `.rtf` need an optional converter service (LibreOffice in its own container, about 1.7 GB). The same service adds **Download as PDF** to the File menus of Docs, Sheets and Slides; without it they offer the browser's Print or save as PDF. It is off by default. To switch it on, add `CONVERT_URL=http://converter:8080` to `.env` and run:
 
 ```bash
 docker compose --profile convert up -d --build
@@ -190,7 +190,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
-| `CONVERT_URL` | Optional converter for old Office formats. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
+| `CONVERT_URL` | Optional converter for old Office formats and Download as PDF. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
 
 ### AI providers
@@ -254,10 +254,12 @@ How the pieces fit:
 Honest scope for 0.1, so you know what you are forking:
 
 - **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
-- **PDF import** brings in text only. **PDF export** for Docs and Slides uses the browser's print dialog.
-- **Sheets formulas** cover the common functions, within one sheet tab; cross-tab references are not supported yet. `TODAY()`/`NOW()` return ISO text rather than date serials, the fill handle drags down and right only, and undo covers cell edits (not formatting or charts).
-- **Slides**: no rotate handle; collaborators see a moved element when the drag ends, not during it.
-- **Auth** is email and password. There is no SSO, email verification or password reset by email yet, so admins reset access by hand.
+- **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
+- **Docs headers, footers and page numbers** show once on screen (a document is one long page). In print they repeat on every page in Chrome and Edge; other browsers print them once. Word files always carry them.
+- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts). Dates are read month first (`3/9/2026` is 9 March); `2026-03-09` is always safe.
+- **Slides**: transitions (fade, slide in) play when presenting and are not written into PowerPoint files; collaborators see a moved element when the drag ends, not during it.
+- **Comment emails** go to people who are mentioned or who took part in a thread, and only when outgoing mail is set up.
+- **Auth** is email and password. There is no SSO, two-step verification or email verification.
 - **Sharing by email** requires the other person to have an account; use a share link otherwise.
 - **Video** is served without HTTP range requests, so very large media seeks poorly. Embedded media is capped at 50 MB.
 - **Not yet load-tested.** The design (CRDT rooms, Redis fan-out, stateless web tier) is meant to scale horizontally, but nobody has measured it at scale.

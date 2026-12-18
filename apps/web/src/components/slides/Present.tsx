@@ -257,7 +257,7 @@ function Presenter({ id, slides, master, start }: DeckProps & { start: number })
   const next = slides[index + 1];
 
   return (
-    <div className="flex h-screen flex-col bg-bg text-text">
+    <div className="flex h-dvh flex-col bg-bg text-text">
       <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
         <h1 className="text-sm font-semibold">Presenter view</h1>
         <span className="text-sm text-muted tabular-nums" aria-live="polite">
@@ -346,7 +346,7 @@ function PrintView({ id, slides, master, name }: DeckProps & { name: string }) {
   }, [slides.length]);
 
   return (
-    <div className="slides-print-root h-screen overflow-auto bg-surface-2">
+    <div className="slides-print-root h-dvh overflow-auto bg-surface-2">
       <style>{PRINT_CSS}</style>
       <header className="no-print sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h1>
@@ -383,7 +383,7 @@ export default function Present({ id, mode, startSlide, popup }: PresentProps) {
 
   if (state.error) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
         <h1 className="text-lg font-semibold">Could not open this presentation</h1>
         <p className="max-w-sm text-sm text-muted">
           {state.error.status === 403 || state.error.status === 404 ? "You do not have access to this file." : state.error.message}
@@ -397,7 +397,7 @@ export default function Present({ id, mode, startSlide, popup }: PresentProps) {
 
   if (!state.collab || !state.synced) {
     return (
-      <div className={`flex h-screen items-center justify-center ${mode === "show" ? "bg-black" : ""}`}>
+      <div className={`flex h-dvh items-center justify-center ${mode === "show" ? "bg-black" : ""}`}>
         <Spinner className="h-6 w-6" />
       </div>
     );

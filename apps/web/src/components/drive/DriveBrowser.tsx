@@ -20,7 +20,12 @@ import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "./ag
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
 const CLIP_KEY = "gleamsuite.drive.clip";
-const COLS = "grid-cols-[1.25rem_minmax(0,1fr)_9rem_8rem_6rem_2.5rem]";
+// Columns follow the width of the list itself, not of the window: with the sidebar open a medium window is still
+// a narrow list. Narrow lists show the name only, with the date and size beneath it.
+const COLS =
+  "grid-cols-[1.25rem_minmax(0,1fr)_2.5rem] @2xl:grid-cols-[1.25rem_minmax(0,1fr)_8rem_6rem_2.5rem] @4xl:grid-cols-[1.25rem_minmax(0,1fr)_9rem_8rem_6rem_2.5rem]";
+const WIDE = "hidden @2xl:block";
+const WIDEST = "hidden @4xl:block";
 
 /** Picks the folder to move the ticked items into. Folders being moved, and what is inside them, are left out. */
 function MoveDialog({ ids, onClose, onMove }: { ids: string[]; onClose: () => void; onMove: (target: string | null) => void }) {
@@ -391,7 +396,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col"
+      className="@container relative flex min-h-0 flex-1 flex-col"
       onDragOver={(e) => {
         if (canAdd && e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -409,8 +414,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         }
       }}
     >
-      <div className="flex flex-wrap items-center gap-3 px-6 pb-3 pt-5">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-1 text-lg font-semibold">
+      <div className="flex flex-wrap items-center gap-2 px-3 pb-3 pt-4 @2xl:gap-3 @2xl:px-6 @2xl:pt-5">
+        <nav aria-label="Breadcrumb" className="flex w-full min-w-0 items-center gap-1 text-lg font-semibold @4xl:w-auto @4xl:flex-1">
           {title ? (
             <h1 className="truncate">{title}</h1>
           ) : (
@@ -537,7 +542,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       </div>
 
       {!folderId && !inTrash && (
-        <div className="flex flex-wrap items-center gap-2 px-6 pb-3">
+        <div className="flex flex-wrap items-center gap-2 px-3 pb-3 @2xl:px-6">
           <Select aria-label="Filter by type" value={query.kind ?? ""} onChange={(e) => setFilter("kind", e.target.value)}>
             <option value="">Any type</option>
             <option value="folder">Folders</option>
@@ -566,7 +571,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       )}
 
       {(checked.size > 0 || (clip && canAdd)) && (
-        <div className="mx-6 mb-2 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
+        <div className="mx-3 mb-2 @2xl:mx-6 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
           {checked.size > 0 ? (
             <>
               <span className="mr-2 font-medium">{checked.size} selected</span>
@@ -640,7 +645,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </div>
       )}
 
-      <div className={cn("mx-6 grid items-center gap-3 border-b border-border px-3 pb-2", COLS)}>
+      <div className={cn("mx-3 grid items-center gap-3 border-b border-border px-3 pb-2 @2xl:mx-6", COLS)}>
         <input
           type="checkbox"
           aria-label="Select all"
@@ -652,9 +657,9 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           onChange={(e) => setChecked(e.target.checked ? new Set(files.map((f) => f.id)) : new Set())}
         />
         {sortHeader("name", "Name", "")}
-        <span className="hidden text-xs font-semibold uppercase tracking-wide text-muted sm:block">Owner</span>
-        {sortHeader("updatedAt", "Modified", "hidden sm:block")}
-        {sortHeader("size", "Size", "hidden text-right sm:block")}
+        <span className={cn("text-xs font-semibold uppercase tracking-wide text-muted", WIDEST)}>Owner</span>
+        {sortHeader("updatedAt", "Modified", WIDE)}
+        {sortHeader("size", "Size", cn("text-right", WIDE))}
         <span />
       </div>
 
@@ -668,7 +673,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       ) : (
         <VirtualList
           role="list"
-          className="mx-6 min-h-0 flex-1"
+          className="mx-3 min-h-0 @2xl:mx-6 flex-1"
           items={files}
           rowHeight={46}
           getKey={(f) => f.id}
@@ -733,14 +738,21 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               />
               <span className="flex min-w-0 items-center gap-3">
                 <KindIcon file={file} />
-                <span className="truncate font-medium" title={file.name}>
-                  {file.name}
+                <span className="min-w-0">
+                  <span className="block truncate font-medium" title={file.name}>
+                    {file.name}
+                  </span>
+                  <span className="block truncate text-xs text-muted @2xl:hidden">
+                    {relativeDate(file.updatedAt)}
+                    {file.kind === "folder" ? "" : ` · ${formatBytes(file.size)}`}
+                    {file.ownerId === me.id ? "" : ` · ${file.ownerName}`}
+                  </span>
                 </span>
                 {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
               </span>
-              <span className="hidden truncate text-muted sm:block">{file.ownerId === me.id ? "me" : file.ownerName}</span>
-              <span className="hidden truncate text-muted sm:block">{relativeDate(file.updatedAt)}</span>
-              <span className="hidden text-right tabular-nums text-muted sm:block">{file.kind === "folder" ? "" : formatBytes(file.size)}</span>
+              <span className={cn("truncate text-muted", WIDEST)}>{file.ownerId === me.id ? "me" : file.ownerName}</span>
+              <span className={cn("truncate text-muted", WIDE)}>{relativeDate(file.updatedAt)}</span>
+              <span className={cn("text-right tabular-nums text-muted", WIDE)}>{file.kind === "folder" ? "" : formatBytes(file.size)}</span>
               <IconButton
                 label={`Actions for ${file.name}`}
                 onClick={(e) => {

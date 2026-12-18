@@ -457,7 +457,7 @@ export function AIPanel({
   const blind = status?.caps?.vision === false;
 
   return (
-    <aside className="no-print flex w-[22rem] max-w-[92vw] shrink-0 flex-col border-l border-border bg-surface text-text" aria-label="AI assistant">
+    <aside className="no-print flex w-[22rem] shrink-0 flex-col border-l max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full border-border bg-surface text-text" aria-label="AI assistant">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Sparkles size={15} className="text-accent" /> AI assistant

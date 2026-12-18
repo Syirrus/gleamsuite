@@ -64,7 +64,7 @@ export function CommentsPanel({ collab, config, onClose }: { collab: Collab; con
   const canModerate = (c: Comment) => collab.role === "owner" || !collab.readOnly || c.authorId === collab.user.id;
 
   return (
-    <aside className="no-print flex w-80 shrink-0 flex-col border-l border-border bg-surface" aria-label="Comments">
+    <aside className="no-print flex w-80 shrink-0 flex-col border-l max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full border-border bg-surface" aria-label="Comments">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold">Comments</h2>
         <IconButton label="Close comments" onClick={onClose}>

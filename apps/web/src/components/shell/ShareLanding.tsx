@@ -47,7 +47,7 @@ export function ShareLanding({ token }: { token: string }) {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex min-h-dvh items-center justify-center px-4">
       <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 text-center shadow-sm">
         {state === "loading" && <Spinner className="h-6 w-6" />}
         {state === "missing" && (

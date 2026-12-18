@@ -134,7 +134,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
 
   if (error) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
         <h1 className="text-lg font-semibold">
           {error.status === 403 || error.status === 404 ? "You do not have access to this file" : "Could not open this file"}
         </h1>
@@ -172,12 +172,13 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   const uniquePeers = peers.filter((p, i) => peers.findIndex((q) => (q.id ?? q.clientId) === (p.id ?? p.clientId)) === i);
 
   return (
-    <div className="flex h-screen flex-col bg-bg">
-      <header className="no-print flex shrink-0 items-center gap-3 border-b border-border bg-surface px-3 py-1.5">
+    <div className="flex h-dvh flex-col bg-bg">
+      {/* On phones the menus drop to a row of their own under the name and the buttons. */}
+      <header className="no-print flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-surface px-2 py-1.5 md:flex-nowrap md:gap-3 md:px-3">
         <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1 hover:bg-surface-2">
           <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
         </Link>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
           <input
             aria-label="File name"
             value={name}
@@ -206,7 +207,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
               )}
             </span>
           )}
-          <div className="ml-1 flex min-w-0 items-center gap-1">{actions}</div>
+          <div className="flex min-w-0 items-center gap-1 max-md:order-last max-md:basis-full max-md:flex-wrap md:ml-1">{actions}</div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -235,13 +236,14 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
             </IconButton>
           )}
           <Button variant="primary" onClick={() => setShareOpen(true)} disabled={!collab} className="ml-1">
-            <Share2 size={15} /> Share
+            <Share2 size={15} /> <span className="max-sm:sr-only">Share</span>
           </Button>
         </div>
       </header>
 
       {toolbar && collab && synced && (
-        <div className="no-print flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-surface px-3 py-1">{toolbar}</div>
+        // On phones the toolbar is one row that scrolls sideways, so it does not push the file off the screen.
+        <div className="no-print flex shrink-0 items-center gap-0.5 border-b border-border bg-surface px-3 py-1 max-md:overflow-x-auto max-md:[&>*]:shrink-0 md:flex-wrap">{toolbar}</div>
       )}
 
       <div className="flex min-h-0 flex-1">

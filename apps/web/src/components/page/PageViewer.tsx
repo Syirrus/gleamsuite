@@ -40,7 +40,7 @@ export function PageViewer({ id }: { id: string }) {
 
   if (error) {
     return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 p-6 text-center">
+      <div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm">{error}</p>
         <Link href="/drive" className="text-sm font-medium text-accent hover:underline">
           Back to Drive
@@ -50,13 +50,13 @@ export function PageViewer({ id }: { id: string }) {
   }
   if (!file) {
     return (
-      <div className="flex h-screen items-center justify-center">
+      <div className="flex h-dvh items-center justify-center">
         <Spinner className="h-6 w-6" />
       </div>
     );
   }
   return (
-    <div className="flex h-screen flex-col bg-bg text-text">
+    <div className="flex h-dvh flex-col bg-bg text-text">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-2">
         <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
           <ArrowLeft size={16} />

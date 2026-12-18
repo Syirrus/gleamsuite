@@ -9,10 +9,10 @@ import { api } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 
 const NAV = [
-  { href: "/drive", view: null, label: "My Drive", icon: HardDrive },
-  { href: "/drive?view=shared", view: "shared", label: "Shared with me", icon: Users },
-  { href: "/drive?view=recent", view: "recent", label: "Recent", icon: Clock },
-  { href: "/drive?view=trash", view: "trash", label: "Trash", icon: Trash2 },
+  { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
+  { href: "/drive?view=shared", view: "shared", label: "Shared with me", short: "Shared", icon: Users },
+  { href: "/drive?view=recent", view: "recent", label: "Recent", short: "Recent", icon: Clock },
+  { href: "/drive?view=trash", view: "trash", label: "Trash", short: "Trash", icon: Trash2 },
 ];
 
 export const UserContext = React.createContext<User | null>(null);
@@ -53,10 +53,15 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
 
   return (
     <UserContext.Provider value={user}>
-      <div className="flex h-screen flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-4 border-b border-border bg-surface px-4">
-          <Link href="/drive" className="flex w-52 shrink-0 items-center rounded-md py-1">
-            <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
+      <div className="flex h-dvh flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 md:gap-4 md:px-4">
+          <Link href="/drive" aria-label={branding.workspaceName} className="flex shrink-0 items-center rounded-md py-1 md:w-52">
+            <span className="hidden md:contents">
+              <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
+            </span>
+            <span className="contents md:hidden">
+              <WorkspaceLogo showName={false} name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
+            </span>
           </Link>
           <form onSubmit={search} role="search" className="relative max-w-2xl flex-1">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -123,6 +128,24 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
           </nav>
           <main className="flex min-w-0 flex-1 flex-col">{children}</main>
         </div>
+
+        {/* On phones the sidebar is replaced by a bar along the bottom. */}
+        <nav aria-label="Drive" className="flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+          {NAV.map((item) => {
+            const active = !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
+            return (
+              <Link
+                key={item.label}
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[11px] font-medium", active ? "text-accent" : "text-muted")}
+              >
+                <item.icon size={19} />
+                <span className="truncate">{item.short}</span>
+              </Link>
+            );
+          })}
+        </nav>
       </div>
     </UserContext.Provider>
   );

@@ -356,7 +356,7 @@
     background: #fff !important;
   }
   /* The editor frame is a fixed-height flex layout; let it flow so every page prints. */
-  .h-screen:has(.docs-scroll),
+  .h-dvh:has(.docs-scroll),
   div:has(> main .docs-scroll),
   main:has(.docs-scroll) {
     display: block !important;

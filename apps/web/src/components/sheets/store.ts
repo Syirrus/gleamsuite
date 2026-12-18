@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
-  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type SheetTab,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
+  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetTab,
 } from "@gleamsuite/core";
 import { MAX_COLS, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
@@ -68,6 +68,31 @@ interface ClipboardPayload {
 
 const vkey = (row: number, col: number) => row * MAX_COLS + col;
 
+const MAX_FROZEN = 20;
+const NO_ROWS: number[] = [];
+
+/** Whether a rule accepts what a cell holds, given as its text and its value. */
+function allows(rule: DataValidation, text: string, value: Scalar): boolean {
+  if (rule.kind === "list") {
+    const wanted = text.trim().toLowerCase();
+    return (rule.values ?? []).some((v) => v.trim().toLowerCase() === wanted);
+  }
+  if (typeof value !== "number") return false;
+  return (rule.min === undefined || value >= rule.min) && (rule.max === undefined || value <= rule.max);
+}
+
+/** A rule in words: "one of: Open, Closed" or "a number from 1 to 10". */
+export function describeRule(rule: Pick<DataValidation, "kind" | "values" | "min" | "max">): string {
+  if (rule.kind === "list") {
+    const values = rule.values ?? [];
+    return `one of: ${values.slice(0, 8).join(", ")}${values.length > 8 ? ", …" : ""}`;
+  }
+  if (rule.min !== undefined && rule.max !== undefined) return `a number from ${rule.min} to ${rule.max}`;
+  if (rule.min !== undefined) return `a number of ${rule.min} or more`;
+  if (rule.max !== undefined) return `a number of ${rule.max} or less`;
+  return "a number";
+}
+
 function cleanStyle(style: CellStyle | undefined): CellStyle | undefined {
   if (!style) return undefined;
   const out: Record<string, unknown> = {};
@@ -98,6 +123,11 @@ export class SheetStore {
   readonly cells: Y.Map<CellData>;
   readonly cols: Y.Map<number>;
   readonly charts: Y.Array<ChartDef>;
+  readonly dv: Y.Array<DataValidation>;
+  /** Told when typed input is refused by a validation rule. Set by the editor, which can show a message. */
+  onReject: (message: string) => void = () => {};
+  private hiddenCache: { data: number; layout: number; sheet: string; rows: number[] } | null = null;
+  private dvCache: { version: number; sheet: string; rules: DataValidation[] } | null = null;
   readonly cf: Y.Array<ConditionalFormat>;
   readonly readOnly: boolean;
 
@@ -138,6 +168,7 @@ export class SheetStore {
     this.cols = this.doc.getMap<number>(SHEETS_COLS);
     this.charts = this.doc.getArray<ChartDef>(SHEETS_CHARTS);
     this.cf = this.doc.getArray<ConditionalFormat>(SHEETS_CF);
+    this.dv = this.doc.getArray<DataValidation>(SHEETS_DV);
     this.undoManager = new Y.UndoManager(this.cells, { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
 
     if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
@@ -179,12 +210,14 @@ export class SheetStore {
     this.tabs.observe(onTabs);
     this.cols.observe(onCols);
     this.cf.observe(onCf);
+    this.dv.observe(onCf);
     this.charts.observe(onCharts);
     this.cleanup.push(
       () => this.cells.unobserve(onCells),
       () => this.tabs.unobserve(onTabs),
       () => this.cols.unobserve(onCols),
       () => this.cf.unobserve(onCf),
+      () => this.dv.unobserve(onCf),
       () => this.charts.unobserve(onCharts),
     );
     this.publishCell();
@@ -393,6 +426,140 @@ export class SheetStore {
     return this.ruleCache.rules;
   }
 
+  /* ---------------------- frozen rows, filter, validation --------------------- */
+
+  private tab(id = this.activeSheet): SheetTab | undefined {
+    return this.sheets.find((t) => t.id === id);
+  }
+
+  private updateTab(id: string, patch: Partial<SheetTab>): void {
+    const index = this.sheets.findIndex((t) => t.id === id);
+    if (this.readOnly || index < 0) return;
+    const next: SheetTab = { ...this.sheets[index]!, ...patch };
+    for (const key of Object.keys(next) as (keyof SheetTab)[]) if (next[key] === undefined) delete next[key];
+    this.doc.transact(() => {
+      this.tabs.delete(index, 1);
+      this.tabs.insert(index, [next]);
+    });
+  }
+
+  /** How many rows at the top of the active tab stay in place. */
+  get frozen(): number {
+    return Math.max(0, Math.min(MAX_FROZEN, this.tab()?.frozen ?? 0));
+  }
+
+  setFrozen(rows: number, sheetId = this.activeSheet): void {
+    const n = Math.max(0, Math.min(MAX_FROZEN, Math.trunc(rows)));
+    this.updateTab(sheetId, { frozen: n || undefined });
+  }
+
+  get filter(): SheetFilter | undefined {
+    return this.tab()?.filter;
+  }
+
+  /** Puts a filter on a table whose first row is its header, or removes the filter. */
+  setFilter(range: CellRange | null, sheetId = this.activeSheet): void {
+    this.updateTab(sheetId, { filter: range ? { range, hide: {} } : undefined });
+  }
+
+  /** Hides the rows whose cell in `col` shows one of `values`; an empty list shows them all again. */
+  setFilterHide(col: number, values: string[], sheetId = this.activeSheet): void {
+    const filter = this.tab(sheetId)?.filter;
+    if (!filter || col < filter.range.c1 || col > filter.range.c2) return;
+    const hide = { ...filter.hide };
+    if (values.length) hide[String(col)] = [...new Set(values)];
+    else delete hide[String(col)];
+    this.updateTab(sheetId, { filter: { range: filter.range, hide } });
+  }
+
+  /** The rows of a filter that hold data: everything under its header, down to the last used row. */
+  filterRows(filter = this.filter): CellRange | null {
+    if (!filter) return null;
+    const last = Math.max(filter.range.r2, this.extent().row);
+    return last > filter.range.r1 ? { ...filter.range, r1: filter.range.r1 + 1, r2: last } : null;
+  }
+
+  /** What the cells of a filter column show, each once, in order. */
+  filterValues(col: number): string[] {
+    const rows = this.filterRows();
+    if (!rows) return [];
+    const seen = new Set<string>();
+    for (let row = rows.r1; row <= rows.r2 && seen.size < 2000; row++) seen.add(this.display(row, col).text);
+    return [...seen].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }
+
+  /** Rows of the active tab hidden by its filter, in order. The same array is returned until they change. */
+  get hiddenRows(): number[] {
+    const { data, layout } = this.versions;
+    const cache = this.hiddenCache;
+    if (cache && cache.data === data && cache.layout === layout && cache.sheet === this.activeSheet) return cache.rows;
+    const filter = this.filter;
+    const rows: number[] = [];
+    const span = this.filterRows(filter);
+    const tests = Object.entries(filter?.hide ?? {}).map(([col, values]) => ({ col: Number(col), values: new Set(values) }));
+    if (span && tests.length) {
+      for (let row = span.r1; row <= span.r2; row++) {
+        if (tests.some((t) => t.values.has(this.display(row, t.col).text))) rows.push(row);
+      }
+    }
+    const same = cache && cache.sheet === this.activeSheet && cache.rows.length === rows.length && cache.rows.every((r, i) => r === rows[i]);
+    this.hiddenCache = { data, layout, sheet: this.activeSheet, rows: same ? cache.rows : rows.length ? rows : NO_ROWS };
+    return this.hiddenCache.rows;
+  }
+
+  isHidden(row: number): boolean {
+    const rows = this.hiddenRows;
+    let lo = 0;
+    let hi = rows.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid] === row) return true;
+      if (rows[mid]! < row) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return false;
+  }
+
+  /** Validation rules of the active tab. */
+  get validations(): DataValidation[] {
+    const version = this.versions.data;
+    if (!this.dvCache || this.dvCache.version !== version || this.dvCache.sheet !== this.activeSheet) {
+      this.dvCache = { version, sheet: this.activeSheet, rules: this.dv.toArray().filter((r) => r.sheetId === this.activeSheet) };
+    }
+    return this.dvCache.rules;
+  }
+
+  /** The rule that covers a cell; the newest wins where rules overlap. */
+  validationAt(row: number, col: number, sheetId = this.activeSheet): DataValidation | undefined {
+    const rules = sheetId === this.activeSheet ? this.validations : this.dv.toArray().filter((r) => r.sheetId === sheetId);
+    for (let i = rules.length - 1; i >= 0; i--) {
+      const q = rules[i]!.range;
+      if (row >= q.r1 && row <= q.r2 && col >= q.c1 && col <= q.c2) return rules[i];
+    }
+    return undefined;
+  }
+
+  /** Whether what a cell holds breaks its rule. Empty cells and formulas are checked by their result. */
+  isInvalid(row: number, col: number, sheetId = this.activeSheet): boolean {
+    const rule = this.validationAt(row, col, sheetId);
+    const raw = this.getRaw(row, col, sheetId);
+    if (!rule || !raw) return false;
+    return isFormula(raw) ? !allows(rule, this.display(row, col, sheetId).text, this.getValue(row, col, sheetId)) : !allows(rule, raw, parseLiteral(raw));
+  }
+
+  /** Sets the rule for a range, replacing rules that lie wholly inside it; null only removes them. */
+  setValidation(range: CellRange, rule: Omit<DataValidation, "id" | "sheetId" | "range"> | null, sheetId = this.activeSheet): void {
+    if (this.readOnly) return;
+    this.doc.transact(() => {
+      for (let i = this.dv.length - 1; i >= 0; i--) {
+        const r = this.dv.get(i);
+        const q = r.range;
+        if (r.sheetId === sheetId && q.r1 >= range.r1 && q.r2 <= range.r2 && q.c1 >= range.c1 && q.c2 <= range.c2) this.dv.delete(i, 1);
+      }
+      if (rule) this.dv.push([{ ...rule, id: newId(), sheetId, range }]);
+    });
+  }
+
   /* --------------------------------- layout -------------------------------- */
 
   get rowCount(): number {
@@ -478,7 +645,12 @@ export class SheetStore {
 
   move(dRow: number, dCol: number, extend = false): void {
     const from = extend ? this.focus : this.anchor;
-    this.select(from.row + dRow, from.col + dCol, extend);
+    let row = Math.max(0, from.row + dRow);
+    // Rows hidden by a filter are stepped over.
+    const step = dRow < 0 ? -1 : 1;
+    while (dRow !== 0 && this.isHidden(row) && row + step >= 0) row += step;
+    if (this.isHidden(row)) row = from.row;
+    this.select(row, from.col + dCol, extend);
   }
 
   /** Ctrl/Cmd+arrow: jump to the edge of the current block of data. */
@@ -576,7 +748,10 @@ export class SheetStore {
     if (!e) return;
     this.editCaret = null;
     this.editing = null;
-    if (e.text !== this.getRaw(e.row, e.col, e.sheetId)) this.setRaw(e.row, e.col, e.text, e.sheetId);
+    const rule = this.validationAt(e.row, e.col, e.sheetId);
+    const refused = !!rule?.strict && e.text !== "" && !isFormula(e.text) && !allows(rule, e.text, parseLiteral(e.text));
+    if (refused) this.onReject(`${rangeToA1({ r1: e.row, c1: e.col, r2: e.row, c2: e.col })} only takes ${describeRule(rule!)}.`);
+    else if (e.text !== this.getRaw(e.row, e.col, e.sheetId)) this.setRaw(e.row, e.col, e.text, e.sheetId);
     this.emit("edit");
     // A formula finished while looking at another tab returns to the cell it belongs to.
     if (e.sheetId !== this.activeSheet && this.sheets.some((t) => t.id === e.sheetId)) this.setActiveSheet(e.sheetId);
@@ -928,7 +1103,7 @@ export class SheetStore {
     const old = this.sheets[index]!.name;
     this.doc.transact(() => {
       this.tabs.delete(index, 1);
-      this.tabs.insert(index, [{ id, name: label }]);
+      this.tabs.insert(index, [{ ...this.sheets[index]!, id, name: label }]);
       // Formulas that name the tab are rewritten, so they keep pointing at it.
       for (const [key, data] of [...this.cells]) {
         if (!data?.v || !isFormula(data.v) || !data.v.includes("!")) continue;
@@ -982,6 +1157,7 @@ export class SheetStore {
       for (const key of [...this.cols.keys()]) if (key.startsWith(prefix)) this.cols.delete(key);
       for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);
       for (let i = this.cf.length - 1; i >= 0; i--) if (this.cf.get(i).sheetId === id) this.cf.delete(i, 1);
+      for (let i = this.dv.length - 1; i >= 0; i--) if (this.dv.get(i).sheetId === id) this.dv.delete(i, 1);
     });
     this.post({ type: "drop", sheetId: id });
     this.values.delete(id);
@@ -1138,7 +1314,33 @@ export class SheetStore {
         this.cf.delete(i, 1);
         if (range) this.cf.insert(i, [{ ...rule, range }]);
       }
+      for (let i = this.dv.length - 1; i >= 0; i--) {
+        const rule = this.dv.get(i);
+        if (rule.sheetId !== sheetId) continue;
+        const range = moveRange(rule.range);
+        this.dv.delete(i, 1);
+        if (range) this.dv.insert(i, [{ ...rule, range }]);
+      }
     });
+    // The filter and the frozen rows move with the rows and columns they sit on.
+    const tab = this.tab(sheetId);
+    if (!tab) return;
+    const patch: Partial<SheetTab> = {};
+    if (tab.filter) {
+      const range = moveRange(tab.filter.range);
+      const hide: Record<string, string[]> = {};
+      for (const [key, values] of Object.entries(tab.filter.hide)) {
+        const n = axis === "col" ? move(Number(key)) : Number(key);
+        if (n !== null) hide[String(n)] = values;
+      }
+      // A filter whose header row was deleted is gone.
+      const headerGone = axis === "row" && move(tab.filter.range.r1) === null;
+      patch.filter = range && !headerGone ? { range, hide } : undefined;
+    }
+    if (axis === "row" && tab.frozen && index < tab.frozen) {
+      patch.frozen = Math.max(0, count > 0 ? tab.frozen + count : tab.frozen - Math.min(removed, tab.frozen - index)) || undefined;
+    }
+    if ("filter" in patch || "frozen" in patch) this.updateTab(sheetId, patch);
   }
 
   /** Rows or columns covered by the selection, as [first, count]. */

@@ -69,6 +69,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   React.useEffect(() => {
     if (!collab || !synced) return;
     const next = new SheetStore(collab);
+    next.onReject = (message) => toast(message, "error");
     setStore(next);
     return () => {
       next.destroy();

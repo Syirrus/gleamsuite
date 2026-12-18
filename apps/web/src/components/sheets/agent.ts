@@ -5,7 +5,7 @@ import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { valueText } from "./format";
 import { sheetImage } from "./snapshot";
-import type { SheetStore } from "./store";
+import { describeRule, type SheetStore } from "./store";
 
 const MAX_READ_CELLS = 4000;
 const MAX_WRITE_CELLS = 5000;
@@ -242,6 +242,56 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
         run: (store) => store.addRule({ range: target, op, ...(needsValue ? { a: value } : {}), ...(op === "between" ? { b: value2 } : {}), ...look }),
       };
     }
+    case "set_filter": {
+      const target = range(a.range);
+      if (target.c2 - target.c1 > 200) fail("The filter is too wide.");
+      const hide: [number, string[]][] = [];
+      for (const item of Array.isArray(a.hide) ? a.hide : []) {
+        const entry = (item ?? {}) as Record<string, unknown>;
+        const col = colIndex(entry.column);
+        if (col < target.c1 || col > target.c2) fail(`Column ${colToName(col)} is outside ${rangeToA1(target)}.`);
+        const values = Array.isArray(entry.values) ? entry.values.map(text) : fail("values must be a list of the values to hide.");
+        hide.push([col, values]);
+      }
+      const parts = hide.map(([col, values]) => `hide ${values.map((v) => quote(v || "(blank)")).join(", ")} in column ${colToName(col)}`);
+      return {
+        summary: `Filter ${rangeToA1(target)} (header in row ${target.r1 + 1})${parts.length ? `: ${parts.join("; ")}` : ""}`,
+        run: (store) => {
+          store.setFilter(target);
+          for (const [col, values] of hide) store.setFilterHide(col, values);
+        },
+      };
+    }
+    case "clear_filter":
+      if (!store.filter) fail("This tab has no filter.");
+      return { summary: "Remove the filter and show every row", run: (store) => store.setFilter(null) };
+    case "freeze_rows": {
+      const n = Number(a.count);
+      if (!Number.isInteger(n) || n < 0 || n > 20) fail("count must be a whole number from 0 to 20.");
+      return { summary: n ? `Keep the top ${lines(n, "row")} in place while scrolling` : "Unfreeze the top rows", run: (store) => store.setFrozen(n) };
+    }
+    case "set_validation": {
+      const target = range(a.range);
+      const kind = String(a.allow ?? "").toLowerCase();
+      const strict = a.reject_other_input !== false;
+      if (kind === "anything") return { summary: `Remove the input rule from ${rangeToA1(target)}`, run: (store) => store.setValidation(target, null) };
+      if (kind === "list") {
+        const values = Array.isArray(a.values) ? [...new Set(a.values.map(text).map((v) => v.trim()).filter(Boolean))] : [];
+        if (!values.length) fail("values must list the choices.");
+        if (values.length > 500) fail("Too many choices (limit 500).");
+        const rule = { kind: "list" as const, values, strict };
+        return { summary: `Make ${rangeToA1(target)} a dropdown: ${describeRule(rule)}`, run: (store) => store.setValidation(target, rule) };
+      }
+      if (kind === "number") {
+        const limit = (v: unknown, what: string) => (v === undefined || v === null || v === "" ? undefined : Number.isFinite(Number(v)) ? Number(v) : fail(`${what} must be a number.`));
+        const min = limit(a.min, "min");
+        const max = limit(a.max, "max");
+        if (min !== undefined && max !== undefined && min > max) fail("min is larger than max.");
+        const rule = { kind: "number" as const, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), strict };
+        return { summary: `Allow only ${describeRule(rule)} in ${rangeToA1(target)}`, run: (store) => store.setValidation(target, rule) };
+      }
+      return fail("allow must be list, number or anything.");
+    }
     case "rename_sheet": {
       const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : fail("name is empty.");
       return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name) };
@@ -317,7 +367,11 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
       if (h) headers.push(`${colToName(c)}=${quote(h)}`);
     }
     const bad = errors.filter((e) => e.sheetId === t.id).length;
-    return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
+    const notes = [
+      t.frozen ? `top ${lines(t.frozen, "row")} frozen` : "",
+      t.filter ? `filter on ${rangeToA1(t.filter.range)}${Object.keys(t.filter.hide).length ? ` hiding ${Object.entries(t.filter.hide).map(([c, v]) => `${v.map((x) => quote(x || "(blank)")).join(", ")} in ${colToName(Number(c))}`).join("; ")}` : ""}` : "",
+    ].filter(Boolean);
+    return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
   });
   const out = [`Tabs in this file:\n${tabs.join("\n")}`];
   if (errors.length) {

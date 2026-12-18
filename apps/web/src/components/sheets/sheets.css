@@ -103,3 +103,9 @@
 [data-nogridlines] .gs-vline {
   display: none;
 }
+
+/* A row number that follows rows hidden by the filter. */
+.gs-head[data-gap] {
+  border-top: 2px solid var(--accent);
+  color: var(--accent);
+}

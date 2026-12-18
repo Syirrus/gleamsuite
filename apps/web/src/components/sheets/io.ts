@@ -1,5 +1,5 @@
 import type { Cell, Workbook } from "exceljs";
-import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle } from "@gleamsuite/core";
+import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
 import { MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
 import { dateKind, valueText } from "./format";
@@ -103,7 +103,8 @@ export const buildXlsx = (store: SheetStore) =>
 /** What the .xlsx writer needs: the open editor's store, or the saved state of a spreadsheet that is not open. */
 export interface XlsxSource {
   cells: { forEach: (fn: (data: CellData, key: string) => void) => void };
-  sheets: { id: string; name: string }[];
+  sheets: SheetTab[];
+  dv?: { forEach: (fn: (rule: DataValidation) => void) => void };
   cols: { forEach: (fn: (width: number, key: string) => void) => void };
   /** The cell's value; for a formula, its result when known. */
   getValue: (row: number, col: number, sheetId: string) => unknown;
@@ -129,6 +130,33 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
     const prefix = `${tab.id}!`;
     store.cols.forEach((width, key) => {
       if (key.startsWith(prefix)) sheet.getColumn(Number(key.slice(prefix.length)) + 1).width = Math.round((width / 7) * 10) / 10;
+    });
+    if (tab.frozen) sheet.views = [{ state: "frozen", ySplit: tab.frozen }];
+    if (tab.filter) {
+      const f = tab.filter.range;
+      sheet.autoFilter = { from: { row: f.r1 + 1, column: f.c1 + 1 }, to: { row: f.r2 + 1, column: f.c2 + 1 } };
+    }
+    store.dv?.forEach((rule) => {
+      if (rule.sheetId !== tab.id) return;
+      const list = rule.kind === "list" ? (rule.values ?? []).join(",") : "";
+      // Excel keeps a typed list only up to 255 characters.
+      if (rule.kind === "list" && (list.length > 250 || /"/.test(list))) return;
+      const q = rule.range;
+      if ((q.r2 - q.r1 + 1) * (q.c2 - q.c1 + 1) > 20_000) return;
+      for (let row = q.r1; row <= q.r2; row++) {
+        for (let col = q.c1; col <= q.c2; col++) {
+          sheet.getCell(row + 1, col + 1).dataValidation =
+            rule.kind === "list"
+              ? { type: "list", allowBlank: true, formulae: [`"${list}"`], showErrorMessage: !!rule.strict }
+              : {
+                  type: "decimal",
+                  allowBlank: true,
+                  operator: rule.min !== undefined && rule.max !== undefined ? "between" : rule.min !== undefined ? "greaterThanOrEqual" : "lessThanOrEqual",
+                  formulae: [rule.min ?? rule.max ?? 0, ...(rule.min !== undefined && rule.max !== undefined ? [rule.max] : [])],
+                  showErrorMessage: !!rule.strict,
+                };
+        }
+      }
     });
     for (const { row, col, data } of bySheet.get(tab.id) ?? []) {
       const cell = sheet.getCell(row + 1, col + 1);

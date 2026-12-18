@@ -865,6 +865,57 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "set_filter",
+      description:
+        "Put a filter on a table: the first row of the range is its header and gets filter buttons, and rows are hidden when a column shows one of the values to hide. Replaces any filter the tab has. Nothing is deleted; hidden rows come back when the filter changes or is removed.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "The table including its header row, such as A1:E200" },
+          hide: {
+            type: "array",
+            description: "Optional. For each column to filter, the values whose rows are hidden, written as the cells show them.",
+            items: {
+              type: "object",
+              properties: {
+                column: { type: "string", description: "Column letter" },
+                values: { type: "array", items: { type: "string" }, description: 'Values to hide; "" hides blank cells' },
+              },
+              required: ["column", "values"],
+            },
+          },
+        },
+        required: ["range"],
+      },
+    },
+    {
+      name: "clear_filter",
+      description: "Remove the filter from the tab, showing every row again.",
+      parameters: { type: "object", properties: {} },
+    },
+    {
+      name: "freeze_rows",
+      description: "Keep rows at the top of the tab in place while the rest scrolls, usually the header row. 0 unfreezes.",
+      parameters: { type: "object", properties: { count: { type: "integer", description: "How many rows from the top, 0 to 20" } }, required: ["count"] },
+    },
+    {
+      name: "set_validation",
+      description:
+        "Limit what can be typed into a range. allow=list turns the cells into dropdowns with the given choices; allow=number takes only numbers, optionally within min and max; allow=anything removes the rule.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "Range in A1 notation, such as C2:C100" },
+          allow: { type: "string", enum: ["list", "number", "anything"] },
+          values: { type: "array", items: { type: "string" }, description: "The choices, for list" },
+          min: { type: "number", description: "Smallest number allowed, for number" },
+          max: { type: "number", description: "Largest number allowed, for number" },
+          reject_other_input: { type: "boolean", description: "Refuse anything else. Default true; false keeps other input and marks it." },
+        },
+        required: ["range", "allow"],
+      },
+    },
+    {
       name: "rename_sheet",
       description: "Rename the tab the user is working in.",
       parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
@@ -959,7 +1010,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     "The file can have several tabs; they are listed below with the formulas that show an error. You can read any tab and write cells on any tab by naming it (the sheet argument, or Sales!B2); the other edits apply to the tab the user is on.",
     "Fixing formulas: when asked to fix errors, or when the request depends on cells that show errors, work it out yourself instead of asking where the problem is. Start from the formulas listed as showing an error (read_workbook lists all of them). A formula with #REF! in its own text lost a cell it used; when what it said before is given, that tells you what it was meant to read. Find where that data is now with read_range and trace_cell, on any tab, write the corrected formula, check it with test_formula, and propose it with set_cells. Repair the formulas whose own text is broken: cells that show an error only because they read a broken cell recover once it is fixed. If the data a formula was meant to read is gone, or you cannot tell which data it meant, call ask_user rather than guessing.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
-    "Merging cells and filters are not available in this editor: call cannot_do for those.",
+    "Merging cells is not available in this editor: call cannot_do for that. Filtering hides rows without deleting them, so prefer set_filter over deleting rows when the user wants to see only some of the data.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; write one as DATE(2026,3,9) or as text like "2026-03-09", and give a cell the date number_format when a formula's result should read as a date.`,
     AGENT_RULES,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",

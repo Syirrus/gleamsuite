@@ -5,7 +5,9 @@ import type { CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
 import { matchesRule, type Display } from "./format";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
+import { ChevronDown, ListFilter } from "lucide-react";
 import { ChartLayer } from "./Charts";
+import { CellPopup, type PopupTarget } from "./CellPopup";
 
 interface View {
   r0: number;
@@ -21,6 +23,39 @@ interface Metrics {
   totalH: number;
   rowCount: number;
   colCount: number;
+  /** Rows hidden by the filter, in order. They take no room. */
+  hidden: number[];
+  /** Rows kept in place at the top. */
+  frozen: number;
+}
+
+/** How many hidden rows lie above a row. */
+function hiddenAbove(hidden: number[], row: number): number {
+  let lo = 0;
+  let hi = hidden.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (hidden[mid]! < row) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Distance of a row's top edge from the top of the cells. */
+const rowTop = (m: Pick<Metrics, "hidden">, row: number) => (row - hiddenAbove(m.hidden, row)) * ROW_H;
+
+/** The row drawn at a distance from the top of the cells. */
+function rowAtY(m: Pick<Metrics, "hidden" | "rowCount">, y: number): number {
+  const k = Math.max(0, Math.floor(y / ROW_H));
+  // The kth visible row: k plus the hidden rows that come before it.
+  let lo = 0;
+  let hi = m.hidden.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (m.hidden[mid]! - mid <= k) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.min(m.rowCount - 1, k + lo);
 }
 
 function colAt(offsets: number[], x: number): number {
@@ -63,8 +98,14 @@ export function handleEditorKey(store: SheetStore, e: React.KeyboardEvent): void
 export function Grid({ store }: { store: SheetStore }) {
   const layoutV = useTopic(store, "layout");
   const selV = useTopic(store, "sel");
+  useTopic(store, "data");
   const scroller = React.useRef<HTMLDivElement>(null);
   const layer = React.useRef<HTMLDivElement>(null);
+  const frozenPane = React.useRef<HTMLDivElement>(null);
+  const [popup, setPopup] = React.useState<PopupTarget | null>(null);
+  const openPopup = React.useCallback((target: PopupTarget) => setPopup(target), []);
+  const hidden = store.hiddenRows;
+  const frozen = store.frozen;
   const [view, setView] = React.useState<View>({ r0: 0, r1: 50, c0: 0, c1: 20 });
   const [resizing, setResizing] = React.useState<{ col: number; width: number } | null>(null);
   const [fillPreview, setFillPreview] = React.useState<CellRange | null>(null);
@@ -80,9 +121,9 @@ export function Grid({ store }: { store: SheetStore }) {
       x += resizing?.col === c ? resizing.width : (widths.get(c) ?? DEFAULT_COL_W);
     }
     offsets[colCount] = x;
-    return { offsets, totalW: x, totalH: rowCount * ROW_H, rowCount, colCount };
+    return { offsets, totalW: x, totalH: (rowCount - hidden.length) * ROW_H, rowCount, colCount, hidden, frozen };
     // layoutV invalidates the widths read from the store.
-  }, [store, layoutV, rowCount, colCount, resizing]);
+  }, [store, layoutV, rowCount, colCount, resizing, hidden, frozen]);
   const metricsRef = React.useRef(metrics);
   metricsRef.current = metrics;
 
@@ -97,8 +138,8 @@ export function Grid({ store }: { store: SheetStore }) {
     store.scroll = { left, top };
     store.pageRows = Math.max(1, Math.floor(h / ROW_H) - 1);
     const next: View = {
-      r0: Math.max(0, Math.floor(top / ROW_H) - 4),
-      r1: Math.min(m.rowCount - 1, Math.ceil((top + h) / ROW_H) + 4),
+      r0: Math.max(0, rowAtY(m, top) - 4),
+      r1: Math.min(m.rowCount - 1, rowAtY(m, top + h) + 5),
       c0: Math.max(0, colAt(m.offsets, left) - 1),
       c1: Math.min(m.colCount - 1, colAt(m.offsets, left + w) + 1),
     };
@@ -132,12 +173,15 @@ export function Grid({ store }: { store: SheetStore }) {
     store.reveal = null;
     const left = offsets[pos.col]!;
     const right = offsets[pos.col + 1]!;
-    const top = pos.row * ROW_H;
+    const top = rowTop(metrics, pos.row);
     const viewW = el.clientWidth - HEAD_W;
     const viewH = el.clientHeight - HEAD_H;
     if (left < el.scrollLeft) el.scrollLeft = left;
     else if (right > el.scrollLeft + viewW) el.scrollLeft = Math.min(left, right - viewW + 1);
-    if (top < el.scrollTop) el.scrollTop = top;
+    // Frozen rows are always in view; the others must clear them.
+    const pinned = rowTop(metrics, metrics.frozen);
+    if (pos.row < metrics.frozen) return;
+    if (top - pinned < el.scrollTop) el.scrollTop = top - pinned;
     else if (top + ROW_H > el.scrollTop + viewH) el.scrollTop = top + ROW_H - viewH + 1;
   }, [store, selV, metrics]);
 
@@ -145,11 +189,14 @@ export function Grid({ store }: { store: SheetStore }) {
     const rect = layer.current!.getBoundingClientRect();
     const m = metricsRef.current;
     const z = store.zoom;
-    return {
-      row: Math.max(0, Math.min(m.rowCount - 1, Math.floor((clientY - rect.top) / z / ROW_H))),
-      col: colAt(m.offsets, (clientX - rect.left) / z),
-    };
-  }, []);
+    const col = colAt(m.offsets, (clientX - rect.left) / z);
+    // Over the frozen rows the pointer is on them, wherever the sheet is scrolled to.
+    const pane = frozenPane.current?.getBoundingClientRect();
+    if (pane && m.frozen > 0 && clientY < pane.bottom) {
+      return { row: Math.min(m.frozen - 1, rowAtY(m, (clientY - pane.top) / z)), col };
+    }
+    return { row: rowAtY(m, (clientY - rect.top) / z), col };
+  }, [store]);
 
   const drag = React.useCallback(
     (onMove: (pos: Pos, e: MouseEvent) => void, onEnd?: () => void) => {
@@ -342,7 +389,10 @@ export function Grid({ store }: { store: SheetStore }) {
     store.pasteFrom(e.clipboardData);
   };
 
+  const frozenH = rowTop(metrics, frozen);
+
   return (
+    <>
     <div
       ref={scroller}
       role="grid"
@@ -370,6 +420,20 @@ export function Grid({ store }: { store: SheetStore }) {
           onRow={selectRows}
           onAll={selectAll}
           onResize={store.readOnly ? undefined : startResize}
+          pinnedRef={frozenPane}
+          pinned={
+            frozen > 0 ? (
+              <div
+                className="gs-cells absolute overflow-hidden"
+                style={{ left: HEAD_W, top: 0, width: metrics.totalW, height: frozenH }}
+                onMouseDown={onCellsMouseDown}
+                onDoubleClick={onCellsDoubleClick}
+              >
+                <CellLayer store={store} view={{ ...view, r0: 0, r1: frozen - 1 }} metrics={metrics} onPopup={openPopup} />
+                <Overlay store={store} metrics={metrics} fillPreview={null} onFillStart={startFill} pinned />
+              </div>
+            ) : null
+          }
         />
         <div
           ref={layer}
@@ -378,12 +442,14 @@ export function Grid({ store }: { store: SheetStore }) {
           onMouseDown={onCellsMouseDown}
           onDoubleClick={onCellsDoubleClick}
         >
-          <CellLayer store={store} view={view} metrics={metrics} />
+          <CellLayer store={store} view={view} metrics={metrics} onPopup={openPopup} />
           <Overlay store={store} metrics={metrics} fillPreview={fillPreview} onFillStart={startFill} />
           <ChartLayer store={store} />
         </div>
       </div>
     </div>
+    {popup && <CellPopup store={store} target={popup} onClose={() => setPopup(null)} />}
+    </>
   );
 }
 
@@ -395,9 +461,12 @@ interface HeadersProps {
   onRow: (e: React.MouseEvent, row: number) => void;
   onAll: () => void;
   onResize?: (e: React.MouseEvent, col: number) => void;
+  /** The frozen rows, drawn between the column letters and the scrolling rows. */
+  pinned?: React.ReactNode;
+  pinnedRef?: React.Ref<HTMLDivElement>;
 }
 
-function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize }: HeadersProps) {
+function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, pinned, pinnedRef }: HeadersProps) {
   useTopic(store, "sel");
   const range = store.range;
   const { offsets } = metrics;
@@ -418,22 +487,30 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize }: Hea
       </div>,
     );
   }
+  const rowHead = (r: number, key: string) => (
+    <div
+      key={key}
+      role="rowheader"
+      aria-rowindex={r + 1}
+      className="gs-head"
+      data-on={r >= range.r1 && r <= range.r2}
+      // A row number that follows hidden rows is marked, so the gap can be seen.
+      data-gap={r > 0 && store.isHidden(r - 1) ? true : undefined}
+      style={{ left: 0, top: rowTop(metrics, r), width: HEAD_W, height: ROW_H }}
+      onMouseDown={(e) => onRow(e, r)}
+    >
+      {r + 1}
+    </div>
+  );
   const rows: React.ReactNode[] = [];
   for (let r = view.r0; r <= view.r1 && r < metrics.rowCount; r++) {
-    rows.push(
-      <div
-        key={r}
-        role="rowheader"
-        aria-rowindex={r + 1}
-        className="gs-head"
-        data-on={r >= range.r1 && r <= range.r2}
-        style={{ left: 0, top: r * ROW_H, width: HEAD_W, height: ROW_H }}
-        onMouseDown={(e) => onRow(e, r)}
-      >
-        {r + 1}
-      </div>,
-    );
+    if (!store.isHidden(r)) rows.push(rowHead(r, String(r)));
   }
+  const pinnedRows: React.ReactNode[] = [];
+  for (let r = 0; r < metrics.frozen; r++) {
+    if (!store.isHidden(r)) pinnedRows.push(rowHead(r, `p${r}`));
+  }
+  const pinnedH = rowTop(metrics, metrics.frozen);
   return (
     <>
       <div role="row" className="sticky top-0 z-30" style={{ height: HEAD_H, width: metrics.totalW + HEAD_W }}>
@@ -448,6 +525,18 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize }: Hea
           onClick={onAll}
         />
       </div>
+      {pinned && (
+        <div
+          ref={pinnedRef}
+          className="sticky z-[25] bg-surface"
+          style={{ top: HEAD_H, height: pinnedH, marginBottom: -pinnedH, width: metrics.totalW + HEAD_W, boxShadow: "0 2px 0 var(--border)" }}
+        >
+          <div className="sticky left-0 z-10" style={{ width: HEAD_W, height: pinnedH }}>
+            {pinnedRows}
+          </div>
+          {pinned}
+        </div>
+      )}
       <div className="sticky left-0 z-20" style={{ width: HEAD_W, height: metrics.totalH }}>
         {rows}
       </div>
@@ -455,9 +544,41 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize }: Hea
   );
 }
 
-const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { store: SheetStore; view: View; metrics: Metrics }) {
+interface CellLayerProps {
+  store: SheetStore;
+  view: View;
+  metrics: Metrics;
+  onPopup: (target: PopupTarget) => void;
+}
+
+const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup }: CellLayerProps) {
   useTopic(store, "data");
   const rules = store.rules;
+  const filter = store.filter;
+  const validations = store.validations;
+  const extras: React.ReactNode[] = [];
+  /** A small button at the right edge of a cell that opens the filter of its column or the choices of its list. */
+  const cellButton = (r: number, c: number, kind: PopupTarget["kind"], on: boolean) => (
+    <button
+      key={`${kind}${r},${c}`}
+      type="button"
+      data-nogrid
+      tabIndex={-1}
+      aria-label={kind === "filter" ? `Filter column ${colToName(c)}` : "Choose a value"}
+      className={`absolute z-[1] flex h-[17px] w-[17px] items-center justify-center rounded-sm border border-border bg-surface ${on ? "text-accent" : "text-muted"} hover:text-text`}
+      style={{ left: offsets[c + 1]! - 20, top: rowTop(metrics, r) + 3, cursor: "pointer" }}
+      onMouseDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      onClick={(e) => {
+        const box = e.currentTarget.getBoundingClientRect();
+        onPopup({ kind, row: r, col: c, x: box.left, y: box.bottom + 2 });
+      }}
+    >
+      {kind === "filter" ? <ListFilter size={11} /> : <ChevronDown size={12} />}
+    </button>
+  );
   const showFormulas = store.view.formulas;
   const { offsets } = metrics;
   const c1 = Math.min(view.c1, metrics.colCount - 1);
@@ -465,10 +586,27 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
   const rows: React.ReactNode[] = [];
 
   for (let r = view.r0; r <= r1; r++) {
+    if (store.isHidden(r)) continue;
     let cells: React.ReactNode[] | null = null;
     for (let c = view.c0; c <= c1; c++) {
       const data = store.getCell(r, c);
       const value = store.getValue(r, c);
+      if (filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
+        extras.push(cellButton(r, c, "filter", !!filter.hide[String(c)]?.length));
+      } else if (validations.length && !store.readOnly) {
+        const rule = store.validationAt(r, c);
+        if (rule?.kind === "list") extras.push(cellButton(r, c, "list", false));
+        if (rule && store.isInvalid(r, c)) {
+          extras.push(
+            <span
+              key={`bad${r},${c}`}
+              aria-hidden
+              className="pointer-events-none absolute z-[1] border-[4px] border-transparent border-r-danger border-t-danger"
+              style={{ left: offsets[c + 1]! - 9, top: rowTop(metrics, r) }}
+            />,
+          );
+        }
+      }
       let bg = data?.s?.bg;
       let color = data?.s?.color;
       let bold = data?.s?.bold;
@@ -493,7 +631,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
           className={shown.error && !color ? "gs-cell text-danger" : "gs-cell"}
           style={{
             left: offsets[c]!,
-            top: r * ROW_H,
+            top: rowTop(metrics, r),
             width: offsets[c + 1]! - offsets[c]! - 1,
             textAlign: shown.align,
             fontWeight: bold ? 600 : undefined,
@@ -520,8 +658,8 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
   }
 
   const lines: React.ReactNode[] = [];
-  const top = view.r0 * ROW_H;
-  const height = (r1 - view.r0 + 1) * ROW_H;
+  const top = rowTop(metrics, view.r0);
+  const height = rowTop(metrics, r1 + 1) - top;
   for (let c = view.c0; c <= c1; c++) {
     lines.push(<div key={c} className="gs-vline" style={{ left: offsets[c + 1]! - 1, top, height }} />);
   }
@@ -530,6 +668,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
     <>
       {lines}
       {rows}
+      {extras}
     </>
   );
 });
@@ -570,9 +709,11 @@ interface OverlayProps {
   metrics: Metrics;
   fillPreview: CellRange | null;
   onFillStart: () => void;
+  /** Drawn over the frozen rows: only the selection, since the editor and the handles live in the main layer. */
+  pinned?: boolean;
 }
 
-function Overlay({ store, metrics, fillPreview, onFillStart }: OverlayProps) {
+function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayProps) {
   useTopic(store, "sel");
   useTopic(store, "edit");
   const peers = usePeerCells(store);
@@ -583,9 +724,9 @@ function Overlay({ store, metrics, fillPreview, onFillStart }: OverlayProps) {
     const c2 = Math.min(r.c2, colCount - 1);
     return {
       left: offsets[r.c1]! - 1,
-      top: r.r1 * ROW_H - 1,
+      top: rowTop(metrics, r.r1) - 1,
       width: offsets[c2 + 1]! - offsets[r.c1]! + 1,
-      height: (r.r2 - r.r1 + 1) * ROW_H + 1,
+      height: rowTop(metrics, r.r2 + 1) - rowTop(metrics, r.r1) + 1,
     };
   };
   const cellBox = (p: Pos) => box({ r1: p.row, c1: p.col, r2: p.row, c2: p.col });
@@ -597,6 +738,15 @@ function Overlay({ store, metrics, fillPreview, onFillStart }: OverlayProps) {
   const editing = store.editing && store.editing.sheetId === store.activeSheet ? store.editing : null;
   const editBox = editing ? cellBox(editing) : null;
   const previewBox = fillPreview ? box(fillPreview) : null;
+
+  if (pinned) {
+    return (
+      <>
+        {multi && rangeBox && <div className="pointer-events-none absolute z-[1] border border-accent bg-accent/10" style={rangeBox} />}
+        {activeBox && <div className="pointer-events-none absolute z-[2] border-2 border-accent" style={activeBox} />}
+      </>
+    );
+  }
 
   return (
     <>

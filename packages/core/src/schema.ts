@@ -25,14 +25,38 @@ export const SHEETS_CELLS = "cells";
 export const SHEETS_COLS = "cols";
 export const SHEETS_CHARTS = "charts";
 export const SHEETS_CF = "cf";
+export const SHEETS_DV = "dv";
 export const SLIDES_LIST = "slides";
 export const SLIDES_META = "meta";
 
 /* ----------------------------- Sheets ----------------------------- */
 
+/** A filter on a table: its first row is the header, and rows below it are hidden when a column shows a hidden value. */
+export interface SheetFilter {
+  range: CellRange;
+  /** By column number: the values, as the cells show them, whose rows are hidden. */
+  hide: Record<string, string[]>;
+}
+
 export interface SheetTab {
   id: string;
   name: string;
+  /** How many rows at the top stay in place while the rest scrolls. */
+  frozen?: number;
+  filter?: SheetFilter;
+}
+
+/** What may be typed into a range of cells: one of a list (shown as a dropdown) or a number within limits. */
+export interface DataValidation {
+  id: string;
+  sheetId: string;
+  range: CellRange;
+  kind: "list" | "number";
+  values?: string[];
+  min?: number;
+  max?: number;
+  /** Refuse anything else; otherwise other input is kept and marked. */
+  strict?: boolean;
 }
 
 export interface CellStyle {

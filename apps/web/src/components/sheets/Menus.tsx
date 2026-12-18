@@ -4,6 +4,7 @@ import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { useTopic, type SheetStore } from "./store";
+import { ValidationDialog } from "./ValidationDialog";
 
 const ZOOMS = [50, 75, 100, 125, 150, 200];
 const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -87,6 +88,11 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
     { label: "Formula bar", checked: store.view.formulaBar, onSelect: () => store.setView({ formulaBar: !store.view.formulaBar }) },
     { label: "Gridlines", checked: store.view.gridlines, onSelect: () => store.setView({ gridlines: !store.view.gridlines }) },
     { label: "Show formulas", checked: store.view.formulas, onSelect: () => store.setView({ formulas: !store.view.formulas }) },
+    { label: "No frozen rows", separator: true, checked: store.frozen === 0, disabled: ro, onSelect: () => store.setFrozen(0) },
+    { label: "Freeze 1 row", checked: store.frozen === 1, disabled: ro, onSelect: () => store.setFrozen(1) },
+    ...(row > 0 && row < 20
+      ? [{ label: `Freeze up to row ${row + 1}`, checked: store.frozen === row + 1, disabled: ro, onSelect: () => store.setFrozen(row + 1) }]
+      : []),
     ...ZOOMS.map((z, i) => ({
       label: `Zoom ${z}%`,
       checked: zoom === z,
@@ -132,6 +138,8 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
   const [spell, toggleSpell] = useSpellcheck();
   useTopic(store, "sel");
   useTopic(store, "data");
+  useTopic(store, "layout");
+  const [validating, setValidating] = React.useState(false);
   const toast = useToast();
   const [dialog, setDialog] = React.useState<"stats" | "keys" | null>(null);
   const ro = store.readOnly;
@@ -157,6 +165,21 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
     { label: "Sort sheet Z to A", disabled: ro, onSelect: () => sortSheet(false) },
     { label: "Sort range A to Z", separator: true, disabled: ro, onSelect: () => sortRange(true) },
     { label: "Sort range Z to A", disabled: ro, onSelect: () => sortRange(false) },
+    {
+      label: store.filter ? "Remove filter" : "Create a filter",
+      separator: true,
+      disabled: ro,
+      onSelect: () => {
+        if (store.filter) store.setFilter(null);
+        else
+          withTarget((range) => {
+            store.setFilter(range);
+            toast(`Filter on ${rangeToA1(range)}: use the buttons in row ${range.r1 + 1} to choose what to show`);
+          });
+        store.focusGrid();
+      },
+    },
+    { label: "Data validation", disabled: ro, onSelect: () => setValidating(true) },
     {
       label: "Remove duplicates",
       separator: true,
@@ -209,6 +232,15 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
     <>
       <Menu trigger={trigger("Data")} items={data} />
       <Menu trigger={trigger("Tools")} items={tools} />
+      {validating && (
+        <ValidationDialog
+          store={store}
+          onClose={() => {
+            setValidating(false);
+            store.focusGrid();
+          }}
+        />
+      )}
       <Dialog
         open={dialog !== null}
         onClose={() => {

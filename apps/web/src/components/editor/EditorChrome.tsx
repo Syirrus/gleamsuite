@@ -1,0 +1,209 @@
+"use client";
+import * as React from "react";
+import Link from "next/link";
+import { History, MessageSquare, Share2, Sparkles, Wifi, WifiOff, Eye } from "lucide-react";
+import type { AIModule, AITaskDef, AITaskInput, Branding, Comment } from "@gleamsuite/core";
+import { DEFAULT_BRANDING } from "@gleamsuite/core";
+import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
+import { api, errorMessage } from "@/lib/api";
+import { usePeers, type Collab, type CollabState } from "@/lib/collab";
+import { ShareDialog } from "./ShareDialog";
+import { CommentsPanel } from "./CommentsPanel";
+import { VersionHistory } from "./VersionHistory";
+import { AIPanel } from "./AIPanel";
+
+export interface CommentsConfig {
+  /**
+   * Describes where a new comment should attach, from the current selection.
+   * `anchor` is module-specific (Docs mark id, "Sheet1!B2", slide id); `quote` is the text referred to.
+   * Called when the user submits a new comment; may create the anchor (e.g. add a mark) as a side effect.
+   */
+  getAnchor?: () => { anchor: string | null; quote: string | null };
+  /** Jump to the place a comment refers to. */
+  onSelect?: (comment: Comment) => void;
+  /** Called after a thread is resolved or deleted so the editor can drop its highlight. */
+  onClosed?: (comment: Comment) => void;
+}
+
+export interface AIConfig {
+  module: AIModule;
+  /** Supplies document context for a task: selection, sheet sample, slide text. */
+  getInput: (task: AITaskDef) => Pick<AITaskInput, "context" | "meta">;
+  /** Applies a finished answer to the document. Absent for read-only users. */
+  onApply?: (task: AITaskDef, text: string) => void;
+  /** Label of the apply button per task; defaults to "Insert". */
+  applyLabel?: (task: AITaskDef) => string;
+}
+
+export interface EditorChromeProps {
+  state: CollabState;
+  /** Menus or buttons shown on the title row, left of the presence avatars. */
+  actions?: React.ReactNode;
+  /** Formatting toolbar under the title row. */
+  toolbar?: React.ReactNode;
+  comments?: CommentsConfig;
+  ai?: AIConfig;
+  /** The editor surface. Rendered only once the document is synced. */
+  children: (collab: Collab) => React.ReactNode;
+}
+
+let brandingCache: Promise<Branding> | null = null;
+function useBranding(): Branding {
+  const [branding, setBranding] = React.useState(DEFAULT_BRANDING);
+  React.useEffect(() => {
+    brandingCache ??= api<Branding>("/settings/branding").catch(() => DEFAULT_BRANDING);
+    brandingCache.then(setBranding);
+  }, []);
+  return branding;
+}
+
+/**
+ * Frame shared by Docs, Sheets and Slides: logo, editable title, presence,
+ * sharing, comments, version history and the AI panel.
+ */
+export function EditorChrome({ state, actions, toolbar, comments, ai, children }: EditorChromeProps) {
+  const { collab, synced, connected, error } = state;
+  const branding = useBranding();
+  const toast = useToast();
+  const peers = usePeers(collab?.awareness);
+  const [panel, setPanel] = React.useState<"comments" | "ai" | null>(null);
+  const [shareOpen, setShareOpen] = React.useState(false);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [name, setName] = React.useState("");
+
+  React.useEffect(() => {
+    if (collab) {
+      setName(collab.file.name);
+      document.title = collab.file.name;
+    }
+  }, [collab]);
+
+  if (error) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-lg font-semibold">
+          {error.status === 403 || error.status === 404 ? "You do not have access to this file" : "Could not open this file"}
+        </h1>
+        <p className="max-w-sm text-sm text-muted">
+          {error.status === 403 || error.status === 404
+            ? "Ask the owner to share it with you, or check that you are signed in with the right account."
+            : error.message}
+        </p>
+        <Link href="/drive" className="text-sm font-medium text-accent hover:underline">
+          Go to Drive
+        </Link>
+      </div>
+    );
+  }
+
+  const rename = async () => {
+    if (!collab) return;
+    const next = name.trim();
+    if (!next || next === collab.file.name) {
+      setName(collab.file.name);
+      return;
+    }
+    try {
+      await api(`/files/${collab.fileId}`, { method: "PATCH", body: { name: next } });
+      collab.file.name = next;
+      document.title = next;
+    } catch (err) {
+      toast(errorMessage(err), "error");
+      setName(collab.file.name);
+    }
+  };
+
+  const isOwner = collab?.role === "owner";
+  // De-duplicate people who have the file open in several tabs.
+  const uniquePeers = peers.filter((p, i) => peers.findIndex((q) => (q.id ?? q.clientId) === (p.id ?? p.clientId)) === i);
+
+  return (
+    <div className="flex h-screen flex-col bg-bg">
+      <header className="no-print flex shrink-0 items-center gap-3 border-b border-border bg-surface px-3 py-1.5">
+        <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1 hover:bg-surface-2">
+          <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
+        </Link>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <input
+            aria-label="File name"
+            value={name}
+            disabled={!collab || collab.readOnly}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={rename}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+            className="min-w-0 max-w-[40ch] flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium hover:border-border focus:border-accent focus:outline-none disabled:hover:border-transparent"
+          />
+          {collab && (
+            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted sm:flex" title={connected ? "All changes are saved as you type" : "Reconnecting. Changes are kept locally."}>
+              {collab.readOnly ? (
+                <>
+                  <Eye size={13} /> {collab.canComment ? "Comment only" : "View only"}
+                </>
+              ) : connected ? (
+                <>
+                  <Wifi size={13} /> Saved
+                </>
+              ) : (
+                <>
+                  <WifiOff size={13} /> Offline
+                </>
+              )}
+            </span>
+          )}
+          <div className="ml-1 flex min-w-0 items-center gap-1">{actions}</div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {uniquePeers.length > 0 && (
+            <div className="mr-1 flex -space-x-1.5" aria-label={`${uniquePeers.length} other people here`}>
+              {uniquePeers.slice(0, 5).map((p) => (
+                <Avatar key={p.clientId} name={p.name} color={p.color} />
+              ))}
+              {uniquePeers.length > 5 && <Avatar name={`+ ${uniquePeers.length - 5}`} color="#6a665d" title={`${uniquePeers.length - 5} more`} />}
+            </div>
+          )}
+          {ai && (
+            <IconButton label="AI assistant" active={panel === "ai"} onClick={() => setPanel(panel === "ai" ? null : "ai")}>
+              <Sparkles size={17} />
+            </IconButton>
+          )}
+          <IconButton label="Comments" active={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
+            <MessageSquare size={17} />
+          </IconButton>
+          <IconButton label="Version history" onClick={() => setHistoryOpen(true)} disabled={!collab}>
+            <History size={17} />
+          </IconButton>
+          <Button variant="primary" onClick={() => setShareOpen(true)} disabled={!collab} className="ml-1">
+            <Share2 size={15} /> Share
+          </Button>
+        </div>
+      </header>
+
+      {toolbar && collab && synced && (
+        <div className="no-print flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-surface px-3 py-1">{toolbar}</div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        <main className={cn("relative min-w-0 flex-1", !synced && "flex items-center justify-center")}>
+          {collab && synced ? children(collab) : <Spinner className="h-6 w-6" />}
+        </main>
+        {collab && panel === "comments" && (
+          <CommentsPanel collab={collab} config={comments ?? {}} onClose={() => setPanel(null)} />
+        )}
+        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} onClose={() => setPanel(null)} />}
+      </div>
+
+      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} canManage={isOwner} onClose={() => setShareOpen(false)} />}
+      {collab && historyOpen && (
+        <VersionHistory fileId={collab.fileId} kind={collab.file.kind} canEdit={!collab.readOnly} onClose={() => setHistoryOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+/** Small labelled group divider for toolbars. */
+export function ToolbarDivider() {
+  return <span aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />;
+}

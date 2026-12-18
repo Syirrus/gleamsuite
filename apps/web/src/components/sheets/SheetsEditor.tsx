@@ -1,0 +1,240 @@
+"use client";
+import * as React from "react";
+import { ChartColumn, ChartLine, ChartPie, Download, Paintbrush, Table2, Upload } from "lucide-react";
+import { extractFormula, toCsv, type AITaskDef } from "@gleamsuite/core";
+import { colToName, parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
+import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
+import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
+import { errorMessage } from "@/lib/api";
+import { useCollab } from "@/lib/collab";
+import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
+import { FormulaBar } from "./FormulaBar";
+import { Grid } from "./Grid";
+import { PivotDialog } from "./PivotDialog";
+import { SheetTabs } from "./SheetTabs";
+import { SheetsToolbar } from "./Toolbar";
+import { exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
+import { rangeSize, SheetStore } from "./store";
+import "./sheets.css";
+
+const AI_SAMPLE_ROWS = 60;
+const AI_SAMPLE_COLS = 15;
+
+/** The used range as CSV with a header line of column letters and a leading row-number column. */
+function sampleForAI(store: SheetStore): string {
+  const used = store.usedRange();
+  if (!used) return "";
+  const rows = Math.min(used.r2 + 1, AI_SAMPLE_ROWS);
+  const cols = Math.min(used.c2 + 1, AI_SAMPLE_COLS);
+  const lines: string[][] = [["", ...Array.from({ length: cols }, (_, c) => colToName(c))]];
+  for (let r = 0; r < rows; r++) {
+    const line = [String(r + 1)];
+    for (let c = 0; c < cols; c++) line.push(store.display(r, c).text);
+    lines.push(line);
+  }
+  let csv = toCsv(lines).replace(/\r\n/g, "\n");
+  if (used.r2 + 1 > rows || used.c2 + 1 > cols) {
+    csv += `\n(sample of a sheet with ${used.r2 + 1} rows and ${used.c2 + 1} columns)`;
+  }
+  return csv;
+}
+
+export default function SheetsEditor({ fileId }: { fileId: string }) {
+  const state = useCollab(fileId);
+  const toast = useToast();
+  const { collab, synced } = state;
+  const [store, setStore] = React.useState<SheetStore | null>(null);
+  const [dialog, setDialog] = React.useState<"cf" | "pivot" | null>(null);
+  const [pendingCsv, setPendingCsv] = React.useState<{ name: string; text: string } | null>(null);
+  const fileInput = React.useRef<HTMLInputElement>(null);
+  /** Cell the AI answer goes into: the active cell when the request was sent. */
+  const aiTarget = React.useRef<{ sheetId: string; row: number; col: number } | null>(null);
+
+  React.useEffect(() => {
+    if (!collab || !synced) return;
+    const next = new SheetStore(collab);
+    setStore(next);
+    return () => {
+      next.destroy();
+      setStore(null);
+    };
+  }, [collab, synced]);
+
+  const onFile = async (file: File) => {
+    if (!store) return;
+    try {
+      if (/\.xlsx$/i.test(file.name)) {
+        const { sheets, complete } = await importXlsx(store, await file.arrayBuffer());
+        toast(
+          complete
+            ? `Imported ${sheets} ${sheets === 1 ? "sheet" : "sheets"} from ${file.name}`
+            : "The file is very large, so only the first part was imported",
+        );
+      } else {
+        setPendingCsv({ name: file.name, text: await file.text() });
+      }
+    } catch (err) {
+      toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
+    }
+  };
+
+  const finishCsv = (target: "current" | "new") => {
+    if (!store || !pendingCsv) return;
+    const complete = importCsv(store, pendingCsv.text, target, pendingCsv.name);
+    setPendingCsv(null);
+    toast(complete ? `Imported ${pendingCsv.name}` : "The file is very large, so only the first part was imported");
+    store.focusGrid();
+  };
+
+  const insertChart = (type: "bar" | "line" | "pie") => {
+    if (!store) return;
+    if (rangeSize(store.dataSelection()) < 2) {
+      toast("Select the cells to chart first, including the header row");
+      return;
+    }
+    store.addChart(type);
+  };
+
+  const comments: CommentsConfig = {
+    getAnchor: () => {
+      if (!store) return { anchor: null, quote: null };
+      const { row, col } = store.anchor;
+      return { anchor: `${store.sheetName()}!${refToA1(row, col)}`, quote: store.display(row, col).text || null };
+    },
+    onSelect: (comment) => {
+      if (!store || !comment.anchor) return;
+      const bang = comment.anchor.lastIndexOf("!");
+      const tab = store.sheets.find((t) => t.name === comment.anchor!.slice(0, bang));
+      const pos = parseA1(comment.anchor.slice(bang + 1));
+      if (bang < 0 || !tab || !pos) return;
+      store.setActiveSheet(tab.id);
+      store.select(pos.row, pos.col);
+      store.focusGrid();
+    },
+  };
+
+  const ai: AIConfig = {
+    module: "sheets",
+    getInput: () => {
+      if (!store) return {};
+      const { row, col } = store.anchor;
+      aiTarget.current = { sheetId: store.activeSheet, row, col };
+      return {
+        context: sampleForAI(store),
+        meta: { activeCell: refToA1(row, col), selection: rangeToA1(store.range), sheet: store.sheetName() },
+      };
+    },
+    onApply: (task: AITaskDef, text: string) => {
+      if (!store) return;
+      if (task.id !== "sheets.formula") {
+        navigator.clipboard.writeText(text).then(
+          () => toast("Answer copied"),
+          () => toast("Could not copy the answer", "error"),
+        );
+        return;
+      }
+      const formula = extractFormula(text);
+      const target = aiTarget.current;
+      if (!formula || !target) {
+        toast("The answer does not contain a formula", "error");
+        return;
+      }
+      store.setRaw(target.row, target.col, formula, target.sheetId);
+      store.setActiveSheet(target.sheetId);
+      store.select(target.row, target.col);
+      store.focusGrid();
+    },
+    applyLabel: (task) => {
+      if (task.id !== "sheets.formula") return "Copy answer";
+      const target = aiTarget.current;
+      return target ? `Insert into ${refToA1(target.row, target.col)}` : "Insert";
+    },
+  };
+
+  const readOnly = !store || store.readOnly;
+  const fileItems: MenuItem[] = [
+    { label: "Import CSV or XLSX", icon: <Upload size={15} />, disabled: readOnly, onSelect: () => fileInput.current?.click() },
+    { label: "Download sheet as CSV", icon: <Download size={15} />, separator: true, onSelect: () => store && exportCsv(store) },
+    {
+      label: "Download workbook as XLSX",
+      icon: <Download size={15} />,
+      onSelect: () => {
+        if (store) exportXlsx(store).catch((err) => toast(`Could not export: ${errorMessage(err)}`, "error"));
+      },
+    },
+  ];
+  const insertItems: MenuItem[] = [
+    { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },
+    { label: "Line chart", icon: <ChartLine size={15} />, disabled: readOnly, onSelect: () => insertChart("line") },
+    { label: "Pie chart", icon: <ChartPie size={15} />, disabled: readOnly, onSelect: () => insertChart("pie") },
+    { label: "Pivot table", icon: <Table2 size={15} />, separator: true, onSelect: () => setDialog("pivot") },
+  ];
+  const formatItems: MenuItem[] = [
+    { label: "Conditional formatting", icon: <Paintbrush size={15} />, onSelect: () => setDialog("cf") },
+  ];
+
+  const actions = store && (
+    <>
+      <Menu trigger={<Button variant="ghost" size="sm">File</Button>} items={fileItems} />
+      <Menu trigger={<Button variant="ghost" size="sm">Insert</Button>} items={insertItems} />
+      <Menu trigger={<Button variant="ghost" size="sm">Format</Button>} items={formatItems} />
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void onFile(file);
+        }}
+      />
+    </>
+  );
+
+  return (
+    <>
+      <EditorChrome
+        state={state}
+        actions={actions}
+        toolbar={store && !store.readOnly ? <SheetsToolbar store={store} /> : undefined}
+        comments={comments}
+        ai={ai}
+      >
+        {() =>
+          store ? (
+            <div className="gs-sheets flex h-full flex-col">
+              <FormulaBar store={store} />
+              <div className="min-h-0 flex-1">
+                <Grid store={store} />
+              </div>
+              <SheetTabs store={store} />
+            </div>
+          ) : null
+        }
+      </EditorChrome>
+
+      {store && dialog === "cf" && <ConditionalFormatDialog store={store} onClose={() => setDialog(null)} />}
+      {store && dialog === "pivot" && <PivotDialog store={store} onClose={() => setDialog(null)} />}
+      <Dialog
+        open={pendingCsv !== null}
+        onClose={() => setPendingCsv(null)}
+        title={`Import ${pendingCsv?.name ?? "file"}`}
+        width="max-w-md"
+        footer={
+          <>
+            <Button onClick={() => finishCsv("current")}>Write into this sheet</Button>
+            <Button variant="primary" onClick={() => finishCsv("new")}>
+              Add as new sheet
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-muted">
+          Add the data as a new sheet, or write it into {store?.sheetName() ?? "the current sheet"} starting at A1. Writing into
+          this sheet replaces the cells it overlaps.
+        </p>
+      </Dialog>
+    </>
+  );
+}

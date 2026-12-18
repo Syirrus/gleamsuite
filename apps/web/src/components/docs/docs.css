@@ -1,0 +1,363 @@
+.docs-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px 16px 96px;
+}
+
+.docs-paper {
+  width: 816px;
+  max-width: 100%;
+  min-height: 1056px;
+  margin: 0 auto;
+  padding: 72px 88px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.05);
+  cursor: text;
+}
+
+@media (max-width: 720px) {
+  .docs-scroll {
+    padding: 0 0 64px;
+  }
+  .docs-paper {
+    padding: 32px 20px;
+    border-left: 0;
+    border-right: 0;
+  }
+}
+
+.docs-content {
+  min-height: 880px;
+  outline: none;
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.docs-content > * + * {
+  margin-top: 0.75em;
+}
+
+.docs-content h1,
+.docs-content h2,
+.docs-content h3,
+.docs-content h4 {
+  font-weight: 650;
+  line-height: 1.25;
+  margin-top: 1.4em;
+}
+.docs-content > :first-child {
+  margin-top: 0;
+}
+.docs-content h1 {
+  font-size: 2em;
+}
+.docs-content h2 {
+  font-size: 1.5em;
+}
+.docs-content h3 {
+  font-size: 1.2em;
+}
+.docs-content h4 {
+  font-size: 1em;
+}
+
+.docs-content a {
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.docs-content ul,
+.docs-content ol {
+  padding-left: 1.6em;
+}
+.docs-content ul {
+  list-style: disc;
+}
+.docs-content ol {
+  list-style: decimal;
+}
+.docs-content ul ul {
+  list-style: circle;
+}
+.docs-content ol ol {
+  list-style: lower-alpha;
+}
+.docs-content li > p {
+  margin: 0.15em 0;
+}
+
+.docs-content ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+.docs-content ul[data-type="taskList"] > li {
+  display: flex;
+  gap: 0.6em;
+}
+.docs-content ul[data-type="taskList"] > li > label {
+  flex: 0 0 auto;
+  margin-top: 0.3em;
+  user-select: none;
+}
+.docs-content ul[data-type="taskList"] > li > label input {
+  width: 1em;
+  height: 1em;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.docs-content ul[data-type="taskList"] > li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.docs-content ul[data-type="taskList"] > li[data-checked="true"] > div > p {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.docs-content blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 1em;
+  color: var(--muted);
+}
+
+.docs-content code {
+  background: var(--surface-2);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+.docs-content pre {
+  background: var(--surface-2);
+  border-radius: 6px;
+  padding: 0.8em 1em;
+  overflow-x: auto;
+}
+.docs-content pre code {
+  background: none;
+  padding: 0;
+  font-size: 0.875em;
+}
+
+.docs-content hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.5em 0;
+}
+.docs-content hr.ProseMirror-selectednode {
+  border-top-color: var(--accent);
+}
+
+.docs-content mark {
+  background: #fff2a8;
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 0.1em;
+}
+
+.docs-content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 2px;
+}
+.docs-content img.ProseMirror-selectednode,
+.docs-content div[data-youtube-video].ProseMirror-selectednode iframe {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.docs-content div[data-youtube-video] iframe {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 4px;
+}
+
+/* Tables */
+.docs-content .tableWrapper {
+  overflow-x: auto;
+  margin: 1em 0;
+}
+.docs-content table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  overflow: hidden;
+}
+.docs-content td,
+.docs-content th {
+  position: relative;
+  min-width: 2em;
+  border: 1px solid var(--border);
+  padding: 0.35em 0.6em;
+  vertical-align: top;
+  text-align: left;
+}
+.docs-content th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.docs-content td > *,
+.docs-content th > * {
+  margin: 0;
+}
+.docs-content .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+.docs-content .column-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  bottom: -2px;
+  width: 4px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.docs-content.resize-cursor {
+  cursor: col-resize;
+}
+
+/* Placeholder */
+.docs-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+/* Selection kept visible while focus is in a side panel */
+.docs-content .selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* Presence carets */
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.45em;
+  left: -1px;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: normal;
+  line-height: 1.4;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Comments */
+.doc-comment {
+  background: rgb(255 200 40 / 0.3);
+  border-bottom: 2px solid rgb(240 170 0 / 0.75);
+}
+
+/* Suggestions */
+.doc-insertion {
+  color: #0b7a4b;
+  background: rgb(11 122 75 / 0.1);
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+.doc-deletion {
+  color: #b3261e;
+  background: rgb(179 38 30 / 0.08);
+  text-decoration: line-through;
+}
+.dark .doc-insertion {
+  color: #7ad9ac;
+  background: rgb(122 217 172 / 0.14);
+}
+.dark .doc-deletion {
+  color: #f08a80;
+  background: rgb(240 138 128 / 0.12);
+}
+
+@media print {
+  @page {
+    margin: 18mm;
+  }
+  html,
+  body {
+    height: auto !important;
+    background: #fff !important;
+  }
+  /* The editor frame is a fixed-height flex layout; let it flow so every page prints. */
+  .h-screen:has(.docs-scroll),
+  div:has(> main .docs-scroll),
+  main:has(.docs-scroll) {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .docs-scroll {
+    height: auto;
+    overflow: visible;
+    padding: 0;
+  }
+  .docs-paper {
+    --surface: #fff;
+    --surface-2: #f1f1f1;
+    --border: #c8c8c8;
+    --text: #000;
+    --muted: #555;
+    --accent: #1a4fa0;
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: #fff;
+  }
+  .docs-content {
+    min-height: 0;
+    font-size: 11.5pt;
+  }
+  .docs-content h1,
+  .docs-content h2,
+  .docs-content h3,
+  .docs-content h4 {
+    break-after: avoid;
+  }
+  .docs-content img,
+  .docs-content tr,
+  .docs-content pre {
+    break-inside: avoid;
+  }
+  .collaboration-carets__caret,
+  .docs-content .column-resize-handle {
+    display: none;
+  }
+  .docs-content .selection,
+  .doc-comment {
+    background: none;
+    border: 0;
+  }
+}

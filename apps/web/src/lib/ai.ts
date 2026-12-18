@@ -1,0 +1,50 @@
+"use client";
+import type { AIStreamEvent, AITaskId, AITaskInput } from "@gleamsuite/core";
+
+/**
+ * Runs an AI task and streams the answer. Resolves with the full text.
+ * `onDelta` receives the text accumulated so far.
+ */
+export async function runAI(
+  task: AITaskId,
+  input: AITaskInput,
+  opts: { fileId?: string; onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<string> {
+  const res = await fetch("/api/ai/complete", {
+    method: "POST",
+    credentials: "same-origin",
+    signal: opts.signal,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ task, input, fileId: opts.fileId }),
+  });
+  if (!res.ok || !res.body) {
+    let message = `AI request failed (${res.status})`;
+    try {
+      message = (await res.json()).error ?? message;
+    } catch {}
+    throw new Error(message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let i: number;
+    while ((i = buffer.indexOf("\n\n")) >= 0) {
+      const line = buffer.slice(0, i).trim();
+      buffer = buffer.slice(i + 2);
+      if (!line.startsWith("data:")) continue;
+      const event = JSON.parse(line.slice(5)) as AIStreamEvent;
+      if (event.type === "delta") {
+        text += event.text;
+        opts.onDelta?.(text);
+      } else if (event.type === "error") {
+        throw new Error(event.message);
+      }
+    }
+  }
+  return text;
+}

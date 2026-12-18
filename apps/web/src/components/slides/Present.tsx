@@ -1,0 +1,409 @@
+"use client";
+import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { ChevronLeft, ChevronRight, ExternalLink, Maximize, Printer, RotateCcw, X } from "lucide-react";
+import { SLIDE_H, SLIDE_W, type MasterSlide } from "@gleamsuite/core";
+import { Button, IconButton, Spinner } from "@gleamsuite/ui";
+import { useCollab, useYObserve } from "@/lib/collab";
+import { ScaledSlide, SlideView } from "./SlideView";
+import { DEFAULT_MASTER, clamp, metaMap, readMaster, readSlides, slidesArray, type SlideData } from "./model";
+import "./slides.css";
+
+export interface PresentProps {
+  id: string;
+  mode: "show" | "presenter" | "print";
+  /** 0-based slide to start on. */
+  startSlide: number;
+  /** True for the audience window opened by the presenter view. */
+  popup: boolean;
+}
+
+type SyncMessage = { type: "goto"; index: number } | { type: "hello" } | { type: "end" };
+
+/**
+ * Current slide index, shared between the presenter and audience windows of
+ * one file over a BroadcastChannel. Either window can navigate.
+ */
+function useDeckPosition(id: string, start: number, count: number, onEnd?: () => void) {
+  const [raw, setRaw] = React.useState(start);
+  const channel = React.useRef<BroadcastChannel | null>(null);
+  const latest = React.useRef({ raw, onEnd });
+  React.useEffect(() => {
+    latest.current = { raw, onEnd };
+  });
+
+  React.useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const chan = new BroadcastChannel(`gleamsuite-slides-${id}`);
+    channel.current = chan;
+    chan.onmessage = (event: MessageEvent<SyncMessage>) => {
+      const message = event.data;
+      if (message?.type === "goto" && Number.isInteger(message.index)) setRaw(message.index);
+      else if (message?.type === "hello") chan.postMessage({ type: "goto", index: latest.current.raw } satisfies SyncMessage);
+      else if (message?.type === "end") latest.current.onEnd?.();
+    };
+    chan.postMessage({ type: "hello" } satisfies SyncMessage);
+    return () => {
+      channel.current = null;
+      chan.close();
+    };
+  }, [id]);
+
+  const index = clamp(raw, 0, Math.max(0, count - 1));
+  const go = (next: number) => {
+    const target = clamp(next, 0, Math.max(0, count - 1));
+    setRaw(target);
+    channel.current?.postMessage({ type: "goto", index: target } satisfies SyncMessage);
+  };
+  const end = () => channel.current?.postMessage({ type: "end" } satisfies SyncMessage);
+  return { index, go, end };
+}
+
+function useNavigationKeys(index: number, count: number, go: (i: number) => void, onExit: () => void, onFullscreen?: () => void) {
+  const latest = React.useRef({ index, count, go, onExit, onFullscreen });
+  React.useEffect(() => {
+    latest.current = { index, count, go, onExit, onFullscreen };
+  });
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const { index, count, go, onExit, onFullscreen } = latest.current;
+      const target = e.target;
+      if (target instanceof HTMLElement && (["VIDEO", "AUDIO", "INPUT", "TEXTAREA"].includes(target.tagName) || (target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")))) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      switch (e.key) {
+        case "ArrowRight":
+        case "ArrowDown":
+        case "PageDown":
+        case " ":
+        case "Enter":
+          e.preventDefault();
+          go(index + 1);
+          break;
+        case "ArrowLeft":
+        case "ArrowUp":
+        case "PageUp":
+        case "Backspace":
+          e.preventDefault();
+          go(index - 1);
+          break;
+        case "Home":
+          e.preventDefault();
+          go(0);
+          break;
+        case "End":
+          e.preventDefault();
+          go(count - 1);
+          break;
+        case "Escape":
+          onExit();
+          break;
+        case "f":
+        case "F":
+          onFullscreen?.();
+          break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+}
+
+const toggleFullscreen = () => {
+  if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  else void document.documentElement.requestFullscreen?.().catch(() => {});
+};
+
+interface DeckProps {
+  id: string;
+  slides: SlideData[];
+  master: MasterSlide;
+}
+
+function Show({ id, slides, master, start, popup }: DeckProps & { start: number; popup: boolean }) {
+  const router = useRouter();
+  const [size, setSize] = React.useState({ w: window.innerWidth, h: window.innerHeight });
+  const [fullscreen, setFullscreen] = React.useState(!!document.fullscreenElement);
+
+  const exit = React.useCallback(() => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    if (popup) {
+      window.close();
+      // Only windows opened by script may close themselves; otherwise fall back to the editor.
+      setTimeout(() => router.push(`/slides/${id}`), 150);
+    } else {
+      router.push(`/slides/${id}`);
+    }
+  }, [id, popup, router]);
+
+  const { index, go } = useDeckPosition(id, start, slides.length, popup ? () => window.close() : undefined);
+  useNavigationKeys(index, slides.length, go, exit, toggleFullscreen);
+
+  React.useEffect(() => {
+    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
+    let wasFullscreen = !!document.fullscreenElement;
+    const onFullscreen = () => {
+      const now = !!document.fullscreenElement;
+      setFullscreen(now);
+      // Escape leaves fullscreen without a key event, so treat that as ending the show.
+      if (wasFullscreen && !now && !popup) router.push(`/slides/${id}`);
+      wasFullscreen = now;
+    };
+    window.addEventListener("resize", onResize);
+    document.addEventListener("fullscreenchange", onFullscreen);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("fullscreenchange", onFullscreen);
+    };
+  }, [id, popup, router]);
+
+  const slide = slides[index];
+  const scale = Math.min(size.w / SLIDE_W, size.h / SLIDE_H);
+
+  return (
+    <div
+      className="slides-present fixed inset-0 overflow-hidden bg-black"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("[data-slide-media], [data-present-controls]")) return;
+        go(index + 1);
+      }}
+    >
+      {slide && (
+        <div
+          style={{
+            position: "absolute",
+            left: (size.w - SLIDE_W * scale) / 2,
+            top: (size.h - SLIDE_H * scale) / 2,
+            width: SLIDE_W,
+            height: SLIDE_H,
+            transform: `scale(${scale})`,
+            transformOrigin: "0 0",
+          }}
+        >
+          <SlideView slide={slide} master={master} number={index + 1} media="playable" />
+        </div>
+      )}
+      <div
+        data-present-controls
+        className="slides-present-bar absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-white"
+      >
+        <IconButton label="Previous slide" className="text-white hover:bg-white/15" disabled={index === 0} onClick={() => go(index - 1)}>
+          <ChevronLeft size={18} />
+        </IconButton>
+        <span className="px-1 text-sm tabular-nums" aria-live="polite">
+          {slides.length ? index + 1 : 0} / {slides.length}
+        </span>
+        <IconButton label="Next slide" className="text-white hover:bg-white/15" disabled={index >= slides.length - 1} onClick={() => go(index + 1)}>
+          <ChevronRight size={18} />
+        </IconButton>
+        <IconButton label={fullscreen ? "Leave full screen" : "Full screen"} className="text-white hover:bg-white/15" onClick={toggleFullscreen}>
+          <Maximize size={16} />
+        </IconButton>
+        <IconButton label="End presentation" className="text-white hover:bg-white/15" onClick={exit}>
+          <X size={18} />
+        </IconButton>
+      </div>
+    </div>
+  );
+}
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+  const ref = React.useRef<T>(null);
+  const [width, setWidth] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+function Presenter({ id, slides, master, start }: DeckProps & { start: number }) {
+  const router = useRouter();
+  const { index, go, end } = useDeckPosition(id, start, slides.length);
+  const [startedAt, setStartedAt] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(() => Date.now());
+  const [mainRef, mainWidth] = useWidth<HTMLDivElement>();
+  const [sideRef, sideWidth] = useWidth<HTMLDivElement>();
+
+  const exit = () => {
+    end();
+    router.push(`/slides/${id}`);
+  };
+  useNavigationKeys(index, slides.length, go, exit);
+
+  React.useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+
+  const openAudience = () => {
+    window.open(`/slides/${id}/present?audience=1&slide=${index + 1}`, `gleamsuite-audience-${id}`, "popup,width=1280,height=720");
+  };
+
+  const slide = slides[index];
+  const next = slides[index + 1];
+
+  return (
+    <div className="flex h-screen flex-col bg-bg text-text">
+      <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
+        <h1 className="text-sm font-semibold">Presenter view</h1>
+        <span className="text-sm text-muted tabular-nums" aria-live="polite">
+          Slide {slides.length ? index + 1 : 0} of {slides.length}
+        </span>
+        <span className="ml-auto flex items-center gap-1">
+          <span className="font-mono text-lg tabular-nums" role="timer" aria-label="Elapsed time">
+            {formatElapsed(now - startedAt)}
+          </span>
+          <IconButton
+            label="Reset timer"
+            onClick={() => {
+              setStartedAt(Date.now());
+              setNow(Date.now());
+            }}
+          >
+            <RotateCcw size={15} />
+          </IconButton>
+        </span>
+        <Button size="sm" disabled={index === 0} onClick={() => go(index - 1)}>
+          <ChevronLeft size={14} /> Previous
+        </Button>
+        <Button size="sm" variant="primary" disabled={index >= slides.length - 1} onClick={() => go(index + 1)}>
+          Next <ChevronRight size={14} />
+        </Button>
+        <Button size="sm" onClick={openAudience} title="Opens the slides in a separate window to put on the shared screen">
+          <ExternalLink size={14} /> Audience window
+        </Button>
+        <Button size="sm" variant="ghost" onClick={exit}>
+          <X size={14} /> End
+        </Button>
+      </header>
+
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-4 p-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:grid-rows-1">
+        <div ref={mainRef} className="min-w-0">
+          <p className="mb-1 text-xs font-medium text-muted">Current slide</p>
+          {slide && mainWidth > 0 && (
+            <ScaledSlide width={mainWidth} className="rounded-sm ring-1 ring-border" slide={slide} master={master} number={index + 1} media="static" />
+          )}
+          <p className="mt-2 text-xs text-muted">
+            The audience window follows this view. Arrow keys, Space and Page Up or Down change slides in either window.
+          </p>
+        </div>
+        <div ref={sideRef} className="flex min-h-0 min-w-0 flex-col gap-3">
+          <div className="shrink-0">
+            <p className="mb-1 text-xs font-medium text-muted">Next slide</p>
+            {next && sideWidth > 0 ? (
+              <ScaledSlide width={Math.min(sideWidth, 360)} className="rounded-sm ring-1 ring-border" slide={next} master={master} number={index + 2} media="static" />
+            ) : (
+              <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted">End of presentation</p>
+            )}
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <p className="mb-1 text-xs font-medium text-muted">Speaker notes</p>
+            <div className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border bg-surface px-4 py-3 text-base leading-relaxed whitespace-pre-wrap">
+              {slide?.notes.trim() ? slide.notes : <span className="text-muted">No notes for this slide</span>}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const PRINT_CSS = `
+@page { size: ${SLIDE_W}px ${SLIDE_H}px; margin: 0; }
+@media print {
+  html, body { height: auto !important; background: #fff !important; }
+  .slides-print-root { height: auto !important; overflow: visible !important; background: #fff !important; }
+}`;
+
+function PrintView({ id, slides, master, name }: DeckProps & { name: string }) {
+  const printed = React.useRef(false);
+
+  React.useEffect(() => {
+    if (printed.current || slides.length === 0) return;
+    printed.current = true;
+    const pending = Array.from(document.images)
+      .filter((img) => !img.complete)
+      .map((img) => new Promise<void>((resolve) => {
+        img.addEventListener("load", () => resolve(), { once: true });
+        img.addEventListener("error", () => resolve(), { once: true });
+      }));
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 8000));
+    void Promise.race([Promise.all(pending), timeout]).then(() => setTimeout(() => window.print(), 100));
+  }, [slides.length]);
+
+  return (
+    <div className="slides-print-root h-screen overflow-auto bg-surface-2">
+      <style>{PRINT_CSS}</style>
+      <header className="no-print sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">{name}</h1>
+        <span className="text-xs text-muted">To save a PDF, choose "Save as PDF" as the printer.</span>
+        <Button size="sm" variant="primary" onClick={() => window.print()}>
+          <Printer size={14} /> Print
+        </Button>
+        <Link href={`/slides/${id}`} className="text-sm font-medium text-accent hover:underline">
+          Back to editor
+        </Link>
+      </header>
+      {slides.map((slide, i) => (
+        <div key={slide.id} className="slides-print-page">
+          <SlideView slide={slide} master={master} number={i + 1} media="static" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function Present({ id, mode, startSlide, popup }: PresentProps) {
+  const state = useCollab(id);
+  const doc = state.collab?.doc ?? null;
+  const slidesY = React.useMemo(() => (doc ? slidesArray(doc) : null), [doc]);
+  const metaY = React.useMemo(() => (doc ? metaMap(doc) : null), [doc]);
+  const slidesVersion = useYObserve(slidesY);
+  const metaVersion = useYObserve(metaY);
+  const slides = React.useMemo(() => (doc ? readSlides(doc) : []), [doc, slidesVersion]);
+  const master = React.useMemo(() => (doc ? readMaster(doc) : DEFAULT_MASTER), [doc, metaVersion]);
+
+  React.useEffect(() => {
+    if (state.collab) document.title = state.collab.file.name;
+  }, [state.collab]);
+
+  if (state.error) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 px-6 text-center">
+        <h1 className="text-lg font-semibold">Could not open this presentation</h1>
+        <p className="max-w-sm text-sm text-muted">
+          {state.error.status === 403 || state.error.status === 404 ? "You do not have access to this file." : state.error.message}
+        </p>
+        <Link href="/drive" className="text-sm font-medium text-accent hover:underline">
+          Go to Drive
+        </Link>
+      </div>
+    );
+  }
+
+  if (!state.collab || !state.synced) {
+    return (
+      <div className={`flex h-screen items-center justify-center ${mode === "show" ? "bg-black" : ""}`}>
+        <Spinner className="h-6 w-6" />
+      </div>
+    );
+  }
+
+  if (mode === "print") return <PrintView id={id} slides={slides} master={master} name={state.collab.file.name} />;
+  if (mode === "presenter") return <Presenter id={id} slides={slides} master={master} start={startSlide} />;
+  return <Show id={id} slides={slides} master={master} start={startSlide} popup={popup} />;
+}

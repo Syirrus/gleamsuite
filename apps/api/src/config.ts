@@ -1,0 +1,51 @@
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+const env = process.env;
+const isProd = env.NODE_ENV === "production";
+const dataDir = path.resolve(env.DATA_DIR || ".data");
+
+function resolveSecret(): string {
+  const fromEnv = env.APP_SECRET?.trim();
+  if (fromEnv && fromEnv !== "change-me-to-a-long-random-string") return fromEnv;
+  if (isProd) throw new Error("APP_SECRET must be set to a long random string in production.");
+  // Dev convenience: generate once and keep it so sessions survive restarts.
+  mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, "dev-secret");
+  if (existsSync(file)) return readFileSync(file, "utf8").trim();
+  const secret = randomBytes(32).toString("hex");
+  writeFileSync(file, secret, { mode: 0o600 });
+  return secret;
+}
+
+const num = (value: string | undefined, fallback: number) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+export const config = {
+  isProd,
+  port: num(env.API_PORT ?? env.PORT, 4000),
+  secret: resolveSecret(),
+  dataDir,
+  databaseUrl: env.DATABASE_URL?.trim() || null,
+  redisUrl: env.REDIS_URL?.trim() || null,
+  s3: env.S3_ENDPOINT?.trim()
+    ? {
+        endpoint: env.S3_ENDPOINT.trim(),
+        region: env.S3_REGION || "us-east-1",
+        bucket: env.S3_BUCKET || "gleamsuite",
+        accessKey: env.S3_ACCESS_KEY || "",
+        secretKey: env.S3_SECRET_KEY || "",
+        forcePathStyle: env.S3_FORCE_PATH_STYLE !== "false",
+      }
+    : null,
+  publicWebUrl: (env.PUBLIC_WEB_URL || "http://localhost:3000").replace(/\/+$/, ""),
+  publicWsUrl: (env.PUBLIC_WS_URL || `ws://localhost:${num(env.API_PORT ?? env.PORT, 4000)}/ws`).replace(/\/+$/, ""),
+  defaultQuotaBytes: num(env.DEFAULT_QUOTA_BYTES, 5 * 1024 ** 3),
+  chunkBytes: num(env.UPLOAD_CHUNK_BYTES, 5 * 1024 ** 2),
+  maxMediaBytes: 50 * 1024 ** 2,
+  allowSignup: env.ALLOW_SIGNUP !== "false",
+  sessionDays: 30,
+};

@@ -1,0 +1,846 @@
+import { useSyncExternalStore } from "react";
+import * as Y from "yjs";
+import {
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
+  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type SheetTab,
+} from "@gleamsuite/core";
+import { MAX_COLS, isFormula, parseLiteral, parseNumeric, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
+import type { Collab } from "@/lib/collab";
+import { createEngineHost, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
+import { formatValue, type Display } from "./format";
+
+export const ROW_H = 24;
+export const HEAD_H = 26;
+export const HEAD_W = 48;
+export const DEFAULT_COL_W = 104;
+export const MIN_COL_W = 32;
+
+const BASE_ROWS = 1000;
+const BASE_COLS = 26;
+const MAX_GRID_ROWS = 500_000;
+const CLIPBOARD_MIME = "application/x-gleamsuite-cells";
+/** Above this many cells, range operations visit only cells that already exist. */
+const DENSE_LIMIT = 20_000;
+
+export type Topic = "data" | "sel" | "edit" | "layout" | "charts";
+
+export interface Pos {
+  row: number;
+  col: number;
+}
+
+export interface Editing extends Pos {
+  sheetId: string;
+  text: string;
+  /** True while the formula bar, not the in-cell editor, has the focus. */
+  inBar: boolean;
+}
+
+interface ClipboardPayload {
+  r1: number;
+  c1: number;
+  cells: (CellData | null)[][];
+}
+
+const vkey = (row: number, col: number) => row * MAX_COLS + col;
+
+function cleanStyle(style: CellStyle | undefined): CellStyle | undefined {
+  if (!style) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(style)) {
+    if (v === undefined || v === false || v === "" || (k === "format" && v === "auto")) continue;
+    out[k] = v;
+  }
+  return Object.keys(out).length ? (out as CellStyle) : undefined;
+}
+
+export const normalizeRange = (a: Pos, b: Pos): CellRange => ({
+  r1: Math.min(a.row, b.row),
+  c1: Math.min(a.col, b.col),
+  r2: Math.max(a.row, b.row),
+  c2: Math.max(a.col, b.col),
+});
+
+export const rangeSize = (r: CellRange) => (r.r2 - r.r1 + 1) * (r.c2 - r.c1 + 1);
+
+/**
+ * Everything the Sheets UI shares: the Yjs types, computed values coming back
+ * from the formula worker, selection and editing state. Components subscribe
+ * to a topic and re-render when it changes; nothing is kept in per-cell React state.
+ */
+export class SheetStore {
+  readonly doc: Y.Doc;
+  readonly tabs: Y.Array<SheetTab>;
+  readonly cells: Y.Map<CellData>;
+  readonly cols: Y.Map<number>;
+  readonly charts: Y.Array<ChartDef>;
+  readonly cf: Y.Array<ConditionalFormat>;
+  readonly readOnly: boolean;
+
+  activeSheet: string;
+  anchor: Pos = { row: 0, col: 0 };
+  focus: Pos = { row: 0, col: 0 };
+  editing: Editing | null = null;
+  /** Cell the grid should scroll into view after the next selection change. */
+  reveal: Pos | null = null;
+  focusGrid: () => void = () => {};
+  pageRows = 20;
+  scroll = { left: 0, top: 0 };
+
+  private readonly undoManager: Y.UndoManager;
+  private readonly values = new Map<string, Map<number, Scalar>>();
+  private readonly extents = new Map<string, Pos>();
+  private readonly grown = new Map<string, { rows: number; cols: number }>();
+  private readonly saved = new Map<string, { anchor: Pos; focus: Pos }>();
+  private readonly versions: Record<Topic, number> = { data: 0, sel: 0, edit: 0, layout: 0, charts: 0 };
+  private readonly listeners: Record<Topic, Set<() => void>> = {
+    data: new Set(), sel: new Set(), edit: new Set(), layout: new Set(), charts: new Set(),
+  };
+  private widthCache: { version: number; sheet: string; map: Map<number, number> } | null = null;
+  private ruleCache: { version: number; sheet: string; rules: ConditionalFormat[] } | null = null;
+  private worker: Worker | null = null;
+  private post: (msg: EngineRequest) => void = () => {};
+  private readonly cleanup: (() => void)[] = [];
+
+  constructor(readonly collab: Collab) {
+    this.doc = collab.doc;
+    this.readOnly = collab.readOnly;
+    this.tabs = this.doc.getArray<SheetTab>(SHEETS_TABS);
+    this.cells = this.doc.getMap<CellData>(SHEETS_CELLS);
+    this.cols = this.doc.getMap<number>(SHEETS_COLS);
+    this.charts = this.doc.getArray<ChartDef>(SHEETS_CHARTS);
+    this.cf = this.doc.getArray<ConditionalFormat>(SHEETS_CF);
+    this.undoManager = new Y.UndoManager(this.cells, { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
+
+    if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
+    this.activeSheet = this.tabs.length ? this.tabs.get(0).id : "s1";
+
+    this.startEngine();
+    this.loadAll();
+
+    const onCells = (event: Y.YMapEvent<CellData>) => {
+      const batches: Record<string, RawCell[]> = {};
+      const rowsBefore = this.rowCount;
+      const colsBefore = this.colCount;
+      event.keysChanged.forEach((key) => {
+        const pos = parseCellKey(key);
+        if (!pos) return;
+        const raw = this.cells.get(key)?.v || null;
+        this.noteLiteral(pos.sheetId, pos.row, pos.col, raw);
+        (batches[pos.sheetId] ??= []).push([pos.row, pos.col, raw]);
+      });
+      this.post({ type: "set", sheets: batches });
+      // A paste, import or remote edit beyond the current grid makes it longer or wider.
+      if (this.rowCount !== rowsBefore || this.colCount !== colsBefore) this.emit("layout");
+      this.emit("data");
+    };
+    const onTabs = () => {
+      if (!this.sheets.some((t) => t.id === this.activeSheet) && this.tabs.length) {
+        this.setActiveSheet(this.tabs.get(0).id);
+      }
+      this.emit("layout");
+    };
+    const onCols = () => {
+      this.emit("layout");
+      this.emit("data");
+    };
+    const onCf = () => this.emit("data");
+    const onCharts = () => this.emit("charts");
+    this.cells.observe(onCells);
+    this.tabs.observe(onTabs);
+    this.cols.observe(onCols);
+    this.cf.observe(onCf);
+    this.charts.observe(onCharts);
+    this.cleanup.push(
+      () => this.cells.unobserve(onCells),
+      () => this.tabs.unobserve(onTabs),
+      () => this.cols.unobserve(onCols),
+      () => this.cf.unobserve(onCf),
+      () => this.charts.unobserve(onCharts),
+    );
+    this.publishCell();
+  }
+
+  destroy(): void {
+    this.cleanup.forEach((fn) => fn());
+    this.worker?.terminate();
+    this.worker = null;
+    this.post = () => {};
+    this.undoManager.destroy();
+  }
+
+  /* ----------------------------- subscriptions ----------------------------- */
+
+  subscribe(topic: Topic, listener: () => void): () => void {
+    this.listeners[topic].add(listener);
+    return () => this.listeners[topic].delete(listener);
+  }
+
+  version(topic: Topic): number {
+    return this.versions[topic];
+  }
+
+  emit(topic: Topic): void {
+    this.versions[topic]++;
+    this.listeners[topic].forEach((l) => l());
+  }
+
+  /* -------------------------------- engine -------------------------------- */
+
+  private startEngine(): void {
+    const local = () => {
+      this.worker?.terminate();
+      this.worker = null;
+      this.post = createEngineHost((msg) => this.onValues(msg));
+    };
+    try {
+      const worker = new Worker(new URL("./formula.worker.ts", import.meta.url), { type: "module" });
+      worker.onmessage = (event: MessageEvent<EngineResponse>) => this.onValues(event.data);
+      worker.onerror = () => {
+        // The worker script could not load: compute on this thread instead.
+        local();
+        this.loadAll();
+      };
+      this.worker = worker;
+      this.post = (msg) => worker.postMessage(msg);
+    } catch {
+      local();
+    }
+  }
+
+  private loadAll(): void {
+    const batches: Record<string, RawCell[]> = {};
+    this.cells.forEach((cell, key) => {
+      const raw = cell?.v;
+      if (!raw) return;
+      const pos = parseCellKey(key);
+      if (!pos) return;
+      this.noteLiteral(pos.sheetId, pos.row, pos.col, raw);
+      (batches[pos.sheetId] ??= []).push([pos.row, pos.col, raw]);
+    });
+    this.post({ type: "set", sheets: batches });
+    this.emit("data");
+  }
+
+  /** Shows typed literals at once; formulas keep their previous value until the engine answers. */
+  private noteLiteral(sheetId: string, row: number, col: number, raw: string | null): void {
+    let map = this.values.get(sheetId);
+    if (!map) this.values.set(sheetId, (map = new Map()));
+    if (!raw) {
+      map.delete(vkey(row, col));
+      return;
+    }
+    if (!isFormula(raw)) map.set(vkey(row, col), parseLiteral(raw));
+    const extent = this.extents.get(sheetId);
+    if (!extent) this.extents.set(sheetId, { row, col });
+    else {
+      if (row > extent.row) extent.row = row;
+      if (col > extent.col) extent.col = col;
+    }
+  }
+
+  private onValues(msg: EngineResponse): void {
+    for (const [sheetId, cells] of Object.entries(msg.sheets)) {
+      let map = this.values.get(sheetId);
+      if (!map) this.values.set(sheetId, (map = new Map()));
+      for (const [row, col, value] of cells) {
+        if (value === null) map.delete(vkey(row, col));
+        else map.set(vkey(row, col), value);
+      }
+    }
+    this.emit("data");
+  }
+
+  /* --------------------------------- reads --------------------------------- */
+
+  get sheets(): SheetTab[] {
+    return this.tabs.toArray();
+  }
+
+  sheetName(id = this.activeSheet): string {
+    return this.sheets.find((t) => t.id === id)?.name ?? "Sheet";
+  }
+
+  getCell(row: number, col: number, sheetId = this.activeSheet): CellData | undefined {
+    return this.cells.get(cellKey(sheetId, row, col));
+  }
+
+  getRaw(row: number, col: number, sheetId = this.activeSheet): string {
+    return this.cells.get(cellKey(sheetId, row, col))?.v ?? "";
+  }
+
+  getValue(row: number, col: number, sheetId = this.activeSheet): Scalar {
+    return this.values.get(sheetId)?.get(vkey(row, col)) ?? null;
+  }
+
+  display(row: number, col: number, sheetId = this.activeSheet): Display {
+    const cell = this.getCell(row, col, sheetId);
+    return formatValue(this.getValue(row, col, sheetId), cell?.s, cell?.v);
+  }
+
+  /** Bottom-right corner of the cells ever filled in a sheet (never shrinks during a session). */
+  extent(sheetId = this.activeSheet): Pos {
+    return this.extents.get(sheetId) ?? { row: 0, col: 0 };
+  }
+
+  /** Smallest range from A1 that holds every non-empty cell, or null for an empty sheet. */
+  usedRange(sheetId = this.activeSheet): CellRange | null {
+    let r2 = -1;
+    let c2 = -1;
+    this.cells.forEach((cell, key) => {
+      if (!cell?.v) return;
+      const pos = parseCellKey(key);
+      if (!pos || pos.sheetId !== sheetId) return;
+      if (pos.row > r2) r2 = pos.row;
+      if (pos.col > c2) c2 = pos.col;
+    });
+    return r2 < 0 ? null : { r1: 0, c1: 0, r2, c2 };
+  }
+
+  /** Existing cells inside a range. */
+  private existing(range: CellRange, sheetId: string): { row: number; col: number; data: CellData }[] {
+    const out: { row: number; col: number; data: CellData }[] = [];
+    if (rangeSize(range) <= DENSE_LIMIT) {
+      for (let row = range.r1; row <= range.r2; row++) {
+        for (let col = range.c1; col <= range.c2; col++) {
+          const data = this.cells.get(cellKey(sheetId, row, col));
+          if (data) out.push({ row, col, data });
+        }
+      }
+      return out;
+    }
+    this.cells.forEach((data, key) => {
+      const pos = parseCellKey(key);
+      if (!pos || pos.sheetId !== sheetId) return;
+      if (pos.row < range.r1 || pos.row > range.r2 || pos.col < range.c1 || pos.col > range.c2) return;
+      out.push({ row: pos.row, col: pos.col, data });
+    });
+    return out;
+  }
+
+  get rules(): ConditionalFormat[] {
+    const version = this.versions.data;
+    if (!this.ruleCache || this.ruleCache.version !== version || this.ruleCache.sheet !== this.activeSheet) {
+      this.ruleCache = {
+        version,
+        sheet: this.activeSheet,
+        rules: this.cf.toArray().filter((r) => r.sheetId === this.activeSheet),
+      };
+    }
+    return this.ruleCache.rules;
+  }
+
+  /* --------------------------------- layout -------------------------------- */
+
+  get rowCount(): number {
+    const grown = this.grown.get(this.activeSheet)?.rows ?? BASE_ROWS;
+    const needed = Math.ceil((this.extent().row + 101) / 500) * 500;
+    return Math.min(MAX_GRID_ROWS, Math.max(grown, needed));
+  }
+
+  get colCount(): number {
+    const grown = this.grown.get(this.activeSheet)?.cols ?? BASE_COLS;
+    const needed = Math.ceil((this.extent().col + 6) / 26) * 26;
+    return Math.min(MAX_COLS, Math.max(grown, needed));
+  }
+
+  growRows(atLeast = 0): void {
+    const rows = Math.min(MAX_GRID_ROWS, Math.max(this.rowCount + 500, Math.ceil((atLeast + 1) / 500) * 500));
+    if (rows === this.rowCount) return;
+    this.grown.set(this.activeSheet, { rows, cols: this.colCount });
+    this.emit("layout");
+  }
+
+  growCols(atLeast = 0): void {
+    const cols = Math.min(MAX_COLS, Math.max(this.colCount + 26, Math.ceil((atLeast + 1) / 26) * 26));
+    if (cols === this.colCount) return;
+    this.grown.set(this.activeSheet, { rows: this.rowCount, cols });
+    this.emit("layout");
+  }
+
+  private ensureDims(row: number, col: number): void {
+    if (row >= this.rowCount - 5) this.growRows(row + 5);
+    if (col >= this.colCount - 1) this.growCols(col + 1);
+  }
+
+  /** Custom column widths of the active sheet. */
+  get widths(): Map<number, number> {
+    const version = this.versions.layout;
+    if (!this.widthCache || this.widthCache.version !== version || this.widthCache.sheet !== this.activeSheet) {
+      const map = new Map<number, number>();
+      const prefix = `${this.activeSheet}!`;
+      this.cols.forEach((width, key) => {
+        if (key.startsWith(prefix)) map.set(Number(key.slice(prefix.length)), width);
+      });
+      this.widthCache = { version, sheet: this.activeSheet, map };
+    }
+    return this.widthCache.map;
+  }
+
+  setColWidth(col: number, width: number, sheetId = this.activeSheet): void {
+    if (this.readOnly) return;
+    this.cols.set(`${sheetId}!${col}`, Math.max(MIN_COL_W, Math.round(width)));
+  }
+
+  /* -------------------------------- selection ------------------------------- */
+
+  get range(): CellRange {
+    return normalizeRange(this.anchor, this.focus);
+  }
+
+  private clamp(row: number, col: number): Pos {
+    return {
+      row: Math.max(0, Math.min(MAX_GRID_ROWS - 1, row)),
+      col: Math.max(0, Math.min(MAX_COLS - 1, col)),
+    };
+  }
+
+  select(row: number, col: number, extend = false, reveal = true): void {
+    const pos = this.clamp(row, col);
+    this.ensureDims(pos.row, pos.col);
+    this.focus = pos;
+    if (!extend) this.anchor = pos;
+    if (reveal) this.reveal = pos;
+    this.publishCell();
+    this.emit("sel");
+  }
+
+  selectRange(range: CellRange, anchor?: Pos): void {
+    const a = anchor ?? { row: range.r1, col: range.c1 };
+    this.anchor = a;
+    this.focus = { row: a.row === range.r1 ? range.r2 : range.r1, col: a.col === range.c1 ? range.c2 : range.c1 };
+    this.publishCell();
+    this.emit("sel");
+  }
+
+  move(dRow: number, dCol: number, extend = false): void {
+    const from = extend ? this.focus : this.anchor;
+    this.select(from.row + dRow, from.col + dCol, extend);
+  }
+
+  /** Ctrl/Cmd+arrow: jump to the edge of the current block of data. */
+  jump(dRow: number, dCol: number, extend = false): void {
+    const from = extend ? this.focus : this.anchor;
+    const limit = this.extent();
+    const inside = (r: number, c: number) => r >= 0 && c >= 0 && r <= limit.row && c <= limit.col;
+    const filled = (r: number, c: number) => !!this.getRaw(r, c);
+    let { row, col } = from;
+    if (filled(row, col) && inside(row + dRow, col + dCol) && filled(row + dRow, col + dCol)) {
+      while (inside(row + dRow, col + dCol) && filled(row + dRow, col + dCol)) {
+        row += dRow;
+        col += dCol;
+      }
+    } else {
+      row += dRow;
+      col += dCol;
+      while (inside(row, col) && !filled(row, col)) {
+        row += dRow;
+        col += dCol;
+      }
+      if (!inside(row, col)) {
+        row = dRow < 0 ? 0 : dRow > 0 ? Math.max(from.row, limit.row) : from.row;
+        col = dCol < 0 ? 0 : dCol > 0 ? Math.max(from.col, limit.col) : from.col;
+      }
+    }
+    this.select(row, col, extend);
+  }
+
+  private publishCell(): void {
+    this.collab.awareness.setLocalStateField("cell", {
+      sheetId: this.activeSheet,
+      row: this.anchor.row,
+      col: this.anchor.col,
+    });
+  }
+
+  /* --------------------------------- editing -------------------------------- */
+
+  startEdit(text?: string, inBar = false): void {
+    if (this.readOnly) return;
+    if (this.editing) {
+      if (this.editing.inBar === inBar) return;
+      this.editing = { ...this.editing, inBar };
+    } else {
+      const { row, col } = this.anchor;
+      this.editing = { row, col, sheetId: this.activeSheet, text: text ?? this.getRaw(row, col), inBar };
+      this.reveal = { row, col };
+      this.emit("sel");
+    }
+    this.emit("edit");
+  }
+
+  setEditText(text: string): void {
+    if (!this.editing) return;
+    this.editing = { ...this.editing, text };
+    this.emit("edit");
+  }
+
+  commitEdit(): void {
+    const e = this.editing;
+    if (!e) return;
+    this.editing = null;
+    if (e.text !== this.getRaw(e.row, e.col, e.sheetId)) this.setRaw(e.row, e.col, e.text, e.sheetId);
+    this.emit("edit");
+  }
+
+  cancelEdit(): void {
+    if (!this.editing) return;
+    this.editing = null;
+    this.emit("edit");
+  }
+
+  /* --------------------------------- writes --------------------------------- */
+
+  private transact(fn: () => void): void {
+    if (this.readOnly) return;
+    this.doc.transact(fn, this);
+  }
+
+  private put(sheetId: string, row: number, col: number, data: CellData | null | undefined): void {
+    const key = cellKey(sheetId, row, col);
+    const v = data?.v ? data.v : undefined;
+    const s = cleanStyle(data?.s);
+    if (v === undefined && !s) {
+      if (this.cells.has(key)) this.cells.delete(key);
+      return;
+    }
+    const next: CellData = {};
+    if (v !== undefined) next.v = v;
+    if (s) next.s = s;
+    this.cells.set(key, next);
+  }
+
+  setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet): void {
+    this.transact(() => this.put(sheetId, row, col, { v: raw, s: this.getCell(row, col, sheetId)?.s }));
+  }
+
+  /** Writes a block of raw values starting at a cell, keeping existing styles. */
+  writeBlock(rows: (string | null | undefined)[][], at: Pos = { row: 0, col: 0 }, sheetId = this.activeSheet): void {
+    this.transact(() => {
+      rows.forEach((line, r) => {
+        line.forEach((raw, c) => {
+          const row = at.row + r;
+          const col = at.col + c;
+          if (col >= MAX_COLS) return;
+          const existing = this.cells.get(cellKey(sheetId, row, col));
+          if (!raw && !existing) return;
+          this.put(sheetId, row, col, { v: raw ?? undefined, s: existing?.s });
+        });
+      });
+    });
+  }
+
+  /** Writes full cells (value and style), replacing what is there. */
+  writeCells(entries: { row: number; col: number; data: CellData | null }[], sheetId = this.activeSheet): void {
+    this.transact(() => {
+      for (const e of entries) this.put(sheetId, e.row, e.col, e.data);
+    });
+  }
+
+  clearRange(range = this.range): void {
+    const sheetId = this.activeSheet;
+    this.transact(() => {
+      for (const { row, col, data } of this.existing(range, sheetId)) {
+        if (data.v) this.put(sheetId, row, col, { s: data.s });
+      }
+    });
+  }
+
+  clearSheet(sheetId = this.activeSheet): void {
+    this.transact(() => {
+      const prefix = `${sheetId}!`;
+      for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
+    });
+  }
+
+  get activeStyle(): CellStyle {
+    return this.getCell(this.anchor.row, this.anchor.col)?.s ?? {};
+  }
+
+  /** Merges a style into the selection; null removes all formatting. Returns false when only filled cells were styled. */
+  applyStyle(patch: Partial<CellStyle> | null): boolean {
+    const range = this.range;
+    const sheetId = this.activeSheet;
+    const dense = rangeSize(range) <= DENSE_LIMIT;
+    this.transact(() => {
+      const merge = (row: number, col: number, data: CellData | undefined) => {
+        this.put(sheetId, row, col, { v: data?.v, s: patch ? { ...data?.s, ...patch } : undefined });
+      };
+      if (dense) {
+        for (let row = range.r1; row <= range.r2; row++) {
+          for (let col = range.c1; col <= range.c2; col++) merge(row, col, this.cells.get(cellKey(sheetId, row, col)));
+        }
+      } else {
+        for (const { row, col, data } of this.existing(range, sheetId)) merge(row, col, data);
+      }
+    });
+    return dense;
+  }
+
+  toggleStyle(key: "bold" | "italic" | "underline"): boolean {
+    return this.applyStyle({ [key]: !this.activeStyle[key] });
+  }
+
+  undo(): void {
+    if (!this.readOnly) this.undoManager.undo();
+  }
+
+  redo(): void {
+    if (!this.readOnly) this.undoManager.redo();
+  }
+
+  /* -------------------------------- clipboard ------------------------------- */
+
+  /** The selection clipped to the part of the sheet that has content. */
+  dataSelection(): CellRange {
+    const range = this.range;
+    const extent = this.extent();
+    return {
+      r1: range.r1,
+      c1: range.c1,
+      r2: Math.max(range.r1, Math.min(range.r2, extent.row)),
+      c2: Math.max(range.c1, Math.min(range.c2, extent.col)),
+    };
+  }
+
+  copyTo(clipboard: DataTransfer): void {
+    const range = this.dataSelection();
+    const text: string[][] = [];
+    const cells: (CellData | null)[][] = [];
+    for (let row = range.r1; row <= range.r2; row++) {
+      const textRow: string[] = [];
+      const cellRow: (CellData | null)[] = [];
+      for (let col = range.c1; col <= range.c2; col++) {
+        textRow.push(this.display(row, col).text);
+        cellRow.push(this.getCell(row, col) ?? null);
+      }
+      text.push(textRow);
+      cells.push(cellRow);
+    }
+    clipboard.setData("text/plain", toCsv(text, "\t"));
+    const payload: ClipboardPayload = { r1: range.r1, c1: range.c1, cells };
+    clipboard.setData(CLIPBOARD_MIME, JSON.stringify(payload));
+  }
+
+  pasteFrom(clipboard: DataTransfer): void {
+    if (this.readOnly) return;
+    const sel = this.range;
+    const sheetId = this.activeSheet;
+    let payload: ClipboardPayload | null = null;
+    try {
+      const json = clipboard.getData(CLIPBOARD_MIME);
+      if (json) payload = JSON.parse(json) as ClipboardPayload;
+    } catch {
+      payload = null;
+    }
+
+    if (payload && Array.isArray(payload.cells) && payload.cells.length) {
+      const src = payload;
+      const h = src.cells.length;
+      const w = src.cells[0]!.length;
+      // A single copied cell fills the whole selection; otherwise the block lands at its top-left corner.
+      const tile = h === 1 && w === 1;
+      const target: CellRange = tile ? sel : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + h - 1, c2: sel.c1 + w - 1 };
+      this.transact(() => {
+        for (let row = target.r1; row <= target.r2; row++) {
+          for (let col = target.c1; col <= target.c2; col++) {
+            if (col >= MAX_COLS) continue;
+            const sr = tile ? 0 : row - target.r1;
+            const sc = tile ? 0 : col - target.c1;
+            const cell = src.cells[sr]?.[sc] ?? null;
+            const v = cell?.v ? shiftFormula(cell.v, row - (src.r1 + sr), col - (src.c1 + sc)) : undefined;
+            this.put(sheetId, row, col, cell ? { v, s: cell.s } : null);
+          }
+        }
+      });
+      this.selectRange(target);
+      return;
+    }
+
+    const text = clipboard.getData("text/plain");
+    if (!text) return;
+    const rows = parseCsv(text, "\t");
+    if (!rows.length) return;
+    const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
+    this.writeBlock(rows, { row: sel.r1, col: sel.c1 });
+    this.selectRange({ r1: sel.r1, c1: sel.c1, r2: sel.r1 + rows.length - 1, c2: Math.min(MAX_COLS - 1, sel.c1 + width - 1) });
+  }
+
+  /** Fill handle: repeats the selection over `target`, shifting formulas and continuing number series. */
+  fill(target: CellRange): void {
+    if (this.readOnly) return;
+    const src = this.range;
+    const sheetId = this.activeSheet;
+    const h = src.r2 - src.r1 + 1;
+    const w = src.c2 - src.c1 + 1;
+    const vertical = target.r2 > src.r2;
+
+    const seriesStep = (line: number): { first: number; step: number } | null => {
+      const count = vertical ? h : w;
+      if (count < 2) return null;
+      const nums: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const raw = vertical ? this.getRaw(src.r1 + i, line) : this.getRaw(line, src.c1 + i);
+        const n = raw && !isFormula(raw) ? parseNumeric(raw) : null;
+        if (n === null || /[%$,]/.test(raw)) return null;
+        nums.push(n);
+      }
+      const step = nums[1]! - nums[0]!;
+      for (let i = 2; i < nums.length; i++) if (Math.abs(nums[i]! - nums[i - 1]! - step) > 1e-9) return null;
+      return { first: nums[0]!, step };
+    };
+    const series = new Map<number, { first: number; step: number } | null>();
+
+    this.transact(() => {
+      for (let row = target.r1; row <= target.r2; row++) {
+        for (let col = target.c1; col <= target.c2; col++) {
+          if (row <= src.r2 && col <= src.c2) continue;
+          const sr = src.r1 + ((row - src.r1) % h);
+          const sc = src.c1 + ((col - src.c1) % w);
+          const cell = this.getCell(sr, sc);
+          const line = vertical ? col : row;
+          if (!series.has(line)) series.set(line, seriesStep(line));
+          const run = series.get(line);
+          if (run) {
+            const index = vertical ? row - src.r1 : col - src.c1;
+            const n = Number((run.first + run.step * index).toPrecision(12));
+            this.put(sheetId, row, col, { v: String(n), s: cell?.s });
+          } else {
+            this.put(sheetId, row, col, cell ? { v: cell.v ? shiftFormula(cell.v, row - sr, col - sc) : undefined, s: cell.s } : null);
+          }
+        }
+      }
+    });
+    this.selectRange(target, { row: src.r1, col: src.c1 });
+  }
+
+  /* ---------------------------------- tabs ---------------------------------- */
+
+  setActiveSheet(id: string): void {
+    if (id === this.activeSheet) return;
+    this.commitEdit();
+    this.saved.set(this.activeSheet, { anchor: this.anchor, focus: this.focus });
+    this.activeSheet = id;
+    const saved = this.saved.get(id);
+    this.anchor = saved?.anchor ?? { row: 0, col: 0 };
+    this.focus = saved?.focus ?? { row: 0, col: 0 };
+    this.reveal = this.anchor;
+    this.publishCell();
+    this.emit("layout");
+    this.emit("data");
+    this.emit("charts");
+    this.emit("sel");
+  }
+
+  private uniqueName(base: string): string {
+    const names = new Set(this.sheets.map((t) => t.name.toLowerCase()));
+    if (!names.has(base.toLowerCase())) return base;
+    for (let i = 2; ; i++) {
+      const name = `${base} ${i}`;
+      if (!names.has(name.toLowerCase())) return name;
+    }
+  }
+
+  addSheet(name?: string, activate = true): string | null {
+    if (this.readOnly) return null;
+    const id = newId();
+    let label = name?.trim();
+    if (!label) {
+      const names = new Set(this.sheets.map((t) => t.name.toLowerCase()));
+      let n = this.tabs.length + 1;
+      while (names.has(`sheet${n}`)) n++;
+      label = `Sheet${n}`;
+    }
+    const tab = { id, name: this.uniqueName(label.slice(0, 60)) };
+    this.doc.transact(() => this.tabs.push([tab]));
+    if (activate) this.setActiveSheet(id);
+    return id;
+  }
+
+  renameSheet(id: string, name: string): void {
+    const label = name.trim().slice(0, 60);
+    const index = this.sheets.findIndex((t) => t.id === id);
+    if (this.readOnly || index < 0 || !label || this.sheets[index]!.name === label) return;
+    if (this.sheets.some((t) => t.id !== id && t.name.toLowerCase() === label.toLowerCase())) return;
+    this.doc.transact(() => {
+      this.tabs.delete(index, 1);
+      this.tabs.insert(index, [{ id, name: label }]);
+    });
+  }
+
+  deleteSheet(id: string): void {
+    const index = this.sheets.findIndex((t) => t.id === id);
+    if (this.readOnly || index < 0 || this.tabs.length <= 1) return;
+    const prefix = `${id}!`;
+    // Not tracked by undo, so a later undo cannot bring back cells of a sheet that no longer exists.
+    this.doc.transact(() => {
+      this.tabs.delete(index, 1);
+      for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
+      for (const key of [...this.cols.keys()]) if (key.startsWith(prefix)) this.cols.delete(key);
+      for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);
+      for (let i = this.cf.length - 1; i >= 0; i--) if (this.cf.get(i).sheetId === id) this.cf.delete(i, 1);
+    });
+    this.post({ type: "drop", sheetId: id });
+    this.values.delete(id);
+    this.extents.delete(id);
+  }
+
+  /* ------------------------- charts and format rules ------------------------- */
+
+  get sheetCharts(): ChartDef[] {
+    return this.charts.toArray().filter((c) => c.sheetId === this.activeSheet);
+  }
+
+  addChart(type: ChartDef["type"]): void {
+    if (this.readOnly) return;
+    const n = this.sheetCharts.length;
+    const chart: ChartDef = {
+      id: newId(),
+      sheetId: this.activeSheet,
+      type,
+      title: "",
+      range: this.dataSelection(),
+      x: Math.round(this.scroll.left + 120 + n * 24),
+      y: Math.round(this.scroll.top + 60 + n * 24),
+      w: 460,
+      h: 300,
+    };
+    this.doc.transact(() => this.charts.push([chart]));
+  }
+
+  updateChart(id: string, patch: Partial<ChartDef>): void {
+    const index = this.charts.toArray().findIndex((c) => c.id === id);
+    if (this.readOnly || index < 0) return;
+    const next = { ...this.charts.get(index), ...patch };
+    this.doc.transact(() => {
+      this.charts.delete(index, 1);
+      this.charts.insert(index, [next]);
+    });
+  }
+
+  removeChart(id: string): void {
+    const index = this.charts.toArray().findIndex((c) => c.id === id);
+    if (this.readOnly || index < 0) return;
+    this.charts.delete(index, 1);
+  }
+
+  addRule(rule: Omit<ConditionalFormat, "id" | "sheetId">): void {
+    if (this.readOnly) return;
+    this.cf.push([{ ...rule, id: newId(), sheetId: this.activeSheet }]);
+  }
+
+  removeRule(id: string): void {
+    const index = this.cf.toArray().findIndex((r) => r.id === id);
+    if (this.readOnly || index < 0) return;
+    this.cf.delete(index, 1);
+  }
+}
+
+/** Re-renders the calling component whenever the given topic changes. */
+export function useTopic(store: SheetStore, topic: Topic): number {
+  return useSyncExternalStore(
+    (listener) => store.subscribe(topic, listener),
+    () => store.version(topic),
+    () => 0,
+  );
+}

@@ -1,0 +1,31 @@
+# Build from the repository root:  docker build -f apps/api/Dockerfile .
+FROM node:24-alpine AS build
+WORKDIR /repo
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/core/package.json packages/core/
+COPY packages/ui/package.json packages/ui/
+RUN npm ci --workspace @gleamsuite/api --workspace @gleamsuite/core --include-workspace-root
+COPY packages/core packages/core
+COPY apps/api apps/api
+RUN npm run build -w @gleamsuite/api
+
+FROM node:24-alpine AS deps
+WORKDIR /repo
+COPY package.json package-lock.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/core/package.json packages/core/
+COPY packages/ui/package.json packages/ui/
+RUN npm ci --omit=dev --workspace @gleamsuite/api --workspace @gleamsuite/core
+
+FROM node:24-alpine
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=deps /repo/node_modules ./node_modules
+COPY --from=build /repo/apps/api/dist ./dist
+COPY apps/api/package.json ./
+USER node
+EXPOSE 4000
+CMD ["node", "dist/index.js"]

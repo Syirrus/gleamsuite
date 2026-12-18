@@ -1,0 +1,180 @@
+# GleamSuite
+
+An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and **Slides** with real-time collaboration, sharing, version history, comments and a pluggable AI layer. MIT licensed.
+
+> **Status: early (0.1).** The core works end to end and is covered by tests, but this is not a drop-in replacement for a mature office suite yet. See [What is and is not here](#what-is-and-is-not-here) before relying on it.
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, version history, full-text search over names and document contents, filters, per-user storage quotas |
+| **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments, suggestion mode, DOCX import/export, PDF text import, print to PDF |
+| **Sheets** | Virtualized grid, formula engine running in a Web Worker (SUM, IF, VLOOKUP and about 35 more), charts, conditional formatting, pivot tables, CSV and XLSX import/export |
+| **Slides** | Drag-and-drop canvas, layouts, themes and a master slide, images/video/audio, presenter view with notes and timer, PPTX export, print to PDF |
+| **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
+| **Sharing** | Owner / Editor / Commenter / Viewer roles, inherited from folders; share links with optional password and expiry |
+| **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; module-aware tasks; per-user token usage |
+| **Branding** | Workspace name and header logo (SVG/PNG/JPG, separate dark-mode logo) from a settings page |
+
+## Quick start with Docker
+
+Requires Docker with Compose v2.
+
+```bash
+git clone https://github.com/<you>/gleamsuite.git
+cd gleamsuite
+./scripts/install.sh
+```
+
+The script writes a `.env` with generated secrets and runs `docker compose up -d --build`, which starts Postgres, Redis, MinIO, the API and the web app. Open <http://localhost:3000> and register: **the first account becomes the workspace admin**.
+
+Useful commands:
+
+```bash
+docker compose logs -f        # follow logs
+docker compose down           # stop (data is kept in volumes)
+docker compose up -d --build  # upgrade after pulling new code
+```
+
+### Putting it on a domain
+
+Browsers talk to two things: the web app (port 3000) and the collaboration WebSocket on the API (port 4000, path `/ws`). Put a TLS reverse proxy in front and route `/ws` to the API and everything else to the web app, then set in `.env`:
+
+```bash
+PUBLIC_WEB_URL=https://suite.example.com
+PUBLIC_WS_URL=wss://suite.example.com/ws
+ALLOW_SIGNUP=false   # once your team has registered
+```
+
+Caddy example:
+
+```
+suite.example.com {
+    reverse_proxy /ws/* api:4000
+    reverse_proxy web:3000
+}
+```
+
+## Local development
+
+Requires Node.js 22 or newer. No Docker or database needed: without `DATABASE_URL` the API uses an embedded Postgres (PGlite) and stores files on disk under `apps/api/.data`.
+
+```bash
+npm install
+npm run dev          # API on :4000, web on :3000
+```
+
+Other scripts:
+
+```bash
+npm test             # unit and API integration tests (vitest)
+npm run typecheck
+npm run lint
+npm run build
+```
+
+To develop against real Postgres, Redis and MinIO, start them with `docker compose -f infra/docker-compose.dev.yml up -d` and fill in the matching values from `.env.example`.
+
+## Configuration
+
+Copy `.env.example` to `.env`. Everything has a development default.
+
+| Variable | Purpose |
+| --- | --- |
+| `APP_SECRET` | Signs sessions and collaboration tickets, encrypts stored AI keys. **Required in production.** |
+| `DATABASE_URL` | Postgres connection string. Empty = embedded PGlite in `DATA_DIR`. |
+| `REDIS_URL` | Needed only with more than one API replica. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (MinIO, AWS S3, R2). Empty = local disk. |
+| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. |
+| `API_INTERNAL_URL` | How the web server reaches the API. |
+| `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
+| `ALLOW_SIGNUP` | `false` closes registration. |
+| `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
+
+### AI providers
+
+Set a provider in **Settings > AI** (admins) or through the environment. Settings saved in the UI take precedence.
+
+| `AI_PROVIDER` | Notes |
+| --- | --- |
+| `anthropic` | `AI_API_KEY` required. `AI_MODEL` defaults to `claude-opus-5-5`. |
+| `openai` | `AI_API_KEY` and `AI_MODEL` required. |
+| `ollama` | `AI_MODEL` required. `AI_BASE_URL` defaults to `http://localhost:11434/v1` (from Docker use `http://host.docker.internal:11434/v1`). |
+| `custom` | Any OpenAI-compatible endpoint (LM Studio, vLLM, LiteLLM, OpenRouter). `AI_BASE_URL` and `AI_MODEL` required. |
+
+To add a provider, implement the `AIProvider` interface in [`packages/core/src/ai`](packages/core/src/ai/index.ts) and register it in `createProvider`.
+
+## Kubernetes
+
+A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
+
+```bash
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.1.0 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.1.0 .
+docker push registry.example.com/gleamsuite-api:0.1.0
+docker push registry.example.com/gleamsuite-web:0.1.0
+
+helm install suite infra/helm/gleamsuite \
+  --set image.api=registry.example.com/gleamsuite-api \
+  --set image.web=registry.example.com/gleamsuite-web \
+  --set image.tag=0.1.0 \
+  --set host=suite.example.com \
+  --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
+  --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \
+  --set secrets.REDIS_URL=redis://redis:6379 \
+  --set secrets.S3_ENDPOINT=https://s3.example.com \
+  --set secrets.S3_ACCESS_KEY=... --set secrets.S3_SECRET_KEY=...
+```
+
+Pushing a `v*` tag builds and publishes both images to GHCR (see `.github/workflows/release.yml`).
+
+## Architecture
+
+```
+apps/
+  web/     Next.js (App Router, React 19, Tailwind). Server-rendered shell, lazy-loaded editors.
+  api/     Fastify service: REST API, WebSocket sync, storage, AI proxy.
+packages/
+  core/    Shared types, document schemas, CRDT sync engine, formula engine, AI abstraction.
+  ui/      Component library (buttons, dialogs, menus, virtual list, WorkspaceLogo).
+infra/     Helm chart and a dev-only Compose file. The main docker-compose.yml is at the root.
+```
+
+How the pieces fit:
+
+- **One origin for browsers.** The web app proxies `/api/*` to the API, so cookies need no CORS setup. Only the collaboration WebSocket connects to the API directly, authorised by a short-lived signed ticket.
+- **Documents are Yjs CRDTs.** Each open file is a room on the API ([`packages/core/src/sync`](packages/core/src/sync/index.ts)) that speaks the standard y-websocket protocol, persists to Postgres with a short debounce, extracts text for search, and snapshots versions. With `REDIS_URL` set, updates fan out between API replicas.
+- **Permissions are enforced on the server.** Viewers and commenters get a read-only socket: their document updates are dropped by the API, not merely hidden in the UI.
+- **Speed.** The Drive listing streams from the server inside Suspense; long lists and the spreadsheet grid are virtualized; formulas recalculate incrementally in a Web Worker; editors and import/export libraries are loaded on demand; uploaded logos are served with immutable cache headers.
+
+## What is and is not here
+
+Honest scope for 0.1, so you know what you are forking:
+
+- **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
+- **PDF import** brings in text only. **PDF export** for Docs and Slides uses the browser's print dialog.
+- **Sheets formulas** cover the common functions, within one sheet tab; cross-tab references are not supported yet. `TODAY()`/`NOW()` return ISO text rather than date serials, the fill handle drags down and right only, and undo covers cell edits (not formatting or charts).
+- **Slides**: no rotate handle; collaborators see a moved element when the drag ends, not during it.
+- **Auth** is email and password. There is no SSO, email verification or password reset by email yet, so admins reset access by hand.
+- **Sharing by email** requires the other person to have an account; use a share link otherwise.
+- **Video** is served without HTTP range requests, so very large media seeks poorly. Embedded media is capped at 50 MB.
+- **Not yet load-tested.** The design (CRDT rooms, Redis fan-out, stateless web tier) is meant to scale horizontally, but nobody has measured it at scale.
+- The Docker images, Compose stack and Helm chart have not been run end to end yet. Try them in a test environment before production use.
+
+## Contributing
+
+1. Fork and clone, then `npm install && npm run dev`.
+2. Create a branch, make your change, and add or update tests (`packages/core/test`, `apps/api/test`).
+3. Run `npm run lint && npm run typecheck && npm test`.
+4. Open a pull request describing what changed and why.
+
+Good first areas: more spreadsheet functions, cross-tab references, structural suggestions in Docs, SSO.
+
+## Security
+
+Please report vulnerabilities privately through GitHub security advisories rather than public issues.
+
+## License
+
+[MIT](LICENSE)

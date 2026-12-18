@@ -1,0 +1,129 @@
+"use client";
+import * as React from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Sun, Trash2, Users } from "lucide-react";
+import { formatBytes, type Branding, type User } from "@gleamsuite/core";
+import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn } from "@gleamsuite/ui";
+import { api } from "@/lib/api";
+import { useTheme } from "@/lib/theme";
+
+const NAV = [
+  { href: "/drive", view: null, label: "My Drive", icon: HardDrive },
+  { href: "/drive?view=shared", view: "shared", label: "Shared with me", icon: Users },
+  { href: "/drive?view=recent", view: "recent", label: "Recent", icon: Clock },
+  { href: "/drive?view=trash", view: "trash", label: "Trash", icon: Trash2 },
+];
+
+export const UserContext = React.createContext<User | null>(null);
+export const useUser = () => React.useContext(UserContext)!;
+
+/** Header with the workspace logo, search and account menu, plus the Drive sidebar. */
+export function AppShell({ user, branding, children }: { user: User; branding: Branding; children: React.ReactNode }) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const router = useRouter();
+  const [theme, setTheme] = useTheme();
+  const [quota, setQuota] = React.useState({ used: user.usedBytes, total: user.quotaBytes });
+  const view = params.get("view");
+  const inSettings = pathname.startsWith("/settings");
+
+  // Uploads and deletes change usage; the Drive browser announces them with this event.
+  React.useEffect(() => {
+    const refresh = () =>
+      api<{ user: User }>("/auth/me")
+        .then(({ user: u }) => setQuota({ used: u.usedBytes, total: u.quotaBytes }))
+        .catch(() => {});
+    window.addEventListener("gs:quota", refresh);
+    return () => window.removeEventListener("gs:quota", refresh);
+  }, []);
+
+  const search = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
+    router.push(q ? `/drive?q=${encodeURIComponent(q)}` : "/drive");
+  };
+
+  const signOut = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    window.location.href = "/login";
+  };
+
+  const pct = quota.total > 0 ? (quota.used / quota.total) * 100 : 0;
+
+  return (
+    <UserContext.Provider value={user}>
+      <div className="flex h-screen flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-4 border-b border-border bg-surface px-4">
+          <Link href="/drive" className="flex w-52 shrink-0 items-center rounded-md py-1">
+            <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
+          </Link>
+          <form onSubmit={search} role="search" className="relative max-w-2xl flex-1">
+            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              key={params.get("q") ?? ""}
+              name="q"
+              type="search"
+              defaultValue={params.get("q") ?? ""}
+              placeholder="Search file names and contents"
+              aria-label="Search files"
+              className="h-10 w-full rounded-lg border border-transparent bg-surface-2 pl-9 pr-3 text-sm placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+            />
+          </form>
+          <div className="ml-auto">
+            <Menu
+              align="end"
+              trigger={
+                <button aria-label="Account menu" className="rounded-full focus-visible:outline-2 focus-visible:outline-accent">
+                  <Avatar name={user.name} color={user.color} size={32} />
+                </button>
+              }
+              items={[
+                { label: `${user.name} (${user.email})`, disabled: true },
+                { label: "Settings", icon: <Settings size={15} />, onSelect: () => router.push("/settings"), separator: true },
+                { label: `Light theme${theme === "light" ? " ✓" : ""}`, icon: <Sun size={15} />, onSelect: () => setTheme("light"), separator: true },
+                { label: `Dark theme${theme === "dark" ? " ✓" : ""}`, icon: <Moon size={15} />, onSelect: () => setTheme("dark") },
+                { label: `Match system${theme === "system" ? " ✓" : ""}`, icon: <Monitor size={15} />, onSelect: () => setTheme("system") },
+                { label: "Sign out", icon: <LogOut size={15} />, onSelect: signOut, separator: true },
+              ]}
+            />
+          </div>
+        </header>
+
+        <div className="flex min-h-0 flex-1">
+          <nav aria-label="Drive" className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface p-3 md:flex">
+            <ul className="space-y-0.5">
+              {NAV.map((item) => {
+                const active = !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+                return (
+                  <li key={item.label}>
+                    <Link
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={cn(
+                        "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium",
+                        active ? "bg-accent/10 text-accent" : "text-text hover:bg-surface-2",
+                      )}
+                    >
+                      <item.icon size={17} /> {item.label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="mt-auto space-y-2 px-3 pb-2">
+              <ProgressBar value={pct} />
+              <p className="text-xs text-muted">
+                {formatBytes(quota.used)} of {formatBytes(quota.total)} used
+              </p>
+              <Link href="/settings" className={cn("flex items-center gap-2 pt-2 text-sm font-medium hover:text-accent", inSettings ? "text-accent" : "text-muted")}>
+                <Settings size={15} /> Settings
+              </Link>
+            </div>
+          </nav>
+          <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+        </div>
+      </div>
+    </UserContext.Provider>
+  );
+}

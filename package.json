@@ -1,0 +1,24 @@
+{
+  "name": "gleamsuite",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source, self-hostable office suite: Drive, Docs, Sheets and Slides with real-time collaboration and pluggable AI.",
+  "license": "MIT",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w @gleamsuite/api\" \"npm run dev -w @gleamsuite/web\"",
+    "build": "npm run build -w @gleamsuite/api && npm run build -w @gleamsuite/web",
+    "start": "concurrently -n api,web \"npm run start -w @gleamsuite/api\" \"npm run start -w @gleamsuite/web\"",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "concurrently": "^9.0.0",
+    "eslint": "^10.0.0",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.0.0"
+  }
+}

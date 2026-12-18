@@ -1,0 +1,111 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { config } from "../config";
+import { db } from "../db";
+import { createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
+import { HttpError, hashPassword, id, rateLimiter, verifyPassword } from "../util";
+
+const credentials = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  password: z.string().min(8, "Use at least 8 characters").max(200),
+});
+
+const allowAttempt = rateLimiter(10, 10 * 60 * 1000);
+
+export async function authRoutes(app: FastifyInstance) {
+  app.get("/auth/status", async () => {
+    const rows = await db.query<{ n: number }>("select count(*)::int as n from users");
+    const first = (rows[0]?.n ?? 0) === 0;
+    return { signupOpen: config.allowSignup || first, firstUser: first };
+  });
+
+  app.post("/auth/register", async (req, reply) => {
+    const body = credentials.extend({ name: z.string().trim().min(1).max(80) }).parse(req.body);
+    if (!allowAttempt(`register:${req.ip}`)) throw new HttpError(429, "Too many attempts. Try again later.");
+    const count = await db.query<{ n: number }>("select count(*)::int as n from users");
+    const first = (count[0]?.n ?? 0) === 0;
+    if (!config.allowSignup && !first) throw new HttpError(403, "Sign-ups are closed for this workspace");
+    const existing = await db.query("select 1 from users where email = $1", [body.email]);
+    if (existing.length) throw new HttpError(409, "An account with that email already exists");
+    const userId = id();
+    // The first account owns the workspace.
+    await db.query("insert into users (id, email, name, password_hash, is_admin, quota_bytes) values ($1, $2, $3, $4, $5, $6)", [
+      userId,
+      body.email,
+      body.name,
+      await hashPassword(body.password),
+      first,
+      config.defaultQuotaBytes,
+    ]);
+    await createSession(reply, userId);
+    const rows = await db.query("select * from users where id = $1", [userId]);
+    return { user: await toUser(rows[0]) };
+  });
+
+  app.post("/auth/login", async (req, reply) => {
+    const body = z.object({ email: z.string().trim().toLowerCase(), password: z.string() }).parse(req.body);
+    if (!allowAttempt(`login:${req.ip}:${body.email}`)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
+    const rows = await db.query("select * from users where email = $1", [body.email]);
+    const ok = await verifyPassword(body.password, rows[0]?.password_hash ?? null);
+    if (!rows[0] || !ok) throw new HttpError(401, "Wrong email or password");
+    await createSession(reply, rows[0].id);
+    return { user: await toUser(rows[0]) };
+  });
+
+  app.post("/auth/logout", async (req, reply) => {
+    await destroySession(req, reply);
+    return { ok: true };
+  });
+
+  app.get("/auth/me", async (req) => {
+    const { user } = await getCtx(req);
+    if (!user) throw new HttpError(401, "Not signed in");
+    return { user };
+  });
+
+  app.patch("/auth/me", async (req) => {
+    const user = await requireUser(req);
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(80).optional(),
+        currentPassword: z.string().optional(),
+        newPassword: z.string().min(8, "Use at least 8 characters").max(200).optional(),
+      })
+      .parse(req.body);
+    if (body.name) await db.query("update users set name = $2 where id = $1", [user.id, body.name]);
+    if (body.newPassword) {
+      const rows = await db.query("select password_hash from users where id = $1", [user.id]);
+      if (!(await verifyPassword(body.currentPassword ?? "", rows[0].password_hash))) {
+        throw new HttpError(400, "Current password is incorrect");
+      }
+      await db.query("update users set password_hash = $2 where id = $1", [user.id, await hashPassword(body.newPassword)]);
+    }
+    const rows = await db.query("select * from users where id = $1", [user.id]);
+    return { user: await toUser(rows[0]) };
+  });
+
+  /** Admin: list users and set per-user storage quotas. */
+  app.get("/users", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const rows = await db.query("select * from users order by created_at");
+    return { users: await Promise.all(rows.map(toUser)) };
+  });
+
+  app.patch("/users/:id", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const { id: userId } = req.params as { id: string };
+    const body = z
+      .object({ quotaBytes: z.number().int().min(0).max(1024 ** 5).optional(), isAdmin: z.boolean().optional() })
+      .parse(req.body);
+    if (body.quotaBytes !== undefined) await db.query("update users set quota_bytes = $2 where id = $1", [userId, body.quotaBytes]);
+    if (body.isAdmin !== undefined) {
+      if (userId === me.id && !body.isAdmin) throw new HttpError(400, "You cannot remove your own admin role");
+      await db.query("update users set is_admin = $2 where id = $1", [userId, body.isAdmin]);
+    }
+    const rows = await db.query("select * from users where id = $1", [userId]);
+    if (!rows[0]) throw new HttpError(404, "Not found");
+    return { user: await toUser(rows[0]) };
+  });
+}

@@ -1,0 +1,88 @@
+"use client";
+import * as React from "react";
+import Link from "next/link";
+import { Button, Field, Input } from "@gleamsuite/ui";
+import { api, errorMessage } from "@/lib/api";
+
+/** Only same-site paths are allowed as a post-login destination. */
+const safeNext = (next: string | undefined) => (next && next.startsWith("/") && !next.startsWith("//") ? next : "/drive");
+
+export function AuthForm({ mode, next, signupOpen, firstUser }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean }) {
+  const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const target = safeNext(next);
+  const query = target !== "/drive" ? `?next=${encodeURIComponent(target)}` : "";
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/auth/${mode}`, { body: Object.fromEntries(form) });
+      window.location.href = target;
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  if (mode === "register" && !signupOpen) {
+    return (
+      <div className="space-y-3 text-sm">
+        <h1 className="text-lg font-semibold">Sign-ups are closed</h1>
+        <p className="text-muted">Ask a workspace admin for an account.</p>
+        <Link href={`/login${query}`} className="font-medium text-accent hover:underline">
+          Back to sign in
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <div>
+        <h1 className="text-lg font-semibold">{mode === "login" ? "Sign in" : firstUser ? "Set up your workspace" : "Create your account"}</h1>
+        {mode === "register" && firstUser && <p className="mt-1 text-sm text-muted">The first account becomes the workspace admin.</p>}
+      </div>
+      {mode === "register" && (
+        <Field label="Name">
+          <Input name="name" required autoComplete="name" maxLength={80} />
+        </Field>
+      )}
+      <Field label="Email">
+        <Input name="email" type="email" required autoComplete="email" />
+      </Field>
+      <Field label="Password" hint={mode === "register" ? "At least 8 characters." : undefined}>
+        <Input name="password" type="password" required minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
+      </Field>
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {error}
+        </p>
+      )}
+      <Button type="submit" variant="primary" disabled={busy} className="w-full">
+        {mode === "login" ? "Sign in" : "Create account"}
+      </Button>
+      <p className="text-center text-sm text-muted">
+        {mode === "login" ? (
+          signupOpen && (
+            <>
+              New here?{" "}
+              <Link href={`/register${query}`} className="font-medium text-accent hover:underline">
+                Create an account
+              </Link>
+            </>
+          )
+        ) : (
+          <>
+            Already have an account?{" "}
+            <Link href={`/login${query}`} className="font-medium text-accent hover:underline">
+              Sign in
+            </Link>
+          </>
+        )}
+      </p>
+    </form>
+  );
+}

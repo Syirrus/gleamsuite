@@ -1,0 +1,208 @@
+import { randomBytes } from "node:crypto";
+import { extractText, type FileKind } from "@gleamsuite/core";
+import { CLOSE_RELOAD, Room } from "@gleamsuite/core/sync";
+import { config } from "./config";
+import { db } from "./db";
+import { id } from "./util";
+
+const PERSIST_DEBOUNCE_MS = 1500;
+const AUTO_VERSION_MS = 10 * 60 * 1000;
+const MAX_AUTO_VERSIONS = 40;
+
+interface Entry {
+  room: Room;
+  kind: FileKind;
+  epoch: number;
+  dirty: boolean;
+  timer: NodeJS.Timeout | null;
+  lastVersionAt: number;
+  lastEditor: string | null;
+}
+
+const rooms = new Map<string, Entry>();
+const loading = new Map<string, Promise<Entry | null>>();
+
+/* ---------- Optional Redis fan-out between API replicas ---------- */
+
+const instance = randomBytes(8);
+const UPDATE = 1;
+const AWARENESS = 2;
+const RELOAD = 3;
+let pub: import("ioredis").Redis | null = null;
+let sub: import("ioredis").Redis | null = null;
+const channel = (fileId: string) => `gs:room:${fileId}`;
+
+export async function initRooms(): Promise<void> {
+  if (!config.redisUrl) return;
+  const { Redis } = await import("ioredis");
+  pub = new Redis(config.redisUrl);
+  sub = new Redis(config.redisUrl);
+  sub.on("messageBuffer", (ch: Buffer, message: Buffer) => {
+    if (message.subarray(1, 9).equals(instance)) return;
+    const fileId = ch.toString().slice("gs:room:".length);
+    const entry = rooms.get(fileId);
+    if (!entry) return;
+    const payload = new Uint8Array(message.subarray(9));
+    const type = message[0];
+    if (type === UPDATE) entry.room.applyRemoteUpdate(payload);
+    else if (type === AWARENESS) entry.room.applyRemoteAwareness(payload);
+    else if (type === RELOAD) dropRoom(fileId, entry);
+  });
+}
+
+function publish(fileId: string, type: number, payload: Uint8Array = new Uint8Array()) {
+  if (!pub) return;
+  pub.publish(channel(fileId), Buffer.concat([Buffer.from([type]), instance, payload])).catch(() => {});
+}
+
+/* ------------------------------ Rooms ------------------------------ */
+
+async function load(fileId: string): Promise<Entry | null> {
+  const rows = await db.query<{ kind: FileKind; state: Uint8Array | null; epoch: number | null }>(
+    "select f.kind, y.state, y.epoch from files f left join ydocs y on y.file_id = f.id where f.id = $1",
+    [fileId],
+  );
+  const row = rows[0];
+  if (!row) return null;
+  const entry: Entry = {
+    kind: row.kind,
+    epoch: row.epoch ?? 0,
+    dirty: false,
+    timer: null,
+    lastVersionAt: Date.now(),
+    lastEditor: null,
+    room: null as unknown as Room,
+  };
+  entry.room = new Room(fileId, row.state ? new Uint8Array(row.state) : null, {
+    onLocalUpdate: (update) => publish(fileId, UPDATE, update),
+    onLocalAwareness: (update) => publish(fileId, AWARENESS, update),
+    onChange: () => {
+      entry.dirty = true;
+      entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
+    },
+    onEmpty: () => {
+      void persist(fileId, entry).then(() => {
+        if (entry.room.size === 0 && rooms.get(fileId) === entry) {
+          rooms.delete(fileId);
+          sub?.unsubscribe(channel(fileId)).catch(() => {});
+          entry.room.destroy();
+        }
+      });
+    },
+  });
+  rooms.set(fileId, entry);
+  if (sub) await sub.subscribe(channel(fileId));
+  return entry;
+}
+
+export async function getRoom(fileId: string): Promise<Entry | null> {
+  const existing = rooms.get(fileId);
+  if (existing) return existing;
+  let pending = loading.get(fileId);
+  if (!pending) {
+    pending = load(fileId).finally(() => loading.delete(fileId));
+    loading.set(fileId, pending);
+  }
+  return pending;
+}
+
+/** Current document epoch; bumps whenever a version is restored. */
+export async function currentEpoch(fileId: string): Promise<number> {
+  const live = rooms.get(fileId);
+  if (live) return live.epoch;
+  const rows = await db.query<{ epoch: number }>("select epoch from ydocs where file_id = $1", [fileId]);
+  return rows[0]?.epoch ?? 0;
+}
+
+export function noteEditor(fileId: string, userId: string | null): void {
+  const entry = rooms.get(fileId);
+  if (entry && userId) entry.lastEditor = userId;
+}
+
+async function persist(fileId: string, entry: Entry): Promise<void> {
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.timer = null;
+  if (!entry.dirty) return;
+  entry.dirty = false;
+  const state = Buffer.from(entry.room.encodeState());
+  try {
+    await db.query(
+      `insert into ydocs (file_id, state, epoch, updated_at) values ($1, $2, $3, now())
+       on conflict (file_id) do update set state = excluded.state, updated_at = now()`,
+      [fileId, state, entry.epoch],
+    );
+    await db.query("update files set size = $2, search_text = $3, updated_at = now() where id = $1", [
+      fileId,
+      state.length,
+      extractText(entry.kind, entry.room.doc),
+    ]);
+    if (Date.now() - entry.lastVersionAt > AUTO_VERSION_MS) {
+      entry.lastVersionAt = Date.now();
+      await saveVersion(fileId, state, null, entry.lastEditor);
+    }
+  } catch (err) {
+    entry.dirty = true;
+    console.error(`[rooms] failed to persist ${fileId}:`, err);
+  }
+}
+
+export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null): Promise<void> {
+  await db.query("insert into file_versions (id, file_id, label, size, snapshot, created_by) values ($1, $2, $3, $4, $5, $6)", [
+    id(),
+    fileId,
+    label,
+    state.length,
+    state,
+    userId,
+  ]);
+  // Keep named versions forever; cap the automatic ones.
+  await db.query(
+    `delete from file_versions where id in (
+       select id from file_versions where file_id = $1 and label is null and snapshot is not null
+       order by created_at desc offset $2
+     )`,
+    [fileId, MAX_AUTO_VERSIONS],
+  );
+}
+
+/** Latest state of a document, flushing pending edits first. */
+export async function currentState(fileId: string): Promise<Buffer | null> {
+  const live = rooms.get(fileId);
+  if (live) {
+    await persist(fileId, live);
+    return Buffer.from(live.room.encodeState());
+  }
+  const rows = await db.query<{ state: Uint8Array }>("select state from ydocs where file_id = $1", [fileId]);
+  return rows[0] ? Buffer.from(rows[0].state) : null;
+}
+
+function dropRoom(fileId: string, entry: Entry): void {
+  if (entry.timer) clearTimeout(entry.timer);
+  entry.dirty = false;
+  rooms.delete(fileId);
+  entry.room.closeAll(CLOSE_RELOAD, "document replaced");
+  entry.room.destroy();
+}
+
+/**
+ * Replaces a document with a saved snapshot. CRDT merges would bring the newer
+ * edits straight back, so the epoch is bumped and every client is told to
+ * discard its copy and reload.
+ */
+export async function replaceState(fileId: string, state: Buffer): Promise<void> {
+  const live = rooms.get(fileId);
+  if (live) await persist(fileId, live);
+  await db.query(
+    `insert into ydocs (file_id, state, epoch, updated_at) values ($1, $2, 1, now())
+     on conflict (file_id) do update set state = excluded.state, epoch = ydocs.epoch + 1, updated_at = now()`,
+    [fileId, state],
+  );
+  await db.query("update files set size = $2, updated_at = now() where id = $1", [fileId, state.length]);
+  if (live) dropRoom(fileId, live);
+  publish(fileId, RELOAD);
+}
+
+/** Flushes every open document; called on shutdown. */
+export async function flushAll(): Promise<void> {
+  await Promise.all(Array.from(rooms.entries()).map(([fileId, entry]) => persist(fileId, entry)));
+}

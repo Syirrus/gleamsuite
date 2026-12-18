@@ -1,0 +1,281 @@
+"use client";
+import * as React from "react";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import { Collaboration } from "@tiptap/extension-collaboration";
+import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
+import { TableKit } from "@tiptap/extension-table";
+import { Image } from "@tiptap/extension-image";
+import { TextAlign } from "@tiptap/extension-text-align";
+import { Color, TextStyle } from "@tiptap/extension-text-style";
+import { Highlight } from "@tiptap/extension-highlight";
+import { TaskItem, TaskList } from "@tiptap/extension-list";
+import { Youtube } from "@tiptap/extension-youtube";
+import { Placeholder, Selection } from "@tiptap/extensions";
+import {
+  Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
+  Video,
+} from "lucide-react";
+import { DOC_FRAGMENT, newId } from "@gleamsuite/core";
+import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
+import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
+import { useCollab, type Collab } from "@/lib/collab";
+import {
+  CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
+  suggestionAt, type SuggestionMode,
+} from "./extensions";
+import { imageFiles, insertImageFiles } from "./images";
+import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
+import { DocsToolbar } from "./DocsToolbar";
+import { useDocCommands, type DocCommands } from "./useDocCommands";
+import "./docs.css";
+
+const AI_CONTEXT_LIMIT = 12_000;
+
+function DocSurface({
+  collab, mode, onEditor,
+}: { collab: Collab; mode: React.RefObject<SuggestionMode>; onEditor: (editor: Editor | null) => void }) {
+  const toast = useToast();
+
+  const editor = useEditor(
+    {
+      extensions: [
+        StarterKit.configure({
+          // History comes from the shared Yjs document so undo only reverts the user's own changes.
+          undoRedo: false,
+          link: { openOnClick: collab.readOnly, autolink: true, defaultProtocol: "https" },
+        }),
+        TextStyle,
+        Color,
+        Highlight.configure({ multicolor: true }),
+        TextAlign.configure({ types: ["heading", "paragraph"] }),
+        TaskList,
+        TaskItem.configure({ nested: true }),
+        TableKit.configure({ table: { resizable: true } }),
+        Image.configure({ allowBase64: false }),
+        Youtube.configure({ nocookie: true, width: 640, height: 360 }),
+        Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),
+        Selection,
+        CommentMark,
+        createSuggestions(mode),
+        Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
+        // The whole user object is published: the header's presence list relies on its id.
+        CollaborationCaret.configure({ provider: collab.provider, user: collab.user }),
+      ],
+      editable: !collab.readOnly,
+      editorProps: {
+        attributes: { class: "docs-content", "aria-label": "Document content", spellcheck: "true" },
+        handlePaste: (view, event) => {
+          if (!view.editable) return false;
+          const files = imageFiles(event.clipboardData?.files);
+          if (!files.length || event.clipboardData?.getData("text/html")) return false;
+          event.preventDefault();
+          void insertImageFiles(view, collab.fileId, files, (m) => toast(m, "error"));
+          return true;
+        },
+        handleDrop: (view, event, _slice, moved) => {
+          if (moved || !view.editable) return false;
+          const files = imageFiles(event.dataTransfer?.files);
+          if (!files.length) return false;
+          event.preventDefault();
+          const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+          void insertImageFiles(view, collab.fileId, files, (m) => toast(m, "error"), pos);
+          return true;
+        },
+      },
+    },
+    [collab],
+  );
+
+  React.useEffect(() => {
+    onEditor(editor);
+    return () => onEditor(null);
+  }, [editor, onEditor]);
+
+  return (
+    <div className="docs-scroll">
+      <div
+        className="docs-paper"
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && editor?.isEditable) {
+            e.preventDefault();
+            editor.commands.focus("end");
+          }
+        }}
+      >
+        <EditorContent editor={editor} />
+      </div>
+    </div>
+  );
+}
+
+function DocsActions({
+  editor, collab, commands, suggesting, onSuggesting,
+}: {
+  editor: Editor | null;
+  collab: Collab;
+  commands: DocCommands;
+  suggesting: boolean;
+  onSuggesting: (on: boolean) => void;
+}) {
+  const toast = useToast();
+  const suggestions = useEditorState({
+    editor,
+    selector: ({ editor: e }) => (e ? { at: suggestionAt(e.state), any: hasSuggestions(e.state.doc) } : { at: null, any: false }),
+  }) ?? { at: null, any: false };
+
+  const canEdit = !collab.readOnly;
+  const ready = !!editor;
+  const icon = 14;
+
+  const fileItems: MenuItem[] = [
+    ...(canEdit
+      ? [
+          { label: "Import Word document (.docx)", icon: <FileUp size={icon} />, onSelect: commands.importDocx, disabled: !ready },
+          { label: "Import PDF (text only)", icon: <FileUp size={icon} />, onSelect: commands.importPdf, disabled: !ready },
+        ]
+      : []),
+    { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: canEdit },
+    { label: "Print or save as PDF", icon: <Printer size={icon} />, onSelect: commands.print, disabled: !ready },
+    { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready, separator: true },
+  ];
+
+  const insertItems: MenuItem[] = [
+    { label: "Table", icon: <Table size={icon} />, onSelect: commands.insertTable },
+    { label: "Image", icon: <ImagePlus size={icon} />, onSelect: commands.pickImage },
+    { label: "Video embed", icon: <Video size={icon} />, onSelect: commands.openEmbed },
+    { label: "Link", icon: <Link2 size={icon} />, onSelect: commands.openLink },
+    { label: "Horizontal line", icon: <Minus size={icon} />, onSelect: () => editor?.chain().focus().setHorizontalRule().run() },
+  ];
+
+  const resolve = (accept: boolean, id?: string) => {
+    if (editor && !resolveSuggestions(editor, accept, id)) toast("There is no suggestion here");
+  };
+  const tick = (on: boolean) => (on ? <Check size={icon} /> : <span />);
+  const modeItems: MenuItem[] = [
+    { label: "Editing", icon: tick(!suggesting), onSelect: () => onSuggesting(false) },
+    { label: "Suggesting", icon: tick(suggesting), onSelect: () => onSuggesting(true) },
+    { label: "Accept suggestion", icon: <span />, separator: true, disabled: !suggestions.at, onSelect: () => resolve(true, suggestions.at ?? undefined) },
+    { label: "Reject suggestion", icon: <span />, disabled: !suggestions.at, onSelect: () => resolve(false, suggestions.at ?? undefined) },
+    { label: "Accept all", icon: <span />, separator: true, disabled: !suggestions.any, onSelect: () => resolve(true) },
+    { label: "Reject all", icon: <span />, disabled: !suggestions.any, onSelect: () => resolve(false) },
+  ];
+
+  return (
+    <>
+      <Menu
+        trigger={
+          <Button variant="ghost" size="sm">
+            <FileText size={icon} /> File
+          </Button>
+        }
+        items={fileItems}
+      />
+      {canEdit && (
+        <Menu
+          trigger={
+            <Button variant="ghost" size="sm" disabled={!ready}>
+              <Plus size={icon} /> Insert
+            </Button>
+          }
+          items={insertItems}
+        />
+      )}
+      {canEdit && (
+        <Menu
+          trigger={
+            <Button variant="ghost" size="sm" disabled={!ready} className={suggesting ? "text-accent" : undefined}>
+              {suggesting ? <PencilLine size={icon} /> : <Pencil size={icon} />}
+              {suggesting ? "Suggesting" : "Editing"}
+              <ChevronDown size={12} />
+            </Button>
+          }
+          items={modeItems}
+        />
+      )}
+      {commands.dialogs}
+    </>
+  );
+}
+
+export default function DocsEditor({ fileId }: { fileId: string }) {
+  const state = useCollab(fileId);
+  const { collab } = state;
+  const [editor, setEditor] = React.useState<Editor | null>(null);
+  const [suggesting, setSuggesting] = React.useState(false);
+  const mode = React.useRef<SuggestionMode>({ enabled: false, author: "" });
+  const commands = useDocCommands(editor, collab);
+
+  React.useEffect(() => {
+    mode.current = { enabled: suggesting && !!collab && !collab.readOnly, author: collab?.user.name ?? "" };
+  }, [suggesting, collab]);
+
+  const comments = React.useMemo<CommentsConfig>(
+    () => ({
+      getAnchor: () => {
+        if (!editor || !collab) return { anchor: null, quote: null };
+        const { from, to } = editor.state.selection;
+        const quote = editor.state.doc.textBetween(from, to, " ").trim().slice(0, 500);
+        if (!quote || collab.readOnly) return { anchor: null, quote: quote || null };
+        const anchor = newId();
+        return addCommentMark(editor, anchor) ? { anchor, quote } : { anchor: null, quote };
+      },
+      onSelect: (comment) => {
+        if (!editor || !comment.anchor) return;
+        const range = commentRange(editor, comment.anchor);
+        if (!range) return;
+        if (editor.isEditable) editor.commands.setTextSelection(range);
+        const at = editor.view.domAtPos(range.from + 1).node;
+        const el = at instanceof HTMLElement ? at : at.parentElement;
+        el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      },
+      onClosed: (comment) => {
+        // Viewers and commenters cannot change the document; the server would discard the edit.
+        if (editor && collab && !collab.readOnly && comment.anchor) removeCommentMark(editor, comment.anchor);
+      },
+    }),
+    [editor, collab],
+  );
+
+  const ai = React.useMemo<AIConfig>(
+    () => ({
+      module: "docs",
+      getInput: (task) => {
+        const meta = { title: collab?.file.name ?? "" };
+        if (!editor) return { context: "", meta };
+        if (task.id === "docs.rewrite") {
+          const { from, to } = editor.state.selection;
+          return { context: editor.state.doc.textBetween(from, to, "\n"), meta };
+        }
+        return { context: editor.getText({ blockSeparator: "\n" }).slice(0, AI_CONTEXT_LIMIT), meta };
+      },
+      onApply:
+        editor && collab && !collab.readOnly
+          ? (task, text) => {
+              const html = unwrapSingleParagraph(markdownToHtml(text));
+              if (!html) return;
+              if (task.id === "docs.rewrite") editor.chain().focus().insertContent(html).run();
+              else editor.chain().focus().insertContentAt(editor.state.selection.to, html).run();
+            }
+          : undefined,
+      applyLabel: (task) => (task.id === "docs.rewrite" ? "Replace selection" : "Insert"),
+    }),
+    [editor, collab],
+  );
+
+  return (
+    <EditorChrome
+      state={state}
+      actions={
+        collab ? (
+          <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} />
+        ) : undefined
+      }
+      toolbar={editor && collab && !collab.readOnly ? <DocsToolbar editor={editor} commands={commands} /> : undefined}
+      comments={comments}
+      ai={ai}
+    >
+      {(c) => <DocSurface collab={c} mode={mode} onEditor={setEditor} />}
+    </EditorChrome>
+  );
+}

@@ -1,0 +1,191 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { config } from "./config";
+
+export interface Db {
+  query<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  /** Runs several statements without parameters (migrations). */
+  exec(sql: string): Promise<void>;
+  close(): Promise<void>;
+}
+
+/**
+ * Postgres when DATABASE_URL is set; otherwise PGlite, an embedded Postgres
+ * stored under DATA_DIR. Both speak the same SQL, so there is one schema.
+ */
+async function connect(): Promise<Db> {
+  if (config.databaseUrl) {
+    const pg = (await import("pg")).default;
+    pg.types.setTypeParser(20, Number); // int8
+    const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+    return {
+      query: async (sql, params) => (await pool.query(sql, params as any[])).rows,
+      exec: async (sql) => {
+        await pool.query(sql);
+      },
+      close: () => pool.end(),
+    };
+  }
+  const { PGlite } = await import("@electric-sql/pglite");
+  const dir = path.join(config.dataDir, "pglite");
+  mkdirSync(dir, { recursive: true });
+  const lite = new PGlite(dir);
+  await lite.waitReady;
+  return {
+    query: async (sql, params) => (await lite.query(sql, params as any[])).rows as any[],
+    exec: async (sql) => {
+      await lite.exec(sql);
+    },
+    close: () => lite.close(),
+  };
+}
+
+const MIGRATIONS: { id: string; sql: string }[] = [
+  {
+    id: "001_init",
+    sql: `
+      create table users (
+        id text primary key,
+        email text not null unique,
+        name text not null,
+        password_hash text not null,
+        is_admin boolean not null default false,
+        quota_bytes bigint not null,
+        created_at timestamptz not null default now()
+      );
+      create table sessions (
+        id text primary key,
+        user_id text not null references users(id) on delete cascade,
+        expires_at timestamptz not null
+      );
+      create table files (
+        id text primary key,
+        owner_id text not null references users(id) on delete cascade,
+        parent_id text references files(id) on delete cascade,
+        name text not null,
+        kind text not null,
+        mime text,
+        size bigint not null default 0,
+        blob_key text,
+        trashed_at timestamptz,
+        trashed_root text,
+        search_text text not null default '',
+        tsv tsvector generated always as (to_tsvector('simple', name || ' ' || search_text)) stored,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index files_parent on files(parent_id);
+      create index files_owner on files(owner_id);
+      create index files_tsv on files using gin(tsv);
+      create table ydocs (
+        file_id text primary key references files(id) on delete cascade,
+        state bytea not null,
+        epoch integer not null default 0,
+        updated_at timestamptz not null default now()
+      );
+      create table file_versions (
+        id text primary key,
+        file_id text not null references files(id) on delete cascade,
+        label text,
+        size bigint not null default 0,
+        blob_key text,
+        snapshot bytea,
+        created_by text references users(id) on delete set null,
+        created_at timestamptz not null default now()
+      );
+      create index versions_file on file_versions(file_id, created_at desc);
+      create table permissions (
+        file_id text not null references files(id) on delete cascade,
+        user_id text not null references users(id) on delete cascade,
+        role text not null,
+        primary key (file_id, user_id)
+      );
+      create index permissions_user on permissions(user_id);
+      create table share_links (
+        id text primary key,
+        file_id text not null references files(id) on delete cascade,
+        token text not null unique,
+        role text not null,
+        password_hash text,
+        expires_at timestamptz,
+        created_by text references users(id) on delete set null,
+        created_at timestamptz not null default now()
+      );
+      create table comments (
+        id text primary key,
+        file_id text not null references files(id) on delete cascade,
+        parent_id text references comments(id) on delete cascade,
+        author_id text references users(id) on delete set null,
+        author_name text not null,
+        anchor text,
+        quote text,
+        body text not null,
+        resolved boolean not null default false,
+        created_at timestamptz not null default now()
+      );
+      create index comments_file on comments(file_id, created_at);
+      create table media (
+        id text primary key,
+        file_id text not null references files(id) on delete cascade,
+        mime text not null,
+        size bigint not null,
+        blob_key text not null,
+        created_at timestamptz not null default now()
+      );
+      create table uploads (
+        id text primary key,
+        user_id text not null references users(id) on delete cascade,
+        parent_id text,
+        name text not null,
+        mime text,
+        size bigint not null,
+        chunks integer not null,
+        created_at timestamptz not null default now()
+      );
+      create table settings (
+        key text primary key,
+        value jsonb not null
+      );
+      create table ai_usage (
+        id text primary key,
+        user_id text not null references users(id) on delete cascade,
+        module text not null,
+        task text not null,
+        provider text not null,
+        model text not null,
+        input_tokens integer not null,
+        output_tokens integer not null,
+        created_at timestamptz not null default now()
+      );
+      create index ai_usage_user on ai_usage(user_id, created_at desc);
+    `,
+  },
+];
+
+export let db: Db;
+
+export async function initDb(): Promise<void> {
+  db = await connect();
+  await db.exec("create table if not exists migrations (id text primary key, applied_at timestamptz not null default now())");
+  const applied = new Set((await db.query<{ id: string }>("select id from migrations")).map((r) => r.id));
+  for (const m of MIGRATIONS) {
+    if (applied.has(m.id)) continue;
+    await db.exec(`begin; ${m.sql}; insert into migrations (id) values ('${m.id}'); commit;`);
+  }
+}
+
+export async function getSetting<T>(key: string): Promise<T | null> {
+  const rows = await db.query<{ value: T }>("select value from settings where key = $1", [key]);
+  return rows[0]?.value ?? null;
+}
+
+export async function setSetting(key: string, value: unknown): Promise<void> {
+  await db.query(
+    "insert into settings (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value",
+    [key, JSON.stringify(value)],
+  );
+}
+
+export async function deleteSetting(key: string): Promise<void> {
+  await db.query("delete from settings where key = $1", [key]);
+}

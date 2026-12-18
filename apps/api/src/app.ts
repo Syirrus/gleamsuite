@@ -1,0 +1,69 @@
+import Fastify from "fastify";
+import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
+import { ZodError } from "zod";
+import { config } from "./config";
+import { db, initDb } from "./db";
+import { initStorage } from "./storage";
+import { initRooms } from "./rooms";
+import { HttpError } from "./util";
+import { authRoutes } from "./routes/auth";
+import { fileRoutes } from "./routes/files";
+import { sharingRoutes } from "./routes/sharing";
+import { commentRoutes } from "./routes/comments";
+import { collabRoutes } from "./routes/collab";
+import { aiRoutes } from "./routes/ai";
+import { settingsRoutes } from "./routes/settings";
+
+/** Builds the HTTP + WebSocket server without listening. */
+export async function buildApp() {
+  await initDb();
+  await initStorage();
+  await initRooms();
+
+  const app = Fastify({
+    logger: { level: config.isProd ? "info" : "warn" },
+    trustProxy: true,
+    bodyLimit: 1024 * 1024,
+  });
+
+  // Uploads arrive as raw bytes with their real content type.
+  app.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+
+  await app.register(cookie);
+  await app.register(websocket, { options: { maxPayload: 64 * 1024 * 1024 } });
+
+  app.setErrorHandler((err: any, req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof ZodError) {
+      const issue = err.issues[0];
+      const field = issue?.path.join(".");
+      return reply.status(400).send({ error: issue ? (field ? `${field}: ${issue.message}` : issue.message) : "Invalid request" });
+    }
+    if (typeof err?.statusCode === "number" && err.statusCode < 500) {
+      return reply.status(err.statusCode).send({ error: err.statusCode === 413 ? "That upload is too large" : err.message });
+    }
+    req.log.error(err);
+    return reply.status(500).send({ error: "Something went wrong on the server" });
+  });
+
+  app.get("/healthz", async () => {
+    await db.query("select 1");
+    return { ok: true };
+  });
+
+  await app.register(
+    async (api) => {
+      await api.register(authRoutes);
+      await api.register(fileRoutes);
+      await api.register(sharingRoutes);
+      await api.register(commentRoutes);
+      await api.register(aiRoutes);
+      await api.register(settingsRoutes);
+    },
+    { prefix: "/api" },
+  );
+  await app.register(collabRoutes);
+
+  return app;
+}

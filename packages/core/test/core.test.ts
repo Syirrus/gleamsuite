@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST } from "../src";
+import { Room, type SyncConnection } from "../src/sync";
+import { configFromEnv, createProvider, AIError } from "../src/ai";
+
+describe("csv", () => {
+  it("round-trips quoted fields", () => {
+    const rows = [["a", "b,c", 'say "hi"'], ["1", "", "line\nbreak"]];
+    expect(parseCsv(toCsv(rows))).toEqual(rows);
+  });
+  it("handles CRLF and a trailing newline", () => {
+    expect(parseCsv("a,b\r\n1,2\r\n")).toEqual([["a", "b"], ["1", "2"]]);
+  });
+});
+
+describe("roles", () => {
+  it("orders roles", () => {
+    expect(roleAtLeast("editor", "commenter")).toBe(true);
+    expect(roleAtLeast("viewer", "commenter")).toBe(false);
+    expect(roleAtLeast(null, "viewer")).toBe(false);
+    expect(maxRole("viewer", "editor")).toBe("editor");
+    expect(maxRole(null, null)).toBe(null);
+  });
+});
+
+describe("initial state", () => {
+  it("creates a first sheet and a first slide", () => {
+    const sheet = new Y.Doc();
+    Y.applyUpdate(sheet, createInitialState("sheet")!);
+    expect(sheet.getArray(SHEETS_TABS).length).toBe(1);
+    const deck = new Y.Doc();
+    Y.applyUpdate(deck, createInitialState("slides")!);
+    expect(deck.getArray(SLIDES_LIST).length).toBe(1);
+    expect(extractText("slides", deck)).toContain("Presentation title");
+    expect(createInitialState("doc")).toBeNull();
+  });
+});
+
+describe("ai", () => {
+  it("builds module prompts", () => {
+    const p = buildPrompt("sheets.formula", { instruction: "total of column B", context: "A,B\n1,2" });
+    expect(p.system).toContain("VLOOKUP");
+    expect(p.messages[0]!.content).toContain("<sheet>");
+  });
+  it("extracts formulas and json from noisy replies", () => {
+    expect(extractFormula("```\n=SUM(B2:B9)\n```")).toBe("=SUM(B2:B9)");
+    expect(extractFormula("no formula here")).toBeNull();
+    expect(extractJson<{ a: number }>('Here: {"a": 1}')).toEqual({ a: 1 });
+  });
+  it("reads configuration from the environment", () => {
+    expect(configFromEnv({})).toBeNull();
+    expect(configFromEnv({ AI_PROVIDER: "ollama", AI_MODEL: "llama3" })).toMatchObject({ provider: "ollama", model: "llama3" });
+    expect(configFromEnv({ AI_PROVIDER: "anthropic" })!.model).toBe("claude-opus-5-5");
+    expect(() => createProvider({ provider: "custom", model: "m" })).toThrow(AIError);
+    expect(createProvider({ provider: "ollama", model: "llama3" }).id).toBe("ollama");
+  });
+});
+
+describe("sync room", () => {
+  const pipe = () => {
+    const sent: Uint8Array[] = [];
+    const conn: SyncConnection = { send: (d) => sent.push(d), close: () => {} };
+    return { conn, sent };
+  };
+
+  it("syncs two clients through a room and blocks read-only writers", async () => {
+    const { WebsocketLike } = await import("./ws-like");
+    const room = new Room("r", null);
+    const a = new WebsocketLike(room, true);
+    const b = new WebsocketLike(room, true);
+    const ro = new WebsocketLike(room, false);
+    a.doc.getText("t").insert(0, "hello");
+    expect(b.doc.getText("t").toString()).toBe("hello");
+    expect(ro.doc.getText("t").toString()).toBe("hello");
+    ro.doc.getText("t").insert(0, "nope ");
+    expect(room.doc.getText("t").toString()).toBe("hello");
+    expect(a.doc.getText("t").toString()).toBe("hello");
+    b.doc.getText("t").insert(5, " world");
+    expect(a.doc.getText("t").toString()).toBe("hello world");
+  });
+
+  it("reports emptiness", () => {
+    let empty = 0;
+    const room = new Room("r", null, { onEmpty: () => empty++ });
+    const { conn } = pipe();
+    room.connect(conn, true);
+    room.disconnect(conn);
+    expect(empty).toBe(1);
+  });
+});

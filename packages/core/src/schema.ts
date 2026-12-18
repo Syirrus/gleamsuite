@@ -1,0 +1,286 @@
+/**
+ * Shape of the shared Yjs document for each editor. Both the editors (web) and
+ * the sync server (api) import these names so they never drift apart.
+ *
+ * Docs
+ *   XmlFragment "content"            ProseMirror document
+ *
+ * Sheets
+ *   Array  "sheets"                  SheetTab[] (plain objects)
+ *   Map    "cells"                   key `${sheetId}!${row},${col}` (0-based) -> CellData
+ *   Map    "cols"                    key `${sheetId}!${col}` -> width in px
+ *   Array  "charts"                  ChartDef[]
+ *   Array  "cf"                      ConditionalFormat[]
+ *
+ * Slides
+ *   Array  "slides"                  Y.Map per slide: id, layout, background, notes, elements (Y.Map id -> SlideElement)
+ *   Map    "meta"                    theme (string), master (MasterSlide)
+ */
+import * as Y from "yjs";
+import type { FileKind } from "./types";
+
+export const DOC_FRAGMENT = "content";
+export const SHEETS_TABS = "sheets";
+export const SHEETS_CELLS = "cells";
+export const SHEETS_COLS = "cols";
+export const SHEETS_CHARTS = "charts";
+export const SHEETS_CF = "cf";
+export const SLIDES_LIST = "slides";
+export const SLIDES_META = "meta";
+
+/* ----------------------------- Sheets ----------------------------- */
+
+export interface SheetTab {
+  id: string;
+  name: string;
+}
+
+export interface CellStyle {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+  bg?: string;
+  align?: "left" | "center" | "right";
+  /** Number format. */
+  format?: "auto" | "number" | "percent" | "currency" | "text";
+}
+
+export interface CellData {
+  /** Raw input as typed: "12", "hello" or "=SUM(A1:A3)". */
+  v?: string;
+  s?: CellStyle;
+}
+
+export const cellKey = (sheetId: string, row: number, col: number) => `${sheetId}!${row},${col}`;
+
+export function parseCellKey(key: string): { sheetId: string; row: number; col: number } | null {
+  const bang = key.lastIndexOf("!");
+  if (bang < 0) return null;
+  const [r, c] = key.slice(bang + 1).split(",");
+  const row = Number(r);
+  const col = Number(c);
+  if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+  return { sheetId: key.slice(0, bang), row, col };
+}
+
+export interface CellRange {
+  r1: number;
+  c1: number;
+  r2: number;
+  c2: number;
+}
+
+export interface ChartDef {
+  id: string;
+  sheetId: string;
+  type: "bar" | "line" | "pie";
+  title: string;
+  /** First column = labels, remaining columns = series; first row = headers. */
+  range: CellRange;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ConditionalFormat {
+  id: string;
+  sheetId: string;
+  range: CellRange;
+  op: "gt" | "lt" | "eq" | "neq" | "between" | "contains" | "empty" | "notEmpty";
+  a?: string;
+  b?: string;
+  bg?: string;
+  color?: string;
+  bold?: boolean;
+}
+
+/* ----------------------------- Slides ----------------------------- */
+
+export const SLIDE_W = 960;
+export const SLIDE_H = 540;
+
+export type SlideElementType = "text" | "rect" | "ellipse" | "image" | "video" | "audio";
+
+export interface SlideElement {
+  id: string;
+  type: SlideElementType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Stacking order; higher is in front. */
+  z: number;
+  rotation?: number;
+  /** Text content (text elements; also allowed inside shapes). */
+  text?: string;
+  /** Media URL for image / video / audio. */
+  src?: string;
+  /** Placeholder role filled from the master slide styling. */
+  role?: "title" | "subtitle" | "body";
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  align?: "left" | "center" | "right";
+  color?: string;
+  fill?: string;
+  stroke?: string;
+}
+
+export type SlideLayout = "title" | "title-content" | "two-column" | "section" | "blank";
+
+export interface MasterSlide {
+  background: string;
+  titleColor: string;
+  bodyColor: string;
+  accent: string;
+  titleFont: string;
+  bodyFont: string;
+  /** Text repeated at the bottom of every slide. */
+  footer: string;
+  showSlideNumber: boolean;
+}
+
+export interface SlideTheme {
+  id: string;
+  name: string;
+  master: MasterSlide;
+}
+
+export const SLIDE_THEMES: SlideTheme[] = [
+  {
+    id: "paper",
+    name: "Paper",
+    master: {
+      background: "#ffffff", titleColor: "#1a1a1a", bodyColor: "#3d3d3d", accent: "#2b6cb0",
+      titleFont: "Georgia, 'Times New Roman', serif", bodyFont: "system-ui, sans-serif",
+      footer: "", showSlideNumber: true,
+    },
+  },
+  {
+    id: "midnight",
+    name: "Midnight",
+    master: {
+      background: "#14171f", titleColor: "#f5f1e8", bodyColor: "#c9c5bb", accent: "#e0a458",
+      titleFont: "system-ui, sans-serif", bodyFont: "system-ui, sans-serif",
+      footer: "", showSlideNumber: true,
+    },
+  },
+  {
+    id: "meadow",
+    name: "Meadow",
+    master: {
+      background: "#f3f6ee", titleColor: "#23402b", bodyColor: "#3f5745", accent: "#c8553d",
+      titleFont: "Georgia, 'Times New Roman', serif", bodyFont: "system-ui, sans-serif",
+      footer: "", showSlideNumber: false,
+    },
+  },
+  {
+    id: "signal",
+    name: "Signal",
+    master: {
+      background: "#fff8ee", titleColor: "#7a1f1f", bodyColor: "#40312b", accent: "#d9480f",
+      titleFont: "'Helvetica Neue', Arial, sans-serif", bodyFont: "'Helvetica Neue', Arial, sans-serif",
+      footer: "", showSlideNumber: true,
+    },
+  },
+];
+
+export const newId = () =>
+  Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6);
+
+/** Elements a new slide starts with for a given layout. */
+export function layoutElements(layout: SlideLayout): SlideElement[] {
+  const el = (partial: Omit<SlideElement, "id" | "z" | "type"> & { type?: SlideElementType }, z: number): SlideElement => ({
+    id: newId(), type: "text", z, ...partial,
+  });
+  switch (layout) {
+    case "title":
+      return [
+        el({ role: "title", x: 80, y: 170, w: 800, h: 110, text: "Presentation title", fontSize: 54, bold: true, align: "center" }, 1),
+        el({ role: "subtitle", x: 160, y: 300, w: 640, h: 60, text: "Subtitle", fontSize: 24, align: "center" }, 2),
+      ];
+    case "title-content":
+      return [
+        el({ role: "title", x: 60, y: 40, w: 840, h: 70, text: "Slide title", fontSize: 36, bold: true }, 1),
+        el({ role: "body", x: 60, y: 130, w: 840, h: 340, text: "Add your content", fontSize: 22 }, 2),
+      ];
+    case "two-column":
+      return [
+        el({ role: "title", x: 60, y: 40, w: 840, h: 70, text: "Slide title", fontSize: 36, bold: true }, 1),
+        el({ role: "body", x: 60, y: 130, w: 405, h: 340, text: "Left column", fontSize: 20 }, 2),
+        el({ role: "body", x: 495, y: 130, w: 405, h: 340, text: "Right column", fontSize: 20 }, 3),
+      ];
+    case "section":
+      return [
+        el({ role: "title", x: 80, y: 210, w: 800, h: 90, text: "Section title", fontSize: 46, bold: true }, 1),
+      ];
+    default:
+      return [];
+  }
+}
+
+/** Builds the Y.Map for a new slide. Must be inserted into a document before reading. */
+export function createSlide(layout: SlideLayout): Y.Map<unknown> {
+  const slide = new Y.Map<unknown>();
+  slide.set("id", newId());
+  slide.set("layout", layout);
+  slide.set("background", "");
+  slide.set("notes", "");
+  const elements = new Y.Map<SlideElement>();
+  for (const e of layoutElements(layout)) elements.set(e.id, e);
+  slide.set("elements", elements);
+  return slide;
+}
+
+/* ------------------------ Initial state & text ------------------------ */
+
+/** Encoded Yjs state a newly created file of this kind starts from. */
+export function createInitialState(kind: FileKind): Uint8Array | null {
+  if (kind !== "sheet" && kind !== "slides") return null;
+  const doc = new Y.Doc();
+  if (kind === "sheet") {
+    doc.getArray<SheetTab>(SHEETS_TABS).push([{ id: "s1", name: "Sheet1" }]);
+  } else {
+    const meta = doc.getMap(SLIDES_META);
+    meta.set("theme", SLIDE_THEMES[0]!.id);
+    meta.set("master", SLIDE_THEMES[0]!.master);
+    doc.getArray(SLIDES_LIST).push([createSlide("title")]);
+  }
+  const state = Y.encodeStateAsUpdate(doc);
+  doc.destroy();
+  return state;
+}
+
+function xmlText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, out: string[]): void {
+  if (node instanceof Y.XmlText) {
+    out.push(node.toString().replace(/<[^>]+>/g, ""));
+    return;
+  }
+  if (node instanceof Y.XmlHook) return;
+  for (const child of node.toArray()) xmlText(child as Y.XmlElement | Y.XmlText, out);
+  out.push("\n");
+}
+
+/** Plain text of a collaborative document, used for full-text search. */
+export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string {
+  const out: string[] = [];
+  if (kind === "doc") {
+    xmlText(doc.getXmlFragment(DOC_FRAGMENT), out);
+  } else if (kind === "sheet") {
+    doc.getMap<CellData>(SHEETS_CELLS).forEach((cell) => {
+      if (cell?.v && !cell.v.startsWith("=")) out.push(cell.v, " ");
+    });
+  } else if (kind === "slides") {
+    doc.getArray<Y.Map<unknown>>(SLIDES_LIST).forEach((slide) => {
+      const elements = slide.get("elements") as Y.Map<SlideElement> | undefined;
+      elements?.forEach((e) => {
+        if (e.text) out.push(e.text, "\n");
+      });
+      const notes = slide.get("notes");
+      if (typeof notes === "string" && notes) out.push(notes, "\n");
+    });
+  }
+  return out.join("").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n").trim().slice(0, limit);
+}

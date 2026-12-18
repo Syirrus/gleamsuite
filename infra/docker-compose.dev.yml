@@ -1,0 +1,35 @@
+# Backing services only, for developing against real Postgres / Redis / MinIO
+# while running the apps with `npm run dev`.
+#   docker compose -f infra/docker-compose.dev.yml up -d
+# Then set in .env:
+#   DATABASE_URL=postgres://gleam:gleam@localhost:5432/gleamsuite
+#   REDIS_URL=redis://localhost:6379
+#   S3_ENDPOINT=http://localhost:9000  S3_ACCESS_KEY=gleamsuite  S3_SECRET_KEY=gleamsuite-secret
+name: gleamsuite-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: gleam
+      POSTGRES_PASSWORD: gleam
+      POSTGRES_DB: gleamsuite
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: gleamsuite
+      MINIO_ROOT_PASSWORD: gleamsuite-secret
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+volumes:
+  pgdata:
+  miniodata:

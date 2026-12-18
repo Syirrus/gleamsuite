@@ -1,0 +1,317 @@
+import * as Y from "yjs";
+import {
+  SLIDES_LIST,
+  SLIDES_META,
+  SLIDE_H,
+  SLIDE_THEMES,
+  SLIDE_W,
+  layoutElements,
+  newId,
+  type MasterSlide,
+  type SlideElement,
+  type SlideLayout,
+} from "@gleamsuite/core";
+
+/** Transaction origin of this user's edits; the undo manager tracks only this. */
+export const LOCAL_ORIGIN = "slides-local";
+
+export interface SlideData {
+  id: string;
+  layout: SlideLayout;
+  background: string;
+  notes: string;
+  /** Sorted back to front. */
+  elements: SlideElement[];
+}
+
+export const LAYOUTS: { id: SlideLayout; label: string }[] = [
+  { id: "title", label: "Title" },
+  { id: "title-content", label: "Title and content" },
+  { id: "two-column", label: "Two columns" },
+  { id: "section", label: "Section header" },
+  { id: "blank", label: "Blank" },
+];
+
+const LAYOUT_IDS = new Set<string>(LAYOUTS.map((l) => l.id));
+export const isLayout = (v: unknown): v is SlideLayout => typeof v === "string" && LAYOUT_IDS.has(v);
+
+export const slidesArray = (doc: Y.Doc) => doc.getArray<Y.Map<unknown>>(SLIDES_LIST);
+export const metaMap = (doc: Y.Doc) => doc.getMap<unknown>(SLIDES_META);
+
+export const DEFAULT_MASTER: MasterSlide = SLIDE_THEMES[0]!.master;
+
+function elementsMap(slide: Y.Map<unknown>): Y.Map<SlideElement> | null {
+  const els = slide.get("elements");
+  return els instanceof Y.Map ? (els as Y.Map<SlideElement>) : null;
+}
+
+export function readSlide(slide: Y.Map<unknown>): SlideData {
+  const elements: SlideElement[] = [];
+  elementsMap(slide)?.forEach((e) => {
+    if (e && typeof e === "object" && typeof e.id === "string") elements.push(e);
+  });
+  elements.sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (a.id < b.id ? -1 : 1));
+  const layout = slide.get("layout");
+  const background = slide.get("background");
+  const notes = slide.get("notes");
+  return {
+    id: String(slide.get("id") ?? ""),
+    layout: isLayout(layout) ? layout : "blank",
+    background: typeof background === "string" ? background : "",
+    notes: typeof notes === "string" ? notes : "",
+    elements,
+  };
+}
+
+export function readSlides(doc: Y.Doc): SlideData[] {
+  return slidesArray(doc).map(readSlide).filter((s) => s.id);
+}
+
+export function readMaster(doc: Y.Doc): MasterSlide {
+  const stored = metaMap(doc).get("master");
+  return stored && typeof stored === "object" ? { ...DEFAULT_MASTER, ...(stored as Partial<MasterSlide>) } : DEFAULT_MASTER;
+}
+
+export function readThemeId(doc: Y.Doc): string {
+  const theme = metaMap(doc).get("theme");
+  return typeof theme === "string" ? theme : SLIDE_THEMES[0]!.id;
+}
+
+function findSlide(doc: Y.Doc, id: string): { slide: Y.Map<unknown>; index: number } | null {
+  const arr = slidesArray(doc);
+  for (let i = 0; i < arr.length; i++) {
+    const slide = arr.get(i);
+    if (slide.get("id") === id) return { slide, index: i };
+  }
+  return null;
+}
+
+function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map<unknown> {
+  const slide = new Y.Map<unknown>();
+  slide.set("id", data.id ?? newId());
+  slide.set("layout", data.layout);
+  slide.set("background", data.background);
+  slide.set("notes", data.notes);
+  const elements = new Y.Map<SlideElement>();
+  for (const e of data.elements) elements.set(e.id, e);
+  slide.set("elements", elements);
+  return slide;
+}
+
+/** Drops keys whose value is undefined so they are not stored. */
+export function clean<T extends object>(obj: T): T {
+  const out = { ...obj } as Record<string, unknown>;
+  for (const key of Object.keys(out)) if (out[key] === undefined) delete out[key];
+  return out as T;
+}
+
+const tx = (doc: Y.Doc, fn: () => void) => doc.transact(fn, LOCAL_ORIGIN);
+
+export function addSlide(doc: Y.Doc, layout: SlideLayout, at: number): string {
+  const id = newId();
+  tx(doc, () => {
+    const arr = slidesArray(doc);
+    const slide = buildSlide({ id, layout, background: "", notes: "", elements: layoutElements(layout) });
+    arr.insert(Math.max(0, Math.min(at, arr.length)), [slide]);
+  });
+  return id;
+}
+
+export function duplicateSlide(doc: Y.Doc, id: string): string | null {
+  const found = findSlide(doc, id);
+  if (!found) return null;
+  const data = readSlide(found.slide);
+  const copyId = newId();
+  tx(doc, () => {
+    const copy = buildSlide({ ...data, id: copyId, elements: data.elements.map((e) => ({ ...e, id: newId() })) });
+    slidesArray(doc).insert(found.index + 1, [copy]);
+  });
+  return copyId;
+}
+
+export function deleteSlide(doc: Y.Doc, id: string): void {
+  const found = findSlide(doc, id);
+  if (!found) return;
+  tx(doc, () => slidesArray(doc).delete(found.index, 1));
+}
+
+export function moveSlide(doc: Y.Doc, from: number, to: number): void {
+  const arr = slidesArray(doc);
+  if (from === to || from < 0 || from >= arr.length) return;
+  // Yjs arrays cannot move an item, so the slide is re-inserted as a copy with the same id.
+  const data = readSlide(arr.get(from));
+  tx(doc, () => {
+    arr.delete(from, 1);
+    arr.insert(Math.max(0, Math.min(to, arr.length)), [buildSlide(data)]);
+  });
+}
+
+export function setSlideField(doc: Y.Doc, id: string, key: "notes" | "background", value: string): void {
+  const found = findSlide(doc, id);
+  if (!found || found.slide.get(key) === value) return;
+  tx(doc, () => found.slide.set(key, value));
+}
+
+export function putElements(doc: Y.Doc, slideId: string, elements: SlideElement[]): void {
+  const els = findSlide(doc, slideId)?.slide;
+  const map = els && elementsMap(els);
+  if (!map || elements.length === 0) return;
+  tx(doc, () => {
+    for (const e of elements) map.set(e.id, clean(e));
+  });
+}
+
+export function removeElements(doc: Y.Doc, slideId: string, ids: string[]): void {
+  const slide = findSlide(doc, slideId)?.slide;
+  const map = slide && elementsMap(slide);
+  if (!map || ids.length === 0) return;
+  tx(doc, () => {
+    for (const id of ids) map.delete(id);
+  });
+}
+
+/** Replaces the placeholders with those of `layout`, carrying over text where roles match. */
+export function applyLayout(doc: Y.Doc, slideId: string, layout: SlideLayout): void {
+  const found = findSlide(doc, slideId);
+  const map = found && elementsMap(found.slide);
+  if (!found || !map) return;
+  const existing = readSlide(found.slide).elements.filter((e) => e.role);
+  const used = new Set<string>();
+  const next = layoutElements(layout).map((placeholder) => {
+    const match = existing.find((e) => e.role === placeholder.role && !used.has(e.id));
+    if (!match) return placeholder;
+    used.add(match.id);
+    return { ...placeholder, text: match.text ?? placeholder.text };
+  });
+  tx(doc, () => {
+    for (const e of existing) map.delete(e.id);
+    for (const e of next) map.set(e.id, e);
+    found.slide.set("layout", layout);
+  });
+}
+
+export function replaceElements(doc: Y.Doc, slideId: string, layout: SlideLayout, elements: SlideElement[]): void {
+  const found = findSlide(doc, slideId);
+  const map = found && elementsMap(found.slide);
+  if (!found || !map) return;
+  tx(doc, () => {
+    for (const key of Array.from(map.keys())) map.delete(key);
+    for (const e of elements) map.set(e.id, clean(e));
+    found.slide.set("layout", layout);
+  });
+}
+
+export interface OutlineEntry {
+  title: string;
+  bullets: string[];
+  notes: string;
+}
+
+export function appendOutline(doc: Y.Doc, entries: OutlineEntry[]): string | null {
+  let first: string | null = null;
+  tx(doc, () => {
+    const slides = entries.map((entry) => {
+      const elements = layoutElements("title-content").map((e) =>
+        e.role === "title" ? { ...e, text: entry.title } : { ...e, text: entry.bullets.join("\n") },
+      );
+      const id = newId();
+      first ??= id;
+      return buildSlide({ id, layout: "title-content", background: "", notes: entry.notes, elements });
+    });
+    slidesArray(doc).push(slides);
+  });
+  return first;
+}
+
+export function setMaster(doc: Y.Doc, master: MasterSlide, themeId?: string): void {
+  tx(doc, () => {
+    const meta = metaMap(doc);
+    meta.set("master", { ...master });
+    if (themeId) meta.set("theme", themeId);
+  });
+}
+
+/** Moves the given elements one step forward (dir 1) or backward (dir -1) in the stacking order. */
+export function reorderZ(doc: Y.Doc, slide: SlideData, ids: string[], dir: 1 | -1): void {
+  const order = [...slide.elements];
+  const picked = new Set(ids);
+  if (dir === 1) {
+    for (let i = order.length - 2; i >= 0; i--) {
+      if (picked.has(order[i]!.id) && !picked.has(order[i + 1]!.id)) [order[i], order[i + 1]] = [order[i + 1]!, order[i]!];
+    }
+  } else {
+    for (let i = 1; i < order.length; i++) {
+      if (picked.has(order[i]!.id) && !picked.has(order[i - 1]!.id)) [order[i], order[i - 1]] = [order[i - 1]!, order[i]!];
+    }
+  }
+  putElements(doc, slide.id, order.flatMap((e, i) => (e.z === i + 1 ? [] : [{ ...e, z: i + 1 }])));
+}
+
+export const nextZ = (slide: SlideData) => slide.elements.reduce((max, e) => Math.max(max, e.z ?? 0), 0) + 1;
+
+/* ----------------------------- Styling ----------------------------- */
+
+export const isShape = (el: SlideElement) => el.type === "rect" || el.type === "ellipse";
+export const hasText = (el: SlideElement) => el.type === "text" || isShape(el);
+export const isMedia = (el: SlideElement) => el.type === "video" || el.type === "audio";
+export const isNoColor = (c: string | undefined) => !c || c === "none" || c === "transparent";
+
+/** Normalises a CSS hex colour to `#rrggbb`; other formats fall back. */
+export function toHex6(color: string | undefined, fallback = "#000000"): string {
+  if (!color) return fallback;
+  const c = color.trim();
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
+  if (/^#[0-9a-f]{8}$/i.test(c)) return c.slice(0, 7).toLowerCase();
+  if (/^#[0-9a-f]{3,4}$/i.test(c)) return `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}`.toLowerCase();
+  const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
+  if (rgb) return `#${[rgb[1], rgb[2], rgb[3]].map((n) => Math.min(255, Number(n)).toString(16).padStart(2, "0")).join("")}`;
+  return fallback;
+}
+
+function readableOn(background: string): string {
+  const hex = toHex6(background, "#888888");
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return (r! * 299 + g! * 587 + b! * 114) / 1000 > 150 ? "#1a1a1a" : "#ffffff";
+}
+
+/** Fill of an element after master defaults: shapes fall back to the accent colour. */
+export function resolveFill(el: SlideElement, master: MasterSlide): string | null {
+  if (isShape(el)) return el.fill === undefined ? master.accent : isNoColor(el.fill) ? null : el.fill;
+  return isNoColor(el.fill) ? null : el.fill!;
+}
+
+export interface ResolvedText {
+  color: string;
+  fontFamily: string;
+  fontSize: number;
+  align: "left" | "center" | "right";
+  bold: boolean;
+  italic: boolean;
+}
+
+export function resolveText(el: SlideElement, master: MasterSlide): ResolvedText {
+  const shape = isShape(el);
+  const fill = resolveFill(el, master);
+  const fallback = shape && fill ? readableOn(fill) : el.role === "title" ? master.titleColor : master.bodyColor;
+  return {
+    color: el.color ?? fallback,
+    fontFamily: el.role === "title" ? master.titleFont : master.bodyFont,
+    fontSize: el.fontSize ?? (shape ? 18 : 20),
+    align: el.align ?? (shape ? "center" : "left"),
+    bold: !!el.bold,
+    italic: !!el.italic,
+  };
+}
+
+export const TEXT_PAD_X = 8;
+export const TEXT_PAD_Y = 6;
+export const LINE_HEIGHT = 1.25;
+
+export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+
+/** Keeps a box inside the canvas with sane dimensions. */
+export function clampBox(box: { x: number; y: number; w: number; h: number }) {
+  const w = clamp(Math.round(box.w), 10, SLIDE_W);
+  const h = clamp(Math.round(box.h), 10, SLIDE_H);
+  return { x: clamp(Math.round(box.x), 0, SLIDE_W - w), y: clamp(Math.round(box.y), 0, SLIDE_H - h), w, h };
+}

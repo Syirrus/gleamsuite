@@ -1,0 +1,247 @@
+"use client";
+import * as React from "react";
+import {
+  AlignCenter, AlignLeft, AlignRight, Ban, Baseline, Bold, BringToFront, Circle, Film, ImageIcon, Italic,
+  LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper,
+} from "lucide-react";
+import type { MasterSlide, SlideElement, SlideLayout } from "@gleamsuite/core";
+import { Button, IconButton, Menu, Select } from "@gleamsuite/ui";
+import { ToolbarDivider } from "@/components/editor/EditorChrome";
+import { LAYOUTS, hasText, resolveFill, resolveText, toHex6, type SlideData } from "./model";
+
+export type MediaKind = "image" | "video" | "audio";
+
+export interface SlidesToolbarProps {
+  slide: SlideData | undefined;
+  master: MasterSlide;
+  selected: SlideElement[];
+  onUndo: () => void;
+  onRedo: () => void;
+  onInsert: (type: "text" | "rect" | "ellipse") => void;
+  onFiles: (files: File[]) => void;
+  onMediaUrl: (kind: MediaKind) => void;
+  onPatch: (patch: Partial<SlideElement>) => void;
+  onOrder: (dir: 1 | -1) => void;
+  onDelete: () => void;
+  onLayout: (layout: SlideLayout) => void;
+  onBackground: (color: string) => void;
+}
+
+const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 96];
+const ACCEPT: Record<MediaKind, string> = { image: "image/*", video: "video/*", audio: "audio/*" };
+
+function ColorControl({
+  label, value, disabled, onChange, children,
+}: { label: string; value: string; disabled?: boolean; onChange: (color: string) => void; children: React.ReactNode }) {
+  return (
+    <label
+      title={label}
+      className={
+        "relative inline-flex h-8 w-8 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md hover:bg-surface-2 focus-within:outline-2 focus-within:outline-accent" +
+        (disabled ? " pointer-events-none opacity-40" : "")
+      }
+    >
+      {children}
+      <span className="h-1 w-4 rounded-sm ring-1 ring-border" style={{ background: value }} />
+      <input
+        type="color"
+        aria-label={label}
+        disabled={disabled}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+      />
+    </label>
+  );
+}
+
+export function SlidesToolbar({
+  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onDelete, onLayout, onBackground,
+}: SlidesToolbarProps) {
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const [accept, setAccept] = React.useState(ACCEPT.image);
+
+  const pick = (kind: MediaKind) => {
+    setAccept(ACCEPT[kind]);
+    // Wait for the accept attribute to update before opening the picker.
+    setTimeout(() => fileRef.current?.click(), 0);
+  };
+
+  const first = selected[0];
+  const textual = selected.filter(hasText);
+  const firstText = textual[0];
+  const text = firstText ? resolveText(firstText, master) : null;
+  const fillable = textual;
+  const noSlide = !slide;
+  const sizes = text && !FONT_SIZES.includes(text.fontSize) ? [...FONT_SIZES, text.fontSize].sort((a, b) => a - b) : FONT_SIZES;
+
+  return (
+    <>
+      <IconButton label="Undo" onClick={onUndo}>
+        <Undo2 size={16} />
+      </IconButton>
+      <IconButton label="Redo" onClick={onRedo}>
+        <Redo2 size={16} />
+      </IconButton>
+      <ToolbarDivider />
+
+      <IconButton label="Insert text box" disabled={noSlide} onClick={() => onInsert("text")}>
+        <Type size={16} />
+      </IconButton>
+      <IconButton label="Insert rectangle" disabled={noSlide} onClick={() => onInsert("rect")}>
+        <Square size={16} />
+      </IconButton>
+      <IconButton label="Insert ellipse" disabled={noSlide} onClick={() => onInsert("ellipse")}>
+        <Circle size={16} />
+      </IconButton>
+      <Menu
+        trigger={
+          <IconButton label="Insert image" disabled={noSlide}>
+            <ImageIcon size={16} />
+          </IconButton>
+        }
+        items={[
+          { label: "Upload image", onSelect: () => pick("image") },
+          { label: "Image from URL", onSelect: () => onMediaUrl("image") },
+        ]}
+      />
+      <Menu
+        trigger={
+          <IconButton label="Insert video" disabled={noSlide}>
+            <Film size={16} />
+          </IconButton>
+        }
+        items={[
+          { label: "Upload video", onSelect: () => pick("video") },
+          { label: "Video from URL", onSelect: () => onMediaUrl("video") },
+        ]}
+      />
+      <Menu
+        trigger={
+          <IconButton label="Insert audio" disabled={noSlide}>
+            <Music size={16} />
+          </IconButton>
+        }
+        items={[
+          { label: "Upload audio", onSelect: () => pick("audio") },
+          { label: "Audio from URL", onSelect: () => onMediaUrl("audio") },
+        ]}
+      />
+      <input
+        ref={fileRef}
+        type="file"
+        accept={accept}
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+      <ToolbarDivider />
+
+      <Select
+        aria-label="Font size"
+        className="h-8 w-[4.5rem]"
+        disabled={!text}
+        value={text ? String(text.fontSize) : ""}
+        onChange={(e) => onPatch({ fontSize: Number(e.target.value) })}
+      >
+        {!text && <option value="">Size</option>}
+        {sizes.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </Select>
+      <IconButton label="Bold" disabled={!text} active={!!text?.bold} onClick={() => onPatch({ bold: !text?.bold })}>
+        <Bold size={16} />
+      </IconButton>
+      <IconButton label="Italic" disabled={!text} active={!!text?.italic} onClick={() => onPatch({ italic: !text?.italic })}>
+        <Italic size={16} />
+      </IconButton>
+      <IconButton label="Align left" disabled={!text} active={text?.align === "left"} onClick={() => onPatch({ align: "left" })}>
+        <AlignLeft size={16} />
+      </IconButton>
+      <IconButton label="Align center" disabled={!text} active={text?.align === "center"} onClick={() => onPatch({ align: "center" })}>
+        <AlignCenter size={16} />
+      </IconButton>
+      <IconButton label="Align right" disabled={!text} active={text?.align === "right"} onClick={() => onPatch({ align: "right" })}>
+        <AlignRight size={16} />
+      </IconButton>
+      <ColorControl label="Text color" disabled={!text} value={toHex6(text?.color, "#000000")} onChange={(color) => onPatch({ color })}>
+        <Baseline size={15} />
+      </ColorControl>
+      <ColorControl
+        label="Fill color"
+        disabled={fillable.length === 0}
+        value={toHex6((firstText && resolveFill(firstText, master)) ?? undefined, "#ffffff")}
+        onChange={(fill) => onPatch({ fill })}
+      >
+        <PaintBucket size={15} />
+      </ColorControl>
+      <ColorControl
+        label="Border color"
+        disabled={fillable.length === 0}
+        value={toHex6(firstText?.stroke, "#000000")}
+        onChange={(stroke) => onPatch({ stroke })}
+      >
+        <PenLine size={15} />
+      </ColorControl>
+      <Menu
+        trigger={
+          <IconButton label="Remove fill or border" disabled={fillable.length === 0}>
+            <Ban size={15} />
+          </IconButton>
+        }
+        items={[
+          { label: "No fill", onSelect: () => onPatch({ fill: "none" }) },
+          { label: "No border", onSelect: () => onPatch({ stroke: undefined }) },
+          {
+            label: "Use theme colors",
+            separator: true,
+            onSelect: () => onPatch({ fill: undefined, stroke: undefined, color: undefined }),
+          },
+        ]}
+      />
+      <ToolbarDivider />
+
+      <IconButton label="Bring forward" disabled={!first} onClick={() => onOrder(1)}>
+        <BringToFront size={16} />
+      </IconButton>
+      <IconButton label="Send backward" disabled={!first} onClick={() => onOrder(-1)}>
+        <SendToBack size={16} />
+      </IconButton>
+      <IconButton label="Delete element" disabled={!first} onClick={onDelete}>
+        <Trash2 size={16} />
+      </IconButton>
+      <ToolbarDivider />
+
+      <Menu
+        trigger={
+          <Button variant="ghost" size="sm" disabled={noSlide} className="h-8">
+            <LayoutTemplate size={15} /> Layout
+          </Button>
+        }
+        items={LAYOUTS.map((l) => ({
+          label: slide?.layout === l.id ? `${l.label} (current)` : l.label,
+          onSelect: () => onLayout(l.id),
+        }))}
+      />
+      <ColorControl
+        label="Slide background"
+        disabled={noSlide}
+        value={toHex6(slide?.background || master.background, "#ffffff")}
+        onChange={onBackground}
+      >
+        <Wallpaper size={15} />
+      </ColorControl>
+      {slide?.background && (
+        <Button variant="ghost" size="sm" className="h-8" onClick={() => onBackground("")}>
+          Use theme background
+        </Button>
+      )}
+    </>
+  );
+}

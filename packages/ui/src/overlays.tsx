@@ -1,0 +1,218 @@
+"use client";
+import * as React from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import { cn } from "./cn";
+import { IconButton } from "./controls";
+
+export interface DialogProps {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  /** Tailwind max-width class. */
+  width?: string;
+}
+
+/** Modal dialog built on the native <dialog> element (focus trap and Escape for free). */
+export function Dialog({ open, onClose, title, children, footer, width = "max-w-lg" }: DialogProps) {
+  const ref = React.useRef<HTMLDialogElement>(null);
+
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (open && !el.open) {
+      el.showModal();
+      // showModal() focuses the first control, which is the Close button; prefer the first field.
+      el.querySelector<HTMLElement>("[data-dialog-body] input:not([type=hidden]):not([hidden]), [data-dialog-body] textarea")?.focus();
+    }
+    if (!open && el.open) el.close();
+  }, [open]);
+
+  if (!open) return null;
+  return (
+    <dialog
+      ref={ref}
+      onClose={onClose}
+      onClick={(e) => {
+        if (e.target === ref.current) onClose();
+      }}
+      className={cn(
+        "m-auto w-[calc(100%-2rem)] rounded-xl border border-border bg-surface p-0 text-text shadow-2xl backdrop:bg-black/40",
+        width,
+      )}
+    >
+      <div className="flex max-h-[85vh] flex-col">
+        <header className="flex items-center justify-between gap-4 border-b border-border px-5 py-3">
+          <h2 className="text-base font-semibold">{title}</h2>
+          <IconButton label="Close" onClick={onClose}>
+            <X size={16} />
+          </IconButton>
+        </header>
+        <div data-dialog-body className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <footer className="flex justify-end gap-2 border-t border-border px-5 py-3">{footer}</footer>}
+      </div>
+    </dialog>
+  );
+}
+
+export interface MenuItem {
+  label: string;
+  icon?: React.ReactNode;
+  onSelect?: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  /** Renders a divider above this item. */
+  separator?: boolean;
+  shortcut?: string;
+}
+
+export interface MenuProps {
+  /** Element that opens the menu; receives the click handler. */
+  trigger: React.ReactElement<{ onClick?: React.MouseEventHandler; "aria-expanded"?: boolean; "aria-haspopup"?: string }>;
+  items: MenuItem[];
+  align?: "start" | "end";
+}
+
+/** Dropdown menu positioned under its trigger. */
+export function Menu({ trigger, items, align = "start" }: MenuProps) {
+  const [pos, setPos] = React.useState<{ x: number; y: number } | null>(null);
+  const anchor = React.useRef<HTMLSpanElement>(null);
+
+  const open = () => {
+    const rect = anchor.current!.getBoundingClientRect();
+    setPos({ x: align === "end" ? rect.right : rect.left, y: rect.bottom + 4 });
+  };
+
+  return (
+    <>
+      <span ref={anchor} className="inline-flex">
+        {React.cloneElement(trigger, {
+          onClick: () => (pos ? setPos(null) : open()),
+          "aria-expanded": !!pos,
+          "aria-haspopup": "menu",
+        })}
+      </span>
+      {pos && <MenuPopup x={pos.x} y={pos.y} align={align} items={items} onClose={() => setPos(null)} />}
+    </>
+  );
+}
+
+/** The floating list itself; use directly for context menus. */
+export function MenuPopup({
+  x, y, items, onClose, align = "start",
+}: { x: number; y: number; items: MenuItem[]; onClose: () => void; align?: "start" | "end" }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const [style, setStyle] = React.useState<React.CSSProperties>({ left: x, top: y, visibility: "hidden" });
+
+  React.useLayoutEffect(() => {
+    const el = ref.current!;
+    const { width, height } = el.getBoundingClientRect();
+    let left = align === "end" ? x - width : x;
+    let top = y;
+    left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+    if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8);
+    setStyle({ left, top });
+    el.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [x, y, align]);
+
+  React.useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+        const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(i + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
+      }
+    };
+    // Defer so the click that opened the menu does not close it.
+    const t = setTimeout(() => document.addEventListener("mousedown", onDown), 0);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      ref={ref}
+      role="menu"
+      style={style}
+      className="fixed z-[100] min-w-44 rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
+    >
+      {items.map((item, i) => (
+        <React.Fragment key={i}>
+          {item.separator && <div className="my-1 border-t border-border" />}
+          <button
+            role="menuitem"
+            type="button"
+            disabled={item.disabled}
+            onClick={() => {
+              onClose();
+              item.onSelect?.();
+            }}
+            className={cn(
+              "flex w-full items-center gap-2.5 px-3 py-1.5 text-left hover:bg-surface-2 focus:bg-surface-2 focus:outline-none",
+              "disabled:pointer-events-none disabled:opacity-40",
+              item.danger && "text-danger",
+            )}
+          >
+            {item.icon && <span className="flex w-4 shrink-0 justify-center text-muted">{item.icon}</span>}
+            <span className="flex-1 whitespace-nowrap">{item.label}</span>
+            {item.shortcut && <span className="text-xs text-muted">{item.shortcut}</span>}
+          </button>
+        </React.Fragment>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+/* ------------------------------ Toasts ------------------------------ */
+
+interface Toast {
+  id: number;
+  message: string;
+  tone: "info" | "error";
+}
+
+const ToastContext = React.createContext<(message: string, tone?: Toast["tone"]) => void>(() => {});
+
+export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const [toasts, setToasts] = React.useState<Toast[]>([]);
+  const push = React.useCallback((message: string, tone: Toast["tone"] = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [...t, { id, message, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 6000 : 3500);
+  }, []);
+  return (
+    <ToastContext.Provider value={push}>
+      {children}
+      <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={cn(
+              "pointer-events-auto max-w-md rounded-lg px-4 py-2 text-sm shadow-lg",
+              t.tone === "error" ? "bg-danger text-white" : "bg-text text-bg",
+            )}
+          >
+            {t.message}
+          </div>
+        ))}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+/** Returns `toast(message, tone?)`. */
+export function useToast() {
+  return React.useContext(ToastContext);
+}

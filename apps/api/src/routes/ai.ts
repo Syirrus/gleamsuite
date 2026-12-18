@@ -1,0 +1,184 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { AI_TASKS, buildPrompt, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
+import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
+import { getCtx, requireAdmin, requireUser } from "../auth";
+import { requireAccess } from "../access";
+import { db, deleteSetting, getSetting, setSetting } from "../db";
+import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
+
+interface StoredAI {
+  provider: AIProviderId;
+  model: string;
+  baseUrl?: string;
+  apiKeyEnc?: string;
+}
+
+const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
+const allowRequest = rateLimiter(30, 60 * 1000);
+
+/** Workspace settings win over environment variables. */
+async function resolveConfig(): Promise<{ config: AIProviderConfig | null; source: AIPublicConfig["source"] }> {
+  const stored = await getSetting<StoredAI>("ai");
+  if (stored?.provider) {
+    return {
+      source: "settings",
+      config: {
+        provider: stored.provider,
+        model: stored.model || PROVIDER_DEFAULTS[stored.provider].model,
+        baseUrl: stored.baseUrl || undefined,
+        apiKey: stored.apiKeyEnc ? (decrypt(stored.apiKeyEnc) ?? undefined) : undefined,
+      },
+    };
+  }
+  const fromEnv = configFromEnv();
+  return fromEnv ? { config: fromEnv, source: "env" } : { config: null, source: "none" };
+}
+
+function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): AIPublicConfig {
+  const c = resolved.config;
+  return {
+    configured: !!c,
+    provider: c?.provider ?? null,
+    model: c?.model ?? null,
+    baseUrl: c?.baseUrl ?? null,
+    hasApiKey: !!c?.apiKey,
+    source: resolved.source,
+  };
+}
+
+export async function aiRoutes(app: FastifyInstance) {
+  app.get("/ai/config", async (req) => {
+    const ctx = await getCtx(req);
+    const pub = publicConfig(await resolveConfig());
+    // Endpoint details are for admins; everyone else only needs to know whether AI works.
+    return ctx.user?.isAdmin ? pub : { ...pub, baseUrl: null, hasApiKey: false };
+  });
+
+  app.put("/settings/ai", async (req) => {
+    await requireAdmin(req);
+    const body = z
+      .object({
+        provider: providerId,
+        model: z.string().trim().max(200),
+        baseUrl: z.string().trim().max(500).optional(),
+        /** Omit to keep the stored key; empty string removes it. */
+        apiKey: z.string().max(500).optional(),
+      })
+      .parse(req.body);
+    if (body.baseUrl && !/^https?:\/\//i.test(body.baseUrl)) throw new HttpError(400, "Base URL must start with http:// or https://");
+    if (body.provider === "custom" && !body.baseUrl) throw new HttpError(400, "A base URL is required for a custom endpoint");
+    if (!body.model && !PROVIDER_DEFAULTS[body.provider].model) throw new HttpError(400, "Enter a model name");
+    const previous = await getSetting<StoredAI>("ai");
+    const next: StoredAI = { provider: body.provider, model: body.model, baseUrl: body.baseUrl || undefined };
+    if (body.apiKey === undefined) {
+      // A key is only reused for the same provider and endpoint it was entered for.
+      if (previous?.provider === next.provider && (previous.baseUrl ?? "") === (next.baseUrl ?? "")) next.apiKeyEnc = previous.apiKeyEnc;
+    } else if (body.apiKey) next.apiKeyEnc = encrypt(body.apiKey);
+    await setSetting("ai", next);
+    return publicConfig(await resolveConfig());
+  });
+
+  app.delete("/settings/ai", async (req) => {
+    await requireAdmin(req);
+    await deleteSetting("ai");
+    return publicConfig(await resolveConfig());
+  });
+
+  app.post("/settings/ai/test", async (req) => {
+    await requireAdmin(req);
+    const { config } = await resolveConfig();
+    if (!config) throw new HttpError(400, "No AI provider is configured");
+    try {
+      const { text } = await complete(createProvider(config), {
+        system: "You are a connection test.",
+        messages: [{ role: "user", content: "Reply with the single word: ready" }],
+        maxTokens: 2000,
+        signal: AbortSignal.timeout(45_000),
+      });
+      return { ok: true, reply: text.trim().slice(0, 200) };
+    } catch (err) {
+      throw new HttpError(502, err instanceof Error ? err.message : "The provider could not be reached");
+    }
+  });
+
+  app.post("/ai/complete", async (req, reply) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const body = z
+      .object({
+        task: z.enum(AI_TASKS.map((t) => t.id) as [string, ...string[]]),
+        input: z.object({
+          instruction: z.string().max(4000),
+          context: z.string().max(60_000).optional(),
+          meta: z.record(z.string(), z.string().max(500)).optional(),
+        }),
+        fileId: z.string().optional(),
+      })
+      .parse(req.body);
+    if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
+    if (body.fileId) await requireAccess(ctx, body.fileId, "viewer");
+    const { config } = await resolveConfig();
+    if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
+    const task = AI_TASKS.find((t) => t.id === body.task)!;
+    const provider = createProvider(config);
+    const prompt = buildPrompt(task.id, body.input);
+
+    const abort = new AbortController();
+    req.raw.on("close", () => abort.abort());
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "content-type": "text/event-stream; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-accel-buffering": "no",
+      connection: "keep-alive",
+    });
+    const send = (event: AIStreamEvent) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+
+    try {
+      for await (const chunk of provider.stream({ ...prompt, signal: abort.signal })) {
+        if (chunk.type === "delta") send(chunk);
+        else {
+          await db.query(
+            "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
+            [id(), user.id, task.module, task.id, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
+          );
+          send({ type: "done", usage: chunk.usage, model: chunk.model });
+        }
+      }
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        if (!(err instanceof AIError)) req.log.error(err);
+        send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
+      }
+    } finally {
+      reply.raw.end();
+    }
+  });
+
+  /** Token usage per user and module. Members see their own; admins see everyone. */
+  app.get("/ai/usage", async (req) => {
+    const user = await requireUser(req);
+    const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(req.query);
+    const rows = await db.query(
+      `select a.user_id, u.name as user_name, a.module, a.provider, a.model,
+              count(*)::int as requests, sum(a.input_tokens)::float8 as input_tokens, sum(a.output_tokens)::float8 as output_tokens
+       from ai_usage a join users u on u.id = a.user_id
+       where a.created_at > now() - make_interval(days => $1) and ($2::boolean or a.user_id = $3)
+       group by a.user_id, u.name, a.module, a.provider, a.model
+       order by sum(a.input_tokens + a.output_tokens) desc`,
+      [days, user.isAdmin, user.id],
+    );
+    const usage: AIUsageRow[] = rows.map((r) => ({
+      userId: r.user_id,
+      userName: r.user_name,
+      module: r.module,
+      provider: r.provider,
+      model: r.model,
+      requests: r.requests,
+      inputTokens: Number(r.input_tokens),
+      outputTokens: Number(r.output_tokens),
+    }));
+    return { usage, days };
+  });
+}

@@ -1,0 +1,243 @@
+import type { Cell, Workbook } from "exceljs";
+import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle } from "@gleamsuite/core";
+import { MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
+import { downloadBlob } from "@/lib/api";
+import { valueText } from "./format";
+import type { SheetStore } from "./store";
+
+/** Imports stop here so a huge file cannot freeze the tab or the sync server. */
+const MAX_IMPORT_CELLS = 300_000;
+
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const safeFileName = (name: string) => name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Spreadsheet";
+
+async function newWorkbook(): Promise<Workbook> {
+  const mod = await import("exceljs");
+  // The browser bundle is CommonJS, so the classes may sit on `default`.
+  const lib = "Workbook" in mod ? mod : (mod as unknown as { default: typeof mod }).default;
+  return new lib.Workbook();
+}
+
+/* ----------------------------------- CSV ----------------------------------- */
+
+export function exportCsv(store: SheetStore): void {
+  const used = store.usedRange();
+  const rows: string[][] = [];
+  if (used) {
+    for (let r = 0; r <= used.r2; r++) {
+      const row: string[] = [];
+      for (let c = 0; c <= used.c2; c++) row.push(valueText(store.getValue(r, c)));
+      rows.push(row);
+    }
+  }
+  const blob = new Blob(["\uFEFF", toCsv(rows)], { type: "text/csv;charset=utf-8" });
+  downloadBlob(blob, `${safeFileName(`${store.collab.file.name} - ${store.sheetName()}`)}.csv`);
+}
+
+function detectDelimiter(text: string): string {
+  const line = text.slice(0, text.search(/\r|\n/) >>> 0 || text.length).slice(0, 5000);
+  const count = (ch: string) => line.split(ch).length - 1;
+  const tabs = count("\t");
+  const semis = count(";");
+  const commas = count(",");
+  if (tabs > commas && tabs >= semis) return "\t";
+  if (semis > commas) return ";";
+  return ",";
+}
+
+/** Writes CSV text at A1 of the current sheet or of a new one. Returns false when the file was cut short. */
+export function importCsv(store: SheetStore, text: string, target: "current" | "new", name: string): boolean {
+  let rows = parseCsv(text, detectDelimiter(text));
+  const width = rows.reduce((m, r) => Math.max(m, r.length), 0);
+  const maxRows = Math.max(1, Math.floor(MAX_IMPORT_CELLS / Math.max(1, width)));
+  const complete = rows.length <= maxRows && width <= MAX_COLS;
+  if (rows.length > maxRows) rows = rows.slice(0, maxRows);
+  const sheetId = target === "new" ? store.addSheet(name.replace(/\.[^.]+$/, "")) : store.activeSheet;
+  if (!sheetId) return complete;
+  store.writeBlock(rows, { row: 0, col: 0 }, sheetId);
+  store.select(0, 0);
+  return complete;
+}
+
+/* ----------------------------------- XLSX ---------------------------------- */
+
+const NUM_FORMATS: Partial<Record<NonNullable<CellStyle["format"]>, string>> = {
+  number: "#,##0.00",
+  percent: "0.00%",
+  currency: '"$"#,##0.00',
+  text: "@",
+};
+
+function toArgb(color: string | undefined): string | null {
+  if (!color) return null;
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim());
+  if (!m) return null;
+  const hex = m[1]!.length === 3 ? m[1]!.replace(/./g, "$&$&") : m[1]!;
+  return `FF${hex.toUpperCase()}`;
+}
+
+const fromArgb = (argb: string | undefined) => (argb && /^[0-9a-f]{8}$/i.test(argb) ? `#${argb.slice(2).toLowerCase()}` : undefined);
+
+/** Worksheet names: at most 31 characters, none of []:*?/\ and no duplicates. */
+function worksheetName(name: string, taken: Set<string>): string {
+  const base = name.replace(/[[\]:*?/\\]/g, " ").trim().slice(0, 31) || "Sheet";
+  let out = base;
+  for (let i = 2; taken.has(out.toLowerCase()); i++) {
+    const suffix = ` ${i}`;
+    out = base.slice(0, 31 - suffix.length) + suffix;
+  }
+  taken.add(out.toLowerCase());
+  return out;
+}
+
+export async function exportXlsx(store: SheetStore): Promise<void> {
+  const workbook = await newWorkbook();
+  const bySheet = new Map<string, { row: number; col: number; data: CellData }[]>();
+  store.cells.forEach((data, key) => {
+    const pos = parseCellKey(key);
+    if (!pos || !data) return;
+    let list = bySheet.get(pos.sheetId);
+    if (!list) bySheet.set(pos.sheetId, (list = []));
+    list.push({ row: pos.row, col: pos.col, data });
+  });
+
+  const taken = new Set<string>();
+  for (const tab of store.sheets) {
+    const sheet = workbook.addWorksheet(worksheetName(tab.name, taken));
+    const prefix = `${tab.id}!`;
+    store.cols.forEach((width, key) => {
+      if (key.startsWith(prefix)) sheet.getColumn(Number(key.slice(prefix.length)) + 1).width = Math.round((width / 7) * 10) / 10;
+    });
+    for (const { row, col, data } of bySheet.get(tab.id) ?? []) {
+      const cell = sheet.getCell(row + 1, col + 1);
+      const value = store.getValue(row, col, tab.id);
+      if (data.v) {
+        if (isFormula(data.v)) {
+          const computed = typeof value === "number" || typeof value === "string" || typeof value === "boolean" ? value : undefined;
+          cell.value = { formula: data.v.slice(1), result: computed };
+        } else if (typeof value === "number" || typeof value === "boolean" || typeof value === "string") {
+          cell.value = value;
+        }
+      }
+      const s = data.s;
+      if (!s) continue;
+      const color = toArgb(s.color);
+      if (s.bold || s.italic || s.underline || color) {
+        cell.font = {
+          ...(s.bold ? { bold: true } : {}),
+          ...(s.italic ? { italic: true } : {}),
+          ...(s.underline ? { underline: true } : {}),
+          ...(color ? { color: { argb: color } } : {}),
+        };
+      }
+      const fill = toArgb(s.bg);
+      if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+      if (s.align) cell.alignment = { horizontal: s.align };
+      const numFmt = s.format ? NUM_FORMATS[s.format] : undefined;
+      if (numFmt) cell.numFmt = numFmt;
+    }
+  }
+  const buffer = await workbook.xlsx.writeBuffer();
+  downloadBlob(new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), `${safeFileName(store.collab.file.name)}.xlsx`);
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+function dateText(d: Date): string {
+  // Excel dates carry no time zone; ExcelJS reads them as UTC.
+  const day = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const hasTime = d.getUTCHours() || d.getUTCMinutes() || d.getUTCSeconds();
+  return hasTime ? `${day} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` : day;
+}
+
+/** Keeps text that would otherwise be retyped as a number, boolean or formula. */
+function literalText(text: string): string {
+  if (text === "") return "";
+  const looksTyped = text.startsWith("=") || text.startsWith("'") || parseNumeric(text) !== null || /^(true|false)$/i.test(text.trim());
+  return looksTyped ? `'${text}` : text;
+}
+
+function plainRaw(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") return Number.isFinite(value) ? String(value) : "";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (typeof value === "string") return literalText(value);
+  if (value instanceof Date) return dateText(value);
+  if (typeof value === "object") {
+    const v = value as { richText?: { text: string }[]; text?: unknown; error?: string };
+    if (Array.isArray(v.richText)) return literalText(v.richText.map((part) => part.text).join(""));
+    if (v.text !== undefined) return plainRaw(v.text);
+    if (typeof v.error === "string") return v.error;
+  }
+  return "";
+}
+
+function cellRaw(cell: Cell): string {
+  const value = cell.value;
+  if (value && typeof value === "object" && !(value instanceof Date) && ("formula" in value || "sharedFormula" in value)) {
+    // For cells of a shared formula ExcelJS returns the formula already moved to this cell.
+    const formula = cell.formula;
+    if (formula) return `=${formula.replace(/^=/, "")}`;
+    return plainRaw(value.result);
+  }
+  return plainRaw(value);
+}
+
+function cellStyle(cell: Cell): CellStyle | undefined {
+  const style: CellStyle = {};
+  const font = cell.font;
+  if (font?.bold) style.bold = true;
+  if (font?.italic) style.italic = true;
+  if (font?.underline && font.underline !== "none") style.underline = true;
+  const color = fromArgb(font?.color?.argb);
+  if (color && color !== "#000000") style.color = color;
+  const fill = cell.fill;
+  if (fill && fill.type === "pattern" && fill.pattern === "solid") {
+    const bg = fromArgb(fill.fgColor?.argb);
+    if (bg) style.bg = bg;
+  }
+  const horizontal = cell.alignment?.horizontal;
+  if (horizontal === "left" || horizontal === "center" || horizontal === "right") style.align = horizontal;
+  const numFmt = cell.numFmt;
+  if (numFmt) {
+    if (numFmt === "@") style.format = "text";
+    else if (numFmt.includes("%")) style.format = "percent";
+    else if (/[$€£¥]/.test(numFmt)) style.format = "currency";
+    else if (/^#,##0\.0+$/.test(numFmt) || /^0\.0+$/.test(numFmt)) style.format = "number";
+  }
+  return Object.keys(style).length ? style : undefined;
+}
+
+/** Adds every worksheet of an .xlsx file as a new tab. Returns how many tabs were added and whether cells were dropped. */
+export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<{ sheets: number; complete: boolean }> {
+  const workbook = await newWorkbook();
+  await workbook.xlsx.load(data as unknown as Parameters<Workbook["xlsx"]["load"]>[0]);
+  let budget = MAX_IMPORT_CELLS;
+  let first: string | null = null;
+  let sheets = 0;
+  for (const sheet of workbook.worksheets) {
+    if (budget <= 0) break;
+    const entries: { row: number; col: number; data: CellData | null }[] = [];
+    sheet.eachRow((row, r) => {
+      row.eachCell((cell, c) => {
+        if (budget <= 0 || c > MAX_COLS) return;
+        const v = cellRaw(cell);
+        const s = cellStyle(cell);
+        if (!v && !s) return;
+        budget--;
+        entries.push({ row: r - 1, col: c - 1, data: { ...(v ? { v } : {}), ...(s ? { s } : {}) } });
+      });
+    });
+    const id = store.addSheet(sheet.name, false);
+    if (!id) break;
+    first ??= id;
+    sheets++;
+    store.writeCells(entries, id);
+    (sheet.columns ?? []).forEach((column, i) => {
+      if (column.width && Math.abs(column.width * 7 - 104) > 8) store.setColWidth(i, Math.min(600, column.width * 7), id);
+    });
+  }
+  if (first) store.setActiveSheet(first);
+  return { sheets, complete: budget > 0 };
+}

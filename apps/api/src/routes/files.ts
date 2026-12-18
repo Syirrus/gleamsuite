@@ -1,0 +1,481 @@
+import { Readable } from "node:stream";
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { createInitialState, isEditorKind, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
+import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
+import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
+import { config } from "../config";
+import { db } from "../db";
+import { currentState, noteEditor, replaceState, saveVersion } from "../rooms";
+import { storage } from "../storage";
+import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
+
+const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/;
+const MEDIA_TYPES = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm|x-wav|aac|x-m4a))$/;
+const SELECT = `select ${FILE_COLUMNS}, u.name as owner_name from files f join users u on u.id = f.owner_id`;
+
+const hasBadChar = (v: string) => Array.from(v).some((ch) => ch === "/" || ch === "\\" || ch.charCodeAt(0) < 32);
+const name = z.string().trim().min(1).max(255).refine((v) => !hasBadChar(v), "Names cannot contain slashes or control characters");
+
+async function descendants(fileId: string): Promise<{ id: string; blob_key: string | null }[]> {
+  return db.query(
+    `with recursive tree as (
+       select id, blob_key from files where id = $1
+       union all
+       select f.id, f.blob_key from files f join tree t on f.parent_id = t.id
+     ) select id, blob_key from tree`,
+    [fileId],
+  );
+}
+
+/** Removes a file tree and every stored object that belongs to it. */
+async function purge(fileId: string): Promise<void> {
+  const tree = await descendants(fileId);
+  const ids = tree.map((t) => t.id);
+  const versions = await db.query<{ blob_key: string }>(
+    "select blob_key from file_versions where file_id = any($1::text[]) and blob_key is not null",
+    [ids],
+  );
+  const media = await db.query<{ blob_key: string }>("select blob_key from media where file_id = any($1::text[])", [ids]);
+  await db.query("delete from files where id = $1", [fileId]);
+  const keys = [...tree.map((t) => t.blob_key), ...versions.map((v) => v.blob_key), ...media.map((m) => m.blob_key)];
+  await Promise.all(keys.filter(Boolean).map((key) => storage.delete(key!).catch(() => {})));
+}
+
+async function assertQuota(userId: string, extra: number): Promise<void> {
+  const rows = await db.query<{ quota_bytes: number }>("select quota_bytes from users where id = $1", [userId]);
+  const quota = Number(rows[0]?.quota_bytes ?? 0);
+  if ((await usedBytes(userId)) + extra > quota) throw new HttpError(413, "Storage quota exceeded. Delete files or empty the trash to free space.");
+}
+
+/** Folder a new item goes into, with a check that the caller may add to it. */
+async function resolveParent(ctx: Ctx, parentId: string | null | undefined): Promise<FileRow | null> {
+  if (!parentId) return null;
+  const { file } = await requireAccess(ctx, parentId, "editor");
+  if (file.kind !== "folder") throw new HttpError(400, "Parent is not a folder");
+  if (file.trashed_at) throw new HttpError(400, "That folder is in the trash");
+  return file;
+}
+
+export async function fileRoutes(app: FastifyInstance) {
+  /** List: a folder (`parent`), a view (`view=shared|recent|trash`) or a search (`q`). */
+  app.get("/files", async (req) => {
+    const ctx = await getCtx(req);
+    const query = z
+      .object({
+        parent: z.string().optional(),
+        view: z.enum(["shared", "recent", "trash"]).optional(),
+        q: z.string().trim().max(200).optional(),
+        kind: z.enum(["folder", "doc", "sheet", "slides", "blob"]).optional(),
+        owner: z.enum(["me", "others"]).optional(),
+        modifiedAfter: z.string().optional(),
+      })
+      .parse(req.query);
+
+    let rows: FileRow[];
+    let role: Role | undefined;
+    let folder: FileMeta | null = null;
+    const breadcrumbs: { id: string; name: string }[] = [];
+    let order = "";
+
+    if (query.parent && query.parent !== "root") {
+      const access = await requireAccess(ctx, query.parent, "viewer");
+      role = access.role;
+      folder = toMeta(access.file, access.role);
+      // Only show the part of the path the caller can actually reach.
+      const chain = access.chain.slice().reverse();
+      for (const f of chain) {
+        const a = f.id === access.file.id ? access : await resolveAccess(ctx, f.id);
+        if (a?.role) breadcrumbs.push({ id: f.id, name: f.name });
+      }
+      rows = await db.query(`${SELECT} where f.parent_id = $1 and f.trashed_at is null`, [query.parent]);
+    } else {
+      const user = await requireUser(req);
+      const filters: string[] = [];
+      const params: unknown[] = [user.id];
+      const accessible = `(f.owner_id = $1 or f.id in (select id from acc))`;
+      const cte = `with recursive acc(id) as (
+        select file_id from permissions where user_id = $1
+        union
+        select c.id from files c join acc on c.parent_id = acc.id
+      ) `;
+
+      if (query.q) {
+        const terms = (query.q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, 8);
+        params.push(terms.map((t) => `${t}:*`).join(" & ") || "''", `%${query.q.replace(/[%_\\]/g, "\\$&")}%`);
+        filters.push(accessible, "f.trashed_at is null", `(f.tsv @@ to_tsquery('simple', $2) or f.name ilike $3)`);
+        order = " order by f.updated_at desc limit 200";
+      } else if (query.view === "shared") {
+        filters.push("f.id in (select file_id from permissions where user_id = $1)", "f.trashed_at is null");
+      } else if (query.view === "recent") {
+        filters.push(accessible, "f.trashed_at is null", "f.kind <> 'folder'");
+        order = " order by f.updated_at desc limit 60";
+      } else if (query.view === "trash") {
+        filters.push("f.owner_id = $1", "f.trashed_root = f.id");
+      } else {
+        filters.push("f.owner_id = $1", "f.parent_id is null", "f.trashed_at is null");
+      }
+      if (query.kind) {
+        params.push(query.kind);
+        filters.push(`f.kind = $${params.length}`);
+      }
+      if (query.owner) filters.push(query.owner === "me" ? "f.owner_id = $1" : "f.owner_id <> $1");
+      if (query.modifiedAfter && !Number.isNaN(Date.parse(query.modifiedAfter))) {
+        params.push(new Date(query.modifiedAfter).toISOString());
+        filters.push(`f.updated_at >= $${params.length}::timestamptz`);
+      }
+      rows = await db.query(`${cte}${SELECT} where ${filters.join(" and ")}${order}`, params);
+    }
+
+    const shared = rows.length
+      ? new Set(
+          (
+            await db.query<{ file_id: string }>(
+              `select file_id from permissions where file_id = any($1::text[])
+               union select file_id from share_links where file_id = any($1::text[])`,
+              [rows.map((r) => r.id)],
+            )
+          ).map((r) => r.file_id),
+        )
+      : new Set<string>();
+
+    const files = rows.map((r) =>
+      toMeta(r, role ?? (ctx.user && r.owner_id === ctx.user.id ? "owner" : undefined), { shared: shared.has(r.id) }),
+    );
+    if (!order) files.sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.name.localeCompare(b.name));
+    return { files, folder, breadcrumbs };
+  });
+
+  app.post("/files", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const body = z
+      .object({ name, kind: z.enum(["folder", "doc", "sheet", "slides"]), parentId: z.string().nullable().optional() })
+      .parse(req.body);
+    const parent = await resolveParent(ctx, body.parentId);
+    const fileId = id();
+    await db.query("insert into files (id, owner_id, parent_id, name, kind) values ($1, $2, $3, $4, $5)", [
+      fileId,
+      user.id,
+      parent?.id ?? null,
+      body.name,
+      body.kind,
+    ]);
+    const initial = createInitialState(body.kind as FileKind);
+    if (initial) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [fileId, Buffer.from(initial)]);
+    const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
+    return { file: toMeta(rows[0]!, "owner") };
+  });
+
+  app.get("/files/:id", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file, role } = await requireAccess(ctx, fileId, "viewer");
+    return { file: toMeta(file, role) };
+  });
+
+  /** Rename, move, trash or restore. */
+  app.patch("/files/:id", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const body = z
+      .object({ name: name.optional(), parentId: z.string().nullable().optional(), trashed: z.boolean().optional() })
+      .parse(req.body);
+    const { file, role } = await requireAccess(ctx, fileId, "editor");
+
+    if (body.name !== undefined) await db.query("update files set name = $2, updated_at = now() where id = $1", [fileId, body.name]);
+
+    if (body.parentId !== undefined && body.parentId !== file.parent_id) {
+      if (role !== "owner") throw forbidden("Only the owner can move this item");
+      if (body.parentId) {
+        const target = await resolveParent(ctx, body.parentId);
+        const tree = await descendants(fileId);
+        if (tree.some((t) => t.id === target!.id)) throw new HttpError(400, "A folder cannot be moved into itself");
+      }
+      await db.query("update files set parent_id = $2, updated_at = now() where id = $1", [fileId, body.parentId]);
+    }
+
+    if (body.trashed !== undefined) {
+      if (role !== "owner") throw forbidden("Only the owner can move this item to the trash");
+      const ids = (await descendants(fileId)).map((t) => t.id);
+      if (body.trashed) {
+        await db.query("update files set trashed_at = now(), trashed_root = $2 where id = any($1::text[]) and trashed_at is null", [ids, fileId]);
+      } else {
+        await db.query("update files set trashed_at = null, trashed_root = null where trashed_root = $1", [fileId]);
+        // If the original folder is gone or still trashed, restore to the top level.
+        const parent = file.parent_id ? await db.query("select trashed_at from files where id = $1", [file.parent_id]) : [];
+        if (file.parent_id && (!parent[0] || parent[0].trashed_at)) {
+          await db.query("update files set parent_id = null where id = $1", [fileId]);
+        }
+      }
+    }
+    const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
+    return { file: toMeta(rows[0]!, role) };
+  });
+
+  /** Permanently delete. Only items already in the trash. */
+  app.delete("/files/:id", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file, role } = await requireAccess(ctx, fileId, "owner");
+    if (role !== "owner") throw forbidden();
+    if (!file.trashed_at) throw new HttpError(400, "Move the item to the trash first");
+    await purge(fileId);
+    return { ok: true };
+  });
+
+  app.delete("/trash", async (req) => {
+    const user = await requireUser(req);
+    const roots = await db.query<{ id: string }>("select id from files where owner_id = $1 and trashed_root = id", [user.id]);
+    for (const r of roots) await purge(r.id);
+    return { deleted: roots.length };
+  });
+
+  app.post("/files/:id/copy", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (file.kind === "folder") throw new HttpError(400, "Folders cannot be copied yet");
+    await assertQuota(user.id, Number(file.size));
+    const copyId = id();
+    let blobKey: string | null = null;
+    if (file.blob_key) {
+      blobKey = `blobs/${copyId}/${id(6)}`;
+      await storage.put(blobKey, await storage.get(file.blob_key));
+    }
+    // Copies land next to the original when the caller owns that folder, else at their top level.
+    const parentId = file.owner_id === user.id ? file.parent_id : null;
+    await db.query("insert into files (id, owner_id, parent_id, name, kind, mime, size, blob_key) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
+      copyId, user.id, parentId, `Copy of ${file.name}`.slice(0, 255), file.kind, file.mime, file.size, blobKey,
+    ]);
+    if (isEditorKind(file.kind)) {
+      const state = await currentState(fileId);
+      if (state) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, state]);
+    }
+    const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [copyId]);
+    return { file: toMeta(rows[0]!, "owner") };
+  });
+
+  app.get("/files/:id/download", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { inline } = req.query as { inline?: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (file.kind !== "blob" || !file.blob_key) throw new HttpError(400, "Open this file in its editor and export it from there");
+    const mime = file.mime || "application/octet-stream";
+    const showInline = inline === "1" && INLINE_SAFE.test(mime);
+    reply
+      .header("content-type", showInline ? mime : "application/octet-stream")
+      .header("content-length", Number(file.size))
+      .header("content-disposition", contentDisposition(file.name, showInline))
+      .header("x-content-type-options", "nosniff")
+      .header("cache-control", "private, no-cache");
+    return reply.send(await storage.get(file.blob_key));
+  });
+
+  /* ------------------------------ Versions ------------------------------ */
+
+  app.get("/files/:id/versions", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    await requireAccess(ctx, fileId, "viewer");
+    const rows = await db.query(
+      `select v.id, v.file_id, v.label, v.size, v.created_at, u.name as created_by_name
+       from file_versions v left join users u on u.id = v.created_by
+       where v.file_id = $1 order by v.created_at desc limit 200`,
+      [fileId],
+    );
+    return {
+      versions: rows.map((v) => ({
+        id: v.id,
+        fileId: v.file_id,
+        label: v.label,
+        size: Number(v.size),
+        createdAt: new Date(v.created_at).toISOString(),
+        createdByName: v.created_by_name,
+      })),
+    };
+  });
+
+  app.post("/files/:id/versions", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const body = z.object({ label: z.string().trim().max(120).optional() }).parse(req.body ?? {});
+    const { file } = await requireAccess(ctx, fileId, "editor");
+    if (!isEditorKind(file.kind)) throw new HttpError(400, "Upload a new copy to add a version of this file");
+    const state = await currentState(fileId);
+    if (!state) throw new HttpError(400, "This file has no content yet");
+    await saveVersion(fileId, state, body.label || `Saved ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, ctx.user?.id ?? null);
+    return { ok: true };
+  });
+
+  app.post("/files/:id/versions/:versionId/restore", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId, versionId } = req.params as { id: string; versionId: string };
+    const { file } = await requireAccess(ctx, fileId, "editor");
+    const rows = await db.query("select * from file_versions where id = $1 and file_id = $2", [versionId, fileId]);
+    const version = rows[0];
+    if (!version) throw notFound();
+
+    if (version.snapshot) {
+      const before = await currentState(fileId);
+      if (before) await saveVersion(fileId, before, "Before restore", ctx.user?.id ?? null);
+      await replaceState(fileId, Buffer.from(version.snapshot));
+    } else if (version.blob_key && file.blob_key) {
+      // Swap: the current upload becomes a version, the chosen version becomes current.
+      await db.query("insert into file_versions (id, file_id, label, size, blob_key, created_by) values ($1,$2,$3,$4,$5,$6)", [
+        id(), fileId, "Before restore", file.size, file.blob_key, ctx.user?.id ?? null,
+      ]);
+      await db.query("update files set blob_key = $2, size = $3, updated_at = now() where id = $1", [fileId, version.blob_key, version.size]);
+      await db.query("delete from file_versions where id = $1", [versionId]);
+    } else {
+      throw new HttpError(400, "This version cannot be restored");
+    }
+    return { ok: true };
+  });
+
+  app.get("/files/:id/versions/:versionId/download", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId, versionId } = req.params as { id: string; versionId: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    const rows = await db.query("select blob_key, size from file_versions where id = $1 and file_id = $2", [versionId, fileId]);
+    if (!rows[0]?.blob_key) throw notFound();
+    reply
+      .header("content-type", "application/octet-stream")
+      .header("content-length", Number(rows[0].size))
+      .header("content-disposition", contentDisposition(file.name))
+      .header("x-content-type-options", "nosniff");
+    return reply.send(await storage.get(rows[0].blob_key));
+  });
+
+  /* ------------------------------ Chunked uploads ------------------------------ */
+
+  app.post("/uploads", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const body = z
+      .object({
+        name,
+        size: z.number().int().min(0).max(50 * 1024 ** 3),
+        mime: z.string().max(200).optional(),
+        parentId: z.string().nullable().optional(),
+      })
+      .parse(req.body);
+    const parent = await resolveParent(ctx, body.parentId);
+    await assertQuota(user.id, body.size);
+    const uploadId = id();
+    const chunks = Math.max(1, Math.ceil(body.size / config.chunkBytes));
+    await db.query("insert into uploads (id, user_id, parent_id, name, mime, size, chunks) values ($1,$2,$3,$4,$5,$6,$7)", [
+      uploadId, user.id, parent?.id ?? null, body.name, body.mime ?? null, body.size, chunks,
+    ]);
+    return { uploadId, chunkSize: config.chunkBytes, chunks };
+  });
+
+  app.put("/uploads/:id/chunks/:index", { bodyLimit: config.chunkBytes + 1024 }, async (req) => {
+    const user = await requireUser(req);
+    const { id: uploadId, index } = req.params as { id: string; index: string };
+    const n = Number(index);
+    const rows = await db.query("select chunks from uploads where id = $1 and user_id = $2", [uploadId, user.id]);
+    if (!rows[0]) throw notFound();
+    if (!Number.isInteger(n) || n < 0 || n >= rows[0].chunks) throw new HttpError(400, "Invalid chunk index");
+    if (!Buffer.isBuffer(req.body)) throw new HttpError(400, "Send the chunk as application/octet-stream");
+    await storage.put(`tmp/${uploadId}/${n}`, req.body);
+    return { ok: true };
+  });
+
+  app.post("/uploads/:id/complete", async (req) => {
+    const user = await requireUser(req);
+    const { id: uploadId } = req.params as { id: string };
+    const rows = await db.query("select * from uploads where id = $1 and user_id = $2", [uploadId, user.id]);
+    const upload = rows[0];
+    if (!upload) throw notFound();
+    await assertQuota(user.id, Number(upload.size));
+
+    // Uploading a file with the same name into the same folder adds a version instead of a duplicate.
+    const existing = await db.query<FileRow>(
+      `select ${FILE_COLUMNS} from files f
+       where f.kind = 'blob' and f.name = $1 and f.trashed_at is null and f.owner_id = $3
+         and f.parent_id is not distinct from $2`,
+      [upload.name, upload.parent_id, user.id],
+    );
+    const fileId = existing[0]?.id ?? id();
+    const blobKey = `blobs/${fileId}/${id(6)}`;
+
+    let written = 0;
+    async function* parts() {
+      for (let i = 0; i < upload.chunks; i++) {
+        let stream: Readable;
+        try {
+          stream = await storage.get(`tmp/${uploadId}/${i}`);
+        } catch {
+          throw new HttpError(400, `Chunk ${i} is missing`);
+        }
+        for await (const chunk of stream) {
+          written += (chunk as Buffer).length;
+          yield chunk as Buffer;
+        }
+      }
+    }
+    try {
+      if (Number(upload.size) === 0) await storage.put(blobKey, Buffer.alloc(0));
+      else await storage.put(blobKey, Readable.from(parts()));
+      if (written !== Number(upload.size)) throw new HttpError(400, "Upload is incomplete. Try again.");
+    } catch (err) {
+      await storage.delete(blobKey).catch(() => {});
+      throw (err as any)?.code === "ENOENT" ? new HttpError(400, "Upload is incomplete. Try again.") : err;
+    } finally {
+      await storage.deletePrefix(`tmp/${uploadId}/`).catch(() => {});
+      await db.query("delete from uploads where id = $1", [uploadId]);
+    }
+
+    if (existing[0]) {
+      await db.query("insert into file_versions (id, file_id, label, size, blob_key, created_by) values ($1,$2,$3,$4,$5,$6)", [
+        id(), fileId, null, existing[0].size, existing[0].blob_key, user.id,
+      ]);
+      await db.query("update files set blob_key = $2, size = $3, mime = $4, updated_at = now() where id = $1", [
+        fileId, blobKey, upload.size, upload.mime,
+      ]);
+    } else {
+      await db.query("insert into files (id, owner_id, parent_id, name, kind, mime, size, blob_key) values ($1,$2,$3,$4,'blob',$5,$6,$7)", [
+        fileId, user.id, upload.parent_id, upload.name, upload.mime, upload.size, blobKey,
+      ]);
+    }
+    const out = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
+    return { file: toMeta(out[0]!, "owner"), newVersion: !!existing[0] };
+  });
+
+  /* ------------------------------ Embedded media ------------------------------ */
+
+  app.post("/files/:id/media", { bodyLimit: config.maxMediaBytes }, async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "editor");
+    const mime = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    if (!MEDIA_TYPES.test(mime)) throw new HttpError(415, "Only images, video and audio can be embedded");
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, "Empty upload");
+    await assertQuota(file.owner_id, req.body.length);
+    const mediaId = id();
+    const blobKey = `media/${fileId}/${mediaId}`;
+    await storage.put(blobKey, req.body);
+    await db.query("insert into media (id, file_id, mime, size, blob_key) values ($1,$2,$3,$4,$5)", [mediaId, fileId, mime, req.body.length, blobKey]);
+    noteEditor(fileId, ctx.user?.id ?? null);
+    return { url: `/api/files/${fileId}/media/${mediaId}` };
+  });
+
+  app.get("/files/:id/media/:mediaId", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId, mediaId } = req.params as { id: string; mediaId: string };
+    await requireAccess(ctx, fileId, "viewer");
+    const rows = await db.query("select mime, size, blob_key from media where id = $1 and file_id = $2", [mediaId, fileId]);
+    if (!rows[0]) throw notFound();
+    reply
+      .header("content-type", rows[0].mime)
+      .header("content-length", Number(rows[0].size))
+      .header("x-content-type-options", "nosniff")
+      // SVG can carry scripts; the sandbox keeps it inert even when opened directly.
+      .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      .header("cache-control", "private, max-age=31536000, immutable");
+    return reply.send(await storage.get(rows[0].blob_key));
+  });
+}

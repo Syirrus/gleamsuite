@@ -1,0 +1,55 @@
+# Images built from apps/api/Dockerfile and apps/web/Dockerfile. Push them to your registry first.
+image:
+  api: ghcr.io/your-org/gleamsuite-api
+  web: ghcr.io/your-org/gleamsuite-web
+  tag: latest
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Public hostname. The web app is served at "/", the collaboration WebSocket at "/ws".
+host: suite.example.com
+tls:
+  enabled: true
+  secretName: gleamsuite-tls
+
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 64m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+
+api:
+  # More than one replica requires redisUrl so live edits reach every replica.
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+config:
+  allowSignup: "true"
+  defaultQuotaBytes: "5368709120"
+  s3Region: us-east-1
+  s3Bucket: gleamsuite
+  s3ForcePathStyle: "true"
+  aiProvider: ""
+  aiModel: ""
+  aiBaseUrl: ""
+
+# Sensitive values. Either fill these in (a Secret is created) or set existingSecret
+# to the name of a Secret you manage that has the same keys.
+existingSecret: ""
+secrets:
+  APP_SECRET: ""        # required: long random string
+  DATABASE_URL: ""      # required: postgres://user:pass@host:5432/db
+  REDIS_URL: ""         # required when api.replicas > 1
+  S3_ENDPOINT: ""       # required: S3 or MinIO endpoint
+  S3_ACCESS_KEY: ""
+  S3_SECRET_KEY: ""
+  AI_API_KEY: ""

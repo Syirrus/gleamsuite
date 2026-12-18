@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula,
-  parseLiteral, isError, FUNCTION_NAMES, type Scalar,
-} from "../src/formula";
+import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef } from "../src/formula";
 import { SUPPORTED_FUNCTIONS } from "../src/ai-tasks";
 
 /** Builds an engine from A1-keyed inputs. */
@@ -462,5 +459,126 @@ describe("restructureFormula", () => {
     expect(restructureFormula("=SUM(A1:A5)", "row", 3, -2)).toBe("=SUM(A1:A3)");
     expect(restructureFormula("=SUM(A2:A3)", "row", 1, -2)).toBe("=SUM(#REF!)");
     expect(restructureFormula("=SUM(B:D)", "col", 2, -1)).toBe("=SUM(B:C)");
+  });
+});
+
+describe("references across tabs", () => {
+  const book = () => {
+    const wb = new WorkbookEngine();
+    wb.setSheets([{ id: "a", name: "Summary" }, { id: "b", name: "Sales" }, { id: "c", name: "Q1 totals" }]);
+    return wb;
+  };
+
+  it("reads a cell and a range on another tab and follows edits there", () => {
+    const wb = book();
+    wb.setCells({ b: [{ row: 0, col: 0, raw: "10" }, { row: 1, col: 0, raw: "20" }], a: [{ row: 0, col: 0, raw: "=Sales!A1*2" }, { row: 1, col: 0, raw: "=SUM(Sales!A1:A9)" }] });
+    expect(wb.getValue("a", 0, 0)).toBe(20);
+    expect(wb.getValue("a", 1, 0)).toBe(30);
+    const updates = wb.setCell("b", 0, 0, "100");
+    expect(updates.map((u) => `${u.sheetId}:${u.row},${u.col}=${String(u.value)}`).sort()).toEqual(["a:0,0=200", "a:1,0=120", "b:0,0=100"]);
+  });
+
+  it("accepts quoted tab names, whole columns and any letter case", () => {
+    const wb = book();
+    wb.setCells({ c: [{ row: 0, col: 1, raw: "7" }, { row: 4, col: 1, raw: "3" }], a: [{ row: 0, col: 0, raw: "='Q1 totals'!B1" }, { row: 1, col: 0, raw: "=sum('q1 TOTALS'!B:B)" }] });
+    expect(wb.getValue("a", 0, 0)).toBe(7);
+    expect(wb.getValue("a", 1, 0)).toBe(10);
+  });
+
+  it("gives #REF! for a tab that does not exist, and recovers when it appears or is renamed", () => {
+    const wb = book();
+    wb.setCell("a", 0, 0, "=Costs!A1+1");
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.REF);
+    wb.setCell("d", 0, 0, "5");
+    wb.setSheets([{ id: "a", name: "Summary" }, { id: "b", name: "Sales" }, { id: "d", name: "Costs" }]);
+    expect(wb.getValue("a", 0, 0)).toBe(6);
+    wb.setSheets([{ id: "a", name: "Summary" }, { id: "d", name: "Spend" }]);
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.REF);
+  });
+
+  it("recomputes other tabs when a tab is dropped", () => {
+    const wb = book();
+    wb.setCells({ b: [{ row: 0, col: 0, raw: "4" }], a: [{ row: 0, col: 0, raw: "=Sales!A1" }] });
+    wb.dropSheet("b");
+    wb.setSheets([{ id: "a", name: "Summary" }]);
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.REF);
+  });
+
+  it("finds a loop that runs through two tabs", () => {
+    const wb = book();
+    wb.setCells({ a: [{ row: 0, col: 0, raw: "=Sales!A1" }], b: [{ row: 0, col: 0, raw: "=Summary!A1" }] });
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.CYCLE);
+    expect(wb.getValue("b", 0, 0)).toEqual(ERR.CYCLE);
+  });
+
+  it("reports what a cell reads and what reads it", () => {
+    const wb = book();
+    wb.setCells({ b: [{ row: 0, col: 0, raw: "1" }, { row: 1, col: 0, raw: "2" }], a: [{ row: 0, col: 0, raw: "=Sales!A1+SUM(Sales!A1:A2)" }] });
+    expect(wb.precedents("a", 0, 0)).toEqual([
+      { sheetId: "b", r1: 0, c1: 0, r2: 0, c2: 0 },
+      { sheetId: "b", r1: 0, c1: 0, r2: 1, c2: 0 },
+    ]);
+    expect(wb.dependents("b", 1, 0)).toEqual([{ sheetId: "a", row: 0, col: 0 }]);
+  });
+
+  it("tries a formula without keeping it", () => {
+    const wb = book();
+    wb.setCells({ b: [{ row: 0, col: 0, raw: "8" }], a: [{ row: 0, col: 0, raw: "=#REF!+1" }, { row: 1, col: 0, raw: "=A1*2" }] });
+    expect(wb.tryFormula("a", 0, 0, "=Sales!A1+1")).toEqual({ value: 9, changed: 1, errors: 0 });
+    expect(wb.getRaw("a", 0, 0)).toBe("=#REF!+1");
+    expect(wb.getValue("a", 1, 0)).toEqual(ERR.REF);
+    expect(wb.tryFormula("a", 0, 0, "=A2").value).toEqual(ERR.CYCLE);
+  });
+});
+
+describe("rewriting formulas when the sheet changes", () => {
+  const on = (name: string) => (sheet: string | undefined) => sheet !== undefined && sheet.toLowerCase() === name.toLowerCase();
+
+  it("leaves another tab's references alone when rows move on this tab", () => {
+    expect(restructureFormula("=A5+Sales!A5", "row", 2, 1)).toBe("=A6+Sales!A5");
+  });
+
+  it("moves only the references to the tab that changed, seen from another tab", () => {
+    expect(restructureFormula("=A5+Sales!A5+SUM(Sales!A1:A9)", "row", 2, 1, on("Sales"))).toBe("=A5+Sales!A6+SUM(Sales!A1:A10)");
+    expect(restructureFormula("='Q1 totals'!$B$3", "col", 0, 2, on("q1 totals"))).toBe("='Q1 totals'!$D$3");
+  });
+
+  it("keeps the tab name when the cell it names is deleted", () => {
+    const broken = restructureFormula("=Sales!B2*2", "row", 1, -1, on("Sales"));
+    expect(broken).toBe("=Sales!#REF!*2");
+    expect(hasBrokenRef(broken)).toBe(true);
+    const wb = new WorkbookEngine();
+    wb.setSheets([{ id: "a", name: "Summary" }, { id: "b", name: "Sales" }]);
+    wb.setCell("a", 0, 0, broken);
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.REF);
+  });
+
+  it("shows #REF!, not a syntax error, for a range that lost its cells", () => {
+    const wb = new WorkbookEngine();
+    wb.setCells({ a: [{ row: 0, col: 0, raw: "=SUM(#REF!:#REF!)" }, { row: 1, col: 0, raw: "=SUM(#REF!:B4)+SUM(B4:#REF!)" }] });
+    expect(wb.getValue("a", 0, 0)).toEqual(ERR.REF);
+    expect(wb.getValue("a", 1, 0)).toEqual(ERR.REF);
+  });
+
+  it("renames a tab inside formulas, quoting when needed", () => {
+    expect(renameSheetInFormula("=Sales!A1+SUM(sales!B:B)+Other!A1", "Sales", "2024 sales")).toBe("='2024 sales'!A1+SUM('2024 sales'!B:B)+Other!A1");
+    // "Q1" is also a cell address, so it stays quoted.
+    expect(renameSheetInFormula("='Q1 totals'!A1", "Q1 totals", "Q1")).toBe("='Q1'!A1");
+    expect(renameSheetInFormula("='Q1 totals'!A1", "Q1 totals", "Totals")).toBe("=Totals!A1");
+    expect(renameSheetInFormula("=A1+1", "Sales", "X")).toBe("=A1+1");
+    expect(quoteSheetName("It's")).toBe("'It''s'");
+    expect(quoteSheetName("A1")).toBe("'A1'");
+  });
+
+  it("follows cells that were moved, anchored or not", () => {
+    const from = { r1: 0, c1: 0, r2: 1, c2: 0 };
+    expect(moveFormulaRefs("=A1+$A$2+A3+SUM(A1:A2)+SUM(A1:A3)", from, 4, 2)).toBe("=C5+$C$6+A3+SUM(C5:C6)+SUM(A1:A3)");
+    expect(moveFormulaRefs("=Sales!A1+A1", from, 0, 1, on("Sales"))).toBe("=Sales!B1+A1");
+  });
+
+  it("names the new tab when cells move to another tab, and drops the name when they land on the formula's own", () => {
+    const from = { r1: 0, c1: 0, r2: 0, c2: 0 };
+    expect(moveFormulaRefs("=A1*2", from, 2, 0, undefined, "Archive")).toBe("=Archive!A3*2");
+    expect(moveFormulaRefs("=Sales!A1*2", from, 2, 0, on("Sales"), null)).toBe("=A3*2");
   });
 });

@@ -9,8 +9,9 @@ export type Node =
   | { t: "bool"; v: boolean }
   | { t: "err"; v: CellError }
   | { t: "empty" }
-  | { t: "ref"; row: number; col: number }
-  | { t: "range"; r1: number; c1: number; r2: number; c2: number }
+  // `sheet` is the tab name as written ("Sales!A1"); `si` is filled in by the engine once the name is resolved.
+  | { t: "ref"; row: number; col: number; sheet?: string; si?: number }
+  | { t: "range"; r1: number; c1: number; r2: number; c2: number; sheet?: string; si?: number }
   | { t: "unary"; op: "-" | "+"; arg: Node }
   | { t: "pct"; arg: Node }
   | { t: "binary"; op: BinaryOp; l: Node; r: Node }
@@ -23,7 +24,8 @@ interface RefParts {
   absCol: boolean;
 }
 
-type Token = { pos: number; end: number } & (
+/** `pos` is where the cell part starts; a tab name in front of it ("Sales!") starts at `sheetPos`. */
+type Token = { pos: number; end: number; sheet?: string; sheetPos?: number } & (
   | { t: "num"; v: number }
   | { t: "str"; v: string }
   | { t: "err"; v: CellError }
@@ -40,6 +42,7 @@ const RE_REF = /(\$?)([A-Za-z]{1,3})(\$?)(\d+)(?![A-Za-z0-9_(])/y;
 const RE_COLS = /(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})(?![A-Za-z0-9_($])/y;
 const RE_ID = /[A-Za-z_][A-Za-z0-9_.]*/y;
 const RE_ERR = /#(?:DIV\/0!|NAME\?|VALUE!|REF!|N\/A|CYCLE!|ERROR!|NUM!)/iy;
+const RE_SHEET = /(?:'((?:[^']|'')+)'|([A-Za-z_][A-Za-z0-9_.]*))!/y;
 const RE_OP = /<=|>=|<>|[-+*/^&=<>%(),:]/y;
 
 function tokenize(src: string): Token[] {
@@ -75,6 +78,24 @@ function tokenize(src: string): Token[] {
       }
       i = j + 1;
       out.push({ t: "str", v: s, pos, end: i });
+    } else if ((m = match(RE_SHEET))) {
+      const sheet = m[1] !== undefined ? m[1].replace(/''/g, "'") : m[2]!;
+      i += m[0].length;
+      const at = i;
+      let r: RegExpExecArray | null;
+      if ((r = match(RE_COLS))) {
+        i += r[0].length;
+        out.push({ t: "cols", abs1: r[1] === "$", c1: nameToCol(r[2]!), abs2: r[3] === "$", c2: nameToCol(r[4]!), pos: at, end: i, sheet, sheetPos: pos });
+      } else if ((r = match(RE_REF))) {
+        i += r[0].length;
+        out.push({ t: "ref", absCol: r[1] === "$", col: nameToCol(r[2]!), absRow: r[3] === "$", row: Number(r[4]) - 1, pos: at, end: i, sheet, sheetPos: pos });
+      } else if ((r = match(RE_ERR))) {
+        // What is left of "Sales!B2" after B2 was deleted.
+        i += r[0].length;
+        out.push({ t: "err", v: errorFromCode(r[0])!, pos: at, end: i, sheet, sheetPos: pos });
+      } else {
+        throw new FormulaSyntaxError("Expected a cell after the sheet name");
+      }
     } else if ((m = match(RE_NUM))) {
       i += m[0].length;
       out.push({ t: "num", v: Number(m[0]), pos, end: i });
@@ -161,13 +182,21 @@ class Parser {
         return { t: "num", v: tk.v };
       case "str":
         return { t: "str", v: tk.v };
-      case "err":
+      case "err": {
+        // "#REF!:B4" is what is left of a range that lost an end: the whole of it is the error.
+        const other = this.tokens[this.i + 1];
+        if (this.peekOp() === ":" && other && (other.t === "ref" || other.t === "err")) this.i += 2;
         return { t: "err", v: tk.v };
+      }
       case "cols":
-        return { t: "range", r1: 0, r2: MAX_ROWS - 1, c1: Math.min(tk.c1, tk.c2), c2: Math.max(tk.c1, tk.c2) };
+        return { t: "range", r1: 0, r2: MAX_ROWS - 1, c1: Math.min(tk.c1, tk.c2), c2: Math.max(tk.c1, tk.c2), sheet: tk.sheet };
       case "ref": {
         if (this.peekOp() === ":") {
           const other = this.tokens[this.i + 1];
+          if (other?.t === "err") {
+            this.i += 2;
+            return { t: "err", v: other.v };
+          }
           if (!other || other.t !== "ref") throw new FormulaSyntaxError("Invalid range");
           this.i += 2;
           return {
@@ -176,9 +205,10 @@ class Parser {
             c1: Math.min(tk.col, other.col),
             r2: Math.max(tk.row, other.row),
             c2: Math.max(tk.col, other.col),
+            sheet: tk.sheet,
           };
         }
-        return { t: "ref", row: tk.row, col: tk.col };
+        return { t: "ref", row: tk.row, col: tk.col, sheet: tk.sheet };
       }
       case "id": {
         if (this.eat("(")) {
@@ -262,7 +292,7 @@ export function shiftFormula(raw: string, dRow: number, dCol: number): string {
  * absolute references too. References to deleted cells become #REF!; a range
  * that only loses part of itself shrinks.
  */
-export function restructureFormula(raw: string, axis: "row" | "col", index: number, delta: number): string {
+export function restructureFormula(raw: string, axis: "row" | "col", index: number, delta: number, applies: SheetTest = OWN_SHEET): string {
   if (!isFormula(raw) || delta === 0) return raw;
   const src = raw.slice(1);
   let tokens: Token[];
@@ -280,7 +310,7 @@ export function restructureFormula(raw: string, axis: "row" | "col", index: numb
     return n >= index + removed ? n - removed : n;
   };
   const coord = (tk: Token & { t: "ref" }) => (axis === "row" ? tk.row : tk.col);
-  const refs = tokens.filter((tk) => tk.t === "ref" || tk.t === "cols");
+  const refs = refTokens(tokens, src).filter((tk) => applies(tk.sheet));
   let out = "=";
   let last = 0;
   for (let i = 0; i < refs.length; i++) {
@@ -323,3 +353,104 @@ export function restructureFormula(raw: string, axis: "row" | "col", index: numb
   }
   return out + src.slice(last);
 }
+
+/** Says whether a reference is to the tab being changed, given the tab name written in front of it (if any). */
+export type SheetTest = (sheet: string | undefined) => boolean;
+const OWN_SHEET: SheetTest = (sheet) => sheet === undefined;
+
+/** The cell references of a formula in order; the second half of "Sales!A1:B2" is given the tab of the first. */
+function refTokens(tokens: Token[], src: string): Token[] {
+  const refs = tokens.filter((tk) => tk.t === "ref" || tk.t === "cols");
+  for (let i = 1; i < refs.length; i++) {
+    const prev = refs[i - 1]!;
+    const tk = refs[i]!;
+    if (tk.t === "ref" && prev.t === "ref" && tk.sheet === undefined && src.slice(prev.end, tk.pos).trim() === ":") tk.sheet = prev.sheet;
+  }
+  return refs;
+}
+
+/** A tab name as it is written in a formula: quoted unless it is a plain word. */
+export function quoteSheetName(name: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name) && !/^[A-Za-z]{1,3}\d+$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`;
+}
+
+const sameSheet = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Rewrites "Old!A1" to "New!A1" throughout a formula after a tab was renamed. */
+export function renameSheetInFormula(raw: string, oldName: string, newName: string): string {
+  if (!isFormula(raw)) return raw;
+  const src = raw.slice(1);
+  let tokens: Token[];
+  try {
+    tokens = tokenize(src);
+  } catch {
+    return raw;
+  }
+  let out = "=";
+  let last = 0;
+  for (const tk of tokens) {
+    if (tk.sheet === undefined || tk.sheetPos === undefined || !sameSheet(tk.sheet, oldName)) continue;
+    out += src.slice(last, tk.sheetPos) + quoteSheetName(newName) + "!";
+    last = tk.pos;
+  }
+  return last === 0 ? raw : out + src.slice(last);
+}
+
+/**
+ * Rewrites a formula after the cells of `from` were moved by (dRow, dCol), as cut and paste does: a reference to a
+ * moved cell follows it, `$` or not, and a range follows only if all of it moved. `to` names the tab the cells
+ * landed on when that is a different tab from the one the formula is on.
+ */
+export function moveFormulaRefs(
+  raw: string,
+  from: { r1: number; c1: number; r2: number; c2: number },
+  dRow: number,
+  dCol: number,
+  applies: SheetTest = OWN_SHEET,
+  to?: string | null,
+): string {
+  if (!isFormula(raw)) return raw;
+  const src = raw.slice(1);
+  let tokens: Token[];
+  try {
+    tokens = tokenize(src);
+  } catch {
+    return raw;
+  }
+  const inside = (row: number, col: number) => row >= from.r1 && row <= from.r2 && col >= from.c1 && col <= from.c2;
+  const refs = refTokens(tokens, src);
+  const text = (tk: Token & { t: "ref" }) => {
+    const row = tk.row + dRow;
+    const col = tk.col + dCol;
+    return row < 0 || col < 0 || row >= MAX_ROWS || col >= MAX_COLS ? "#REF!" : `${tk.absCol ? "$" : ""}${colToName(col)}${tk.absRow ? "$" : ""}${row + 1}`;
+  };
+  let out = "=";
+  let last = 0;
+  let changed = false;
+  for (let i = 0; i < refs.length; i++) {
+    const tk = refs[i]!;
+    if (tk.t !== "ref" || !applies(tk.sheet)) continue;
+    const next = refs[i + 1];
+    const isRange = next?.t === "ref" && src.slice(tk.end, next.pos).trim() === ":";
+    if (isRange && next.t === "ref") {
+      i++;
+      if (!inside(tk.row, tk.col) || !inside(next.row, next.col)) continue;
+    } else if (!inside(tk.row, tk.col)) continue;
+    // The tab name in front is replaced when the cells changed tab: to the new name, or to nothing when they
+    // landed on the formula's own tab.
+    const start = to !== undefined && tk.sheetPos !== undefined ? tk.sheetPos : tk.pos;
+    out += src.slice(last, start);
+    if (to !== undefined && to !== null) out += `${quoteSheetName(to)}!`;
+    out += text(tk);
+    last = tk.end;
+    if (isRange && next?.t === "ref") {
+      out += src.slice(tk.end, next.pos) + text(next);
+      last = next.end;
+    }
+    changed = true;
+  }
+  return changed ? out + src.slice(last) : raw;
+}
+
+/** Whether a formula's text holds a reference that was deleted. */
+export const hasBrokenRef = (raw: string) => isFormula(raw) && /#REF!/i.test(raw);

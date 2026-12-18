@@ -58,9 +58,11 @@ export function SheetTabs({ store }: { store: SheetStore }) {
                 role="tab"
                 aria-selected={active}
                 className={cn("h-full max-w-48 truncate pl-3", active && !store.readOnly ? "pr-1" : "pr-3")}
+                // Keeps the formula being typed open, so a cell on this tab can be picked for it.
+                onMouseDown={(e) => store.editing?.text.startsWith("=") && e.preventDefault()}
                 onClick={() => {
                   store.setActiveSheet(tab.id);
-                  store.focusGrid();
+                  if (!store.editing) store.focusGrid();
                 }}
                 onDoubleClick={() => !store.readOnly && setRenaming(tab.id)}
                 onContextMenu={(e) => {

@@ -4,9 +4,9 @@ import {
   SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, isFormula, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, restructureFormula, shiftFormula, type Scalar } from "@gleamsuite/core/formula";
+import { MAX_COLS, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
-import { createEngineHost, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
+import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display } from "./format";
 
 export const ROW_H = 24;
@@ -62,6 +62,8 @@ interface ClipboardPayload {
   r1: number;
   c1: number;
   cells: (CellData | null)[][];
+  /** Set when the cells were cut: pasting them is a move, and formulas that pointed at them follow. */
+  cut?: string;
 }
 
 const vkey = (row: number, col: number) => row * MAX_COLS + col;
@@ -120,6 +122,10 @@ export class SheetStore {
   };
   private widthCache: { version: number; sheet: string; map: Map<number, number> } | null = null;
   private ruleCache: { version: number; sheet: string; rules: ConditionalFormat[] } | null = null;
+  /** The cells last cut, until they are pasted or something else is cut or copied. */
+  private cutSource: { stamp: string; sheetId: string; range: CellRange } | null = null;
+  private asked = 0;
+  private readonly asking = new Map<number, (answer: EngineAnswer) => void>();
   private worker: Worker | null = null;
   private post: (msg: EngineRequest) => void = () => {};
   private readonly cleanup: (() => void)[] = [];
@@ -157,6 +163,7 @@ export class SheetStore {
       this.emit("data");
     };
     const onTabs = () => {
+      this.postSheets();
       if (!this.sheets.some((t) => t.id === this.activeSheet) && this.tabs.length) {
         this.setActiveSheet(this.tabs.get(0).id);
       }
@@ -230,7 +237,22 @@ export class SheetStore {
     }
   }
 
+  /** Tab names decide what "Sales!A1" means, so the engine hears of every change to them. */
+  private postSheets(): void {
+    this.post({ type: "sheets", sheets: this.sheets.map((t) => ({ id: t.id, name: t.name })) });
+  }
+
+  /** Asks the engine something only it knows: what a formula would give, what a cell reads, what reads it. */
+  ask<K extends EngineQuery["kind"]>(query: Extract<EngineQuery, { kind: K }>): Promise<Extract<EngineAnswer, { kind: K }>> {
+    return new Promise((resolve) => {
+      const id = ++this.asked;
+      this.asking.set(id, resolve as (answer: EngineAnswer) => void);
+      this.post({ type: "ask", id, query });
+    });
+  }
+
   private loadAll(): void {
+    this.postSheets();
     const batches: Record<string, RawCell[]> = {};
     this.cells.forEach((cell, key) => {
       const raw = cell?.v;
@@ -262,6 +284,11 @@ export class SheetStore {
   }
 
   private onValues(msg: EngineResponse): void {
+    if (msg.type === "answer") {
+      this.asking.get(msg.id)?.(msg.answer);
+      this.asking.delete(msg.id);
+      return;
+    }
     for (const [sheetId, cells] of Object.entries(msg.sheets)) {
       let map = this.values.get(sheetId);
       if (!map) this.values.set(sheetId, (map = new Map()));
@@ -509,7 +536,7 @@ export class SheetStore {
   /** True when a click on the grid should add a reference to the formula being typed. */
   canPointRef(): boolean {
     const e = this.editing;
-    if (!e || e.sheetId !== this.activeSheet || !e.text.startsWith("=")) return false;
+    if (!e || !e.text.startsWith("=")) return false;
     if (e.pick) return true;
     const caret = this.editCaret ?? e.text.length;
     const prev = e.text.slice(0, caret).trimEnd().slice(-1);
@@ -523,7 +550,8 @@ export class SheetStore {
     const caret = Math.min(this.editCaret ?? e.text.length, e.text.length);
     const start = e.pick?.start ?? caret;
     const end = e.pick?.end ?? caret;
-    const a1 = rangeToA1(range);
+    // A cell picked on another tab is written with that tab's name in front.
+    const a1 = (this.activeSheet === e.sheetId ? "" : `${quoteSheetName(this.sheetName())}!`) + rangeToA1(range);
     this.editing = { ...e, text: e.text.slice(0, start) + a1 + e.text.slice(end), pick: { start, end: start + a1.length } };
     this.editCaret = start + a1.length;
     this.emit("edit");
@@ -536,13 +564,17 @@ export class SheetStore {
     this.editing = null;
     if (e.text !== this.getRaw(e.row, e.col, e.sheetId)) this.setRaw(e.row, e.col, e.text, e.sheetId);
     this.emit("edit");
+    // A formula finished while looking at another tab returns to the cell it belongs to.
+    if (e.sheetId !== this.activeSheet && this.sheets.some((t) => t.id === e.sheetId)) this.setActiveSheet(e.sheetId);
   }
 
   cancelEdit(): void {
-    if (!this.editing) return;
+    const e = this.editing;
+    if (!e) return;
     this.editCaret = null;
     this.editing = null;
     this.emit("edit");
+    if (e.sheetId !== this.activeSheet && this.sheets.some((t) => t.id === e.sheetId)) this.setActiveSheet(e.sheetId);
   }
 
   /* --------------------------------- writes --------------------------------- */
@@ -568,6 +600,8 @@ export class SheetStore {
     const next: CellData = {};
     if (v !== undefined) next.v = v;
     if (s) next.s = s;
+    // Only a formula that is still broken keeps what it used to say; typing over it lets that go.
+    if (data?.was && v !== undefined && hasBrokenRef(v)) next.was = data.was;
     this.cells.set(key, next);
   }
 
@@ -709,7 +743,7 @@ export class SheetStore {
     };
   }
 
-  copyTo(clipboard: DataTransfer): void {
+  copyTo(clipboard: DataTransfer, cut = false): void {
     const range = this.dataSelection();
     const text: string[][] = [];
     const cells: (CellData | null)[][] = [];
@@ -725,6 +759,8 @@ export class SheetStore {
     }
     clipboard.setData("text/plain", toCsv(text, "\t"));
     const payload: ClipboardPayload = { r1: range.r1, c1: range.c1, cells };
+    this.cutSource = cut ? { stamp: newId(), sheetId: this.activeSheet, range } : null;
+    if (this.cutSource) payload.cut = this.cutSource.stamp;
     clipboard.setData(CLIPBOARD_MIME, JSON.stringify(payload));
   }
 
@@ -745,7 +781,10 @@ export class SheetStore {
       const h = src.cells.length;
       const w = src.cells[0]!.length;
       // A single copied cell fills the whole selection; otherwise the block lands at its top-left corner.
-      const tile = h === 1 && w === 1;
+      // Cut cells keep their formulas as written and everything that pointed at them follows; copies shift.
+      const moved = src.cut && this.cutSource?.stamp === src.cut ? this.cutSource : null;
+      this.cutSource = null;
+      const tile = !moved && h === 1 && w === 1;
       const target: CellRange = tile ? sel : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + h - 1, c2: sel.c1 + w - 1 };
       this.transact(() => {
         for (let row = target.r1; row <= target.r2; row++) {
@@ -754,10 +793,11 @@ export class SheetStore {
             const sr = tile ? 0 : row - target.r1;
             const sc = tile ? 0 : col - target.c1;
             const cell = src.cells[sr]?.[sc] ?? null;
-            const v = cell?.v ? shiftFormula(cell.v, row - (src.r1 + sr), col - (src.c1 + sc)) : undefined;
-            this.put(sheetId, row, col, cell ? { v, s: cell.s } : null);
+            const v = !cell?.v ? undefined : moved ? cell.v : shiftFormula(cell.v, row - (src.r1 + sr), col - (src.c1 + sc));
+            this.put(sheetId, row, col, cell ? { v, s: cell.s, was: moved ? cell.was : undefined } : null);
           }
         }
+        if (moved) this.followMove(moved.sheetId, moved.range, sheetId, target.r1 - moved.range.r1, target.c1 - moved.range.c1);
       });
       this.selectRange(target);
       return;
@@ -824,7 +864,10 @@ export class SheetStore {
 
   setActiveSheet(id: string): void {
     if (id === this.activeSheet) return;
-    this.commitEdit();
+    // While a formula is being typed, changing tab is how a cell on another tab is picked: the formula stays
+    // open in the formula bar.
+    if (this.editing?.text.startsWith("=") && !this.readOnly) this.editing = { ...this.editing, inBar: true, pick: undefined };
+    else this.commitEdit();
     this.saved.set(this.activeSheet, { anchor: this.anchor, focus: this.focus });
     this.activeSheet = id;
     const saved = this.saved.get(id);
@@ -868,10 +911,50 @@ export class SheetStore {
     const index = this.sheets.findIndex((t) => t.id === id);
     if (this.readOnly || index < 0 || !label || this.sheets[index]!.name === label) return;
     if (this.sheets.some((t) => t.id !== id && t.name.toLowerCase() === label.toLowerCase())) return;
+    const old = this.sheets[index]!.name;
     this.doc.transact(() => {
       this.tabs.delete(index, 1);
       this.tabs.insert(index, [{ id, name: label }]);
+      // Formulas that name the tab are rewritten, so they keep pointing at it.
+      for (const [key, data] of [...this.cells]) {
+        if (!data?.v || !isFormula(data.v) || !data.v.includes("!")) continue;
+        const v = renameSheetInFormula(data.v, old, label);
+        const was = data.was ? renameSheetInFormula(data.was, old, label) : undefined;
+        if (v !== data.v || was !== data.was) this.cells.set(key, { ...data, v, ...(was ? { was } : {}) });
+      }
     });
+  }
+
+  /** Tests, for a formula on tab `on`, whether a reference in it points at tab `target`. */
+  private pointsAt(target: string, on: string): SheetTest {
+    const name = this.sheetName(target).toLowerCase();
+    return on === target ? (sheet) => sheet === undefined || sheet.toLowerCase() === name : (sheet) => sheet !== undefined && sheet.toLowerCase() === name;
+  }
+
+  /** Writes a rewritten formula back, remembering what it said if the rewrite broke a reference in it. */
+  private rewrite(key: string, data: CellData, v: string): void {
+    if (v === data.v) return;
+    const was = data.was ?? (hasBrokenRef(v) && !hasBrokenRef(data.v!) ? data.v : undefined);
+    const next: CellData = { v };
+    if (data.s) next.s = data.s;
+    if (was && hasBrokenRef(v)) next.was = was;
+    this.cells.set(key, next);
+  }
+
+  /** After cells were moved, every formula in the workbook that pointed at them is pointed at where they went. */
+  private followMove(fromSheet: string, from: CellRange, toSheet: string, dRow: number, dCol: number): void {
+    if (fromSheet === toSheet && dRow === 0 && dCol === 0) return;
+    const toName = this.sheetName(toSheet);
+    for (const [key, data] of [...this.cells]) {
+      if (!data?.v || !isFormula(data.v)) continue;
+      const pos = parseCellKey(key);
+      if (!pos) continue;
+      // The moved cells themselves were written on the tab they landed on, as formulas of the tab they left.
+      const landed = pos.sheetId === toSheet && pos.row >= from.r1 + dRow && pos.row <= from.r2 + dRow && pos.col >= from.c1 + dCol && pos.col <= from.c2 + dCol;
+      const home = landed ? fromSheet : pos.sheetId;
+      const to = fromSheet === toSheet ? undefined : pos.sheetId === toSheet ? null : toName;
+      this.rewrite(key, data, moveFormulaRefs(data.v, from, dRow, dCol, this.pointsAt(fromSheet, home), to));
+    }
   }
 
   deleteSheet(id: string): void {
@@ -995,6 +1078,7 @@ export class SheetStore {
       return axis === "row" ? { ...r, r1: a, r2: b } : { ...r, c1: a, c2: b };
     };
 
+    const own = this.pointsAt(sheetId, sheetId);
     this.transact(() => {
       const entries: { row: number; col: number; data: CellData }[] = [];
       for (const [key, data] of [...this.cells]) {
@@ -1004,10 +1088,17 @@ export class SheetStore {
         this.cells.delete(key);
         const n = move(axis === "row" ? pos.row : pos.col);
         if (n === null || n >= limit) continue;
-        const v = data.v && isFormula(data.v) ? restructureFormula(data.v, axis, index, count) : data.v;
-        entries.push({ row: axis === "row" ? n : pos.row, col: axis === "col" ? n : pos.col, data: { v, s: data.s } });
+        const v = data.v && isFormula(data.v) ? restructureFormula(data.v, axis, index, count, own) : data.v;
+        const was = data.was ?? (v && data.v && v !== data.v && hasBrokenRef(v) && !hasBrokenRef(data.v) ? data.v : undefined);
+        entries.push({ row: axis === "row" ? n : pos.row, col: axis === "col" ? n : pos.col, data: { v, s: data.s, was } });
       }
       for (const e of entries) this.put(sheetId, e.row, e.col, e.data);
+      // Formulas on other tabs that point into this one move with it too.
+      for (const [key, data] of [...this.cells]) {
+        if (key.startsWith(prefix) || !data?.v || !isFormula(data.v) || !data.v.includes("!")) continue;
+        const pos = parseCellKey(key);
+        if (pos) this.rewrite(key, data, restructureFormula(data.v, axis, index, count, this.pointsAt(sheetId, pos.sheetId)));
+      }
 
       if (axis === "col") {
         const widths: [number, number][] = [];

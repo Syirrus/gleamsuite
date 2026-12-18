@@ -333,7 +333,7 @@ export function Grid({ store }: { store: SheetStore }) {
   const onCut = (e: React.ClipboardEvent) => {
     if (store.editing || isField(e.target)) return;
     e.preventDefault();
-    store.copyTo(e.clipboardData);
+    store.copyTo(e.clipboardData, true);
     store.clearRange();
   };
   const onPaste = (e: React.ClipboardEvent) => {

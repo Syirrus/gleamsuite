@@ -1,36 +1,53 @@
-import { SheetEngine, type Scalar } from "@gleamsuite/core/formula";
+import { WorkbookEngine, type CellAddress, type RangeAddress, type Scalar, type SheetInfo } from "@gleamsuite/core/formula";
 
 export type RawCell = [row: number, col: number, raw: string | null];
 export type ValueCell = [row: number, col: number, value: Scalar];
 
+/** Questions about the workbook that only the engine can answer. They change nothing. */
+export type EngineQuery =
+  | { kind: "try"; sheetId: string; row: number; col: number; raw: string }
+  | { kind: "precedents"; sheetId: string; row: number; col: number }
+  | { kind: "dependents"; sheetId: string; row: number; col: number };
+
+export type EngineAnswer =
+  | { kind: "try"; value: Scalar; changed: number; errors: number }
+  | { kind: "precedents"; ranges: RangeAddress[] }
+  | { kind: "dependents"; cells: CellAddress[] };
+
 export type EngineRequest =
+  | { type: "sheets"; sheets: SheetInfo[] }
   | { type: "set"; sheets: Record<string, RawCell[]> }
-  | { type: "drop"; sheetId: string };
+  | { type: "drop"; sheetId: string }
+  | { type: "ask"; id: number; query: EngineQuery };
 
-export interface EngineResponse {
-  type: "values";
-  sheets: Record<string, ValueCell[]>;
-}
+export type EngineResponse =
+  | { type: "values"; sheets: Record<string, ValueCell[]> }
+  | { type: "answer"; id: number; answer: EngineAnswer };
 
-/** One formula engine per sheet tab. Runs inside the worker, or on the main thread when workers are unavailable. */
+/** One formula engine for the whole workbook. Runs inside the worker, or on the main thread when workers are unavailable. */
 export function createEngineHost(post: (msg: EngineResponse) => void): (msg: EngineRequest) => void {
-  const engines = new Map<string, SheetEngine>();
+  const engine = new WorkbookEngine();
   return (msg) => {
-    if (msg.type === "drop") {
-      engines.delete(msg.sheetId);
+    if (msg.type === "ask") {
+      const q = msg.query;
+      const answer: EngineAnswer =
+        q.kind === "try"
+          ? { kind: "try", ...engine.tryFormula(q.sheetId, q.row, q.col, q.raw) }
+          : q.kind === "precedents"
+            ? { kind: "precedents", ranges: engine.precedents(q.sheetId, q.row, q.col) }
+            : { kind: "dependents", cells: engine.dependents(q.sheetId, q.row, q.col) };
+      post({ type: "answer", id: msg.id, answer });
       return;
     }
+    const updates =
+      msg.type === "sheets"
+        ? engine.setSheets(msg.sheets)
+        : msg.type === "drop"
+          ? engine.dropSheet(msg.sheetId)
+          : engine.setCells(Object.fromEntries(Object.entries(msg.sheets).map(([id, cells]) => [id, cells.map(([row, col, raw]) => ({ row, col, raw }))])));
+    if (!updates.length) return;
     const out: Record<string, ValueCell[]> = {};
-    let any = false;
-    for (const [sheetId, cells] of Object.entries(msg.sheets)) {
-      let engine = engines.get(sheetId);
-      if (!engine) engines.set(sheetId, (engine = new SheetEngine()));
-      const updates = engine.setMany(cells.map(([row, col, raw]) => ({ row, col, raw })));
-      if (updates.length) {
-        out[sheetId] = updates.map((u) => [u.row, u.col, u.value]);
-        any = true;
-      }
-    }
-    if (any) post({ type: "values", sheets: out });
+    for (const u of updates) (out[u.sheetId] ??= []).push([u.row, u.col, u.value]);
+    post({ type: "values", sheets: out });
   };
 }

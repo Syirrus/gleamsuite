@@ -57,6 +57,8 @@ export interface CellData {
   /** Raw input as typed: "12", "hello" or "=SUM(A1:A3)". */
   v?: string;
   s?: CellStyle;
+  /** The formula as it read before a cell it referred to was deleted, kept so the break can be understood and undone. */
+  was?: string;
 }
 
 export const cellKey = (sheetId: string, row: number, col: number) => `${sheetId}!${row},${col}`;

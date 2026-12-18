@@ -16,8 +16,18 @@ export function FormulaBar({ store }: { store: SheetStore }) {
   const ref = multi && !store.editing ? rangeToA1(range) : refToA1(row, col);
   const [name, setName] = React.useState<string | null>(null);
   const value = store.editing ? store.editing.text : store.getRaw(row, col);
+  // A formula broken by a deletion remembers what it said, so it can be understood and repaired.
+  const was = store.editing ? undefined : store.getCell(row, col)?.was;
   const content = React.useRef<HTMLInputElement>(null);
   useRefCaret(store, content);
+  // A formula that is being finished on another tab is typed here, since its own cell is out of sight.
+  const away = store.editing && store.editing.sheetId !== store.activeSheet ? store.activeSheet : null;
+  React.useEffect(() => {
+    const el = content.current;
+    if (!away || !el || document.activeElement === el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [away]);
 
   const jump = () => {
     const target = name ? parseRangeA1(name) : null;
@@ -74,6 +84,11 @@ export function FormulaBar({ store }: { store: SheetStore }) {
         }}
         className="h-full min-w-0 flex-1 bg-transparent pr-2 text-[13px] placeholder:text-muted/70 focus:outline-none"
       />
+      {was && (
+        <span className="max-w-[45%] shrink-0 truncate border-l border-border px-2 text-xs text-muted" title={`Before a cell it used was deleted: ${was}`}>
+          was {was}
+        </span>
+      )}
     </div>
   );
 }

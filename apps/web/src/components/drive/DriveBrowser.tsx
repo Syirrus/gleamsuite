@@ -291,6 +291,14 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               if (e.target.files?.length) startUploads(e.target.files);
               e.target.value = "";
             }} />
+            {query.view !== "shared" && (
+              <Button
+                title="Uploaded files only. Documents, spreadsheets and presentations are listed inside the zip."
+                onClick={() => window.open(`/api/drive/zip${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`)}
+              >
+                <Download size={15} /> {folderId ? "Download folder" : "Download all"}
+              </Button>
+            )}
             <Button onClick={() => fileInput.current?.click()}>
               <Upload size={15} /> Upload
             </Button>

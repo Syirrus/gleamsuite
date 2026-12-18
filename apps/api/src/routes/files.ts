@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
+import { ZipFile } from "yazl";
 import { z } from "zod";
 import { createInitialState, isEditorKind, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
 import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
@@ -272,6 +273,90 @@ export async function fileRoutes(app: FastifyInstance) {
       .header("x-content-type-options", "nosniff")
       .header("cache-control", "private, no-cache");
     return reply.send(await storage.get(file.blob_key));
+  });
+
+  /**
+   * Downloads uploaded files as one zip, folders kept: a whole Drive (no `folder`) or one folder and what is under it.
+   * Docs, Sheets and Slides are not files on disk, so they are listed in a note inside the zip instead.
+   */
+  app.get("/drive/zip", async (req, reply) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { folder } = z.object({ folder: z.string().max(64).optional() }).parse(req.query);
+    type Row = { id: string; parent_id: string | null; name: string; kind: string; blob_key: string | null; size: number };
+    let rows: Row[];
+    let label = "My Drive";
+    if (folder) {
+      const { file } = await requireAccess(ctx, folder, "viewer");
+      if (file.kind !== "folder") throw new HttpError(400, "That is not a folder");
+      label = file.name;
+      rows = await db.query<Row>(
+        `with recursive tree as (
+           select id, parent_id, name, kind, blob_key, size from files where parent_id = $1 and trashed_at is null
+           union all
+           select f.id, f.parent_id, f.name, f.kind, f.blob_key, f.size from files f join tree t on f.parent_id = t.id where f.trashed_at is null
+         ) select * from tree`,
+        [folder],
+      );
+    } else {
+      rows = await db.query<Row>("select id, parent_id, name, kind, blob_key, size from files where owner_id = $1 and trashed_at is null", [user.id]);
+    }
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const clean = (n: string) =>
+      Array.from(n, (ch) => (ch.charCodeAt(0) < 32 || '\\/:*?"<>|'.includes(ch) ? "_" : ch))
+        .join("")
+        .replace(/^\.+$/, "_") || "_";
+    const pathOf = (row: Row): string => {
+      const parts = [clean(row.name)];
+      for (let p = row.parent_id ? byId.get(row.parent_id) : undefined, depth = 0; p && depth < 64; p = p.parent_id ? byId.get(p.parent_id) : undefined, depth++) {
+        parts.unshift(clean(p.name));
+      }
+      return parts.join("/");
+    };
+    const zip = new ZipFile();
+    const used = new Set<string>();
+    const unique = (path: string) => {
+      let out = path;
+      for (let n = 2; used.has(out.toLowerCase()); n++) out = path.replace(/(\.[^./]*)?$/, ` (${n})$1`);
+      used.add(out.toLowerCase());
+      return out;
+    };
+    const skipped: string[] = [];
+    const blobs = rows.filter((r) => r.kind === "blob" && r.blob_key);
+    for (const row of rows) {
+      if (row.kind === "folder") zip.addEmptyDirectory(pathOf(row));
+      else if (row.kind !== "blob") skipped.push(pathOf(row));
+    }
+    if (skipped.length) {
+      zip.addBuffer(
+        Buffer.from(
+          `These documents, spreadsheets and presentations are not in this zip, because they are edited online rather than stored as files.\nOpen each one and use File > Download to export it.\n\n${skipped.sort().join("\n")}\n`,
+        ),
+        "Not included - read me.txt",
+      );
+    }
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      "content-type": "application/zip",
+      "content-disposition": contentDisposition(`${label}.zip`),
+      "cache-control": "private, no-store",
+    });
+    zip.outputStream.pipe(reply.raw);
+    // One file at a time, so a large Drive never holds more than one open stream.
+    void (async () => {
+      for (const row of blobs) {
+        if (reply.raw.destroyed) break;
+        try {
+          const stream = await storage.get(row.blob_key!);
+          const done = new Promise<void>((resolve) => stream.once("end", resolve).once("error", resolve).once("close", resolve));
+          zip.addReadStream(stream, unique(pathOf(row)), { compress: false });
+          await done;
+        } catch (err) {
+          req.log.warn({ err, file: row.id }, "A file could not be added to the zip");
+        }
+      }
+      zip.end();
+    })();
   });
 
   /* ------------------------------ Versions ------------------------------ */

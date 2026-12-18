@@ -56,6 +56,25 @@ suite.example.com {
 }
 ```
 
+### Backing up
+
+Everything lives in two places: the database (all Docs, Sheets and Slides content, names, folders, sharing, accounts) and the file volume (uploads and pictures). One command saves both, plus your `.env`, while the app keeps running:
+
+```bash
+./scripts/backup.sh                 # writes to ./backups/<date-time>/
+./scripts/backup.sh /mnt/nas/gleam  # or to a folder of your choice
+```
+
+Run it nightly from cron and copy the folder off the machine. To restore, also on a new machine:
+
+```bash
+./scripts/restore.sh backups/2026-12-18_101500
+```
+
+Restoring replaces everything in the install and asks before it does. Keep backups private: they hold every document and the secret key. Files kept in S3-compatible storage are not included; back those up with your storage provider's tools.
+
+People can also download their own uploaded files as a zip from Drive (My Drive, or any folder).
+
 ## Local development
 
 Requires Node.js 22 or newer. No Docker or database needed: without `DATABASE_URL` the API uses an embedded Postgres (PGlite) and stores files on disk under `apps/api/.data`.

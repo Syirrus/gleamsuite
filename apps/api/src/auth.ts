@@ -44,6 +44,7 @@ export async function toUser(row: any): Promise<User> {
     usedBytes: await usedBytes(row.id),
     disabled: !!row.disabled_at,
     theme: cleanTheme(row.theme),
+    notifyComments: row.notify_comments !== false,
   };
 }
 

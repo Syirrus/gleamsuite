@@ -1,9 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { roleAtLeast, type Comment } from "@gleamsuite/core";
-import { getCtx } from "../auth";
-import { requireAccess } from "../access";
+import { getCtx, requireUser } from "../auth";
+import { ancestry, requireAccess } from "../access";
+import { config } from "../config";
 import { db } from "../db";
+import { mailReady, sendMail, workspaceName } from "../mail";
 import { HttpError, forbidden, id, notFound } from "../util";
 
 const toComment = (row: any): Comment => ({
@@ -19,7 +21,93 @@ const toComment = (row: any): Comment => ({
   createdAt: new Date(row.created_at).toISOString(),
 });
 
+interface Person {
+  id: string;
+  name: string;
+  email: string;
+  notify: boolean;
+}
+
+/** Everyone with an account who can open the file: its owner, the owners of the folders it sits in, and the people it is shared with. */
+async function peopleWithAccess(fileId: string): Promise<Person[]> {
+  const chain = await ancestry(fileId);
+  if (!chain.length) return [];
+  return db.query<Person>(
+    `select u.id, u.name, u.email, u.notify_comments as notify from users u
+     where u.disabled_at is null and (u.id = any($1::text[]) or u.id in (select user_id from permissions where file_id = any($2::text[])))
+     order by u.name limit 200`,
+    [chain.map((f) => f.owner_id), chain.map((f) => f.id)],
+  );
+}
+
+const isWordChar = (ch: string | undefined) => !!ch && /[\p{L}\p{N}_]/u.test(ch);
+
+/** The people a comment mentions: "@Full Name" or "@email", for people who can open the file. */
+export function mentioned(body: string, people: Person[]): Person[] {
+  const text = body.toLowerCase();
+  return people.filter((p) =>
+    [p.name, p.email].some((label) => {
+      const needle = `@${label.trim().toLowerCase()}`;
+      if (needle.length < 2) return false;
+      for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) {
+        // "@Ann" must not match inside "@Anna".
+        if (!isWordChar(text[i + needle.length])) return true;
+      }
+      return false;
+    }),
+  );
+}
+
+const EDITOR_PATH: Record<string, string> = { doc: "docs", sheet: "sheets", slides: "slides" };
+
+/** Emails the people a new comment mentions, and for a reply the others in the thread. Never the author, and only where mail is set up. */
+async function notify(fileId: string, comment: { body: string; quote: string | null; parentId: string | null }, author: { id: string | null; name: string }) {
+  if (!(await mailReady())) return;
+  const people = (await peopleWithAccess(fileId)).filter((p) => p.id !== author.id && p.notify);
+  if (!people.length) return;
+  const reasons = new Map<string, "mention" | "reply">();
+  if (comment.parentId) {
+    const thread = await db.query<{ author_id: string | null }>("select author_id from comments where id = $1 or parent_id = $1", [comment.parentId]);
+    for (const row of thread) if (row.author_id) reasons.set(row.author_id, "reply");
+  }
+  for (const p of mentioned(comment.body, people)) reasons.set(p.id, "mention");
+  const to = people.filter((p) => reasons.has(p.id)).slice(0, 25);
+  if (!to.length) return;
+  const file = (await db.query<{ name: string; kind: string }>("select name, kind from files where id = $1", [fileId]))[0];
+  if (!file) return;
+  const workspace = await workspaceName();
+  const link = EDITOR_PATH[file.kind] ? `${config.publicWebUrl}/${EDITOR_PATH[file.kind]}/${fileId}` : `${config.publicWebUrl}/drive`;
+  for (const person of to) {
+    const mention = reasons.get(person.id) === "mention";
+    await sendMail({
+      to: person.email,
+      subject: `${author.name} ${mention ? "mentioned you in" : "replied in"} "${file.name}"`,
+      text: [
+        `Hello ${person.name},`,
+        "",
+        `${author.name} ${mention ? "mentioned you in a comment on" : "replied to a comment thread you are part of in"} "${file.name}":`,
+        "",
+        ...(comment.quote ? [`On: "${comment.quote}"`, ""] : []),
+        comment.body,
+        "",
+        `Open it: ${link}`,
+        "",
+        `You get this because comment emails are on in your ${workspace} account. Turn them off under Settings.`,
+      ].join("\n"),
+    });
+  }
+}
+
 export async function commentRoutes(app: FastifyInstance) {
+  /** Names of the people who can be mentioned in a comment on this file. Only for signed-in people who may comment. */
+  app.get("/files/:id/people", async (req) => {
+    await requireUser(req);
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    await requireAccess(ctx, fileId, "commenter");
+    return { people: (await peopleWithAccess(fileId)).map((p) => ({ id: p.id, name: p.name })) };
+  });
+
   app.get("/files/:id/comments", async (req) => {
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
@@ -48,6 +136,9 @@ export async function commentRoutes(app: FastifyInstance) {
     await db.query(
       "insert into comments (id, file_id, parent_id, author_id, author_name, anchor, quote, body) values ($1,$2,$3,$4,$5,$6,$7,$8)",
       [commentId, fileId, body.parentId ?? null, ctx.user?.id ?? null, ctx.user?.name ?? "Guest", body.anchor ?? null, body.quote?.slice(0, 500) ?? null, body.body],
+    );
+    notify(fileId, { body: body.body, quote: body.quote ?? null, parentId: body.parentId ?? null }, { id: ctx.user?.id ?? null, name: ctx.user?.name ?? "A guest" }).catch(
+      (err) => req.log.error(err, "comment notification failed"),
     );
     return { comment: toComment((await db.query("select * from comments where id = $1", [commentId]))[0]) };
   });

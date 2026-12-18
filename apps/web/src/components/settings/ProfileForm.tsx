@@ -10,7 +10,9 @@ export function ProfileForm({ user }: { user: User }) {
   const [currentPassword, setCurrent] = React.useState("");
   const [newPassword, setNew] = React.useState("");
 
-  const save = async (body: Record<string, string>, done: string) => {
+  const [notify, setNotify] = React.useState(user.notifyComments !== false);
+
+  const save = async (body: Record<string, string | boolean>, done: string) => {
     try {
       await api("/auth/me", { method: "PATCH", body });
       toast(done);
@@ -57,6 +59,22 @@ export function ProfileForm({ user }: { user: User }) {
         </Field>
         <Button type="submit">Change password</Button>
       </form>
+
+      <section className="space-y-2 border-t border-border pt-6">
+        <h2 className="text-base font-semibold">Email</h2>
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={notify}
+            onChange={(e) => {
+              setNotify(e.target.checked);
+              void save({ notifyComments: e.target.checked }, e.target.checked ? "Comment emails are on" : "Comment emails are off");
+            }}
+          />
+          Email me when someone mentions me in a comment or replies in my thread
+        </label>
+        <p className="text-sm text-muted">Sent only when your workspace has outgoing mail set up.</p>
+      </section>
 
       <section className="space-y-2 border-t border-border pt-6">
         <h2 className="text-base font-semibold">Storage</h2>

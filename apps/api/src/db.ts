@@ -188,6 +188,10 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     )`,
   },
   {
+    id: "007_notify_comments",
+    sql: "alter table users add column notify_comments boolean not null default true",
+  },
+  {
     id: "003_password_resets",
     sql: `create table password_resets (
       token_hash text primary key,

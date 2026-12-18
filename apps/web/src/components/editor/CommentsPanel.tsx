@@ -3,7 +3,8 @@ import * as React from "react";
 import { Check, CornerDownRight, Trash2, X } from "lucide-react";
 import type { Comment } from "@gleamsuite/core";
 import { colorFor } from "@gleamsuite/core";
-import { Avatar, Button, IconButton, Textarea, useToast } from "@gleamsuite/ui";
+import { Avatar, Button, IconButton, useToast } from "@gleamsuite/ui";
+import { MentionBox, type MentionPerson } from "./MentionBox";
 import { api, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import type { CommentsConfig } from "./EditorChrome";
@@ -16,6 +17,15 @@ export function CommentsPanel({ collab, config, onClose }: { collab: Collab; con
   const [replyTo, setReplyTo] = React.useState<string | null>(null);
   const [reply, setReply] = React.useState("");
   const [showResolved, setShowResolved] = React.useState(false);
+  const [people, setPeople] = React.useState<MentionPerson[]>([]);
+
+  // Guests who came through a link get no list; they can still comment.
+  React.useEffect(() => {
+    if (!collab.canComment) return;
+    api<{ people: MentionPerson[] }>(`/files/${collab.fileId}/people`)
+      .then((res) => setPeople(res.people.filter((p) => p.id !== collab.user.id)))
+      .catch(() => {});
+  }, [collab.fileId, collab.canComment, collab.user.id]);
 
   const load = React.useCallback(async () => {
     try {
@@ -142,7 +152,7 @@ export function CommentsPanel({ collab, config, onClose }: { collab: Collab; con
             )}
             {replyTo === c.id && (
               <div className="mt-2 space-y-2">
-                <Textarea autoFocus rows={2} placeholder="Reply" value={reply} onChange={(e) => setReply(e.target.value)} />
+                <MentionBox autoFocus rows={2} placeholder="Reply" value={reply} onChange={setReply} people={people} />
                 <Button size="sm" variant="primary" onClick={() => sendReply(c)}>
                   Send
                 </Button>
@@ -159,11 +169,12 @@ export function CommentsPanel({ collab, config, onClose }: { collab: Collab; con
 
       {collab.canComment ? (
         <form onSubmit={add} className="space-y-2 border-t border-border p-3">
-          <Textarea
+          <MentionBox
             rows={3}
-            placeholder={config.getAnchor ? "Comment on the current selection" : "Add a comment"}
+            placeholder={config.getAnchor ? "Comment on the selection; type @ to mention someone" : "Add a comment; type @ to mention someone"}
+            people={people}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={setDraft}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) add(e);
             }}

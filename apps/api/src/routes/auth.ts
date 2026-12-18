@@ -75,6 +75,7 @@ export async function authRoutes(app: FastifyInstance) {
         newPassword: z.string().min(8, "Use at least 8 characters").max(200).optional(),
         /** Interface theme; null returns to the workspace default. */
         theme: z.record(z.string(), z.unknown()).nullable().optional(),
+        notifyComments: z.boolean().optional(),
       })
       .parse(req.body);
     if (body.theme !== undefined) {
@@ -82,6 +83,7 @@ export async function authRoutes(app: FastifyInstance) {
       await db.query("update users set theme = $2::jsonb where id = $1", [user.id, theme ? JSON.stringify(theme) : null]);
     }
     if (body.name) await db.query("update users set name = $2 where id = $1", [user.id, body.name]);
+    if (body.notifyComments !== undefined) await db.query("update users set notify_comments = $2 where id = $1", [user.id, body.notifyComments]);
     if (body.newPassword) {
       const rows = await db.query("select password_hash from users where id = $1", [user.id]);
       if (!(await verifyPassword(body.currentPassword ?? "", rows[0].password_hash))) {

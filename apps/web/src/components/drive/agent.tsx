@@ -9,6 +9,7 @@ export interface TreeItem {
   name: string;
   kind: string;
   parentId: string | null;
+  starred?: boolean;
 }
 
 /** One reversible step, as it is sent to the server. */
@@ -17,7 +18,8 @@ export type DriveOp =
   | { op: "move"; id: string; parent: string | null }
   | { op: "rename"; id: string; name: string }
   | { op: "trash"; id: string }
-  | { op: "restore"; id: string };
+  | { op: "restore"; id: string }
+  | { op: "star"; id: string; on: boolean };
 
 const KIND: Record<string, string> = { folder: "folder", doc: "document", sheet: "spreadsheet", slides: "presentation", blob: "upload" };
 const ROOT = "\u0000root";
@@ -31,6 +33,7 @@ interface Node {
   kind: string;
   parent: string;
   trashed?: boolean;
+  starred?: boolean;
   /** How the node differs from the listing, for the preview. */
   note?: string;
 }
@@ -129,6 +132,16 @@ class Sim {
         }
         return `Move to trash: ${items.map((n) => `"${n.name}"`).join(", ")}`;
       }
+      case "star_items": {
+        const items = list(a.items);
+        const on = a.starred !== false;
+        for (const n of items) {
+          n.starred = on;
+          n.note = on ? "starred" : "star removed";
+          this.ops.push({ op: "star", id: n.id, on });
+        }
+        return `${on ? "Star" : "Remove the star from"}: ${items.map((n) => `"${n.name}"`).join(", ")}`;
+      }
       default:
         return fail(`Unknown tool ${call.name}.`);
     }
@@ -177,6 +190,9 @@ export async function runDriveOps(ops: DriveOp[]): Promise<DriveOp[]> {
       await api(`/files/${id(op.id)}`, { method: "PATCH", body: { name: op.name } });
       undo.unshift({ op: "rename", id: id(op.id)!, name: was.name });
       before.delete(id(op.id)!);
+    } else if (op.op === "star") {
+      await api(`/files/${id(op.id)}/star`, { method: "PUT", body: { starred: op.on } });
+      undo.unshift({ op: "star", id: id(op.id)!, on: !op.on });
     } else {
       await api(`/files/${id(op.id)}`, { method: "PATCH", body: { trashed: op.op === "trash" } });
       undo.unshift({ op: op.op === "trash" ? "restore" : "trash", id: id(op.id)! });
@@ -206,7 +222,7 @@ export function createDriveAgent(opts: {
   };
   const listing = [
     `Folder: "${opts.rootName}". ${numbered.length} ${numbered.length === 1 ? "item" : "items"}${opts.truncated ? " (the folder holds more; only these are listed and can be changed)" : ""}.`,
-    ...numbered.map((i, n) => `#${n + 1} ${KIND[i.kind] ?? i.kind}: ${base.pathOf(i.id)}${i.kind === "folder" ? "/" : ""}`),
+    ...numbered.map((i, n) => `#${n + 1} ${KIND[i.kind] ?? i.kind}: ${base.pathOf(i.id)}${i.kind === "folder" ? "/" : ""}${i.starred ? " (starred)" : ""}`),
   ].join("\n");
 
   return {

@@ -2,7 +2,7 @@ import type { FileMeta } from "@gleamsuite/core";
 
 export interface DriveQuery {
   folderId?: string;
-  view?: "shared" | "recent" | "trash";
+  view?: "shared" | "recent" | "starred" | "trash";
   q?: string;
   kind?: string;
   owner?: string;

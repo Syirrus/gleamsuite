@@ -61,6 +61,8 @@ export interface FileMeta {
   /** The requesting user's effective role on this file. */
   role?: Role;
   shared?: boolean;
+  /** The requesting user starred this item. Stars are personal. */
+  starred?: boolean;
 }
 
 export interface FileVersion {

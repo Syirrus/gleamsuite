@@ -8,7 +8,7 @@ export const metadata = { title: "Drive" };
 export default async function DrivePage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const query: DriveQuery = {
-    view: sp.view === "shared" || sp.view === "recent" || sp.view === "trash" ? sp.view : undefined,
+    view: sp.view === "shared" || sp.view === "recent" || sp.view === "starred" || sp.view === "trash" ? sp.view : undefined,
     q: sp.q || undefined,
     kind: sp.kind || undefined,
     owner: sp.owner || undefined,

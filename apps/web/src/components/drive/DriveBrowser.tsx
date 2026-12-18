@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
-  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X,
+  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -110,7 +110,7 @@ interface UploadItem {
 
 type SortKey = "name" | "updatedAt" | "size";
 
-const TITLES = { shared: "Shared with me", recent: "Recent", trash: "Trash" } as const;
+const TITLES = { shared: "Shared with me", recent: "Recent", starred: "Starred", trash: "Trash" } as const;
 
 function relativeDate(iso: string): string {
   const d = new Date(iso);
@@ -355,7 +355,13 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           ]
         : []),
       ...(file.kind === "blob" ? [{ label: "Download", icon: <Download size={15} />, onSelect: () => window.open(`/api/files/${file.id}/download`) }] : []),
-      { label: "Share", icon: <Share2 size={15} />, onSelect: () => setSharing(file), separator: true },
+      {
+        label: file.starred ? "Remove star" : "Add star",
+        icon: <Star size={15} />,
+        separator: true,
+        onSelect: () => act(() => api(`/files/${file.id}/star`, { method: "PUT", body: { starred: !file.starred } })),
+      },
+      { label: "Share", icon: <Share2 size={15} />, onSelect: () => setSharing(file) },
       { label: "Rename", icon: <Pencil size={15} />, onSelect: () => setRenaming(file), disabled: !editable },
       ...(file.kind !== "folder"
         ? [
@@ -748,6 +754,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                     {file.ownerId === me.id ? "" : ` · ${file.ownerName}`}
                   </span>
                 </span>
+                {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
                 {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
               </span>
               <span className={cn("truncate text-muted", WIDEST)}>{file.ownerId === me.id ? "me" : file.ownerName}</span>

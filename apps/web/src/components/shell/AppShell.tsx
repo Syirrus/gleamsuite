@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Sun, Trash2, Users } from "lucide-react";
+import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Star, Sun, Trash2, Users } from "lucide-react";
 import { formatBytes, type Branding, type User } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn } from "@gleamsuite/ui";
 import { api } from "@/lib/api";
@@ -12,6 +12,7 @@ const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
   { href: "/drive?view=shared", view: "shared", label: "Shared with me", short: "Shared", icon: Users },
   { href: "/drive?view=recent", view: "recent", label: "Recent", short: "Recent", icon: Clock },
+  { href: "/drive?view=starred", view: "starred", label: "Starred", short: "Starred", icon: Star },
   { href: "/drive?view=trash", view: "trash", label: "Trash", short: "Trash", icon: Trash2 },
 ];
 

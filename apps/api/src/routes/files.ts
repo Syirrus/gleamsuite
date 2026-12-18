@@ -63,13 +63,13 @@ async function resolveParent(ctx: Ctx, parentId: string | null | undefined): Pro
 const staged = new Map<string, { at: number; files: Map<string, string> }>();
 
 export async function fileRoutes(app: FastifyInstance) {
-  /** List: a folder (`parent`), a view (`view=shared|recent|trash`) or a search (`q`). */
+  /** List: a folder (`parent`), a view (`view=shared|recent|starred|trash`) or a search (`q`). */
   app.get("/files", async (req) => {
     const ctx = await getCtx(req);
     const query = z
       .object({
         parent: z.string().optional(),
-        view: z.enum(["shared", "recent", "trash"]).optional(),
+        view: z.enum(["shared", "recent", "starred", "trash"]).optional(),
         q: z.string().trim().max(200).optional(),
         kind: z.enum(["folder", "doc", "sheet", "slides", "blob"]).optional(),
         owner: z.enum(["me", "others"]).optional(),
@@ -115,6 +115,8 @@ export async function fileRoutes(app: FastifyInstance) {
       } else if (query.view === "recent") {
         filters.push(accessible, "f.trashed_at is null", "f.kind <> 'folder'");
         order = " order by f.updated_at desc limit 60";
+      } else if (query.view === "starred") {
+        filters.push(accessible, "f.trashed_at is null", "f.id in (select file_id from stars where user_id = $1)");
       } else if (query.view === "trash") {
         filters.push("f.owner_id = $1", "f.trashed_root = f.id");
       } else {
@@ -144,8 +146,23 @@ export async function fileRoutes(app: FastifyInstance) {
         )
       : new Set<string>();
 
+    const starred =
+      rows.length && ctx.user
+        ? new Set(
+            (
+              await db.query<{ file_id: string }>("select file_id from stars where user_id = $1 and file_id = any($2::text[])", [
+                ctx.user.id,
+                rows.map((r) => r.id),
+              ])
+            ).map((r) => r.file_id),
+          )
+        : new Set<string>();
+
     const files = rows.map((r) =>
-      toMeta(r, role ?? (ctx.user && r.owner_id === ctx.user.id ? "owner" : undefined), { shared: shared.has(r.id) }),
+      toMeta(r, role ?? (ctx.user && r.owner_id === ctx.user.id ? "owner" : undefined), {
+        shared: shared.has(r.id),
+        ...(starred.has(r.id) ? { starred: true } : {}),
+      }),
     );
     if (!order) files.sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.name.localeCompare(b.name));
     return { files, folder, breadcrumbs };
@@ -217,6 +234,18 @@ export async function fileRoutes(app: FastifyInstance) {
     }
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
     return { file: toMeta(rows[0]!, role) };
+  });
+
+  /** Star or unstar an item for the signed-in person. Anyone who can open it may star it. */
+  app.put("/files/:id/star", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { starred } = z.object({ starred: z.boolean() }).parse(req.body);
+    await requireAccess(ctx, fileId, "viewer");
+    if (starred) await db.query("insert into stars (user_id, file_id) values ($1, $2) on conflict do nothing", [user.id, fileId]);
+    else await db.query("delete from stars where user_id = $1 and file_id = $2", [user.id, fileId]);
+    return { starred };
   });
 
   /** Permanently delete. Only items already in the trash. */
@@ -292,20 +321,21 @@ export async function fileRoutes(app: FastifyInstance) {
       name = file.name;
     }
     const LIMIT = 400;
-    const rows = await db.query<{ id: string; name: string; kind: string; parent_id: string | null }>(
+    const rows = await db.query<{ id: string; name: string; kind: string; parent_id: string | null; starred: boolean }>(
       `with recursive tree as (
          select id, name, kind, parent_id, 1 as depth from files
            where owner_id = $1 and trashed_at is null and parent_id is not distinct from $2
          union all
          select f.id, f.name, f.kind, f.parent_id, t.depth + 1 from files f join tree t on f.parent_id = t.id
            where f.owner_id = $1 and f.trashed_at is null and t.depth < 6
-       ) select id, name, kind, parent_id from tree order by depth, name limit ${LIMIT + 1}`,
+       ) select id, name, kind, parent_id, exists(select 1 from stars s where s.user_id = $1 and s.file_id = tree.id) as starred
+         from tree order by depth, name limit ${LIMIT + 1}`,
       [user.id, folder ?? null],
     );
     return {
       name,
       truncated: rows.length > LIMIT,
-      items: rows.slice(0, LIMIT).map((r) => ({ id: r.id, name: r.name, kind: r.kind, parentId: r.parent_id })),
+      items: rows.slice(0, LIMIT).map((r) => ({ id: r.id, name: r.name, kind: r.kind, parentId: r.parent_id, ...(r.starred ? { starred: true } : {}) })),
     };
   });
 

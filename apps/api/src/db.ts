@@ -179,6 +179,15 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     )`,
   },
   {
+    id: "006_stars",
+    sql: `create table stars (
+      user_id text not null references users(id) on delete cascade,
+      file_id text not null references files(id) on delete cascade,
+      created_at timestamptz not null default now(),
+      primary key (user_id, file_id)
+    )`,
+  },
+  {
     id: "003_password_resets",
     sql: `create table password_resets (
       token_hash text primary key,

@@ -389,6 +389,15 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       description: "Move items to the trash, where the user can restore them. Only when the user clearly asked to remove them.",
       parameters: { type: "object", properties: { items: ITEM_NUMBERS }, required: ["items"] },
     },
+    {
+      name: "star_items",
+      description: "Star items so they show under Starred, or remove their star. Stars are personal and change nothing else.",
+      parameters: {
+        type: "object",
+        properties: { items: ITEM_NUMBERS, starred: { type: "boolean", description: "true to star (default), false to remove the star" } },
+        required: ["items"],
+      },
+    },
   ],
   slides: [
     CANNOT_DO,

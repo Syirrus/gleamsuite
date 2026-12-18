@@ -42,6 +42,7 @@ export async function toUser(row: any): Promise<User> {
     isAdmin: row.is_admin,
     quotaBytes: Number(row.quota_bytes),
     usedBytes: await usedBytes(row.id),
+    disabled: !!row.disabled_at,
     theme: cleanTheme(row.theme),
   };
 }
@@ -69,7 +70,7 @@ export async function getCtx(req: FastifyRequest): Promise<Ctx> {
   const token = req.cookies[SESSION_COOKIE];
   if (token) {
     const rows = await db.query(
-      "select u.* from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now()",
+      "select u.* from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null",
       [sha256(token)],
     );
     if (rows[0]) user = await toUser(rows[0]);

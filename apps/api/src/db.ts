@@ -165,6 +165,10 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     sql: "alter table users add column theme jsonb",
   },
   {
+    id: "004_user_disabled",
+    sql: "alter table users add column disabled_at timestamptz",
+  },
+  {
     id: "003_password_resets",
     sql: `create table password_resets (
       token_hash text primary key,

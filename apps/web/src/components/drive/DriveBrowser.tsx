@@ -170,6 +170,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   /** The organising assistant: the folder tree it works on, and the steps that take back what it last did. */
   const [tree, setTree] = React.useState<{ name: string; truncated: boolean; items: TreeItem[] } | null>(null);
   const [undo, setUndo] = React.useState<DriveOp[] | null>(null);
+  /** Progress text while a full download is being prepared. */
+  const [zipping, setZipping] = React.useState<string | null>(null);
   const loadTree = React.useCallback(async () => {
     setTree(await api(`/drive/tree${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`));
   }, [folderId]);
@@ -374,10 +376,23 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             )}
             {query.view !== "shared" && (
               <Button
-                title="Uploaded files only. Documents, spreadsheets and presentations are listed inside the zip."
-                onClick={() => window.open(`/api/drive/zip${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`)}
+                title="One zip with everything: uploads as they are, and documents, spreadsheets and presentations as Word, Excel and PowerPoint files."
+                disabled={zipping !== null}
+                onClick={async () => {
+                  setZipping("Preparing…");
+                  try {
+                    const { prepareDriveZip } = await import("@/lib/exportAll");
+                    const { url, failed } = await prepareDriveZip(folderId, (done, total) => setZipping(`Preparing ${done} of ${total}…`));
+                    if (failed) toast(`${failed} ${failed === 1 ? "file" : "files"} could not be exported and ${failed === 1 ? "is" : "are"} listed in a note inside the zip`, "error");
+                    window.location.href = url;
+                  } catch (err) {
+                    toast(errorMessage(err), "error");
+                  } finally {
+                    setZipping(null);
+                  }
+                }}
               >
-                <Download size={15} /> {folderId ? "Download folder" : "Download all"}
+                <Download size={15} /> {zipping ?? (folderId ? "Download folder" : "Download all")}
               </Button>
             )}
             <Button onClick={() => fileInput.current?.click()}>

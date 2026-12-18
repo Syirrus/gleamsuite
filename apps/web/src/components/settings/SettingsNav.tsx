@@ -12,7 +12,7 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
     { href: "/settings/ai", label: "AI" },
     { href: "/settings/usage", label: "AI usage" },
     ...(isAdmin ? [{ href: "/settings/mail", label: "Mail" }] : []),
-    ...(isAdmin ? [{ href: "/settings/users", label: "Users and storage" }] : []),
+    ...(isAdmin ? [{ href: "/settings/users", label: "Admin: people and AI" }] : []),
   ];
   return (
     <nav aria-label="Settings sections" className="flex gap-1 overflow-x-auto border-b border-border">

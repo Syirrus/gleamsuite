@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fileHref, type FileKind } from "@gleamsuite/core";
@@ -6,7 +5,7 @@ import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { config } from "../config";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
-import { mailReady, mailSettings, sendMail, type StoredMail } from "../mail";
+import { mailReady, mailSettings, sendMail, sendResetLink, workspaceName as workspace, type StoredMail } from "../mail";
 import { HttpError, encrypt, hashPassword, id, rateLimiter, sha256 } from "../util";
 
 const allowForgot = rateLimiter(5, 15 * 60 * 1000);
@@ -27,8 +26,6 @@ async function publicMail() {
     from: active?.from ?? "",
   };
 }
-
-const workspace = async () => (await getSetting<{ workspaceName?: string }>("branding"))?.workspaceName?.trim() || "GleamSuite";
 
 export async function mailRoutes(app: FastifyInstance) {
   app.get("/settings/mail", async (req) => {
@@ -81,18 +78,10 @@ export async function mailRoutes(app: FastifyInstance) {
     const body = z.object({ email: address }).parse(req.body);
     if (!allowForgot(`forgot:${req.ip}`)) throw new HttpError(429, "Too many attempts. Try again later.");
     if (!(await mailReady())) throw new HttpError(503, "Password reset by email is not set up. Ask a workspace admin to reset your password.");
-    const users = await db.query<{ id: string; email: string; name: string }>("select id, email, name from users where email = $1", [body.email]);
+    const users = await db.query<{ id: string; email: string; name: string }>("select id, email, name from users where email = $1 and disabled_at is null", [body.email]);
     // The answer is the same whether or not the address has an account.
     if (users[0] && allowForgot(`forgot-user:${users[0].id}`)) {
-      const token = randomBytes(32).toString("base64url");
-      await db.query("delete from password_resets where user_id = $1 or expires_at < now()", [users[0].id]);
-      await db.query("insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + interval '1 hour')", [sha256(token), users[0].id]);
-      const name = await workspace();
-      sendMail({
-        to: users[0].email,
-        subject: `Reset your ${name} password`,
-        text: `Hello ${users[0].name},\n\nUse this link to choose a new password. It works once and for one hour:\n\n${config.publicWebUrl}/reset?token=${token}\n\nIf you did not ask for this, ignore this message; your password stays as it is.`,
-      }).catch((err) => req.log.error(err, "password reset mail failed"));
+      sendResetLink(users[0]).catch((err) => req.log.error(err, "password reset mail failed"));
     }
     return { ok: true };
   });

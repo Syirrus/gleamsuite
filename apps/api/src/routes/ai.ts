@@ -157,8 +157,23 @@ const TIME_LIMIT_MESSAGE = config.aiMaxSeconds
  * Starts a server-sent event response whose `abort` signal fires when the browser goes away
  * or the time limit passes, so the request to the model is cancelled too.
  */
-function openStream(req: FastifyRequest, reply: FastifyReply) {
+/** AI requests in progress, so an admin can see and stop them. Kept in memory: they end with the process anyway. */
+interface Running {
+  id: string;
+  userId: string;
+  userName: string;
+  /** What the request is for: the file's name, or "Drive". */
+  where: string;
+  kind: string;
+  model: string;
+  startedAt: number;
+  stop: () => void;
+}
+const running = new Map<string, Running>();
+
+function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running, "id" | "startedAt" | "stop">) {
   const abort = new AbortController();
+  const runId = id();
   let ended = false;
   let timedOut = false;
   // The response closing before we ended it means the reader left: Stop, a closed tab, a dropped connection.
@@ -180,14 +195,26 @@ function openStream(req: FastifyRequest, reply: FastifyReply) {
     "x-accel-buffering": "no",
     connection: "keep-alive",
   });
+  const send = (event: AIStreamEvent) => {
+    if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  running.set(runId, {
+    ...info,
+    id: runId,
+    startedAt: Date.now(),
+    stop: () => {
+      // The person waiting is told why, then the model request is cancelled.
+      send({ type: "error", message: "A workspace admin stopped this request." });
+      abort.abort();
+    },
+  });
   return {
     abort,
     timedOut: () => timedOut,
-    send: (event: AIStreamEvent) => {
-      if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-    },
+    send,
     finish: () => {
       ended = true;
+      running.delete(runId);
       if (timer) clearTimeout(timer);
       req.raw.socket.off("close", gone);
       if (!reply.raw.writableEnded) reply.raw.end();
@@ -332,14 +359,14 @@ export async function aiRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
-    if (body.fileId) await requireAccess(ctx, body.fileId, "viewer");
+    const target = body.fileId ? await requireAccess(ctx, body.fileId, "viewer") : null;
     const { config } = await resolveConfig();
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const task = AI_TASKS.find((t) => t.id === body.task)!;
     const provider = createProvider(config);
     const prompt = buildPrompt(task.id, body.input);
 
-    const { abort, send, finish, timedOut } = openStream(req, reply);
+    const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: task.label, model: config.model });
 
     try {
       for await (const chunk of provider.stream({ ...prompt, signal: abort.signal })) {
@@ -368,6 +395,26 @@ export async function aiRoutes(app: FastifyInstance) {
    * conversation so far, runs the tool calls it gets back against the open file,
    * and calls again with the results until the model stops calling tools.
    */
+  /** Admin: the AI requests running right now, across the workspace. */
+  app.get("/admin/ai/requests", async (req) => {
+    await requireAdmin(req);
+    const now = Date.now();
+    return {
+      requests: [...running.values()]
+        .sort((a, b) => a.startedAt - b.startedAt)
+        .map((r) => ({ id: r.id, userId: r.userId, userName: r.userName, where: r.where, kind: r.kind, model: r.model, seconds: Math.round((now - r.startedAt) / 1000) })),
+      maxSeconds: config.aiMaxSeconds,
+    };
+  });
+
+  app.post("/admin/ai/requests/:id/stop", async (req) => {
+    await requireAdmin(req);
+    const entry = running.get((req.params as { id: string }).id);
+    if (!entry) throw new HttpError(404, "That request has already ended");
+    entry.stop();
+    return { ok: true };
+  });
+
   /** What attaching these files would send: each file's name, whether it can be read, and its size in words. */
   app.post("/ai/references", async (req) => {
     await requireUser(req);
@@ -411,7 +458,7 @@ export async function aiRoutes(app: FastifyInstance) {
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
     // The assistant proposes edits, so it is for people who may edit the file. In Drive there is no single file:
     // the changes it proposes there go through the ordinary file routes, which check each item.
-    if (body.module !== "drive") await requireAccess(ctx, body.fileId, "editor");
+    const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
     const simple = (await getSetting<boolean>("ai_simple")) === true;
     const tools = agentTools(body.module, simple);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
@@ -427,7 +474,7 @@ export async function aiRoutes(app: FastifyInstance) {
       if (refs.block) system += `\n\n${refs.block}`;
     }
 
-    const { abort, send, finish, timedOut } = openStream(req, reply);
+    const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
 
     try {
       for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal })) {

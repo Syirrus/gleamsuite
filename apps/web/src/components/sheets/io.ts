@@ -97,7 +97,20 @@ export async function exportXlsx(store: SheetStore): Promise<void> {
 }
 
 /** The workbook as an .xlsx file. */
-export async function buildXlsx(store: SheetStore): Promise<{ blob: Blob; filename: string }> {
+export const buildXlsx = (store: SheetStore) =>
+  buildXlsxFrom({ cells: store.cells, sheets: store.sheets, cols: store.cols, getValue: (r, c, id) => store.getValue(r, c, id), name: store.collab.file.name });
+
+/** What the .xlsx writer needs: the open editor's store, or the saved state of a spreadsheet that is not open. */
+export interface XlsxSource {
+  cells: { forEach: (fn: (data: CellData, key: string) => void) => void };
+  sheets: { id: string; name: string }[];
+  cols: { forEach: (fn: (width: number, key: string) => void) => void };
+  /** The cell's value; for a formula, its result when known. */
+  getValue: (row: number, col: number, sheetId: string) => unknown;
+  name: string;
+}
+
+export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; filename: string }> {
   const workbook = await newWorkbook();
   const bySheet = new Map<string, { row: number; col: number; data: CellData }[]>();
   store.cells.forEach((data, key) => {
@@ -145,7 +158,7 @@ export async function buildXlsx(store: SheetStore): Promise<{ blob: Blob; filena
     }
   }
   const buffer = await workbook.xlsx.writeBuffer();
-  return { blob: new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), filename: `${safeFileName(store.collab.file.name)}.xlsx` };
+  return { blob: new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), filename: `${safeFileName(store.name)}.xlsx` };
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

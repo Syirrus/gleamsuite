@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db";
 import { createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
-import { mailReady } from "../mail";
+import { mailReady, sendResetLink } from "../mail";
 import { HttpError, hashPassword, id, rateLimiter, verifyPassword } from "../util";
 
 const credentials = z.object({
@@ -50,6 +50,7 @@ export async function authRoutes(app: FastifyInstance) {
     const rows = await db.query("select * from users where email = $1", [body.email]);
     const ok = await verifyPassword(body.password, rows[0]?.password_hash ?? null);
     if (!rows[0] || !ok) throw new HttpError(401, "Wrong email or password");
+    if (rows[0].disabled_at) throw new HttpError(403, "This account has been deactivated. Ask a workspace admin.");
     await createSession(reply, rows[0].id);
     return { user: await toUser(rows[0]) };
   });
@@ -105,8 +106,27 @@ export async function authRoutes(app: FastifyInstance) {
     if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
     const { id: userId } = req.params as { id: string };
     const body = z
-      .object({ quotaBytes: z.number().int().min(0).max(1024 ** 5).optional(), isAdmin: z.boolean().optional() })
+      .object({
+        quotaBytes: z.number().int().min(0).max(1024 ** 5).optional(),
+        isAdmin: z.boolean().optional(),
+        disabled: z.boolean().optional(),
+        /** A new password chosen by the admin. */
+        password: z.string().min(8, "Use at least 8 characters").max(200).optional(),
+      })
       .parse(req.body);
+    if (!(await db.query("select 1 from users where id = $1", [userId]))[0]) throw new HttpError(404, "Not found");
+    if (body.disabled !== undefined) {
+      if (userId === me.id) throw new HttpError(400, "You cannot deactivate your own account");
+      await db.query("update users set disabled_at = case when $2 then now() else null end where id = $1", [userId, body.disabled]);
+      // Deactivating signs the person out everywhere.
+      if (body.disabled) await db.query("delete from sessions where user_id = $1", [userId]);
+    }
+    if (body.password !== undefined) {
+      await db.query("update users set password_hash = $2 where id = $1", [userId, await hashPassword(body.password)]);
+      await db.query("delete from password_resets where user_id = $1", [userId]);
+      // Other people are signed out so the old password stops working at once; an admin changing their own stays in.
+      if (userId !== me.id) await db.query("delete from sessions where user_id = $1", [userId]);
+    }
     if (body.quotaBytes !== undefined) await db.query("update users set quota_bytes = $2 where id = $1", [userId, body.quotaBytes]);
     if (body.isAdmin !== undefined) {
       if (userId === me.id && !body.isAdmin) throw new HttpError(400, "You cannot remove your own admin role");
@@ -115,5 +135,22 @@ export async function authRoutes(app: FastifyInstance) {
     const rows = await db.query("select * from users where id = $1", [userId]);
     if (!rows[0]) throw new HttpError(404, "Not found");
     return { user: await toUser(rows[0]) };
+  });
+
+  /** Admin: emails a person a link to choose a new password. Needs outgoing mail. */
+  app.post("/users/:id/reset-link", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const { id: userId } = req.params as { id: string };
+    const rows = await db.query<{ id: string; email: string; name: string; disabled_at: string | null }>("select id, email, name, disabled_at from users where id = $1", [userId]);
+    if (!rows[0]) throw new HttpError(404, "Not found");
+    if (rows[0].disabled_at) throw new HttpError(400, "This account is deactivated. Reactivate it first.");
+    if (!(await mailReady())) throw new HttpError(400, "Outgoing mail is not set up, so a link cannot be sent. Set a new password for them instead.");
+    try {
+      await sendResetLink(rows[0]);
+    } catch (err) {
+      throw new HttpError(502, `The mail server did not accept the message: ${(err as Error).message}`);
+    }
+    return { ok: true, to: rows[0].email };
   });
 }

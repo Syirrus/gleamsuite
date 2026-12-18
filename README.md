@@ -56,7 +56,14 @@ suite.example.com {
 }
 ```
 
-### Outgoing mail
+### Managing people and AI requests
+
+**Settings > Admin: people and AI** (admins only) shows:
+
+- **AI requests running now**, across the workspace, with who started each, in which file, and for how long. **Stop** cancels one at the AI service and tells the person.
+- **People**: set a storage quota, make someone an admin, **set a new password** for them, **email a reset link** (when outgoing mail is on), or **deactivate** the account. A deactivated person is signed out and cannot sign in; their files and shares stay, and the account can be reactivated.
+
+## Outgoing mail
 
 An admin can connect a mail server (SMTP) in **Settings > Mail**, or set `SMTP_URL` and `MAIL_FROM` in `.env`. With mail on:
 
@@ -109,7 +116,7 @@ Run it nightly from cron and copy the folder off the machine. To restore, also o
 
 Restoring replaces everything in the install and asks before it does. Keep backups private: they hold every document and the secret key. Files kept in S3-compatible storage are not included; back those up with your storage provider's tools.
 
-People can also download their own uploaded files as a zip from Drive (My Drive, or any folder).
+People can also download everything they have as one zip from Drive: **Download all** in My Drive, or **Download folder** inside a folder. Uploads go in as they are; documents, spreadsheets and presentations go in as Word, Excel and PowerPoint files. Formulas are kept, and are worked out again when the file is opened.
 
 ## Local development
 

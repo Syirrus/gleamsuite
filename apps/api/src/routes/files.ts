@@ -58,6 +58,9 @@ async function resolveParent(ctx: Ctx, parentId: string | null | undefined): Pro
   return file;
 }
 
+/** Exported copies waiting for a zip download: per person and export, which files have a copy and in which format. */
+const staged = new Map<string, { at: number; files: Map<string, string> }>();
+
 export async function fileRoutes(app: FastifyInstance) {
   /** List: a folder (`parent`), a view (`view=shared|recent|trash`) or a search (`q`). */
   app.get("/files", async (req) => {
@@ -338,14 +341,76 @@ export async function fileRoutes(app: FastifyInstance) {
     return reply.send(out);
   });
 
+  /** The saved state of a document, spreadsheet or presentation, for exporting it without opening the editor. */
+  app.get("/files/:id/state", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (!isEditorKind(file.kind as FileKind)) throw new HttpError(400, "This file has no editor state");
+    const state = (await currentState(fileId)) ?? Buffer.alloc(0);
+    reply.header("content-type", "application/octet-stream").header("content-length", state.length).header("cache-control", "private, no-store");
+    return reply.send(state);
+  });
+
   /**
-   * Downloads uploaded files as one zip, folders kept: a whole Drive (no `folder`) or one folder and what is under it.
-   * Docs, Sheets and Slides are not files on disk, so they are listed in a note inside the zip instead.
+   * Holds an exported copy (.docx, .xlsx, .pptx) of an online file for the next zip download. The browser makes
+   * the copies, because that is where the exporters run; the zip route then puts them at the right place.
+   */
+  app.put("/drive/zip/staged/:exportId/:fileId", { bodyLimit: 60 * 1024 * 1024 }, async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { exportId, fileId } = req.params as { exportId: string; fileId: string };
+    const { ext } = z.object({ ext: z.enum(["docx", "xlsx", "pptx"]) }).parse(req.query);
+    if (!/^[A-Za-z0-9_-]{8,40}$/.test(exportId)) throw new HttpError(400, "Bad export id");
+    await requireAccess(ctx, fileId, "viewer");
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "The copy is empty");
+    const key = `${user.id}:${exportId}`;
+    let entry = staged.get(key);
+    if (!entry) {
+      // One export at a time per person keeps leftovers from piling up.
+      for (const [k, old] of staged) {
+        if (k.startsWith(`${user.id}:`) || Date.now() - old.at > 60 * 60 * 1000) {
+          staged.delete(k);
+          await storage.deletePrefix(`tmp/zip/${k.replace(":", "/")}/`).catch(() => {});
+        }
+      }
+      staged.set(key, (entry = { at: Date.now(), files: new Map() }));
+    }
+    if (entry.files.size >= 2000) throw new HttpError(400, "Too many files in one export");
+    await storage.put(`tmp/zip/${user.id}/${exportId}/${fileId}`, req.body);
+    entry.files.set(fileId, ext);
+    return { ok: true };
+  });
+
+  /** What a zip download would hold: every item under a folder (or the whole Drive), so the browser can export the online files first. */
+  app.get("/drive/zip/list", async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { folder } = z.object({ folder: z.string().max(64).optional() }).parse(req.query);
+    if (folder) await requireAccess(ctx, folder, "viewer");
+    const rows = folder
+      ? await db.query<{ id: string; name: string; kind: string }>(
+          `with recursive tree as (
+             select id, name, kind from files where parent_id = $1 and trashed_at is null
+             union all
+             select f.id, f.name, f.kind from files f join tree t on f.parent_id = t.id where f.trashed_at is null
+           ) select * from tree`,
+          [folder],
+        )
+      : await db.query<{ id: string; name: string; kind: string }>("select id, name, kind from files where owner_id = $1 and trashed_at is null", [user.id]);
+    return { online: rows.filter((r) => isEditorKind(r.kind as FileKind)).map((r) => ({ id: r.id, name: r.name, kind: r.kind })), uploads: rows.filter((r) => r.kind === "blob").length };
+  });
+
+  /**
+   * Downloads everything as one zip, folders kept: a whole Drive (no `folder`) or one folder and what is under it.
+   * Uploads go in as they are. Docs, Sheets and Slides go in as the Word, Excel and PowerPoint copies the browser
+   * staged just before (`staged`); any without a copy are listed in a note inside the zip.
    */
   app.get("/drive/zip", async (req, reply) => {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
-    const { folder } = z.object({ folder: z.string().max(64).optional() }).parse(req.query);
+    const { folder, staged: exportId } = z.object({ folder: z.string().max(64).optional(), staged: z.string().max(40).optional() }).parse(req.query);
+    const copies = exportId ? staged.get(`${user.id}:${exportId}`) : undefined;
     type Row = { id: string; parent_id: string | null; name: string; kind: string; blob_key: string | null; size: number };
     let rows: Row[];
     let label = "My Drive";
@@ -385,15 +450,21 @@ export async function fileRoutes(app: FastifyInstance) {
       return out;
     };
     const skipped: string[] = [];
-    const blobs = rows.filter((r) => r.kind === "blob" && r.blob_key);
+    const entries: { key: string; path: string; id: string }[] = [];
     for (const row of rows) {
       if (row.kind === "folder") zip.addEmptyDirectory(pathOf(row));
-      else if (row.kind !== "blob") skipped.push(pathOf(row));
+      else if (row.kind === "blob") {
+        if (row.blob_key) entries.push({ key: row.blob_key, path: pathOf(row), id: row.id });
+      } else {
+        const ext = copies?.files.get(row.id);
+        if (ext) entries.push({ key: `tmp/zip/${user.id}/${exportId}/${row.id}`, path: `${pathOf(row)}.${ext}`, id: row.id });
+        else skipped.push(pathOf(row));
+      }
     }
     if (skipped.length) {
       zip.addBuffer(
         Buffer.from(
-          `These documents, spreadsheets and presentations are not in this zip, because they are edited online rather than stored as files.\nOpen each one and use File > Download to export it.\n\n${skipped.sort().join("\n")}\n`,
+          `These documents, spreadsheets and presentations are not in this zip, because a copy of them could not be made.\nOpen each one and use File > Download to export it.\n\n${skipped.sort().join("\n")}\n`,
         ),
         "Not included - read me.txt",
       );
@@ -407,18 +478,22 @@ export async function fileRoutes(app: FastifyInstance) {
     zip.outputStream.pipe(reply.raw);
     // One file at a time, so a large Drive never holds more than one open stream.
     void (async () => {
-      for (const row of blobs) {
+      for (const entry of entries) {
         if (reply.raw.destroyed) break;
         try {
-          const stream = await storage.get(row.blob_key!);
+          const stream = await storage.get(entry.key);
           const done = new Promise<void>((resolve) => stream.once("end", resolve).once("error", resolve).once("close", resolve));
-          zip.addReadStream(stream, unique(pathOf(row)), { compress: false });
+          zip.addReadStream(stream, unique(entry.path), { compress: false });
           await done;
         } catch (err) {
-          req.log.warn({ err, file: row.id }, "A file could not be added to the zip");
+          req.log.warn({ err, file: entry.id }, "A file could not be added to the zip");
         }
       }
       zip.end();
+      if (copies && exportId) {
+        staged.delete(`${user.id}:${exportId}`);
+        await storage.deletePrefix(`tmp/zip/${user.id}/${exportId}/`).catch(() => {});
+      }
     })();
   });
 

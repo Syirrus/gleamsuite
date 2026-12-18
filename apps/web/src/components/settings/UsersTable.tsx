@@ -1,15 +1,21 @@
 "use client";
 import * as React from "react";
 import { formatBytes, type User } from "@gleamsuite/core";
-import { Button, Input, ProgressBar, useToast } from "@gleamsuite/ui";
+import { Button, Dialog, Field, Input, ProgressBar, useToast } from "@gleamsuite/ui";
+import { AIRequests } from "./AIRequests";
 import { api, errorMessage } from "@/lib/api";
 
 const GB = 1024 ** 3;
 
-export function UsersTable({ initial, meId }: { initial: User[]; meId: string }) {
+export function UsersTable({ initial, meId, mail }: { initial: User[]; meId: string; mail: boolean }) {
   const toast = useToast();
   const [users, setUsers] = React.useState(initial);
   const [draft, setDraft] = React.useState<Record<string, string>>({});
+  /** The person whose password is being set, and the one about to be deactivated. */
+  const [setting, setSetting] = React.useState<User | null>(null);
+  const [password, setPassword] = React.useState("");
+  const [show, setShow] = React.useState(false);
+  const [closing, setClosing] = React.useState<User | null>(null);
 
   const patch = async (id: string, body: object, done: string) => {
     try {
@@ -23,13 +29,20 @@ export function UsersTable({ initial, meId }: { initial: User[]; meId: string })
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">Set how much storage each person may use. New accounts start with the DEFAULT_QUOTA_BYTES value from the server environment.</p>
+      <AIRequests />
+      <h2 className="pt-4 text-sm font-semibold">People</h2>
+      <p className="text-sm text-muted">
+        Set how much storage each person may use, change a password, or deactivate an account. A deactivated person is signed out and cannot
+        sign in; their files and shares stay as they are, and the account can be reactivated. New accounts start with the DEFAULT_QUOTA_BYTES
+        value from the server environment.
+      </p>
       <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
         {users.map((u) => (
           <li key={u.id} className="flex flex-wrap items-center gap-4 px-4 py-3">
             <div className="min-w-0 flex-1 basis-48">
               <div className="truncate text-sm font-medium">
                 {u.name} {u.isAdmin && <span className="ml-1 rounded bg-accent/15 px-1.5 py-0.5 text-xs font-medium text-accent">Admin</span>}
+                {u.disabled && <span className="ml-1 rounded bg-danger/15 px-1.5 py-0.5 text-xs font-medium text-danger">Deactivated</span>}
               </div>
               <div className="truncate text-xs text-muted">{u.email}</div>
               <ProgressBar className="mt-2" value={u.quotaBytes ? (u.usedBytes / u.quotaBytes) * 100 : 0} />
@@ -60,14 +73,108 @@ export function UsersTable({ initial, meId }: { initial: User[]; meId: string })
                 Set
               </Button>
             </form>
-            {u.id !== meId && (
-              <Button size="sm" variant="ghost" onClick={() => patch(u.id, { isAdmin: !u.isAdmin }, u.isAdmin ? "Admin role removed" : "Made admin")}>
-                {u.isAdmin ? "Remove admin" : "Make admin"}
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setPassword("");
+                  setShow(false);
+                  setSetting(u);
+                }}
+              >
+                Set password
               </Button>
-            )}
+              {mail && !u.disabled && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    try {
+                      const r = await api<{ to: string }>(`/users/${u.id}/reset-link`, { method: "POST" });
+                      toast(`A reset link was sent to ${r.to}`);
+                    } catch (err) {
+                      toast(errorMessage(err), "error");
+                    }
+                  }}
+                >
+                  Email reset link
+                </Button>
+              )}
+              {u.id !== meId && (
+                <Button size="sm" variant="ghost" onClick={() => patch(u.id, { isAdmin: !u.isAdmin }, u.isAdmin ? "Admin role removed" : "Made admin")}>
+                  {u.isAdmin ? "Remove admin" : "Make admin"}
+                </Button>
+              )}
+              {u.id !== meId &&
+                (u.disabled ? (
+                  <Button size="sm" variant="ghost" onClick={() => patch(u.id, { disabled: false }, `${u.name} can sign in again`)}>
+                    Reactivate
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => setClosing(u)}>
+                    Deactivate
+                  </Button>
+                ))}
+            </div>
           </li>
         ))}
       </ul>
+
+      {setting && (
+        <Dialog open onClose={() => setSetting(null)} title={`Set a new password for ${setting.name}`} width="max-w-sm">
+          <form
+            className="space-y-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await patch(setting.id, { password }, setting.id === meId ? "Your password was changed" : `Password changed. ${setting.name} was signed out everywhere.`);
+              setSetting(null);
+            }}
+          >
+            <Field label="New password" hint="At least 8 characters. Tell them the password yourself; it is not emailed.">
+              <Input autoFocus required minLength={8} maxLength={200} type={show ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Show the password
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setSetting(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={password.length < 8}>
+                Set password
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {closing && (
+        <Dialog
+          open
+          onClose={() => setClosing(null)}
+          title={`Deactivate ${closing.name}?`}
+          width="max-w-sm"
+          footer={
+            <>
+              <Button onClick={() => setClosing(null)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={async () => {
+                  await patch(closing.id, { disabled: true }, `${closing.name} was deactivated and signed out`);
+                  setClosing(null);
+                }}
+              >
+                Deactivate
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm">
+            {closing.name} is signed out now and cannot sign in again until you reactivate the account. Their files, and what they shared with
+            others, stay as they are.
+          </p>
+        </Dialog>
+      )}
     </div>
   );
 }

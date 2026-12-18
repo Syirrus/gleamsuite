@@ -80,6 +80,8 @@ export interface User {
   isAdmin: boolean;
   quotaBytes: number;
   usedBytes: number;
+  /** A deactivated account cannot sign in; its files stay. */
+  disabled?: boolean;
   /** The user's own interface colours, font and size; null for the workspace default. */
   theme: import("./theme").UserTheme | null;
 }

@@ -1,6 +1,8 @@
+import { randomBytes } from "node:crypto";
 import nodemailer from "nodemailer";
-import { getSetting } from "./db";
-import { decrypt } from "./util";
+import { config } from "./config";
+import { db, getSetting } from "./db";
+import { decrypt, sha256 } from "./util";
 
 /** Outgoing mail as the admin set it up. The password is stored encrypted. */
 export interface StoredMail {
@@ -67,4 +69,19 @@ export async function sendMail(message: MailMessage, settings?: StoredMail | nul
   } finally {
     transport.close();
   }
+}
+
+export const workspaceName = async () => (await getSetting<{ workspaceName?: string }>("branding"))?.workspaceName?.trim() || "GleamSuite";
+
+/** Emails a link that lets the person choose a new password. It works once, for one hour, and replaces earlier links. */
+export async function sendResetLink(user: { id: string; email: string; name: string }): Promise<void> {
+  const token = randomBytes(32).toString("base64url");
+  await db.query("delete from password_resets where user_id = $1 or expires_at < now()", [user.id]);
+  await db.query("insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + interval '1 hour')", [sha256(token), user.id]);
+  const name = await workspaceName();
+  await sendMail({
+    to: user.email,
+    subject: `Reset your ${name} password`,
+    text: `Hello ${user.name},\n\nUse this link to choose a new password. It works once and for one hour:\n\n${config.publicWebUrl}/reset?token=${token}\n\nIf you did not expect this, ignore this message; your password stays as it is.`,
+  });
 }

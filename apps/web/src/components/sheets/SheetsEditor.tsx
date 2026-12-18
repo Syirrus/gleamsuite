@@ -9,6 +9,7 @@ import { errorMessage } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
+import { useTemplateOnOpen } from "@/lib/templates";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
@@ -108,6 +109,22 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     },
     (m) => toast(m, "error"),
   );
+
+  // A workbook made from a template is filled once, and only while it is still empty.
+  useTemplateOnOpen(!!store && !!collab && state.synced && !collab.readOnly, "sheet", (template) => {
+    const sheet = template.sheet;
+    if (!store || !sheet || store.cells.size > 0) return;
+    const last = sheet.rows.length - 1;
+    const width = sheet.rows[0]?.length ?? 0;
+    store.doc.transact(() => {
+      sheet.rows.forEach((row, r) => row.forEach((text, c) => text && store.setRaw(r, c, text)));
+      store.applyStyle({ bold: true }, false, { r1: 0, c1: 0, r2: 0, c2: width - 1 });
+      for (const col of sheet.currency ?? []) store.applyStyle({ format: "currency" }, false, { r1: 1, c1: col, r2: last, c2: col });
+      sheet.widths?.forEach((w, col) => store.setColWidth(col, w));
+      if (sheet.dropdown) store.setValidation({ r1: 1, c1: sheet.dropdown.col, r2: 200, c2: sheet.dropdown.col }, { kind: "list", values: sheet.dropdown.values, strict: true });
+      store.setFrozen(1);
+    });
+  });
 
   const finishCsv = (target: "current" | "new") => {
     if (!store || !pendingCsv) return;

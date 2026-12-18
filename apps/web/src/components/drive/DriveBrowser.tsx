@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
-  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star,
+  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star, LayoutTemplate,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
+import { TEMPLATES } from "@/lib/templates";
 import { api, errorMessage } from "@/lib/api";
 import { editorFor, extOf } from "@/lib/importOnOpen";
 import { ShareDialog } from "@/components/editor/ShareDialog";
@@ -133,6 +134,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const [moving, setMoving] = React.useState(false);
   const [menu, setMenu] = React.useState<{ file: FileMeta; x: number; y: number } | null>(null);
   const [creating, setCreating] = React.useState<Exclude<FileKind, "blob"> | null>(null);
+  const [templates, setTemplates] = React.useState(false);
   const [renaming, setRenaming] = React.useState<FileMeta | null>(null);
   const [sharing, setSharing] = React.useState<FileMeta | null>(null);
   const [history, setHistory] = React.useState<FileMeta | null>(null);
@@ -539,6 +541,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                 { label: "Document", icon: <FileText size={15} />, onSelect: () => setCreating("doc") },
                 { label: "Spreadsheet", icon: <Table2 size={15} />, onSelect: () => setCreating("sheet") },
                 { label: "Presentation", icon: <Presentation size={15} />, onSelect: () => setCreating("slides") },
+                { label: "From a template", icon: <LayoutTemplate size={15} />, onSelect: () => setTemplates(true) },
                 { label: "Markdown file", icon: <FileText size={15} />, onSelect: () => void newMarkdown() },
                 { label: "Folder", icon: <FolderPlus size={15} />, onSelect: () => setCreating("folder"), separator: true },
               ]}
@@ -834,6 +837,37 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             onClose={() => setTree(null)}
           />
         </div>
+      )}
+      {templates && (
+        <Dialog open onClose={() => setTemplates(false)} title="New from a template">
+          <div className="space-y-4">
+            {(["doc", "sheet", "slides"] as const).map((kind) => (
+              <section key={kind}>
+                <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">{KIND_LABEL[kind]}s</h3>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {TEMPLATES.filter((t) => t.kind === kind).map((t) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        className="block h-full w-full rounded-md border border-border px-3 py-2 text-left hover:border-accent hover:bg-surface-2"
+                        onClick={() =>
+                          act(async () => {
+                            const { file } = await api<{ file: FileMeta }>("/files", { body: { name: t.name, kind: t.kind, parentId: folderId } });
+                            setTemplates(false);
+                            router.push(`${fileHref(file)}?template=${t.id}`);
+                          })
+                        }
+                      >
+                        <span className="block text-sm font-medium">{t.name}</span>
+                        <span className="block text-xs text-muted">{t.description}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </Dialog>
       )}
       {creating && (
         <NameDialog

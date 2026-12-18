@@ -23,6 +23,7 @@ import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/e
 import { useCollab, type Collab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { usePdfDownload } from "@/lib/pdf";
+import { useTemplateOnOpen } from "@/lib/templates";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
   suggestionAt, type SuggestionMode, DocImage, PageBreak, TableOfContents } from "./extensions";
@@ -280,6 +281,11 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const toast = useToast();
   const [panel, setPanel] = React.useState<Panel>(null);
   useImportOnOpen(!!editor && !!collab && state.synced && !collab.readOnly, commands.importFile, (m) => toast(m, "error"));
+
+  // A file made from a template is filled once, and only while it is still empty.
+  useTemplateOnOpen(!!editor && !!collab && state.synced && !collab.readOnly, "doc", (template) => {
+    if (editor?.isEmpty && template.doc) editor.commands.setContent(markdownToHtml(template.doc), { emitUpdate: true });
+  });
 
   React.useEffect(() => {
     mode.current = { enabled: suggesting && !!collab && !collab.readOnly, author: collab?.user.name ?? "" };

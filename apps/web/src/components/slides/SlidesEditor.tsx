@@ -21,6 +21,7 @@ import { downloadBlob, errorMessage, uploadMedia } from "@/lib/api";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
+import { useTemplateOnOpen } from "@/lib/templates";
 import { Filmstrip, type FilmstripPeer } from "./Filmstrip";
 import { Stage } from "./Stage";
 import { SlidesToolbar, type MediaKind } from "./SlidesToolbar";
@@ -516,6 +517,15 @@ export default function SlidesEditor({ id }: { id: string }) {
     }
   };
   useImportOnOpen(!!doc && state.synced && !readOnly, (file) => importPptxFile(file, true), (m) => toast(m, "error"));
+
+  // A deck made from a template is filled once, and only while it is still a single slide with nothing added to it.
+  useTemplateOnOpen(!!doc && state.synced && !readOnly, "slides", (template) => {
+    const first = slides[0];
+    if (!doc || !template.slides || slides.length !== 1 || !first || first.elements.some((e) => !e.role)) return;
+    const { title, subtitle, outline } = template.slides;
+    putElements(doc, first.id, first.elements.map((e) => (e.role === "title" ? { ...e, text: title } : e.role ? { ...e, text: subtitle } : e)));
+    appendOutline(doc, outline);
+  });
 
   const pdf = usePdfDownload();
   const downloadPdf = async () => {

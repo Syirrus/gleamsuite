@@ -5,7 +5,6 @@ import StarterKit from "@tiptap/starter-kit";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import { TableKit } from "@tiptap/extension-table";
-import { Image } from "@tiptap/extension-image";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { Color, FontFamily, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { Highlight } from "@tiptap/extension-highlight";
@@ -22,8 +21,7 @@ import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/e
 import { useCollab, type Collab } from "@/lib/collab";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
-  suggestionAt, type SuggestionMode,
-} from "./extensions";
+  suggestionAt, type SuggestionMode, DocImage, PageBreak } from "./extensions";
 import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
@@ -55,7 +53,8 @@ function DocSurface({
         TaskList,
         TaskItem.configure({ nested: true }),
         TableKit.configure({ table: { resizable: true } }),
-        Image.configure({ allowBase64: false }),
+        DocImage.configure({ allowBase64: false }),
+        PageBreak,
         Youtube.configure({ nocookie: true, width: 640, height: 360 }),
         Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),
         Selection,
@@ -149,6 +148,11 @@ function DocsActions({
     { label: "Video embed", icon: <Video size={icon} />, onSelect: commands.openEmbed },
     { label: "Link", icon: <Link2 size={icon} />, onSelect: commands.openLink },
     { label: "Horizontal line", icon: <Minus size={icon} />, onSelect: () => editor?.chain().focus().setHorizontalRule().run() },
+    {
+      label: "Page break",
+      icon: <FileText size={icon} />,
+      onSelect: () => editor?.chain().focus().insertContent([{ type: "pageBreak" }, { type: "paragraph" }]).run(),
+    },
   ];
 
   const resolve = (accept: boolean, id?: string) => {

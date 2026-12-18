@@ -166,6 +166,47 @@
   height: auto;
   border-radius: 2px;
 }
+.docs-content img[data-align] ~ ul,
+.docs-content img[data-align] ~ ol {
+  /* Keeps list markers clear of a picture the text flows around. */
+  display: flow-root;
+}
+.docs-content .doc-page-break {
+  clear: both;
+  margin: 1.25rem 0;
+  border-top: 1px dashed var(--border);
+  text-align: center;
+  line-height: 0;
+  user-select: none;
+}
+.docs-content .doc-page-break::after {
+  content: "Page break";
+  position: relative;
+  top: -0.05rem;
+  padding: 0 0.5rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: var(--surface);
+}
+.docs-content .doc-page-break.ProseMirror-selectednode {
+  border-top-color: var(--accent);
+}
+.docs-content img[data-align="left"] {
+  float: left;
+  margin: 0.25rem 1.25rem 0.75rem 0;
+}
+.docs-content img[data-align="right"] {
+  float: right;
+  margin: 0.25rem 0 0.75rem 1.25rem;
+}
+.docs-content img[data-align="center"] {
+  margin-inline: auto;
+}
+.docs-content::after {
+  content: "";
+  display: block;
+  clear: both;
+}
 .docs-content img.ProseMirror-selectednode,
 .docs-content div[data-youtube-video].ProseMirror-selectednode iframe {
   outline: 2px solid var(--accent);
@@ -297,6 +338,15 @@
 }
 
 @media print {
+  .docs-content .doc-page-break {
+    break-after: page;
+    border: 0;
+    margin: 0;
+    height: 0;
+  }
+  .docs-content .doc-page-break::after {
+    content: none;
+  }
   @page {
     margin: 18mm;
   }

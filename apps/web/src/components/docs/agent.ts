@@ -41,6 +41,8 @@ function label(node: PMNode): string {
       return "code block";
     case "horizontalRule":
       return "line";
+    case "pageBreak":
+      return "page break";
     default:
       return node.type.name;
   }
@@ -50,6 +52,15 @@ const MAX_PICTURES = 4;
 const PICTURE_EDGE = 1024;
 
 /** Addresses of the document's images, in reading order. */
+/** Where each picture sits, in the order the model knows them by. */
+function picturePositions(doc: PMNode): number[] {
+  const out: number[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === "image") out.push(pos);
+  });
+  return out;
+}
+
 function pictureSources(doc: PMNode): string[] {
   const out: string[] = [];
   doc.descendants((node) => {
@@ -99,7 +110,8 @@ function blocksOf(doc: PMNode): Block[] {
       if (n.type.name !== "image") return;
       pictures++;
       const alt = typeof n.attrs.alt === "string" && n.attrs.alt ? `, described as "${n.attrs.alt}"` : "";
-      text += `${text ? " " : ""}{picture ${pictures}${alt}${pictures > MAX_PICTURES ? ", not attached" : ""}}`;
+      const look = `${n.attrs.width ? `, width ${n.attrs.width}%` : ""}${n.attrs.align ? `, placed ${n.attrs.align}` : ""}`;
+      text += `${text ? " " : ""}{picture ${pictures}${alt}${look}${pictures > MAX_PICTURES ? ", not attached" : ""}}`;
     };
     const before = pictures;
     mark(node);
@@ -141,6 +153,27 @@ interface Base {
   selection: { from: number; to: number };
 }
 
+const hexColor = (value: unknown, what: string): string =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim().toLowerCase() : fail(`${what} must be a hex colour such as #b3261e, or "none".`);
+
+/** Every place an exact piece of text occurs, within single paragraphs. */
+function findText(base: Base, find: string, all: boolean, verb: string): { from: number; to: number }[] {
+  const hits: { from: number; to: number }[] = [];
+  base.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    const text = node.textBetween(0, node.content.size, undefined, LEAF);
+    for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + find.length)) {
+      hits.push({ from: pos + 1 + i, to: pos + 1 + i + find.length });
+    }
+    return false;
+  });
+  if (!hits.length) fail(`The text ${quote(find)} was not found. It must match exactly and sit inside one paragraph.`);
+  if (hits.length > 1 && !all) {
+    fail(`The text ${quote(find)} occurs ${hits.length} times. Pass all: true to ${verb} every one, or include more surrounding text.`);
+  }
+  return hits;
+}
+
 interface Step {
   summary: string;
   /** Applies the edit to a transaction that started from the base document. */
@@ -172,10 +205,10 @@ const PICTURE_MARKER = /\{picture \d+/i;
 /** Text the model wants to write into the document: Markdown only, and no stand-ins for pictures. */
 function checkContent(text: string): void {
   if (PICTURE_MARKER.test(text)) {
-    fail("{picture N} is only a label in the outline, not something that can be written into the document. Pictures cannot be moved, resized or re-inserted with these tools; call cannot_do if the request needs that.");
+    fail("{picture N} is only a label in the outline, not something that can be written into the document. To resize, place or move a picture use set_picture with its number.");
   }
   if (HTML_TAG.test(text)) {
-    fail("Raw HTML is not accepted: it would appear in the document as code. Write Markdown. If the request needs something Markdown cannot express, such as an image size or position or text beside a picture, call cannot_do.");
+    fail("Raw HTML is not accepted: it would appear in the document as code. Write Markdown. To resize a picture or put it beside the text use set_picture. If the request needs something else Markdown cannot express, call cannot_do.");
   }
 }
 
@@ -245,6 +278,54 @@ function plan(base: Base, call: AIToolCall): Step {
           void tr.replaceWith(tr.mapping.map(first.from, 1), tr.mapping.map(last.to, -1), fragment(editor, markdownToHtml(md))),
       };
     }
+    case "set_picture": {
+      const spots = picturePositions(base.doc);
+      const n = Number(a.picture);
+      if (!Number.isInteger(n) || n < 1 || n > spots.length) {
+        fail(spots.length ? `picture must be a number from 1 to ${spots.length}. You sent ${JSON.stringify(a.picture)}.` : "The document has no pictures.");
+      }
+      const at = spots[n - 1]!;
+      const attrs: Record<string, unknown> = {};
+      const parts: string[] = [];
+      if (a.width_percent !== undefined && a.width_percent !== null) {
+        const w = Math.round(Number(a.width_percent));
+        if (!Number.isFinite(w) || w < 5 || w > 100) fail("width_percent must be a number from 5 to 100.");
+        attrs.width = w;
+        parts.push(`${w}% of the page width`);
+      }
+      if (a.placement !== undefined && a.placement !== null) {
+        const p = String(a.placement).toLowerCase();
+        if (!["left", "right", "center", "centre", "default"].includes(p)) fail("placement must be left, right, center or default.");
+        attrs.align = p === "default" ? null : p === "centre" ? "center" : p;
+        parts.push(p === "default" ? "default placement" : p === "left" || p === "right" ? `on the ${p} with text beside it` : "centred");
+      }
+      if (typeof a.description === "string" && a.description.trim()) {
+        attrs.alt = a.description.trim().slice(0, 300);
+        parts.push("new description");
+      }
+      let target: Block | null = null;
+      if (a.move_before_block !== undefined && a.move_before_block !== null) {
+        target = blockAt(base, a.move_before_block, "move_before_block");
+        if (base.doc.resolve(at).depth !== 0) fail("This picture sits inside a table or list and cannot be moved from there.");
+        if (target.from === at) target = null;
+        else parts.push(`moved before block ${target.n}`);
+      }
+      if (!parts.length) fail("Nothing to change: give width_percent, placement, move_before_block or description.");
+      return {
+        summary: `Picture ${n}: ${parts.join(", ")}`,
+        run: (tr) => {
+          const spot = tr.mapping.mapResult(at, 1);
+          const node = tr.doc.nodeAt(spot.pos);
+          if (spot.deleted || node?.type.name !== "image") fail(`Picture ${n} is removed by another proposed edit.`);
+          tr.setNodeMarkup(spot.pos, undefined, { ...node!.attrs, ...attrs });
+          if (!target) return;
+          const moved = tr.doc.nodeAt(spot.pos)!;
+          const to = tr.mapping.map(target.from, -1);
+          tr.delete(spot.pos, spot.pos + moved.nodeSize);
+          tr.insert(tr.steps[tr.steps.length - 1]!.getMap().map(to, -1), moved);
+        },
+      };
+    }
     case "delete_blocks": {
       const [first, last] = blockRun(base, a.first_block, a.last_block);
       return {
@@ -257,23 +338,117 @@ function plan(base: Base, call: AIToolCall): Step {
         },
       };
     }
+    case "format_text": {
+      const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
+      const hits = findText(base, find, a.all === true, "format");
+      const schema = base.doc.type.schema;
+      const toggles: { mark: string; on: boolean }[] = [];
+      const parts: string[] = [];
+      for (const [arg, mark, word] of [
+        ["bold", "bold", "bold"],
+        ["italic", "italic", "italic"],
+        ["underline", "underline", "underlined"],
+        ["strikethrough", "strike", "struck through"],
+      ] as const) {
+        if (typeof a[arg] !== "boolean") continue;
+        if (!schema.marks[mark]) fail(`${arg} is not available in this document.`);
+        toggles.push({ mark, on: a[arg] as boolean });
+        parts.push(a[arg] ? word : `not ${word}`);
+      }
+      const style: Record<string, string | null> = {};
+      if (a.color !== undefined && a.color !== null) {
+        style.color = String(a.color).toLowerCase() === "none" ? null : hexColor(a.color, "color");
+        parts.push(style.color ? `colour ${style.color}` : "no colour");
+      }
+      if (a.font_size !== undefined && a.font_size !== null) {
+        const pt = Number(a.font_size);
+        if (!Number.isFinite(pt) || pt < 6 || pt > 96) fail("font_size must be a number of points from 6 to 96.");
+        style.fontSize = `${Math.round(pt * 2) / 2}pt`;
+        parts.push(`${Math.round(pt * 2) / 2} pt`);
+      }
+      let highlight: string | null | undefined;
+      if (a.highlight !== undefined && a.highlight !== null) {
+        highlight = String(a.highlight).toLowerCase() === "none" ? null : hexColor(a.highlight, "highlight");
+        parts.push(highlight ? `highlight ${highlight}` : "no highlight");
+      }
+      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, color, highlight, font_size.");
+      return {
+        summary: `Format ${quote(find)}: ${parts.join(", ")}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
+        run: (tr) => {
+          for (const hit of hits) {
+            const from = tr.mapping.map(hit.from, 1);
+            const to = tr.mapping.map(hit.to, -1);
+            if (to <= from) continue;
+            for (const t of toggles) {
+              const type = schema.marks[t.mark]!;
+              if (t.on) tr.addMark(from, to, type.create());
+              else tr.removeMark(from, to, type);
+            }
+            if (highlight !== undefined && schema.marks.highlight) {
+              if (highlight) tr.addMark(from, to, schema.marks.highlight.create({ color: highlight }));
+              else tr.removeMark(from, to, schema.marks.highlight);
+            }
+            const textStyle = schema.marks.textStyle;
+            if (Object.keys(style).length && textStyle) {
+              // Colour, size and font share one mark, so each stretch of text keeps what it already had.
+              const spans: { from: number; to: number; attrs: Record<string, unknown> }[] = [];
+              tr.doc.nodesBetween(from, to, (node, pos) => {
+                if (!node.isText) return;
+                const had = node.marks.find((m) => m.type === textStyle)?.attrs ?? {};
+                spans.push({ from: Math.max(from, pos), to: Math.min(to, pos + node.nodeSize), attrs: { ...had, ...style } });
+              });
+              for (const s of spans) tr.addMark(s.from, s.to, textStyle.create(s.attrs));
+            }
+          }
+        },
+      };
+    }
+    case "format_blocks": {
+      const [first, last] = blockRun(base, a.first_block, a.last_block);
+      const align = a.align === undefined || a.align === null ? null : String(a.align).toLowerCase();
+      if (align && !["left", "center", "right", "justify"].includes(align)) fail("align must be left, center, right or justify.");
+      const styleName = a.style === undefined || a.style === null ? null : String(a.style).toLowerCase().replace(/[\s_-]/g, "");
+      const level = styleName && styleName !== "normal" ? Number(/^heading([1-4])$/.exec(styleName)?.[1]) : 0;
+      if (styleName && styleName !== "normal" && !level) fail("style must be normal, heading1, heading2, heading3 or heading4.");
+      if (!align && !styleName) fail("Nothing to change: pass align or style.");
+      const run = base.blocks.slice(first.n - 1, last.n);
+      const wrong = run.find((b) => !["paragraph", "heading"].includes(base.doc.nodeAt(b.from)?.type.name ?? ""));
+      if (wrong) fail(`Block ${wrong.n} is a ${wrong.label}; format_blocks works on paragraphs and headings only.`);
+      const parts = [styleName ? (level ? `heading ${level}` : "normal text") : "", align ? `aligned ${align}` : ""].filter(Boolean);
+      return {
+        summary: `Format ${blockName(first, last)} (${quote(first.text, 28)}): ${parts.join(", ")}`,
+        run: (tr) => {
+          const schema = tr.doc.type.schema;
+          for (const b of run) {
+            const pos = tr.mapping.map(b.from, 1);
+            const node = tr.doc.nodeAt(pos);
+            if (!node || !["paragraph", "heading"].includes(node.type.name)) continue;
+            const type = styleName ? (level ? schema.nodes.heading! : schema.nodes.paragraph!) : node.type;
+            const attrs: Record<string, unknown> = { ...node.attrs };
+            if (styleName) {
+              if (level) attrs.level = level;
+              else delete attrs.level;
+            }
+            if (align) attrs.textAlign = align === "left" ? null : align;
+            tr.setNodeMarkup(pos, type, attrs);
+          }
+        },
+      };
+    }
+    case "insert_page_break": {
+      const block = blockAt(base, a.before_block, "before_block");
+      if (!base.doc.type.schema.nodes.pageBreak) fail("Page breaks are not available in this document.");
+      if (block.n === 1) fail("A page break before the first block would leave an empty first page.");
+      return {
+        summary: `Page break before block ${block.n} (${quote(block.text, 28)})`,
+        run: (tr) => void tr.insert(tr.mapping.map(block.from, -1), tr.doc.type.schema.nodes.pageBreak!.create()),
+      };
+    }
     case "replace_text": {
       const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
       const replace = typeof a.replace === "string" ? a.replace : fail("replace must be text.");
       checkContent(replace);
-      const hits: { from: number; to: number }[] = [];
-      base.doc.descendants((node, pos) => {
-        if (!node.isTextblock) return true;
-        const text = node.textBetween(0, node.content.size, undefined, LEAF);
-        for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + find.length)) {
-          hits.push({ from: pos + 1 + i, to: pos + 1 + i + find.length });
-        }
-        return false;
-      });
-      if (!hits.length) fail(`The text ${quote(find)} was not found. It must match exactly and sit inside one paragraph.`);
-      if (hits.length > 1 && a.all !== true) {
-        fail(`The text ${quote(find)} occurs ${hits.length} times. Pass all: true to replace every one, or include more surrounding text.`);
-      }
+      const hits = findText(base, find, a.all === true, "replace");
       return {
         summary: `${replace ? `Replace ${quote(find)} with ${quote(replace)}` : `Remove ${quote(find)}`}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
         run: (tr) => {

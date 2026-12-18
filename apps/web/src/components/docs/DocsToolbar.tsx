@@ -180,6 +180,9 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         blockquote: e.isActive("blockquote"),
         codeBlock: e.isActive("codeBlock"),
         inTable: e.isActive("table"),
+        picture: e.isActive("image"),
+        pictureWidth: (e.getAttributes("image").width as number | null | undefined) ?? null,
+        pictureAlign: (e.getAttributes("image").align as string | null | undefined) ?? null,
       };
     },
   });
@@ -322,6 +325,42 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label="Insert image" onClick={commands.pickImage}>
         <ImagePlus size={size} />
       </Tool>
+      {s.picture && (
+        <>
+          <Select
+            aria-label="Picture size"
+            className="h-8 w-28"
+            value={s.pictureWidth ? String(s.pictureWidth) : ""}
+            onMouseDown={(e) => e.stopPropagation()}
+            onChange={(e) => editor.chain().updateAttributes("image", { width: e.target.value ? Number(e.target.value) : null }).run()}
+          >
+            <option value="">Full size</option>
+            {[...new Set([15, 20, 25, 33, 50, 66, 75, 100, ...(s.pictureWidth ? [s.pictureWidth] : [])])]
+              .sort((a, b) => a - b)
+              .map((w) => (
+                <option key={w} value={w}>
+                  {w}% wide
+                </option>
+              ))}
+          </Select>
+          {(
+            [
+              ["left", "Picture on the left, text beside it", <AlignLeft key="l" size={size} />],
+              ["center", "Picture centred", <AlignCenter key="c" size={size} />],
+              ["right", "Picture on the right, text beside it", <AlignRight key="r" size={size} />],
+            ] as const
+          ).map(([align, label, icon]) => (
+            <Tool
+              key={align}
+              label={label}
+              active={s.pictureAlign === align}
+              onClick={() => editor.chain().updateAttributes("image", { align: s.pictureAlign === align ? null : align }).run()}
+            >
+              {icon}
+            </Tool>
+          ))}
+        </>
+      )}
       <Tool label="Embed video" onClick={commands.openEmbed}>
         <Video size={size} />
       </Tool>

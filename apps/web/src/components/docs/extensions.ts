@@ -1,4 +1,5 @@
-import { Extension, Mark, mergeAttributes } from "@tiptap/core";
+import { Image } from "@tiptap/extension-image";
+import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import type { Mark as PMMark, MarkType, Node as PMNode, Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
@@ -353,3 +354,48 @@ export function resolveSuggestions(editor: Editor, accept: boolean, id?: string)
   view.dispatch(tr);
   return true;
 }
+
+export type PictureAlign = "left" | "center" | "right";
+export const PICTURE_ALIGNS: PictureAlign[] = ["left", "center", "right"];
+
+/**
+ * Pictures with a size and a placement. Width is a percentage of the page width, so it holds on any page size;
+ * left and right let the text flow around the picture, as in a resume with a photo in the corner.
+ */
+export const DocImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      width: {
+        default: null,
+        parseHTML: (el: HTMLElement) => {
+          const n = Number(el.getAttribute("data-width") ?? /^(\d+(?:\.\d+)?)%$/.exec(el.style.width)?.[1]);
+          return Number.isFinite(n) && n >= 5 && n <= 100 ? Math.round(n) : null;
+        },
+        renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { "data-width": String(attrs.width), style: `width: ${attrs.width}%` } : {}),
+      },
+      align: {
+        default: null,
+        parseHTML: (el: HTMLElement) => {
+          const a = el.getAttribute("data-align");
+          return PICTURE_ALIGNS.includes(a as PictureAlign) ? a : null;
+        },
+        renderHTML: (attrs: { align?: string | null }) => (attrs.align ? { "data-align": attrs.align } : {}),
+      },
+    };
+  },
+});
+
+/** A forced page break: a marker line on screen, a new page in print, PDF and Word export. */
+export const PageBreak = Node.create({
+  name: "pageBreak",
+  group: "block",
+  atom: true,
+  selectable: true,
+  parseHTML() {
+    return [{ tag: "div[data-page-break]" }];
+  },
+  renderHTML() {
+    return ["div", { "data-page-break": "", class: "doc-page-break", contenteditable: "false" }];
+  },
+});

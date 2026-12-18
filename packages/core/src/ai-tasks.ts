@@ -408,6 +408,70 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "format_text",
+      description:
+        "Change how an exact piece of text looks without changing its words: bold, italic, underline, strikethrough, colour, highlight, font size. Only the properties you pass change.",
+      parameters: {
+        type: "object",
+        properties: {
+          find: { type: "string", description: "Exact text to format, within one paragraph" },
+          all: { type: "boolean", description: "Format every occurrence. Default false: the text must then occur exactly once." },
+          bold: { type: "boolean" },
+          italic: { type: "boolean" },
+          underline: { type: "boolean" },
+          strikethrough: { type: "boolean" },
+          color: { type: "string", description: "Text colour as hex, such as #b3261e. Use \"none\" to remove the colour." },
+          highlight: { type: "string", description: "Highlight colour as hex, such as #fff2a8. Use \"none\" to remove the highlight." },
+          font_size: { type: "number", description: "Font size in points, 6 to 96" },
+        },
+        required: ["find"],
+      },
+    },
+    {
+      name: "format_blocks",
+      description:
+        "Change the alignment or the style of whole blocks without changing their text: left, center, right or justify, and normal text or a heading level. Works on paragraphs and headings.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_block: { type: "integer", description: "First block to format" },
+          last_block: { type: "integer", description: "Last block to format, default the same as first_block" },
+          align: { type: "string", enum: ["left", "center", "right", "justify"] },
+          style: { type: "string", enum: ["normal", "heading1", "heading2", "heading3", "heading4"] },
+        },
+        required: ["first_block"],
+      },
+    },
+    {
+      name: "insert_page_break",
+      description: "Start a new page just before a block. The break shows as a marked line on screen and as a new page in print, PDF and Word export.",
+      parameters: {
+        type: "object",
+        properties: { before_block: { type: "integer", description: "The block that should start the new page" } },
+        required: ["before_block"],
+      },
+    },
+    {
+      name: "set_picture",
+      description:
+        "Change a picture that is already in the document: its size, where it sits, or its position in the document. For a photo in the top right corner, as on a resume, use placement right, a width of about 20 to 30, and move_before_block 1.",
+      parameters: {
+        type: "object",
+        properties: {
+          picture: { type: "integer", description: "Picture number N from the {picture N} label" },
+          width_percent: { type: "integer", description: "Width as a percentage of the page width, 5 to 100. The height follows." },
+          placement: {
+            type: "string",
+            enum: ["left", "right", "center", "default"],
+            description: "left or right: at that edge with the following text flowing beside it. center: centred on its own line. default: on its own line at the left.",
+          },
+          move_before_block: { type: "integer", description: "Move the picture so it sits just before this block number. Leave out to keep it where it is." },
+          description: { type: "string", description: "Short description of the picture for screen readers" },
+        },
+        required: ["picture"],
+      },
+    },
+    {
       name: "replace_selection",
       description: "Replace the text the user has selected. Only available when the request says there is a selection.",
       parameters: {
@@ -541,8 +605,8 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
       "You are an assistant inside a word processor. You help by reading the document and by proposing edits through the tools.",
       "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
-      "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. These markers are not text in the document: never write them into content, and note that replacing or deleting a block that holds a picture removes the picture.",
-      "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
+      "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. The label also gives the picture's current width and placement when they are set. These markers are not text in the document: never write them into content. To resize a picture, place it left, right or centre, or move it, use set_picture. Pictures cannot be created, cropped or rotated. A block that holds a picture cannot be replaced; delete_blocks removes the picture.",
+      "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
       AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "document")}`.trim(),

@@ -362,6 +362,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                     agent.apply(staged.map((s) => s.call));
                     toast(`Applied ${staged.length} ${staged.length === 1 ? "change" : "changes"}. Undo reverts them together.`);
                     setStaged([]);
+                    setEnded(null);
                   } catch (err) {
                     toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
                   }
@@ -382,7 +383,14 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                   Preview
                 </Button>
               )}
-              <Button onClick={() => setStaged([])}>Discard</Button>
+              <Button
+                onClick={() => {
+                  setStaged([]);
+                  setEnded(null);
+                }}
+              >
+                Discard
+              </Button>
             </div>
           )}
           <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">

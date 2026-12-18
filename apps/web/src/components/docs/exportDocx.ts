@@ -149,12 +149,15 @@ class Converter {
       const type = imageType(blob.type, src);
       if (!type) return [];
       const bitmap = await createImageBitmap(blob);
-      const scale = Math.min(1, MAX_IMAGE_WIDTH / bitmap.width);
+      const share = typeof node.attrs?.width === "number" ? node.attrs.width / 100 : null;
+      const scale = share ? (MAX_IMAGE_WIDTH * share) / bitmap.width : Math.min(1, MAX_IMAGE_WIDTH / bitmap.width);
       const width = Math.round(bitmap.width * scale);
       const height = Math.round(bitmap.height * scale);
       bitmap.close();
       const run = new this.d.ImageRun({ type, data: await blob.arrayBuffer(), transformation: { width, height } });
-      return [this.paragraph([run], node, ctx, false)];
+      // Word has no simple equivalent of text flowing beside a picture here, so placement becomes alignment.
+      const align = node.attrs?.align;
+      return [this.paragraph([run], align ? { ...node, attrs: { ...node.attrs, textAlign: align } } : node, ctx, false)];
     } catch {
       return [];
     }
@@ -239,6 +242,8 @@ class Converter {
           }),
         );
       }
+      case "pageBreak":
+        return [this.paragraph([new this.d.PageBreak()], null, ctx, false, { spacing: { after: 0 } })];
       case "horizontalRule":
         return [
           this.paragraph([], null, ctx, false, {

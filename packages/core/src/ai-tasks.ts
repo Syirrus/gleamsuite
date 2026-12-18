@@ -153,7 +153,36 @@ export interface AIPublicConfig {
   hasApiKey: boolean;
   /** Where the active configuration comes from. */
   source: "settings" | "env" | "none";
+  /** What the last connection test found for the active model; null until it has been tested. */
+  caps: AICapabilities | null;
+  /** Simple mode: the assistant works with a short list of basic tools, for models that struggle with many. */
+  simple: boolean;
 }
+
+export interface AICapabilities {
+  /** The model called a tool when asked to; the editing assistant needs this. */
+  tools: boolean;
+  /** The model answered a question about a picture correctly. */
+  vision: boolean;
+  testedAt: string;
+}
+
+/** The tools kept in simple mode: reading, plain writing, and declining. */
+const SIMPLE_TOOLS: Record<string, string[]> = {
+  docs: ["cannot_do", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text"],
+  sheets: ["cannot_do", "read_range", "set_cells", "set_range", "format_cells"],
+  slides: ["cannot_do", "read_slide", "add_slide", "update_element", "add_element", "delete_element"],
+};
+
+/** The assistant's tools for a module; in simple mode only the basic ones. */
+export function agentTools(module: AIModule, simple = false): AIToolDef[] | undefined {
+  const tools = AGENT_TOOLS[module];
+  const keep = SIMPLE_TOOLS[module];
+  return simple && tools && keep ? tools.filter((t) => keep.includes(t.name)) : tools;
+}
+
+const SIMPLE_RULES =
+  "Work in small steps: call one tool at a time and wait for its result. You have only the basic tools; for anything they cannot do, call cannot_do.";
 
 export interface AIUsageRow {
   userId: string;
@@ -705,7 +734,15 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
 export const isReadTool = (name: string) => name.startsWith("read_");
 
 /** System prompt for an agent run in a module, with the document context appended. */
-export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">): string {
+export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, simple = false): string {
+  const full = agentSystem(module, input);
+  if (!simple) return full;
+  // In simple mode the prompt must not point at tools the model does not have.
+  const cut = full.lastIndexOf("\n\n", full.indexOf(AGENT_RULES));
+  return `${full.slice(0, cut)}\n\n${SIMPLE_RULES}${full.slice(cut)}`;
+}
+
+function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">): string {
   if (module === "docs") {
     return [
       "You are an assistant inside a word processor. You help by reading the document and by proposing edits through the tools.",

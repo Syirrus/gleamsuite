@@ -55,7 +55,51 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
       <div className="rounded-lg border border-border bg-surface p-4 text-sm">
         <div className="font-medium">{status.configured ? `Active: ${PROVIDERS[status.provider!].label} · ${status.model}` : "AI is off"}</div>
         <p className="mt-1 text-muted">{sourceText}</p>
+        {status.configured && (
+          <ul className="mt-3 space-y-1">
+            {status.caps ? (
+              <>
+                <li>
+                  {status.caps.tools
+                    ? "Editing files: yes. The model called a tool in the test, so the assistant can propose edits."
+                    : "Editing files: no. The model did not call a tool in the test, so the assistant that edits files will probably not work with it. Summaries and drafts still do."}
+                </li>
+                <li>
+                  {status.caps.vision
+                    ? "Seeing pictures: yes. The assistant may send pictures of the sheet, slide or document."
+                    : "Seeing pictures: no. The model did not recognise the test picture, so the assistant sends text only."}
+                </li>
+                <li className="text-muted">Tested {new Date(status.caps.testedAt).toLocaleString()}.</li>
+              </>
+            ) : (
+              <li className="text-muted">Not tested yet. Use Test connection to find out what this model can do.</li>
+            )}
+          </ul>
+        )}
       </div>
+
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={status.simple}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { simple: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Simple mode</span>
+            <span className="block text-muted">
+              For smaller models that get confused by many tools. The assistant keeps only the basic ones (read, write, replace, delete, basic
+              formatting) and works one step at a time. Charts, picture placement, themes and similar are declined.
+            </span>
+          </span>
+        </label>
+      )}
 
       {isAdmin && (
         <form onSubmit={save} className="space-y-4">
@@ -88,14 +132,9 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
               disabled={busy || !status.configured}
               onClick={() =>
                 run(async () => {
-                  const res = await api<{ reply: string; tools: boolean }>("/settings/ai/test", { method: "POST" });
-                  toast(
-                    `Connection works. The model replied: ${res.reply || "(empty)"}. ${
-                      res.tools
-                        ? "It supports tool calling, so the assistant can edit files."
-                        : "It did not call a tool, so the assistant that edits files may not work with this model."
-                    }`,
-                  );
+                  const res = await api<{ reply: string; tools: boolean; vision: boolean }>("/settings/ai/test", { method: "POST" });
+                  setStatus(await api<AIPublicConfig>("/ai/config"));
+                  toast(`Connection works. The model replied: ${res.reply || "(empty)"}. The results are shown above.`);
                 })
               }
             >

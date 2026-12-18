@@ -59,7 +59,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     if (!agent) return;
     const input = agent.getInput();
     let images: string[] = [];
-    if (agent.getImages && sendImages) images = await agent.getImages().catch(() => []);
+    if (agent.getImages && sendImages && !blind) images = await agent.getImages().catch(() => []);
     const messages: AIAgentMessage[] = [{ role: "user", content: instruction, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
     const proposed: { call: AIToolCall; summary: string }[] = [];
@@ -207,6 +207,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         }`;
 
   const unavailable = status && !status.configured;
+  /** The connection test found the model cannot see pictures, so none are sent. */
+  const blind = status?.caps?.vision === false;
 
   return (
     <aside className="no-print flex w-80 shrink-0 flex-col border-l border-border bg-surface" aria-label="AI assistant">
@@ -263,7 +265,18 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
                     ? "Tell the assistant what to change, for example: add a summary at the top"
                     : "Tell the assistant what to change, for example: put a total in D10" : task.placeholder}
               value={instruction} onChange={(e) => setInstruction(e.target.value)} />
-            {mode === "agent" && agent?.getImages && (
+            {mode === "agent" && status?.caps && !status.caps.tools && (
+              <p className="text-xs text-muted">
+                This model did not pass the tool test in AI settings, so it may not be able to propose edits. Summaries and drafts still work.
+              </p>
+            )}
+            {mode === "agent" && status?.simple && (
+              <p className="text-xs text-muted">Simple mode is on: the assistant has only its basic tools.</p>
+            )}
+            {mode === "agent" && agent?.getImages && blind && (
+              <p className="text-xs text-muted">Pictures are not sent: this model did not recognise the test picture in AI settings.</p>
+            )}
+            {mode === "agent" && agent?.getImages && !blind && (
               <label className="flex items-center gap-2 text-xs text-muted">
                 <input
                   type="checkbox"

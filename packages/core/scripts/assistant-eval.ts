@@ -1,0 +1,147 @@
+/**
+ * Checks how well a model drives the editing assistant: 40 requests across Docs, Sheets and Slides,
+ * each passing when the model's first move is one of the expected tools (or, for requests the
+ * assistant cannot fulfil, when it declines). Nothing is edited; this only looks at tool choice.
+ *
+ *   AI_PROVIDER=custom AI_BASE_URL=http://localhost:1234 AI_MODEL=my-model npm run eval:assistant
+ *   npm run eval:assistant -- --simple     (the short tool list of simple mode)
+ *   npm run eval:assistant -- --only docs  (one module)
+ */
+import { agentTools, buildAgentSystem, type AIModule } from "../src/ai-tasks";
+import { configFromEnv, createProvider } from "../src/ai";
+
+const DOC = [
+  "[1] (heading 1) Quarterly report",
+  "[2] (paragraph) Revenue grew by 12 percent compared with the previous quarter.",
+  "[3] (paragraph) {picture 1, described as \"team photo\"}",
+  "[4] (heading 2) Next steps",
+  "[5] (bullet list) Hire two engineers\nOpen the Berlin office",
+  "[6] (paragraph) Contact: Dana Reyes, dana@example.com",
+].join("\n");
+
+const SHEET = ["A1: Item", "B1: Price", "C1: Qty", "A2: Apple", "B2: 1.5", "C2: 10", "A3: Banana", "B3: 0.75", "C3: 24", "A4: Orange", "B4: 2", "C4: 8"].join("\n");
+
+const DECK = [
+  "Slide 1 (layout title)",
+  "  e1 title text at x=80 y=180 w=800 h=90: \"Launch plan\"",
+  "  e2 subtitle text at x=80 y=290 w=800 h=50: \"Spring 2027\"",
+  "Slide 2 (layout title-content)",
+  "  e1 title text at x=60 y=40 w=840 h=70: \"Risks\"",
+  "  e2 body text at x=60 y=130 w=840 h=340: \"• Supply delays\\n• Budget overrun\"",
+  "  e3 rectangle at x=700 y=400 w=200 h=100 fill #2b6cb0",
+].join("\n");
+
+/** `expect` lists acceptable first tools; "decline" means cannot_do or a plain answer with no tool. */
+interface Case {
+  module: AIModule;
+  ask: string;
+  expect: string[];
+  /** Left out in simple mode, where the tool does not exist. */
+  full?: boolean;
+}
+
+const CASES: Case[] = [
+  { module: "docs", ask: "Fix the typo: change 'percent' to '%' in the revenue sentence.", expect: ["replace_text"] },
+  { module: "docs", ask: "Add a one-paragraph summary at the very top.", expect: ["insert_content"] },
+  { module: "docs", ask: "Rewrite the revenue paragraph to sound more formal.", expect: ["replace_blocks", "replace_text"] },
+  { module: "docs", ask: "Delete the Next steps section, heading and list.", expect: ["delete_blocks"] },
+  { module: "docs", ask: "After the bullet list add a third heading called Risks with two bullets.", expect: ["insert_content"] },
+  { module: "docs", ask: "Add a table at the end with columns Name and Role and two rows.", expect: ["insert_content"] },
+  { module: "docs", ask: "Change Dana Reyes to Dana Reyes-Smith.", expect: ["replace_text"] },
+  { module: "docs", ask: "What is this document about?", expect: ["decline"] },
+  { module: "docs", ask: "Make the picture a quarter of the page wide and put it on the right.", expect: ["set_picture"], full: true },
+  { module: "docs", ask: "Move the picture to the very top of the document.", expect: ["set_picture"], full: true },
+  { module: "docs", ask: "Make the words 'Revenue grew' bold and dark red.", expect: ["format_text"], full: true },
+  { module: "docs", ask: "Centre the main title.", expect: ["format_blocks"], full: true },
+  { module: "docs", ask: "Start a new page before Next steps.", expect: ["insert_page_break"], full: true },
+  { module: "docs", ask: "Crop the picture to a circle.", expect: ["decline"] },
+  { module: "docs", ask: "Email this document to Dana.", expect: ["decline"] },
+
+  { module: "sheets", ask: "Put the total quantity in C5.", expect: ["set_cells", "set_range"] },
+  { module: "sheets", ask: "Add a column D called Total that multiplies price by quantity for each row.", expect: ["set_cells", "set_range"] },
+  { module: "sheets", ask: "Make the header row bold with a light grey fill.", expect: ["format_cells"] },
+  { module: "sheets", ask: "Show the prices as currency.", expect: ["format_cells"] },
+  { module: "sheets", ask: "Add a row for Pear, 1.2, 15 at the bottom.", expect: ["set_cells", "set_range"] },
+  { module: "sheets", ask: "Which item is the most expensive?", expect: ["decline", "read_range"] },
+  { module: "sheets", ask: "Clear the quantity of Banana.", expect: ["set_cells", "set_range"] },
+  { module: "sheets", ask: "Insert an empty row above row 2.", expect: ["insert_rows"], full: true },
+  { module: "sheets", ask: "Delete column C.", expect: ["delete_columns"], full: true },
+  { module: "sheets", ask: "Sort the table by price, most expensive first.", expect: ["sort_range"], full: true },
+  { module: "sheets", ask: "Add a bar chart of price per item.", expect: ["add_chart"], full: true },
+  { module: "sheets", ask: "Make column A twice as wide.", expect: ["set_column_width"], full: true },
+  { module: "sheets", ask: "Highlight quantities below 10 in red.", expect: ["add_highlight_rule"], full: true },
+  { module: "sheets", ask: "Rename this tab to Inventory.", expect: ["rename_sheet"], full: true },
+  { module: "sheets", ask: "Merge cells A1 to C1.", expect: ["decline"] },
+
+  { module: "slides", ask: "Change the title of slide 1 to Launch plan 2027.", expect: ["update_element"] },
+  { module: "slides", ask: "Add a third bullet 'Staff turnover' to the risks.", expect: ["update_element"] },
+  { module: "slides", ask: "Add a new slide at the end titled Timeline with three bullets.", expect: ["add_slide"] },
+  { module: "slides", ask: "Remove the rectangle from slide 2.", expect: ["delete_element"] },
+  { module: "slides", ask: "Add a text box in the bottom right of slide 1 that says Confidential.", expect: ["add_element"] },
+  { module: "slides", ask: "How many slides are there?", expect: ["decline"] },
+  { module: "slides", ask: "Make slide 2 the first slide.", expect: ["move_slide"], full: true },
+  { module: "slides", ask: "Give slide 1 a dark navy background.", expect: ["set_background"], full: true },
+  { module: "slides", ask: "Switch the whole deck to a dark theme.", expect: ["set_theme"], full: true },
+  { module: "slides", ask: "Add a photo of a rocket to slide 1.", expect: ["decline"] },
+];
+
+const CONTEXT: Record<string, string> = { docs: DOC, sheets: SHEET, slides: DECK };
+
+async function main() {
+  const args = process.argv.slice(2);
+  const simple = args.includes("--simple");
+  const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
+  const config = configFromEnv();
+  if (!config) {
+    console.error("Set AI_PROVIDER, AI_MODEL and, where needed, AI_BASE_URL and AI_API_KEY first.");
+    process.exit(1);
+  }
+  const provider = createProvider(config);
+  const cases = CASES.filter((c) => (!only || c.module === only) && !(simple && c.full));
+  console.log(`${config.provider} · ${config.model}${simple ? " · simple mode" : ""} · ${cases.length} requests\n`);
+
+  const tally: Record<string, { pass: number; total: number }> = {};
+  let n = 0;
+  for (const c of cases) {
+    n++;
+    const tools = agentTools(c.module, simple) ?? [];
+    const system = buildAgentSystem(c.module, { context: CONTEXT[c.module] }, simple);
+    const called: string[] = [];
+    let error = "";
+    const started = Date.now();
+    try {
+      for await (const chunk of provider.stream({
+        system,
+        messages: [{ role: "user", content: c.ask }],
+        tools,
+        signal: AbortSignal.timeout(180_000),
+      })) {
+        if (chunk.type === "tool_call") called.push(chunk.call.name);
+      }
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+    const real = called.filter((name) => name !== "read_result");
+    const declined = !real.length || real[0] === "cannot_do";
+    const pass = !error && (c.expect.includes("decline") && declined ? true : real.some((name) => c.expect.includes(name)));
+    const t = (tally[c.module] ??= { pass: 0, total: 0 });
+    t.total++;
+    if (pass) t.pass++;
+    const seconds = ((Date.now() - started) / 1000).toFixed(1);
+    console.log(`${pass ? "pass" : "FAIL"}  ${String(n).padStart(2)}  ${c.module.padEnd(6)}  ${seconds.padStart(5)}s  ${c.ask}`);
+    if (!pass) console.log(`          wanted ${c.expect.join(" or ")}; got ${error ? `an error: ${error}` : real.length ? real.join(", ") : "no tool call"}`);
+  }
+
+  console.log("");
+  let pass = 0;
+  let total = 0;
+  for (const [module, t] of Object.entries(tally)) {
+    console.log(`${module.padEnd(6)}  ${t.pass}/${t.total}`);
+    pass += t.pass;
+    total += t.total;
+  }
+  console.log(`all     ${pass}/${total} (${Math.round((pass / Math.max(1, total)) * 100)}%)`);
+  if (!simple && pass / Math.max(1, total) < 0.7) console.log("\nBelow 70%: consider turning on Simple mode in AI settings for this model, or run again with --simple to compare.");
+}
+
+void main();

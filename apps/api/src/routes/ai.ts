@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { AGENT_TOOLS, AI_TASKS, buildAgentSystem, buildPrompt, type AIAgentMessage, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
+import { AI_TASKS, agentTools, buildAgentSystem, buildPrompt, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
@@ -36,9 +36,23 @@ async function resolveConfig(): Promise<{ config: AIProviderConfig | null; sourc
   return fromEnv ? { config: fromEnv, source: "env" } : { config: null, source: "none" };
 }
 
-function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): AIPublicConfig {
+interface StoredCaps extends AICapabilities {
+  /** The provider, endpoint and model the test ran against. */
+  key: string;
+}
+
+const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
+
+/** A small solid red square, for asking the model what it sees. */
+const TEST_PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsIty/VMZxQi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKkKwEPXi+AaQAAAABJRU5ErkJggg==";
+
+async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): Promise<AIPublicConfig> {
   const c = resolved.config;
+  const stored = c ? await getSetting<StoredCaps>("ai_caps") : null;
+  const caps = c && stored?.key === capsKey(c) ? { tools: stored.tools, vision: stored.vision, testedAt: stored.testedAt } : null;
   return {
+    caps,
+    simple: (await getSetting<boolean>("ai_simple")) === true,
     configured: !!c,
     provider: c?.provider ?? null,
     model: c?.model ?? null,
@@ -97,7 +111,7 @@ function openStream(req: FastifyRequest, reply: FastifyReply) {
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/config", async (req) => {
     const ctx = await getCtx(req);
-    const pub = publicConfig(await resolveConfig());
+    const pub = await publicConfig(await resolveConfig());
     // Endpoint details are for admins; everyone else only needs to know whether AI works.
     return ctx.user?.isAdmin ? pub : { ...pub, baseUrl: null, hasApiKey: false };
   });
@@ -123,13 +137,20 @@ export async function aiRoutes(app: FastifyInstance) {
       if (previous?.provider === next.provider && (previous.baseUrl ?? "") === (next.baseUrl ?? "")) next.apiKeyEnc = previous.apiKeyEnc;
     } else if (body.apiKey) next.apiKeyEnc = encrypt(body.apiKey);
     await setSetting("ai", next);
-    return publicConfig(await resolveConfig());
+    return await publicConfig(await resolveConfig());
+  });
+
+  app.put("/settings/ai/mode", async (req) => {
+    await requireAdmin(req);
+    const body = z.object({ simple: z.boolean() }).parse(req.body);
+    await setSetting("ai_simple", body.simple);
+    return await publicConfig(await resolveConfig());
   });
 
   app.delete("/settings/ai", async (req) => {
     await requireAdmin(req);
     await deleteSetting("ai");
-    return publicConfig(await resolveConfig());
+    return await publicConfig(await resolveConfig());
   });
 
   app.post("/settings/ai/test", async (req) => {
@@ -158,7 +179,22 @@ export async function aiRoutes(app: FastifyInstance) {
       } catch {
         tools = false;
       }
-      return { ok: true, reply: text.trim().slice(0, 200), tools };
+      // A third shows whether the model can see pictures.
+      let vision = false;
+      try {
+        const seen = await complete(createProvider(config), {
+          system: "You are a connection test.",
+          messages: [{ role: "user", content: "What colour is this square? Answer with one word.", images: [TEST_PICTURE] }],
+          maxTokens: 2000,
+          signal: AbortSignal.timeout(45_000),
+        });
+        vision = /\bred\b/i.test(seen.text);
+      } catch {
+        vision = false;
+      }
+      const caps: StoredCaps = { key: capsKey(config), tools, vision, testedAt: new Date().toISOString() };
+      await setSetting("ai_caps", caps);
+      return { ok: true, reply: text.trim().slice(0, 200), tools, vision };
     } catch (err) {
       throw new HttpError(502, err instanceof Error ? err.message : "The provider could not be reached");
     }
@@ -249,12 +285,13 @@ export async function aiRoutes(app: FastifyInstance) {
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
     // The assistant proposes edits, so it is for people who may edit the file.
     await requireAccess(ctx, body.fileId, "editor");
-    const tools = AGENT_TOOLS[body.module];
+    const simple = (await getSetting<boolean>("ai_simple")) === true;
+    const tools = agentTools(body.module, simple);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     const { config } = await resolveConfig();
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const provider = createProvider(config);
-    const system = buildAgentSystem(body.module, { context: body.context, meta: body.meta });
+    const system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple);
 
     const { abort, send, finish, timedOut } = openStream(req, reply);
 

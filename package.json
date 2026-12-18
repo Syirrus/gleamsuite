@@ -12,7 +12,8 @@
     "start": "concurrently -n api,web \"npm run start -w @gleamsuite/api\" \"npm run start -w @gleamsuite/web\"",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "eval:assistant": "tsx packages/core/scripts/assistant-eval.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

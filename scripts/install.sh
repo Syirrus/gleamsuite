@@ -18,8 +18,6 @@ if [ ! -f .env ]; then
   cat > .env <<ENV
 APP_SECRET=$(rand 48)
 POSTGRES_PASSWORD=$(rand 24)
-S3_ACCESS_KEY=gleamsuite
-S3_SECRET_KEY=$(rand 32)
 PUBLIC_WEB_URL=http://localhost:3000
 PUBLIC_WS_URL=ws://localhost:4000/ws
 ALLOW_SIGNUP=true

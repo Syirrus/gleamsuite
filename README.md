@@ -27,7 +27,7 @@ cd gleamsuite
 ./scripts/install.sh
 ```
 
-The script writes a `.env` with generated secrets and runs `docker compose up -d --build`, which starts Postgres, Redis, MinIO, the API and the web app. Open <http://localhost:3000> and register: **the first account becomes the workspace admin**.
+The script writes a `.env` with generated secrets and runs `docker compose up -d --build`, which starts Postgres, Redis, the API and the web app (uploaded files are kept on a Docker volume). Open <http://localhost:3000> and register: **the first account becomes the workspace admin**.
 
 Useful commands:
 
@@ -74,7 +74,7 @@ npm run lint
 npm run build
 ```
 
-To develop against real Postgres, Redis and MinIO, start them with `docker compose -f infra/docker-compose.dev.yml up -d` and fill in the matching values from `.env.example`.
+To develop against real Postgres and Redis, start them with `docker compose -f infra/docker-compose.dev.yml up -d` and fill in the matching values from `.env.example`.
 
 ## Configuration
 
@@ -85,7 +85,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `APP_SECRET` | Signs sessions and collaboration tickets, encrypts stored AI keys. **Required in production.** |
 | `DATABASE_URL` | Postgres connection string. Empty = embedded PGlite in `DATA_DIR`. |
 | `REDIS_URL` | Needed only with more than one API replica. |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (MinIO, AWS S3, R2). Empty = local disk. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (AWS S3, R2, Garage). Empty = local disk. |
 | `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |

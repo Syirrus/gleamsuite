@@ -49,7 +49,7 @@ secrets:
   APP_SECRET: ""        # required: long random string
   DATABASE_URL: ""      # required: postgres://user:pass@host:5432/db
   REDIS_URL: ""         # required when api.replicas > 1
-  S3_ENDPOINT: ""       # required: S3 or MinIO endpoint
+  S3_ENDPOINT: ""       # required: S3-compatible endpoint
   S3_ACCESS_KEY: ""
   S3_SECRET_KEY: ""
   AI_API_KEY: ""

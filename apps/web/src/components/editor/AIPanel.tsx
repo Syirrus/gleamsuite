@@ -65,7 +65,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     const proposed: { call: AIToolCall; summary: string }[] = [];
     let said = "";
     let verified = false;
-    for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
+    let limit = MAX_AGENT_ROUNDS;
+    for (let round = 0; round < limit; round++) {
       const before = said ? `${said}\n\n` : "";
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
@@ -96,6 +97,8 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         // One look at the outcome for models that can see: a picture of the file with the edits applied.
         if (verified || !images.length || !proposed.length || !agent.preview) return;
         verified = true;
+        // The check gets two more turns at most: one to correct, one to finish. It must not turn into endless nudging.
+        limit = round + 3;
         let picture: string | null = null;
         try {
           picture = (await agent.preview(proposed.map((p) => p.call)).image?.()) ?? null;
@@ -107,7 +110,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         messages.push({
           role: "user",
           content:
-            "This picture shows the result with your proposed changes applied. Compare it with the request. If something is wrong, such as overlapping or cut-off text or an element in the wrong place, propose corrections with the tools. If it is fine, reply with one short sentence and call no tools.",
+            "This picture shows the result with your proposed changes applied. Compare it with the request. If something is clearly wrong, such as overlapping or cut-off text or an element in the wrong place, propose the corrections now, all in this one turn. Leave alone what already looks right and what the request did not mention. If it is fine, reply with one short sentence and call no tools.",
           images: [picture],
         });
         setActivity((a) => [...a, "Showed the model a picture of the result to check"]);
@@ -149,7 +152,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
       }
     }
-    setActivity((a) => [...a, "Stopped after the step limit."]);
+    setActivity((a) => [...a, verified ? "Finished checking the result." : "Stopped after the step limit."]);
   };
 
   const run = async (e: React.FormEvent) => {

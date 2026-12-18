@@ -1,6 +1,6 @@
 import * as React from "react";
 import * as Y from "yjs";
-import { layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
+import { SLIDE_THEMES, layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import {
   LINE_HEIGHT,
@@ -11,6 +11,7 @@ import {
   clamp,
   clampBox,
   clean,
+  duplicateSlide,
   hasText,
   isLayout,
   moveSlide,
@@ -18,6 +19,7 @@ import {
   putElements,
   readSlides,
   removeElements,
+  setMaster,
   setSlideField,
   slidesArray,
   type SlideData,
@@ -294,6 +296,50 @@ function plan(base: Base, call: AIToolCall): Step {
         summary: `Slide ${n}: delete ${label} (${kind(el)}${el.text ? ` ${quote(el.text, 28)}` : ""})`,
         needs: [{ slide: slide.id, element: el.id }],
         run: (doc) => removeElements(doc, slide.id, [el.id]),
+      };
+    }
+    case "set_background": {
+      const { slide, n } = slideAt(base, a.slide);
+      const raw = String(a.color ?? "").trim().toLowerCase();
+      const color = raw === "default" || raw === "" ? "" : /^#[0-9a-f]{6}$/.test(raw) ? raw : fail('color must be a hex colour such as #1f2937, or "default" for the theme background.');
+      return {
+        summary: `Slide ${n}: ${color ? `background ${color}` : "theme background"}`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => setSlideField(doc, slide.id, "background", color),
+      };
+    }
+    case "order_element": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label } = elementAt(slide, n, a.element);
+      const to = String(a.to ?? "").toLowerCase();
+      if (to !== "front" && to !== "back") fail("to must be front or back.");
+      return {
+        summary: `Slide ${n}: bring ${label} (${kind(el)}) to the ${to}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id);
+          const live = now?.elements.find((e) => e.id === el.id);
+          if (!now || !live) return;
+          const z = to === "front" ? nextZ(now) : now.elements.reduce((min, e) => Math.min(min, e.z ?? 0), 0) - 1;
+          putElements(doc, slide.id, [{ ...live, z }]);
+        },
+      };
+    }
+    case "duplicate_slide": {
+      const { slide, n } = slideAt(base, a.slide);
+      return {
+        summary: `Duplicate slide ${n}; the copy follows it`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => duplicateSlide(doc, slide.id) ?? undefined,
+      };
+    }
+    case "set_theme": {
+      const id = String(a.theme ?? "").toLowerCase();
+      const theme = SLIDE_THEMES.find((t) => t.id === id || t.name.toLowerCase() === id) ?? fail(`theme must be one of: ${SLIDE_THEMES.map((t) => t.id).join(", ")}.`);
+      return {
+        summary: `Change the theme of the whole deck to ${theme.name}`,
+        needs: [],
+        run: (doc) => setMaster(doc, theme.master, theme.id),
       };
     }
     case "set_notes": {

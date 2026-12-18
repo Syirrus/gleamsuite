@@ -914,6 +914,26 @@ export class SheetStore {
     this.doc.transact(() => this.charts.push([chart]));
   }
 
+  /** Adds a chart over a given range, placed just right of the data. */
+  addChartFor(type: ChartDef["type"], range: CellRange, title = ""): void {
+    if (this.readOnly) return;
+    const n = this.sheetCharts.length;
+    let left = 0;
+    for (let c = 0; c <= range.c2; c++) left += this.widths.get(c) ?? DEFAULT_COL_W;
+    const chart: ChartDef = {
+      id: newId(),
+      sheetId: this.activeSheet,
+      type,
+      title: title.slice(0, 120),
+      range,
+      x: Math.round(left + 24 + n * 24),
+      y: Math.round(range.r1 * ROW_H + 12 + n * 24),
+      w: 460,
+      h: 300,
+    };
+    this.doc.transact(() => this.charts.push([chart]));
+  }
+
   updateChart(id: string, patch: Partial<ChartDef>): void {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;

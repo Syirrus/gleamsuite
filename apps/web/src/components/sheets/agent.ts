@@ -156,6 +156,79 @@ function plan(call: AIToolCall): Step {
       if (!parts.length) fail("No formatting properties were given.");
       return { summary: `Format ${rangeToA1(target)}: ${parts.join(", ")}`, run: (store) => void store.applyStyle(patch, false, target) };
     }
+    case "add_chart": {
+      const type = String(a.type ?? "").toLowerCase();
+      if (!["bar", "line", "pie"].includes(type)) fail("type must be bar, line or pie.");
+      const target = range(a.range);
+      if (target.c2 === target.c1) fail("A chart needs at least two columns: labels in the first, numbers in the others.");
+      if (target.r2 === target.r1) fail("A chart needs a header row and at least one row of data.");
+      const title = typeof a.title === "string" ? a.title.trim() : "";
+      return {
+        summary: `Add a ${type} chart of ${rangeToA1(target)}${title ? ` titled ${quote(title)}` : ""}`,
+        run: (store) => store.addChartFor(type as "bar" | "line" | "pie", target, title),
+      };
+    }
+    case "set_column_width": {
+      const first = colIndex(a.first_column);
+      const last = a.last_column === undefined || a.last_column === null ? first : colIndex(a.last_column);
+      if (last < first) fail("last_column is before first_column.");
+      if (last - first > 200) fail("Too many columns in one call.");
+      const width = Math.round(Number(a.width));
+      if (!Number.isFinite(width) || width < 32 || width > 800) fail("width must be a number of pixels from 32 to 800. The default column is 104.");
+      return {
+        summary: `Set column${last > first ? `s ${colToName(first)}-${colToName(last)}` : ` ${colToName(first)}`} to ${width} px wide`,
+        run: (store) => {
+          for (let c = first; c <= last; c++) store.setColWidth(c, width);
+        },
+      };
+    }
+    case "sort_range": {
+      const full = range(a.range);
+      const by = colIndex(a.by_column);
+      if (by < full.c1 || by > full.c2) fail(`by_column ${colToName(by)} is outside ${rangeToA1(full)}.`);
+      const header = a.has_header !== false;
+      const body = header ? { ...full, r1: full.r1 + 1 } : full;
+      if (body.r2 <= body.r1) fail("There are fewer than two rows to sort.");
+      const ascending = a.descending !== true;
+      return {
+        summary: `Sort ${rangeToA1(body)} by column ${colToName(by)}, ${ascending ? "smallest first" : "largest first"}${header ? " (header row kept)" : ""}`,
+        run: (store) => store.sortRange(body, by, ascending),
+      };
+    }
+    case "add_highlight_rule": {
+      const target = range(a.range);
+      const ops: Record<string, "gt" | "lt" | "eq" | "neq" | "between" | "contains" | "empty" | "notEmpty"> = {
+        greater_than: "gt", less_than: "lt", equal_to: "eq", not_equal_to: "neq", between: "between", contains: "contains", empty: "empty", not_empty: "notEmpty",
+      };
+      const op = ops[String(a.when ?? "").toLowerCase()] ?? fail(`when must be one of: ${Object.keys(ops).join(", ")}.`);
+      const needsValue = op !== "empty" && op !== "notEmpty";
+      const value = a.value === undefined || a.value === null ? "" : String(a.value);
+      const value2 = a.value2 === undefined || a.value2 === null ? "" : String(a.value2);
+      if (needsValue && !value) fail("value is needed for this condition.");
+      if (op === "between" && !value2) fail("between needs value and value2.");
+      const look: { bg?: string; color?: string; bold?: boolean } = {};
+      if (a.fill_color !== undefined && a.fill_color !== null) look.bg = hex(a.fill_color, "fill_color");
+      if (a.text_color !== undefined && a.text_color !== null) look.color = hex(a.text_color, "text_color");
+      if (a.bold === true) look.bold = true;
+      if (!Object.keys(look).length) fail("Give fill_color, text_color or bold so matching cells look different.");
+      const words = String(a.when).toLowerCase().replace(/_/g, " ");
+      return {
+        summary: `Highlight cells in ${rangeToA1(target)} that are ${words}${needsValue ? ` ${value}${op === "between" ? ` and ${value2}` : ""}` : ""}`,
+        run: (store) => store.addRule({ range: target, op, ...(needsValue ? { a: value } : {}), ...(op === "between" ? { b: value2 } : {}), ...look }),
+      };
+    }
+    case "rename_sheet": {
+      const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : fail("name is empty.");
+      return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name) };
+    }
+    case "add_sheet": {
+      const name = typeof a.name === "string" ? a.name.trim().slice(0, 60) : "";
+      return {
+        summary: `Add a new empty tab${name ? ` named ${quote(name)}` : ""}`,
+        // The user stays on the tab they were working in.
+        run: (store) => void store.addSheet(name || undefined, false),
+      };
+    }
     default:
       return fail(`Unknown tool "${call.name}".`);
   }

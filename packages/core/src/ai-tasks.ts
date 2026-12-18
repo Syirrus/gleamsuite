@@ -331,6 +331,45 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "set_background",
+      description: "Set the background colour of one slide, or return it to the theme background.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: "Slide number" },
+          color: { type: "string", description: 'Hex colour such as #1f2937, or "default" for the theme background' },
+        },
+        required: ["slide", "color"],
+      },
+    },
+    {
+      name: "order_element",
+      description: "Bring an element in front of the others on its slide, or send it behind them.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: "Slide number" },
+          element: { type: "string", description: "Element label, such as e2" },
+          to: { type: "string", enum: ["front", "back"] },
+        },
+        required: ["slide", "element", "to"],
+      },
+    },
+    {
+      name: "duplicate_slide",
+      description: "Make a copy of a slide, placed right after it. The copy cannot be edited further in the same request.",
+      parameters: { type: "object", properties: { slide: { type: "integer", description: "Slide number" } }, required: ["slide"] },
+    },
+    {
+      name: "set_theme",
+      description: "Change the theme of the whole deck: background, text colours, accent colour and fonts of every slide.",
+      parameters: {
+        type: "object",
+        properties: { theme: { type: "string", enum: ["paper", "midnight", "meadow", "signal"], description: "paper: white. midnight: dark with light text. meadow: pale green. signal: warm cream with dark red titles." } },
+        required: ["theme"],
+      },
+    },
+    {
       name: "delete_slide",
       description: "Delete a slide.",
       parameters: { type: "object", properties: { slide: { type: "integer", description: SLIDE } }, required: ["slide"] },
@@ -577,6 +616,73 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "add_chart",
+      description: "Add a bar, line or pie chart. The first column of the range holds the labels, the other columns the numbers; the first row holds the headers.",
+      parameters: {
+        type: "object",
+        properties: {
+          type: { type: "string", enum: ["bar", "line", "pie"] },
+          range: { type: "string", description: "Data range including the header row, such as A1:B6" },
+          title: { type: "string", description: "Optional chart title" },
+        },
+        required: ["type", "range"],
+      },
+    },
+    {
+      name: "set_column_width",
+      description: "Set the width of one or more columns in pixels. The default width is 104.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_column: { type: "string", description: "Column letter, such as B" },
+          last_column: { type: "string", description: "Last column letter, default the same as first_column" },
+          width: { type: "integer", description: "Width in pixels, 32 to 800" },
+        },
+        required: ["first_column", "width"],
+      },
+    },
+    {
+      name: "sort_range",
+      description: "Sort the rows of a range by one of its columns. Whole rows of the range move together.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "Range to sort, such as A1:D20" },
+          by_column: { type: "string", description: "Letter of the column to sort by; it must be inside the range" },
+          descending: { type: "boolean", description: "Largest first. Default false: smallest first." },
+          has_header: { type: "boolean", description: "The first row of the range is a header and stays in place. Default true." },
+        },
+        required: ["range", "by_column"],
+      },
+    },
+    {
+      name: "add_highlight_rule",
+      description: "Add a conditional formatting rule: cells in the range that meet the condition get the given look, and it updates as values change.",
+      parameters: {
+        type: "object",
+        properties: {
+          range: { type: "string", description: "Range the rule covers, such as B2:B50" },
+          when: { type: "string", enum: ["greater_than", "less_than", "equal_to", "not_equal_to", "between", "contains", "empty", "not_empty"] },
+          value: { type: "string", description: "Value to compare with; not needed for empty and not_empty" },
+          value2: { type: "string", description: "Upper value, for between only" },
+          fill_color: { type: "string", description: "Fill colour as hex, such as #fde2e2" },
+          text_color: { type: "string", description: "Text colour as hex" },
+          bold: { type: "boolean" },
+        },
+        required: ["range", "when"],
+      },
+    },
+    {
+      name: "rename_sheet",
+      description: "Rename the tab the user is working in.",
+      parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    },
+    {
+      name: "add_sheet",
+      description: "Add a new, empty tab to the file. Your other edits still go to the tab the user is working in.",
+      parameters: { type: "object", properties: { name: { type: "string", description: "Optional name for the new tab" } } },
+    },
+    {
       name: "format_cells",
       description: "Change how a range looks. Only the properties you pass are changed.",
       parameters: {
@@ -619,6 +725,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
       "You are an assistant inside a presentation editor. You help by reading the deck and by proposing edits through the tools.",
       "How edits work: every tool except read_slide only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
+      "Pictures, video and audio already on a slide can be moved, resized, reordered and deleted like any element, but new ones cannot be added and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
       "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
       "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
       AGENT_RULES,
@@ -634,6 +741,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
     "How edits work: every tool except read_range only proposes a change. Proposed changes are shown to the user as a list and applied, in order, only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
     "When a picture is attached, it shows the part of the sheet the user is looking at, with column letters and row numbers, the selection outlined, and any charts. Use it to understand layout, formatting and charts; take exact values from the sheet data and read_range, not from the picture.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
+    "Merging cells and filters are not available in this editor: call cannot_do for those.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. There are no cross-sheet references.`,
     AGENT_RULES,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",

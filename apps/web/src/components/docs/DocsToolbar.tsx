@@ -2,13 +2,113 @@
 import * as React from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Code, Highlighter, ImagePlus, Italic, Link2, List,
-  ListChecks, ListOrdered, Minus, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, ImagePlus, Italic, Link2, List,
+  ListChecks, ListOrdered, Minus, PaintRoller, Plus, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
   Undo2, Video,
 } from "lucide-react";
 import { IconButton, Menu, Select, cn } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
+import type { Mark as PMMark } from "@tiptap/pm/model";
 import type { DocCommands } from "./useDocCommands";
+import { DEFAULT_FONT_PT, DOC_FONTS, fontName, fontPt } from "./fonts";
+
+// Character formatting that paint format copies; comments, suggestions and links stay put.
+const PAINT_MARKS = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight"];
+
+/** Formatting at the cursor, or of the first text in the selection. */
+function captureFormat(editor: Editor): PMMark[] {
+  const { state } = editor;
+  const { from, to, empty, $from } = state.selection;
+  let marks: readonly PMMark[] | null = null;
+  if (empty) marks = state.storedMarks ?? $from.marks();
+  else {
+    state.doc.nodesBetween(from, to, (node) => {
+      if (marks) return false;
+      if (node.isText) marks = node.marks;
+      return true;
+    });
+  }
+  return (marks ?? []).filter((m) => PAINT_MARKS.includes(m.type.name));
+}
+
+function applyFormat(editor: Editor, marks: PMMark[]): void {
+  const { state, view } = editor;
+  const { from, to } = state.selection;
+  const tr = state.tr;
+  for (const name of PAINT_MARKS) {
+    const type = state.schema.marks[name];
+    if (type) tr.removeMark(from, to, type);
+  }
+  for (const mark of marks) tr.addMark(from, to, mark);
+  view.dispatch(tr);
+}
+
+/**
+ * Paint format: click to copy the formatting at the selection, then select
+ * other text to apply it. Escape or a second click cancels.
+ */
+function usePaintFormat(editor: Editor) {
+  const [copied, setCopied] = React.useState<PMMark[] | null>(null);
+
+  React.useEffect(() => {
+    if (!copied) return;
+    const dom = editor.view.dom as HTMLElement;
+    dom.classList.add("doc-painting");
+    const onUp = () =>
+      // Let the editor settle the selection made by this mouse gesture first.
+      setTimeout(() => {
+        if (editor.isDestroyed || editor.state.selection.empty) return;
+        applyFormat(editor, copied);
+        setCopied(null);
+      }, 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCopied(null);
+    };
+    document.addEventListener("mouseup", onUp);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      dom.classList.remove("doc-painting");
+      document.removeEventListener("mouseup", onUp);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [editor, copied]);
+
+  return { active: !!copied, toggle: () => setCopied(copied ? null : captureFormat(editor)) };
+}
+
+function FontSizeTool({ value, onChange }: { value: number; onChange: (pt: number) => void }) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const clamp = (n: number) => Math.min(400, Math.max(1, Math.round(n * 10) / 10));
+  const commit = () => {
+    const n = Number(draft);
+    if (draft !== null && Number.isFinite(n) && n > 0) onChange(clamp(n));
+    setDraft(null);
+  };
+  return (
+    <span className="inline-flex shrink-0 items-center">
+      <IconButton label="Decrease font size" onMouseDown={keepSelection} onClick={() => onChange(clamp(value - 1))}>
+        <Minus size={14} />
+      </IconButton>
+      <input
+        aria-label="Font size"
+        inputMode="decimal"
+        className="h-7 w-10 rounded-md border border-border bg-surface text-center text-sm text-text focus:outline-2 focus:outline-accent"
+        value={draft ?? String(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          } else if (e.key === "Escape") setDraft(null);
+        }}
+      />
+      <IconButton label="Increase font size" onMouseDown={keepSelection} onClick={() => onChange(clamp(value + 1))}>
+        <Plus size={14} />
+      </IconButton>
+    </span>
+  );
+}
 
 // Keeps the editor selection when a toolbar control is pressed.
 const keepSelection = (e: React.MouseEvent) => e.preventDefault();
@@ -70,6 +170,8 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         code: e.isActive("code"),
         link: e.isActive("link"),
         color: (e.getAttributes("textStyle").color as string | undefined) ?? null,
+        font: fontName(e.getAttributes("textStyle").fontFamily),
+        size: fontPt(e.getAttributes("textStyle").fontSize) ?? DEFAULT_FONT_PT,
         highlight: e.isActive("highlight") ? ((e.getAttributes("highlight").color as string | undefined) ?? "#fff2a8") : null,
         align: (["center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
         bulletList: e.isActive("bulletList"),
@@ -84,6 +186,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
 
   const chain = () => editor.chain().focus();
   const size = 16;
+  const paint = usePaintFormat(editor);
 
   return (
     <>
@@ -92,6 +195,9 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       </Tool>
       <Tool label="Redo" onClick={() => chain().redo().run()}>
         <Redo2 size={size} />
+      </Tool>
+      <Tool label={paint.active ? "Paint format: select text to apply (Esc cancels)" : "Paint format"} active={paint.active} onClick={paint.toggle}>
+        <PaintRoller size={size} />
       </Tool>
       <ToolbarDivider />
 
@@ -111,6 +217,33 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
           </option>
         ))}
       </Select>
+      <ToolbarDivider />
+
+      <Menu
+        trigger={
+          <button
+            type="button"
+            aria-label="Font"
+            title="Font"
+            onMouseDown={keepSelection}
+            className="inline-flex h-8 w-36 shrink-0 items-center justify-between gap-1 rounded-md border border-border bg-surface px-2 text-sm text-text hover:bg-surface-2"
+          >
+            <span className="truncate">{s.font ?? "Default"}</span>
+            <ChevronDown size={14} className="shrink-0 text-muted" />
+          </button>
+        }
+        items={[
+          { label: "Default", checked: !s.font, onSelect: () => chain().unsetFontFamily().run() },
+          ...DOC_FONTS.map((f, i) => ({
+            label: f.name,
+            checked: s.font === f.name,
+            separator: i === 0,
+            labelStyle: { fontFamily: f.family, fontSize: 15 },
+            onSelect: () => chain().setFontFamily(f.family).run(),
+          })),
+        ]}
+      />
+      <FontSizeTool value={s.size} onChange={(pt) => chain().setFontSize(`${pt}pt`).run()} />
       <ToolbarDivider />
 
       <Tool label="Bold" active={s.bold} onClick={() => chain().toggleBold().run()}>

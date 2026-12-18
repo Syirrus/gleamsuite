@@ -66,6 +66,10 @@ export interface MenuItem {
   /** Renders a divider above this item. */
   separator?: boolean;
   shortcut?: string;
+  /** Shows a check mark in the icon column. */
+  checked?: boolean;
+  /** Inline style for the label, for example a font preview. */
+  labelStyle?: React.CSSProperties;
 }
 
 export interface MenuProps {
@@ -145,7 +149,7 @@ export function MenuPopup({
       ref={ref}
       role="menu"
       style={style}
-      className="fixed z-[100] min-w-44 rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
+      className="fixed z-[100] max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
     >
       {items.map((item, i) => (
         <React.Fragment key={i}>
@@ -164,8 +168,10 @@ export function MenuPopup({
               item.danger && "text-danger",
             )}
           >
-            {item.icon && <span className="flex w-4 shrink-0 justify-center text-muted">{item.icon}</span>}
-            <span className="flex-1 whitespace-nowrap">{item.label}</span>
+            {(item.icon || item.checked !== undefined) && (
+              <span className="flex w-4 shrink-0 justify-center text-muted">{item.checked ? "✓" : item.icon}</span>
+            )}
+            <span className="flex-1 whitespace-nowrap" style={item.labelStyle}>{item.label}</span>
             {item.shortcut && <span className="text-xs text-muted">{item.shortcut}</span>}
           </button>
         </React.Fragment>

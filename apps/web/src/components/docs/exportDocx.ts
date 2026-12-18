@@ -1,3 +1,4 @@
+import { fontName, fontPt } from "./fonts";
 import type { JSONContent } from "@tiptap/core";
 import type { IParagraphOptions, IRunOptions, Paragraph, ParagraphChild, Table } from "docx";
 
@@ -71,6 +72,10 @@ class Converter {
         case "textStyle": {
           const color = toHex(mark.attrs?.color);
           if (color) options.color = color;
+          const family = fontName(mark.attrs?.fontFamily);
+          if (family) options.font = family;
+          const pt = fontPt(mark.attrs?.fontSize);
+          if (pt) options.size = Math.round(pt * 2);
           break;
         }
         case "highlight":

@@ -361,3 +361,8 @@
     border: 0;
   }
 }
+
+/* Paint format is armed: the next selection receives the copied formatting. */
+.doc-painting {
+  cursor: copy;
+}

@@ -42,10 +42,63 @@ function label(node: PMNode): string {
   }
 }
 
+const MAX_PICTURES = 4;
+const PICTURE_EDGE = 1024;
+
+/** Addresses of the document's images, in reading order. */
+function pictureSources(doc: PMNode): string[] {
+  const out: string[] = [];
+  doc.descendants((node) => {
+    if (node.type.name === "image" && typeof node.attrs.src === "string") out.push(node.attrs.src);
+  });
+  return out;
+}
+
+/** Scales an image down for the model. A grey stand-in keeps the numbering when one cannot be read. */
+async function pictureData(src: string): Promise<string> {
+  const img = await new Promise<HTMLImageElement | null>((resolve) => {
+    const el = new Image();
+    let sameOrigin = true;
+    try {
+      sameOrigin = new URL(src, location.href).origin === location.origin;
+    } catch {
+      /* a malformed address simply fails to load */
+    }
+    if (!sameOrigin) el.crossOrigin = "anonymous";
+    el.onload = () => resolve(el.naturalWidth ? el : null);
+    el.onerror = () => resolve(null);
+    el.src = src;
+  });
+  const canvas = document.createElement("canvas");
+  const scale = img ? Math.min(1, PICTURE_EDGE / Math.max(img.naturalWidth, img.naturalHeight)) : 1;
+  canvas.width = img ? Math.max(1, Math.round(img.naturalWidth * scale)) : 320;
+  canvas.height = img ? Math.max(1, Math.round(img.naturalHeight * scale)) : 120;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = img ? "#ffffff" : "#dddddd";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (img) ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  else {
+    ctx.fillStyle = "#444444";
+    ctx.font = "14px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("This picture could not be loaded", 160, 64);
+  }
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+
 function blocksOf(doc: PMNode): Block[] {
   const out: Block[] = [];
+  let pictures = 0;
   doc.forEach((node, offset, index) => {
-    const text = node.isTextblock ? node.textContent : node.textBetween(0, node.content.size, "\n", " ");
+    let text = node.isTextblock ? node.textContent : node.textBetween(0, node.content.size, "\n", " ");
+    const mark = (n: PMNode) => {
+      if (n.type.name !== "image") return;
+      pictures++;
+      const alt = typeof n.attrs.alt === "string" && n.attrs.alt ? `, described as "${n.attrs.alt}"` : "";
+      text += `${text ? " " : ""}{picture ${pictures}${alt}${pictures > MAX_PICTURES ? ", not attached" : ""}}`;
+    };
+    mark(node);
+    node.descendants(mark);
     out.push({ n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text });
   });
   return out;
@@ -92,7 +145,11 @@ interface Step {
 function blockAt(base: Base, value: unknown, what = "block"): Block {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1 || n > base.blocks.length) {
-    fail(`${what} must be a block number from 1 to ${base.blocks.length}.`);
+    fail(
+      value === undefined || value === null
+        ? `${what} is missing. Give a block number from 1 to ${base.blocks.length}.`
+        : `${what} was ${JSON.stringify(value)}, but it must be a block number from 1 to ${base.blocks.length}.`,
+    );
   }
   return base.blocks[n - 1]!;
 }
@@ -121,7 +178,12 @@ function plan(base: Base, call: AIToolCall): Step {
   switch (call.name) {
     case "insert_content": {
       const md = markdown(a.markdown);
-      const position = String(a.position ?? "");
+      let position = String(a.position ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+      const folded = /^(before|after)(?:_block)?[_:]*(\d+)$/.exec(position);
+      if (folded) {
+        position = `${folded[1]}_block`;
+        a.block ??= Number(folded[2]);
+      } else if (position === "before" || position === "after") position = `${position}_block`;
       if (position === "cursor") {
         const at = base.selection.to;
         return {
@@ -137,7 +199,12 @@ function plan(base: Base, call: AIToolCall): Step {
       if (position === "start") [at, where] = [0, "at the start"];
       else if (position === "end") [at, where] = [base.doc.content.size, "at the end"];
       else if (position === "before_block" || position === "after_block") {
-        const b = blockAt(base, a.block);
+        // Models often name this argument differently or fold the number into the position.
+        const given = a.block ?? a.block_number ?? a.block_index ?? a.after_block ?? a.before_block ?? a.index ?? a.number;
+        if (given === undefined || given === null) {
+          fail(`block is missing. You sent ${JSON.stringify(a).slice(0, 200)}. Add "block": a number from 1 to ${base.blocks.length}.`);
+        }
+        const b = blockAt(base, given);
         at = position === "before_block" ? b.from : b.to;
         where = `${position === "before_block" ? "before" : "after"} block ${b.n} (${quote(b.text, 28)})`;
       } else return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
@@ -234,6 +301,20 @@ export function createDocAgent(editor: Editor, title: () => string): AgentConfig
       if (at) meta.cursor = `in block ${at.n}`;
       return { context: numbered(base.blocks), meta };
     },
+    getImages: async () => {
+      const sources = pictureSources(editor.state.doc).slice(0, MAX_PICTURES);
+      const out: string[] = [];
+      for (const src of sources) {
+        try {
+          out.push(await pictureData(src));
+        } catch {
+          // A picture from a site that forbids reading it stops here, so the numbering stays right.
+          break;
+        }
+      }
+      return out;
+    },
+    imagesLabel: "Show the model the pictures in this document",
     read: (call) => {
       if (call.name !== "read_document") fail(`Unknown tool "${call.name}".`);
       if (!base.blocks.length) return "(The document is empty.)";

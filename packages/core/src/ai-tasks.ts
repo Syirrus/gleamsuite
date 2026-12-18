@@ -326,10 +326,13 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
         type: "object",
         properties: {
           position: { type: "string", enum: ["start", "end", "before_block", "after_block", "cursor"] },
-          block: { type: "integer", description: `${BLOCK}. Required for before_block and after_block.` },
+          block: {
+            type: "integer",
+            description: `${BLOCK}: the block to insert before or after. Always send it; use 0 when position is start, end or cursor.`,
+          },
           markdown: { type: "string", description: MARKDOWN },
         },
-        required: ["position", "markdown"],
+        required: ["position", "block", "markdown"],
       },
     },
     {
@@ -503,6 +506,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
       "You are an assistant inside a word processor. You help by reading the document and by proposing edits through the tools.",
       "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
+      "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. These markers are not text in the document: never write them into content, and note that replacing or deleting a block that holds a picture removes the picture.",
       "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "document")}`.trim(),
@@ -527,6 +531,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
   return [
     "You are an assistant inside a spreadsheet editor. You help by reading the sheet and by proposing edits through the tools.",
     "How edits work: every tool except read_range only proposes a change. Proposed changes are shown to the user as a list and applied, in order, only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
+    "When a picture is attached, it shows the part of the sheet the user is looking at, with column letters and row numbers, the selection outlined, and any charts. Use it to understand layout, formatting and charts; take exact values from the sheet data and read_range, not from the picture.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. There are no cross-sheet references.`,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",

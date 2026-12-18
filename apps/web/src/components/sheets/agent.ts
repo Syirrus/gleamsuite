@@ -1,6 +1,7 @@
 import type { AIToolCall, CellRange, CellStyle } from "@gleamsuite/core";
 import { colToName, nameToCol, parseA1, parseRangeA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { sheetImage } from "./snapshot";
 import type { SheetStore } from "./store";
 
 const MAX_READ_CELLS = 4000;
@@ -182,6 +183,11 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       sheetId = store.activeSheet;
       return getInput();
     },
+    getImages: async () => {
+      const image = await sheetImage(store);
+      return image ? [image] : [];
+    },
+    imagesLabel: "Show the model a picture of the visible cells",
     read: (call) => readRange(store, call),
     describe: (call) => plan(call).summary,
     apply: (calls) => {

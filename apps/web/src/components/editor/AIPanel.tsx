@@ -43,7 +43,7 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     let images: string[] = [];
     if (agent.getImages && sendImages) images = await agent.getImages().catch(() => []);
     const messages: AIAgentMessage[] = [{ role: "user", content: instruction, ...(images.length ? { images } : {}) }];
-    if (images.length) setActivity((a) => [...a, "Sent a picture of the slide"]);
+    if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
     const proposed: { call: AIToolCall; summary: string }[] = [];
     let said = "";
     for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
@@ -75,13 +75,19 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             setActivity((a) => [...a, `Read ${String(what)}`]);
           } else {
             const summary = agent.describe(call);
-            proposed.push({ call, summary });
-            setStaged([...proposed]);
-            result = `Proposed as step ${proposed.length}. It is applied only if the user approves.`;
+            const key = JSON.stringify([call.name, call.arguments]);
+            const again = proposed.findIndex((p) => JSON.stringify([p.call.name, p.call.arguments]) === key);
+            if (again >= 0) {
+              result = `This exact edit is already recorded as step ${again + 1}; it was not added again. If everything the user asked for is proposed, reply with a short summary and call no more tools.`;
+            } else {
+              proposed.push({ call, summary });
+              setStaged([...proposed]);
+              result = `Recorded as proposed step ${proposed.length}; the user will approve it later. Do not propose this edit again. When everything the user asked for is proposed, reply with a short summary and call no more tools.`;
+            }
           }
         } catch (err) {
           result = `Error: ${errorMessage(err)}`;
-          setActivity((a) => [...a, `Rejected a ${call.name} call: ${errorMessage(err)}`]);
+          setActivity((a) => [...a, `The model made a mistake in a step (${call.name}) and was asked to correct it: ${errorMessage(err)}`]);
         }
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
       }

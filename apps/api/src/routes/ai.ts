@@ -192,7 +192,7 @@ export async function aiRoutes(app: FastifyInstance) {
               z.object({
                 role: z.literal("user"),
                 content: z.string().max(8000),
-                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(2).optional(),
+                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4).optional(),
               }),
               z.object({
                 role: z.literal("assistant"),

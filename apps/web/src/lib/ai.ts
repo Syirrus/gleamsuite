@@ -61,7 +61,14 @@ export interface AgentStep {
  */
 export async function runAgentStep(
   body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; messages: AIAgentMessage[] },
-  opts: { onDelta?: (text: string) => void; signal?: AbortSignal } = {},
+  opts: {
+    onDelta?: (text: string) => void;
+    /** The model's reasoning so far in this step, when the provider exposes it. */
+    onThinking?: (text: string) => void;
+    /** The edit the model is writing right now: tool name and its arguments so far, as raw JSON text. */
+    onEditing?: (name: string, text: string) => void;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<AgentStep> {
   const res = await fetch("/api/ai/agent", {
     method: "POST",
@@ -80,6 +87,9 @@ export async function runAgentStep(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   const step: AgentStep = { text: "", toolCalls: [] };
+  let thinking = "";
+  let editingName = "";
+  let editing = "";
   let buffer = "";
   for (;;) {
     const { done, value } = await reader.read();
@@ -94,7 +104,17 @@ export async function runAgentStep(
       if (event.type === "delta") {
         step.text += event.text;
         opts.onDelta?.(step.text);
-      } else if (event.type === "tool_call") step.toolCalls.push(event.call);
+      } else if (event.type === "thinking") {
+        thinking += event.text;
+        opts.onThinking?.(thinking);
+      } else if (event.type === "tool_delta") {
+        if (event.name !== editingName) [editingName, editing] = [event.name, ""];
+        editing += event.text;
+        opts.onEditing?.(editingName, editing);
+      } else if (event.type === "tool_call") {
+        step.toolCalls.push(event.call);
+        [editingName, editing] = ["", ""];
+      }
       else if (event.type === "done") step.providerData = event.providerData;
       else if (event.type === "error") throw new Error(event.message);
     }

@@ -33,6 +33,10 @@ export interface AIUsage {
 
 export type AIChunk =
   | { type: "delta"; text: string }
+  /** The model's reasoning, when the provider exposes it. Shown to the user, never sent back. */
+  | { type: "thinking"; text: string }
+  /** A fragment of a tool call's arguments while the model is still writing them. */
+  | { type: "tool_delta"; name: string; text: string }
   | { type: "tool_call"; call: AIToolCall }
   | { type: "done"; usage: AIUsage; model: string; providerData?: unknown };
 

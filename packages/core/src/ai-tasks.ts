@@ -222,8 +222,28 @@ const ELEMENT_STYLE = {
   fill: { type: "string", description: 'Background colour of the box as hex, or "none"' },
 };
 
+/** Name of the tool a model calls to decline instead of improvising. */
+export const CANNOT_DO_TOOL = "cannot_do";
+
+const CANNOT_DO: AIToolDef = {
+  name: CANNOT_DO_TOOL,
+  description:
+    "Say that the request, or one part of it, cannot be done with the tools you have. Call this instead of approximating with a different edit. The user sees your reason.",
+  parameters: {
+    type: "object",
+    properties: {
+      reason: { type: "string", description: "One or two plain sentences: what cannot be done and why." },
+    },
+    required: ["reason"],
+  },
+};
+
+const AGENT_RULES =
+  "Only the listed tools can change the file. If the request, or a part of it, needs something the tools cannot do, call cannot_do with the reason and do the parts that are possible; never substitute a different edit, raw HTML or code, and never say something was done that was not proposed. Prefer several small, targeted edits over one edit that rewrites large parts of the file: small edits are quicker, and the user reviews each one.";
+
 export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
   slides: [
+    CANNOT_DO,
     {
       name: "read_slide",
       description: "Read one slide in full: every element with its label, position, style and complete text, plus the speaker notes.",
@@ -306,6 +326,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     },
   ],
   docs: [
+    CANNOT_DO,
     {
       name: "read_document",
       description:
@@ -385,6 +406,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     },
   ],
   sheets: [
+    CANNOT_DO,
     {
       name: "read_range",
       description:
@@ -508,6 +530,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
       "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. These markers are not text in the document: never write them into content, and note that replacing or deleting a block that holds a picture removes the picture.",
       "Choose the smallest tool for the job: replace_text for a word or phrase, replace_blocks to rewrite paragraphs or sections, insert_content to add something new. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
+      AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "document")}`.trim(),
     ]
@@ -521,6 +544,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
       "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
       "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
+      AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
       `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "deck")}`.trim(),
     ]
@@ -534,6 +558,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
     "When a picture is attached, it shows the part of the sheet the user is looking at, with column letters and row numbers, the selection outlined, and any charts. Use it to understand layout, formatting and charts; take exact values from the sheet data and read_range, not from the picture.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. There are no cross-sheet references.`,
+    AGENT_RULES,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
     `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "sheet")}`.trim(),
   ]
@@ -543,6 +568,8 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
 
 export type AIStreamEvent =
   | { type: "delta"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "tool_delta"; name: string; text: string }
   | { type: "tool_call"; call: AIToolCall }
   | { type: "done"; usage: { inputTokens: number; outputTokens: number }; model: string; providerData?: unknown }
   | { type: "error"; message: string };

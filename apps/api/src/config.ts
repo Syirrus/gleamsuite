@@ -45,6 +45,8 @@ export const config = {
   publicWsUrl: (env.PUBLIC_WS_URL || `ws://localhost:${num(env.API_PORT ?? env.PORT, 4000)}/ws`).replace(/\/+$/, ""),
   defaultQuotaBytes: num(env.DEFAULT_QUOTA_BYTES, 5 * 1024 ** 3),
   chunkBytes: num(env.UPLOAD_CHUNK_BYTES, 5 * 1024 ** 2),
+  /** Longest one AI request may run before it is stopped; 0 means no limit. */
+  aiMaxSeconds: num(env.AI_MAX_REQUEST_SECONDS, 600),
   maxMediaBytes: 50 * 1024 ** 2,
   allowSignup: env.ALLOW_SIGNUP !== "false",
   sessionDays: 30,

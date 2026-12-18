@@ -132,6 +132,9 @@ export class OpenAICompatibleProvider implements AIProvider {
           chars += text.length;
           yield { type: "delta", text };
         }
+        // Reasoning models send their thinking apart from the answer; the field name varies by server.
+        const thinking = delta?.reasoning_content ?? delta?.reasoning;
+        if (typeof thinking === "string" && thinking) yield { type: "thinking", text: thinking };
         // Tool calls arrive in pieces: the name first, then the JSON arguments as text fragments.
         if (Array.isArray(delta?.tool_calls)) {
           for (const part of delta.tool_calls as any[]) {
@@ -139,7 +142,10 @@ export class OpenAICompatibleProvider implements AIProvider {
             const slot = pending.get(index) ?? { id: "", name: "", args: "" };
             if (part.id) slot.id = part.id;
             if (part.function?.name) slot.name += part.function.name;
-            if (typeof part.function?.arguments === "string") slot.args += part.function.arguments;
+            if (typeof part.function?.arguments === "string") {
+              slot.args += part.function.arguments;
+              if (part.function.arguments) yield { type: "tool_delta", name: slot.name, text: part.function.arguments };
+            }
             pending.set(index, slot);
           }
         }

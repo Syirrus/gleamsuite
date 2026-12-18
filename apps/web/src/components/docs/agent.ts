@@ -21,6 +21,8 @@ interface Block {
   to: number;
   label: string;
   text: string;
+  /** How many pictures the block holds. */
+  pictures: number;
 }
 
 function label(node: PMNode): string {
@@ -97,9 +99,10 @@ function blocksOf(doc: PMNode): Block[] {
       const alt = typeof n.attrs.alt === "string" && n.attrs.alt ? `, described as "${n.attrs.alt}"` : "";
       text += `${text ? " " : ""}{picture ${pictures}${alt}${pictures > MAX_PICTURES ? ", not attached" : ""}}`;
     };
+    const before = pictures;
     mark(node);
     node.descendants(mark);
-    out.push({ n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text });
+    out.push({ n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text, pictures: pictures - before });
   });
   return out;
 }
@@ -161,8 +164,22 @@ function blockRun(base: Base, first: unknown, last: unknown): [Block, Block] {
   return [a, b];
 }
 
+const HTML_TAG = /<\/?(?:table|thead|tbody|tr|td|th|div|span|img|p|br|hr|h[1-6]|ul|ol|li|a|b|i|u|strong|em|font|center|style|script|iframe|html|body|section|figure)\b[^>]*>/i;
+const PICTURE_MARKER = /\{picture \d+/i;
+
+/** Text the model wants to write into the document: Markdown only, and no stand-ins for pictures. */
+function checkContent(text: string): void {
+  if (PICTURE_MARKER.test(text)) {
+    fail("{picture N} is only a label in the outline, not something that can be written into the document. Pictures cannot be moved, resized or re-inserted with these tools; call cannot_do if the request needs that.");
+  }
+  if (HTML_TAG.test(text)) {
+    fail("Raw HTML is not accepted: it would appear in the document as code. Write Markdown. If the request needs something Markdown cannot express, such as an image size or position or text beside a picture, call cannot_do.");
+  }
+}
+
 function markdown(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) fail("markdown is empty.");
+  checkContent(value as string);
   return value as string;
 }
 
@@ -216,6 +233,10 @@ function plan(base: Base, call: AIToolCall): Step {
     case "replace_blocks": {
       const [first, last] = blockRun(base, a.first_block, a.last_block);
       const md = markdown(a.markdown);
+      const withPicture = base.blocks.slice(first.n - 1, last.n).find((b) => b.pictures > 0);
+      if (withPicture) {
+        fail(`Block ${withPicture.n} holds a picture, and replacing the block would delete it. Leave that block alone and use insert_content before or after it, or replace_text for its text. If the user asked to remove the picture, use delete_blocks.`);
+      }
       return {
         summary: `Replace ${blockName(first, last)} (${quote(first.text, 28)}) with ${quote(md)}`,
         run: (tr, editor) =>
@@ -237,6 +258,7 @@ function plan(base: Base, call: AIToolCall): Step {
     case "replace_text": {
       const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
       const replace = typeof a.replace === "string" ? a.replace : fail("replace must be text.");
+      checkContent(replace);
       const hits: { from: number; to: number }[] = [];
       base.doc.descendants((node, pos) => {
         if (!node.isTextblock) return true;

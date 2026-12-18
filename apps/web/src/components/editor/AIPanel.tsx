@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { Sparkles, Square, X } from "lucide-react";
-import { isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { CANNOT_DO_TOOL, isReadTool, tasksFor, type AIAgentMessage, type AIPublicConfig, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, IconButton, Select, Textarea, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { runAgentStep, runAI } from "@/lib/ai";
@@ -10,6 +10,9 @@ import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
+/** Makes the raw JSON of an edit in progress readable: escaped line breaks and quotes are shown as written. */
+const readable = (json: string) => json.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "  ");
+
 const MAX_AGENT_ROUNDS = 8;
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
@@ -26,6 +29,20 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
   const [output, setOutput] = React.useState("");
   const [running, setRunning] = React.useState(false);
   const [sendImages, setSendImages] = React.useState(true);
+  /** What the model is doing right now, so a long step never looks frozen. */
+  const [live, setLive] = React.useState<{ step: number; thinking: string; edit: { name: string; text: string } | null } | null>(null);
+  const [elapsed, setElapsed] = React.useState(0);
+  /** Parts of the request the model said it cannot do. */
+  const [cannot, setCannot] = React.useState<string[]>([]);
+  /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
+  const [ended, setEnded] = React.useState<"done" | "stopped" | "failed" | null>(null);
+  React.useEffect(() => {
+    if (!running) return;
+    const started = Date.now();
+    setElapsed(0);
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
   React.useEffect(() => {
     if (localStorage.getItem(IMAGES_KEY) === "off") setSendImages(false);
   }, []);
@@ -48,8 +65,17 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     let said = "";
     for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
       const before = said ? `${said}\n\n` : "";
+      setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
-        runAgentStep({ module: config.module, fileId: collab.fileId, ...input, messages }, { signal, onDelta: (t) => setOutput(before + t) });
+        runAgentStep(
+          { module: config.module, fileId: collab.fileId, ...input, messages },
+          {
+            signal,
+            onDelta: (t) => setOutput(before + t),
+            onThinking: (t) => setLive((l) => (l ? { ...l, thinking: t } : l)),
+            onEditing: (name, text) => setLive((l) => (l ? { ...l, edit: { name, text } } : l)),
+          },
+        );
       let step;
       try {
         step = await ask();
@@ -69,7 +95,11 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
         let result: string;
         try {
           if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
-          if (isReadTool(call.name)) {
+          if (call.name === CANNOT_DO_TOOL) {
+            const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
+            setCannot((c) => [...c, reason]);
+            result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
+          } else if (isReadTool(call.name)) {
             result = agent.read(call);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             setActivity((a) => [...a, `Read ${String(what)}`]);
@@ -101,20 +131,50 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
     setOutput("");
     setActivity([]);
     setStaged([]);
+    setLive(null);
+    setEnded(null);
+    setCannot([]);
     abort.current = new AbortController();
     try {
       if (mode === "agent") {
         await runAgent(abort.current.signal);
+        setEnded("done");
         return;
       }
       const extra = config.getInput(task);
       await runAI(task.id, { instruction, ...extra }, { fileId: collab.fileId, onDelta: setOutput, signal: abort.current.signal });
     } catch (err) {
-      if ((err as Error).name !== "AbortError") toast(errorMessage(err), "error");
+      if ((err as Error).name === "AbortError") {
+        if (mode === "agent") setEnded("stopped");
+      } else {
+        if (mode === "agent") {
+          setEnded("failed");
+          setActivity((a) => [...a, errorMessage(err)]);
+        }
+        toast(errorMessage(err), "error");
+      }
     } finally {
       setRunning(false);
+      setLive((l) => (l ? { ...l, edit: null } : l));
     }
   };
+
+  const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+  const phase = live?.edit
+    ? `Writing an edit (${live.edit.name || "tool"}), ${live.edit.text.length.toLocaleString()} characters`
+    : output && !live?.thinking
+      ? "Answering"
+      : live?.thinking
+        ? "Thinking"
+        : "Waiting for the model";
+  const verdict =
+    mode !== "agent" || running || !ended
+      ? null
+      : `${ended === "stopped" ? "Stopped. " : ended === "failed" ? "The request failed. " : ""}${
+          staged.length
+            ? `${staged.length} ${staged.length === 1 ? "change is" : "changes are"} proposed and ${staged.length === 1 ? "waits" : "wait"} for your approval. Nothing in the file has changed yet.`
+            : "No changes were proposed, so nothing in the file has changed."
+        }`;
 
   const unavailable = status && !status.configured;
 
@@ -188,11 +248,20 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             )}
             <div className="flex items-center gap-2">
               {running ? (
-                <Button onClick={() => abort.current?.abort()}>
+                // The key keeps this from being the same element as the Ask button: otherwise the click that
+                // stops a run can land on Ask as the buttons swap, and start the request again.
+                <Button
+                  key="stop"
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    abort.current?.abort();
+                  }}
+                >
                   <Square size={13} /> Stop
                 </Button>
               ) : (
-                <Button type="submit" variant="primary" disabled={!instruction.trim()}>
+                <Button key="ask" type="submit" variant="primary" disabled={!instruction.trim()}>
                   {mode === "agent" ? "Ask" : "Generate"}
                 </Button>
               )}
@@ -200,6 +269,33 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
             </div>
           </form>
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            {running && mode === "agent" && (
+              <p className="mb-2 text-xs text-muted" role="status">
+                Step {live?.step ?? 1} of up to {MAX_AGENT_ROUNDS} · {clock} · {phase}
+              </p>
+            )}
+            {running && live?.edit && (
+              <pre className="mb-2 max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-md border border-border bg-surface-2 p-2 font-sans text-xs text-muted">
+                {readable(live.edit.text).slice(-700)}
+              </pre>
+            )}
+            {live?.thinking && (
+              <details className="mb-2 text-xs text-muted">
+                <summary className="cursor-pointer select-none">The model&apos;s thinking ({live.thinking.length.toLocaleString()} characters)</summary>
+                <pre className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-sans">{live.thinking.slice(-6000)}</pre>
+              </details>
+            )}
+            {verdict && <p className="mb-2 text-sm font-medium">{verdict}</p>}
+            {cannot.length > 0 && (
+              <div className="mb-3 rounded-md border border-border bg-surface-2 p-2.5 text-sm">
+                <p className="mb-1 text-xs font-medium text-muted">The assistant cannot do this yet</p>
+                {cannot.map((reason, i) => (
+                  <p key={i} className="break-words">
+                    {reason}
+                  </p>
+                ))}
+              </div>
+            )}
             {activity.length > 0 && (
               <ul className="mb-2 space-y-0.5 text-xs text-muted">
                 {activity.map((line, i) => (
@@ -222,9 +318,12 @@ export function AIPanel({ collab, config, onClose }: { collab: Collab; config: A
               </div>
             )}
             {output ? (
-              <pre className="whitespace-pre-wrap break-words font-sans text-sm">{output}</pre>
+              <>
+                {verdict && <p className="mb-1 text-xs text-muted">What the model said:</p>}
+                <pre className="whitespace-pre-wrap break-words font-sans text-sm">{output}</pre>
+              </>
             ) : staged.length > 0 ? null : (
-              <p className="text-sm text-muted">{running ? "Thinking..." : mode === "agent" ? "The assistant lists the changes it wants to make. Nothing changes until you apply them." : "The answer appears here. You decide whether it goes into the file."}</p>
+              <p className="text-sm text-muted">{running ? (mode === "agent" ? "" : "Thinking...") : verdict ? "" : mode === "agent" ? "The assistant lists the changes it wants to make. Nothing changes until you apply them." : "The answer appears here. You decide whether it goes into the file."}</p>
             )}
           </div>
           {mode === "agent" && staged.length > 0 && !running && agent && (

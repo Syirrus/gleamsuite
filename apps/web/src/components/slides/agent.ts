@@ -135,6 +135,7 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
   }
   if (a.text !== undefined && a.text !== null) {
     if (typeof a.text !== "string") fail("text must be text.");
+    plainText(a.text as string, "text");
     patch.text = (a.text as string).slice(0, 4000);
   }
   if (a.font_size !== undefined && a.font_size !== null) {
@@ -187,9 +188,17 @@ function fitText(el: SlideElement): SlideElement {
   return size === (el.fontSize ?? 20) ? el : { ...el, fontSize: size };
 }
 
+const MARKUP = /<\/?(?:table|tr|td|div|span|img|p|br|h[1-6]|ul|ol|li|b|i|strong|em|font|style|script)\b[^>]*>/i;
+
+/** Slide text is plain: markup would show up on the slide as code. */
+function plainText(text: string, name: string): void {
+  if (MARKUP.test(text)) fail(`${name} contains HTML, which would appear on the slide as code. Send plain text with line breaks; use the style arguments for formatting, or call cannot_do.`);
+}
+
 const optionalText = (value: unknown, name: string): string | undefined => {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") fail(`${name} must be text.`);
+  plainText(value as string, name);
   return (value as string).slice(0, 4000);
 };
 

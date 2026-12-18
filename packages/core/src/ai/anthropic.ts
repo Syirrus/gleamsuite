@@ -50,9 +50,16 @@ export class AnthropicProvider implements AIProvider {
           )
         : this.client.messages.stream(params, { signal: request.signal });
 
+      let tool = "";
       for await (const event of stream) {
-        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-          yield { type: "delta", text: event.delta.text };
+        if (event.type === "content_block_start") {
+          tool = event.content_block.type === "tool_use" ? event.content_block.name : "";
+        } else if (event.type === "content_block_delta") {
+          if (event.delta.type === "text_delta") yield { type: "delta", text: event.delta.text };
+          else if (event.delta.type === "thinking_delta" && event.delta.thinking) yield { type: "thinking", text: event.delta.thinking };
+          else if (event.delta.type === "input_json_delta" && event.delta.partial_json) {
+            yield { type: "tool_delta", name: tool, text: event.delta.partial_json };
+          }
         }
       }
       const message = await stream.finalMessage();

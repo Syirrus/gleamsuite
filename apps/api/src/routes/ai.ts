@@ -1,10 +1,11 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { AGENT_TOOLS, AI_TASKS, buildAgentSystem, buildPrompt, type AIAgentMessage, type AIProviderId, type AIPublicConfig, type AIStreamEvent, type AIUsageRow } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
+import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
 
 interface StoredAI {
@@ -44,6 +45,52 @@ function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): AIPu
     baseUrl: c?.baseUrl ?? null,
     hasApiKey: !!c?.apiKey,
     source: resolved.source,
+  };
+}
+
+const TIME_LIMIT_MESSAGE = config.aiMaxSeconds
+  ? `Stopped: the request ran longer than the ${config.aiMaxSeconds < 120 ? `${config.aiMaxSeconds} second` : `${Math.round(config.aiMaxSeconds / 60)} minute`} limit set for this workspace (AI_MAX_REQUEST_SECONDS).`
+  : "";
+
+/**
+ * Starts a server-sent event response whose `abort` signal fires when the browser goes away
+ * or the time limit passes, so the request to the model is cancelled too.
+ */
+function openStream(req: FastifyRequest, reply: FastifyReply) {
+  const abort = new AbortController();
+  let ended = false;
+  let timedOut = false;
+  // The response closing before we ended it means the reader left: Stop, a closed tab, a dropped connection.
+  const gone = () => {
+    if (!ended) abort.abort();
+  };
+  reply.raw.on("close", gone);
+  req.raw.socket.on("close", gone);
+  const timer = config.aiMaxSeconds
+    ? setTimeout(() => {
+        timedOut = true;
+        abort.abort();
+      }, config.aiMaxSeconds * 1000)
+    : null;
+  reply.hijack();
+  reply.raw.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    "x-accel-buffering": "no",
+    connection: "keep-alive",
+  });
+  return {
+    abort,
+    timedOut: () => timedOut,
+    send: (event: AIStreamEvent) => {
+      if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    },
+    finish: () => {
+      ended = true;
+      if (timer) clearTimeout(timer);
+      req.raw.socket.off("close", gone);
+      if (!reply.raw.writableEnded) reply.raw.end();
+    },
   };
 }
 
@@ -139,20 +186,11 @@ export async function aiRoutes(app: FastifyInstance) {
     const provider = createProvider(config);
     const prompt = buildPrompt(task.id, body.input);
 
-    const abort = new AbortController();
-    req.raw.on("close", () => abort.abort());
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-      connection: "keep-alive",
-    });
-    const send = (event: AIStreamEvent) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    const { abort, send, finish, timedOut } = openStream(req, reply);
 
     try {
       for await (const chunk of provider.stream({ ...prompt, signal: abort.signal })) {
-        if (chunk.type === "delta") send(chunk);
+        if (chunk.type === "delta" || chunk.type === "thinking") send(chunk);
         else if (chunk.type === "done") {
           await db.query(
             "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
@@ -162,12 +200,13 @@ export async function aiRoutes(app: FastifyInstance) {
         }
       }
     } catch (err) {
-      if (!abort.signal.aborted) {
+      if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
+      else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
         send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
       }
     } finally {
-      reply.raw.end();
+      finish();
     }
   });
 
@@ -217,16 +256,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const provider = createProvider(config);
     const system = buildAgentSystem(body.module, { context: body.context, meta: body.meta });
 
-    const abort = new AbortController();
-    req.raw.on("close", () => abort.abort());
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-      connection: "keep-alive",
-    });
-    const send = (event: AIStreamEvent) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    const { abort, send, finish, timedOut } = openStream(req, reply);
 
     try {
       for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal })) {
@@ -240,12 +270,13 @@ export async function aiRoutes(app: FastifyInstance) {
         }
       }
     } catch (err) {
-      if (!abort.signal.aborted) {
+      if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
+      else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
         send({ type: "error", message: err instanceof AIError ? err.message : "The AI request failed" });
       }
     } finally {
-      reply.raw.end();
+      finish();
     }
   });
 

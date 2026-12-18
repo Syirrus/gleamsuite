@@ -90,3 +90,12 @@ button {
   .gs-pulse, .gs-rise { animation: none; }
   .gs-collapse { transition: none; }
 }
+
+/* iPhones zoom the whole page when a tapped field's text is under 16px, and do not zoom back. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

@@ -105,8 +105,11 @@ export function ShareDialog({
           <section>
             <h3 className="mb-2 text-sm font-semibold">People with access</h3>
             {canManage && (
-              <form onSubmit={invite} className="mb-3 flex gap-2">
-                <Input type="email" required placeholder="Add people by email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <form onSubmit={invite} className="mb-3 flex flex-wrap gap-2">
+                {/* On phones the address gets a row to itself, so it is not squeezed by the role and the button. */}
+                <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                  <Input type="email" required placeholder="Add people by email" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </div>
                 <RoleSelect value={role} onChange={setRole} />
                 <Button type="submit" variant="primary" disabled={busy}>
                   Add

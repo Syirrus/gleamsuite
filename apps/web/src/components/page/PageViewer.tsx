@@ -61,10 +61,10 @@ export function PageViewer({ id }: { id: string }) {
         <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
           <ArrowLeft size={16} />
         </Link>
-        <h1 className="min-w-0 truncate text-sm font-semibold">{file.name}</h1>
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted" title="The page runs on its own, cut off from your account and from the internet. It can still show anything it likes, so treat what it asks for with care.">
+        <h1 className="min-w-0 truncate text-sm font-semibold max-md:flex-1">{file.name}</h1>
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted max-md:order-last max-md:basis-full md:flex-1" title="The page runs on its own, cut off from your account and from the internet. It can still show anything it likes, so treat what it asks for with care.">
           <ShieldAlert size={14} className="shrink-0" />
-          <span className="truncate">
+          <span className="md:truncate">
             {file.role === "owner" ? "Your page. It runs cut off from your account and from the internet." : `Page by ${file.ownerName ?? "someone else"}. It is not part of GleamSuite: never type a password into it.`}
           </span>
         </p>
@@ -76,10 +76,10 @@ export function PageViewer({ id }: { id: string }) {
             setRound((r) => r + 1);
           }}
         >
-          <RotateCw size={14} /> Reload
+          <RotateCw size={14} /> <span className="max-sm:sr-only">Reload</span>
         </Button>
         <Button size="sm" variant="ghost" onClick={() => window.open(`/api/files/${file.id}/download`)}>
-          <Download size={14} /> Download
+          <Download size={14} /> <span className="max-sm:sr-only">Download</span>
         </Button>
       </header>
       {problems.length > 0 && (

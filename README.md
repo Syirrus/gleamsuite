@@ -84,6 +84,20 @@ In **Settings > AI**, an admin sets the **thinking level** for everyone (Model d
 - **AI requests running now**, across the workspace, with who started each, in which file, and for how long. **Stop** cancels one at the AI service and tells the person.
 - **People**: set a storage quota, make someone an admin, **set a new password** for them, **email a reset link** (when outgoing mail is on), or **deactivate** the account. A deactivated person is signed out and cannot sign in; their files and shares stay, and the account can be reactivated.
 
+## HTML pages
+
+An uploaded `.html` file opens from Drive as a running page, and is shared like any other file. It is meant for
+single pages built around data, such as a dashboard or a report with charts, not for websites.
+
+- **Charts:** Chart.js ships with GleamSuite. A page loads it with `<script src="/kit/chart.js"></script>`.
+- **One file:** styles, scripts and data go in the file itself; pictures and fonts must be embedded (data URLs).
+  Pages can be up to 5 MB.
+- **Cut off:** a page runs in a sandbox with an origin of its own. It cannot read the viewer's session, cookies or
+  files, cannot call the GleamSuite API, and cannot load from or send to any other server (no CDN scripts, no
+  remote pictures, no forms). What a page tries and is refused shows in a notice above it, as do its script errors.
+- **Still a stranger's page:** it can display anything, so the viewer bar names who made it and warns against
+  typing a password into it.
+
 ## Outgoing mail
 
 An admin can connect a mail server (SMTP) in **Settings > Mail**, or set `SMTP_URL` and `MAIL_FROM` in `.env`. With mail on:

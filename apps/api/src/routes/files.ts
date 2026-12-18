@@ -11,6 +11,7 @@ import { currentState, noteEditor, replaceState, saveVersion } from "../rooms";
 import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
+const PAGE_MAX_BYTES = 5 * 1024 ** 2;
 const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/;
 const MEDIA_TYPES = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm|x-wav|aac|x-m4a))$/;
 const SELECT = `select ${FILE_COLUMNS}, u.name as owner_name from files f join users u on u.id = f.owner_id`;
@@ -175,7 +176,8 @@ export async function fileRoutes(app: FastifyInstance) {
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
     const { file, role } = await requireAccess(ctx, fileId, "viewer");
-    return { file: toMeta(file, role) };
+    const owner = await db.query<{ name: string }>("select name from users where id = $1", [file.owner_id]);
+    return { file: { ...toMeta(file, role), ownerName: owner[0]?.name } };
   });
 
   /** Rename, move, trash or restore. */
@@ -339,6 +341,54 @@ export async function fileRoutes(app: FastifyInstance) {
     const out = Buffer.from(await res.arrayBuffer());
     reply.header("content-type", "application/octet-stream").header("content-length", out.length).header("cache-control", "private, no-store");
     return reply.send(out);
+  });
+
+  /**
+   * An uploaded HTML file, served so it can run as a page inside the viewer's frame without being able to reach
+   * anything. The policy below is the whole safety story, so it is spelt out:
+   * - `sandbox allow-scripts` gives the page an origin of its own, even when this address is opened directly, so
+   *   its scripts cannot read the viewer's session, cookies or files, or call the GleamSuite API as them.
+   * - Nothing loads from, or is sent to, any other server: no connections, no forms, no frames. Scripts may be the
+   *   page's own or the kit GleamSuite ships (/kit/); pictures, fonts and media must be embedded in the file.
+   */
+  app.get("/files/:id/page", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (file.kind !== "blob" || !file.blob_key || !/\.html?$/i.test(file.name)) throw new HttpError(400, "This file is not an HTML page");
+    if (Number(file.size) > PAGE_MAX_BYTES) throw new HttpError(413, "This page is too large to show here. Pages can be up to 5 MB.");
+    let html = (await readAll(file.blob_key)).toString("utf8");
+    // Errors in the page are passed to the viewer, which shows them: otherwise a broken page is just blank.
+    const reporter = `<script>(function(){function s(m){try{parent.postMessage({gsPageError:String(m).slice(0,500)},"*")}catch(e){}}addEventListener("error",function(e){s(e.message||(e.target&&e.target.src?"Could not load "+e.target.src:"Error"))},true);addEventListener("unhandledrejection",function(e){s(e.reason&&e.reason.message||e.reason)});addEventListener("securitypolicyviolation",function(e){s("Blocked: "+(e.blockedURI||e.violatedDirective)+" (pages cannot load from or send to other servers)")})})()</script>`;
+    if (/<head[^>]*>/i.test(html)) html = html.replace(/<head[^>]*>/i, (m) => m + reporter);
+    else if (/^\s*<!doctype[^>]*>/i.test(html)) html = html.replace(/^\s*<!doctype[^>]*>/i, (m) => m + reporter);
+    else html = `<!doctype html>${reporter}${html}`;
+    // The kit is allowed at the address this visitor reached GleamSuite by, which may not be the configured one.
+    const host = String(req.headers["x-forwarded-host"] ?? "");
+    const proto = String(req.headers["x-forwarded-proto"] ?? "http") === "https" ? "https" : "http";
+    const kit = /^[a-z0-9.\-[\]]+(:\d+)?$/i.test(host) ? `${proto}://${host}/kit/` : `${config.publicWebUrl.replace(/\/$/, "")}/kit/`;
+    reply
+      .header("content-type", "text/html; charset=utf-8")
+      .header(
+        "content-security-policy",
+        [
+          "sandbox allow-scripts",
+          "default-src 'none'",
+          `script-src 'unsafe-inline' 'self' ${kit}`,
+          "style-src 'unsafe-inline'",
+          "img-src data: blob:",
+          "font-src data:",
+          "media-src data: blob:",
+          "connect-src 'none'",
+          "form-action 'none'",
+          "frame-src 'none'",
+          "base-uri 'none'",
+        ].join("; "),
+      )
+      .header("x-content-type-options", "nosniff")
+      .header("referrer-policy", "no-referrer")
+      .header("cache-control", "private, no-store");
+    return reply.send(html);
   });
 
   /** The saved state of a document, spreadsheet or presentation, for exporting it without opening the editor. */

@@ -235,6 +235,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const open = (file: FileMeta) => {
     if (inTrash) return toast("Restore this item to open it");
     if (file.kind === "blob" && ["md", "markdown"].includes(extOf(file.name))) return router.push(`/md/${file.id}`);
+    if (file.kind === "blob" && ["html", "htm"].includes(extOf(file.name))) return router.push(`/page/${file.id}`);
     if (file.kind === "blob") {
       const previewable = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/|audio\/|text\/plain)/.test(file.mime ?? "");
       window.open(`/api/files/${file.id}/download${previewable ? "?inline=1" : ""}`, "_blank", "noopener");

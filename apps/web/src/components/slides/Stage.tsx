@@ -35,7 +35,7 @@ const HANDLES: Handle[] = [
 ];
 
 interface Drag {
-  kind: "move" | "resize";
+  kind: "move" | "resize" | "rotate";
   handle?: Handle;
   startX: number;
   startY: number;
@@ -50,6 +50,15 @@ interface Guides {
 }
 
 const MIN_SIZE = 10;
+
+/** A point given from an element's centre, turned with the element. */
+function around(el: SlideElement, dx: number, dy: number): { x: number; y: number } {
+  const turn = ((el.rotation ?? 0) * Math.PI) / 180;
+  return {
+    x: el.x + el.w / 2 + dx * Math.cos(turn) - dy * Math.sin(turn),
+    y: el.y + el.h / 2 + dx * Math.sin(turn) + dy * Math.cos(turn),
+  };
+}
 
 /** Nearest snap line to any of `points` within `threshold`, as the offset to apply. */
 function snap(points: number[], lines: number[], threshold: number): { delta: number; line: number } | null {
@@ -111,6 +120,9 @@ export function Stage({
     return { v, h };
   };
 
+  /** The angle shown beside an element while it is being turned. */
+  const [rotating, setRotating] = React.useState<number | null>(null);
+
   const startMove = (e: React.PointerEvent<HTMLDivElement>, el: SlideElement) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -139,6 +151,14 @@ export function Stage({
     drag.current = { kind: "resize", handle, startX: p.x, startY: p.y, moved: false, latest: {}, originals: [el] };
   };
 
+  const startRotate = (e: React.PointerEvent<HTMLDivElement>, el: SlideElement) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = toLogical(e);
+    drag.current = { kind: "rotate", startX: p.x, startY: p.y, moved: false, latest: {}, originals: [el] };
+  };
+
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
@@ -148,7 +168,29 @@ export function Stage({
     if (!d.moved && Math.hypot(dx, dy) < px(3)) return;
     d.moved = true;
 
-    const threshold = e.altKey ? -1 : px(6);
+    if (d.kind === "rotate") {
+      const o = d.originals[0]!;
+      // The angle of the pointer around the element's centre, with 0 pointing up. It snaps to 15° steps unless Alt is held.
+      let angle = (Math.atan2(p.x - (o.x + o.w / 2), -(p.y - (o.y + o.h / 2))) * 180) / Math.PI;
+      angle = e.altKey ? Math.round(angle) : Math.round(angle / 15) * 15;
+      angle = ((angle % 360) + 360) % 360;
+      const turned: SlideElement = { ...o };
+      if (angle) turned.rotation = angle;
+      else delete turned.rotation;
+      d.latest = { [o.id]: turned };
+      setOverride(d.latest);
+      setRotating(angle);
+      return;
+    }
+    // A turned element is resized along its own edges.
+    const turn = d.kind === "resize" ? ((d.originals[0]!.rotation ?? 0) * Math.PI) / 180 : 0;
+    if (turn) {
+      const cos = Math.cos(turn);
+      const sin = Math.sin(turn);
+      [dx, dy] = [dx * cos + dy * sin, -dx * sin + dy * cos];
+    }
+
+    const threshold = e.altKey || turn ? -1 : px(6);
     const lines = snapLines(new Set(d.originals.map((o) => o.id)));
     const active: Guides = { v: [], h: [] };
     const next: Record<string, SlideElement> = {};
@@ -236,6 +278,7 @@ export function Stage({
     if (d.moved) onCommit(Object.values(d.latest));
     setOverride(null);
     setGuides(null);
+    setRotating(null);
   };
 
   const single = selection.length === 1 ? shown.elements.find((e) => e.id === selection[0]) : undefined;
@@ -363,12 +406,41 @@ export function Stage({
                     height: px(9),
                     borderWidth: px(1.5),
                     borderStyle: "solid",
-                    left: single.x + ((handle.hx + 1) / 2) * single.w - px(4.5),
-                    top: single.y + ((handle.hy + 1) / 2) * single.h - px(4.5),
-                    cursor: handle.cursor,
+                    left: around(single, (handle.hx * single.w) / 2, (handle.hy * single.h) / 2).x - px(4.5),
+                    top: around(single, (handle.hx * single.w) / 2, (handle.hy * single.h) / 2).y - px(4.5),
+                    cursor: single.rotation ? "crosshair" : handle.cursor,
                   }}
                 />
               ))}
+
+            {single && !editing && playingId !== single.id && (
+              <div
+                role="presentation"
+                title="Rotate (hold Alt for free rotation)"
+                onPointerDown={(e) => startRotate(e, single)}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={onPointerUp}
+                className="absolute rounded-full border-accent bg-white"
+                style={{
+                  width: px(11),
+                  height: px(11),
+                  borderWidth: px(1.5),
+                  borderStyle: "solid",
+                  left: around(single, 0, -single.h / 2 - px(22)).x - px(5.5),
+                  top: around(single, 0, -single.h / 2 - px(22)).y - px(5.5),
+                  cursor: "grab",
+                }}
+              />
+            )}
+            {single && rotating !== null && (
+              <div
+                className="pointer-events-none absolute rounded bg-black/75 text-white"
+                style={{ left: single.x + single.w / 2 + px(12), top: single.y + single.h / 2, fontSize: px(11), padding: `${px(2)}px ${px(5)}px` }}
+              >
+                {rotating}°
+              </div>
+            )}
 
             {guides?.v.map((x) => (
               <div key={`v${x}`} className="pointer-events-none absolute top-0 bottom-0" style={{ left: x, width: px(1), background: "#e0218a" }} />

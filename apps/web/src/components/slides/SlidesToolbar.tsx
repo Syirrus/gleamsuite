@@ -2,12 +2,12 @@
 import * as React from "react";
 import {
   AlignCenter, AlignLeft, AlignRight, Ban, Baseline, Bold, BringToFront, Circle, Film, ImageIcon, Italic,
-  LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper,
+  LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper, Sparkles,
 } from "lucide-react";
 import type { MasterSlide, SlideElement, SlideLayout } from "@gleamsuite/core";
 import { Button, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
-import { LAYOUTS, hasText, resolveFill, resolveText, toHex6, type SlideData } from "./model";
+import { LAYOUTS, TRANSITIONS, hasText, resolveFill, resolveText, toHex6, type SlideData, type SlideTransition } from "./model";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -25,6 +25,8 @@ export interface SlidesToolbarProps {
   onDelete: () => void;
   onLayout: (layout: SlideLayout) => void;
   onBackground: (color: string) => void;
+  /** Sets how slides come in when presenting; `all` applies it to every slide. */
+  onTransition: (transition: SlideTransition | "", all: boolean) => void;
 }
 
 const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 96];
@@ -56,7 +58,7 @@ function ColorControl({
 }
 
 export function SlidesToolbar({
-  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onDelete, onLayout, onBackground,
+  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onDelete, onLayout, onBackground, onTransition,
 }: SlidesToolbarProps) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [accept, setAccept] = React.useState(ACCEPT.image);
@@ -242,6 +244,20 @@ export function SlidesToolbar({
           Use theme background
         </Button>
       )}
+      <Menu
+        trigger={
+          <Button variant="ghost" size="sm" className="h-8" disabled={noSlide} title="How this slide comes in when presenting">
+            <Sparkles size={15} /> {TRANSITIONS.find((t) => t.id === (slide?.transition ?? ""))?.label ?? "Transition"}
+          </Button>
+        }
+        items={[
+          ...TRANSITIONS.map((t) => ({
+            label: (slide?.transition ?? "") === t.id ? `${t.label} (current)` : t.label,
+            onSelect: () => onTransition(t.id, false),
+          })),
+          { label: "Use this on every slide", separator: true, onSelect: () => onTransition(slide?.transition ?? "", true) },
+        ]}
+      />
     </>
   );
 }

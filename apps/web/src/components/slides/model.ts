@@ -20,9 +20,19 @@ export interface SlideData {
   layout: SlideLayout;
   background: string;
   notes: string;
+  /** How the slide comes in when presenting. Absent means it simply appears. */
+  transition?: SlideTransition;
   /** Sorted back to front. */
   elements: SlideElement[];
 }
+
+export type SlideTransition = "fade" | "slide";
+export const TRANSITIONS: { id: SlideTransition | ""; label: string }[] = [
+  { id: "", label: "No transition" },
+  { id: "fade", label: "Fade" },
+  { id: "slide", label: "Slide in" },
+];
+export const isTransition = (v: unknown): v is SlideTransition => v === "fade" || v === "slide";
 
 export const LAYOUTS: { id: SlideLayout; label: string }[] = [
   { id: "title", label: "Title" },
@@ -59,6 +69,7 @@ export function readSlide(slide: Y.Map<unknown>): SlideData {
     layout: isLayout(layout) ? layout : "blank",
     background: typeof background === "string" ? background : "",
     notes: typeof notes === "string" ? notes : "",
+    ...(isTransition(slide.get("transition")) ? { transition: slide.get("transition") as SlideTransition } : {}),
     elements,
   };
 }
@@ -92,6 +103,7 @@ export function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map
   slide.set("layout", data.layout);
   slide.set("background", data.background);
   slide.set("notes", data.notes);
+  if (data.transition) slide.set("transition", data.transition);
   const elements = new Y.Map<SlideElement>();
   for (const e of data.elements) elements.set(e.id, e);
   slide.set("elements", elements);
@@ -143,6 +155,17 @@ export function moveSlide(doc: Y.Doc, from: number, to: number): void {
   tx(doc, () => {
     arr.delete(from, 1);
     arr.insert(Math.max(0, Math.min(to, arr.length)), [buildSlide(data)]);
+  });
+}
+
+/** Sets how slides come in when presenting: one slide, or every slide when no id is given. */
+export function setTransition(doc: Y.Doc, id: string | null, transition: SlideTransition | ""): void {
+  tx(doc, () => {
+    slidesArray(doc).forEach((slide) => {
+      if (id && slide.get("id") !== id) return;
+      if (transition) slide.set("transition", transition);
+      else slide.delete("transition");
+    });
   });
 }
 

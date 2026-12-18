@@ -54,6 +54,7 @@ import {
   slidesArray,
   type OutlineEntry,
   type SlideData,
+  setTransition,
 } from "./model";
 import { createSlideAgent, type SlideAgentState } from "./agent";
 import "./slides.css";
@@ -629,6 +630,7 @@ export default function SlidesEditor({ id }: { id: string }) {
         setSelection([]);
       }}
       onBackground={(color) => current && setSlideField(doc, current.id, "background", color)}
+      onTransition={(transition, all) => current && setTransition(doc, all ? null : current.id, transition)}
     />
   ) : undefined;
 

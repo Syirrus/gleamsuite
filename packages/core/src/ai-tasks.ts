@@ -306,6 +306,7 @@ const ELEMENT_STYLE = {
   align: { type: "string", enum: ["left", "center", "right"] },
   color: { type: "string", description: "Text colour as hex, for example #1a1a1a" },
   fill: { type: "string", description: 'Background colour of the box as hex, or "none"' },
+  rotation: { type: "number", description: "Turn the element clockwise by this many degrees, 0 to 359; 0 is upright" },
 };
 
 /** Name of the tool a model calls to decline instead of improvising. */
@@ -478,6 +479,18 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           color: { type: "string", description: 'Hex colour such as #1f2937, or "default" for the theme background' },
         },
         required: ["slide", "color"],
+      },
+    },
+    {
+      name: "set_transition",
+      description: "Set how a slide comes in when presenting: fade, slide (in from the right) or none. Leave slide out to set every slide.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: "Slide number; omit for every slide" },
+          transition: { type: "string", enum: ["none", "fade", "slide"] },
+        },
+        required: ["transition"],
       },
     },
     {

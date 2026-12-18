@@ -180,7 +180,9 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
             transformOrigin: "0 0",
           }}
         >
-          <SlideView slide={slide} master={master} number={index + 1} media="playable" />
+          <div key={slide.id} className={slide.transition ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
+            <SlideView slide={slide} master={master} number={index + 1} media="playable" />
+          </div>
         </div>
       )}
       <div

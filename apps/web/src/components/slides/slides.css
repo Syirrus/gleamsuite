@@ -51,3 +51,27 @@
     break-after: auto;
   }
 }
+
+/* How a slide comes in when presenting. */
+@keyframes slides-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes slides-slide {
+  from {
+    transform: translateX(100%);
+  }
+}
+.slides-enter-fade {
+  animation: slides-fade 450ms ease-out;
+}
+.slides-enter-slide {
+  animation: slides-slide 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .slides-enter-fade,
+  .slides-enter-slide {
+    animation: none;
+  }
+}

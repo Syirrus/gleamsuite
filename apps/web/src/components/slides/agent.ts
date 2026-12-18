@@ -23,6 +23,7 @@ import {
   setSlideField,
   slidesArray,
   type SlideData,
+  isTransition, setTransition,
 } from "./model";
 import { SlideAgentPreview, type SlideChange } from "./AgentPreview";
 import { slideImage } from "./snapshot";
@@ -86,7 +87,7 @@ function elementLine(el: SlideElement, index: number, limit: number): string {
 function slideBlock(base: Base, index: number, limit: number): string {
   const slide = base.slides[index]!;
   const lines = [
-    `Slide ${index + 1} (layout: ${slide.layout})${index === base.current ? ", the slide the user is looking at" : ""}`,
+    `Slide ${index + 1} (layout: ${slide.layout}${slide.transition ? `, ${slide.transition} transition` : ""})${index === base.current ? ", the slide the user is looking at" : ""}`,
     ...slide.elements.map((el, i) => elementLine(el, i, limit)),
   ];
   if (!slide.elements.length) lines.push("  (no elements)");
@@ -157,6 +158,11 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
     if (typeof a.color !== "string" || !COLOR.test(a.color)) fail("color must be a hex colour such as #1a1a1a.");
     patch.color = a.color as string;
   }
+  if (a.rotation !== undefined && a.rotation !== null) {
+    const v = Number(a.rotation);
+    if (!Number.isFinite(v)) fail("rotation must be a number of degrees.");
+    patch.rotation = ((Math.round(v) % 360) + 360) % 360;
+  }
   if (a.fill !== undefined && a.fill !== null) {
     if (typeof a.fill !== "string" || (a.fill !== "none" && !COLOR.test(a.fill))) fail('fill must be a hex colour or "none".');
     patch.fill = a.fill as string;
@@ -176,6 +182,7 @@ function describePatch(patch: Partial<SlideElement>): string {
     patch.align ? `align ${patch.align}` : "",
     patch.color ? `colour ${patch.color}` : "",
     patch.fill ? `fill ${patch.fill}` : "",
+    patch.rotation !== undefined ? (patch.rotation ? `rotate to ${patch.rotation}°` : "no rotation") : "",
   ].filter(Boolean);
   if (style.length) parts.push(style.join(", "));
   return parts.join("; ");
@@ -307,6 +314,16 @@ function plan(base: Base, call: AIToolCall): Step {
         needs: [{ slide: slide.id }],
         run: (doc) => setSlideField(doc, slide.id, "background", color),
       };
+    }
+    case "set_transition": {
+      const raw = String(a.transition ?? "").trim().toLowerCase();
+      const transition = raw === "none" || raw === "" ? "" : isTransition(raw) ? raw : fail('transition must be "none", "fade" or "slide".');
+      const words = transition ? `${transition === "slide" ? "slide-in" : "fade"} transition` : "no transition";
+      if (a.slide === undefined || a.slide === null || String(a.slide).toLowerCase() === "all") {
+        return { summary: `Every slide: ${words}`, needs: [], run: (doc) => setTransition(doc, null, transition) };
+      }
+      const { slide, n } = slideAt(base, a.slide);
+      return { summary: `Slide ${n}: ${words}`, needs: [{ slide: slide.id }], run: (doc) => setTransition(doc, slide.id, transition) };
     }
     case "order_element": {
       const { slide, n } = slideAt(base, a.slide);

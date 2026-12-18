@@ -1,5 +1,5 @@
 import type { CellStyle, ConditionalFormat } from "@gleamsuite/core";
-import { isError, numberToText, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
+import { DATE_FUNCTIONS, formatDate, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
 
 const grouped = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 2 });
@@ -54,13 +54,40 @@ function formatNumber(n: number, format: CellStyle["format"], raw: string | unde
   }
 }
 
+const DATE_CALL = new RegExp(`^=\\s*(${DATE_FUNCTIONS.join("|")})\\s*\\(`, "i");
+
+/**
+ * Whether a cell's number is shown as a date: when the cell was given a date format, or, with no format chosen,
+ * when a date was typed or the formula is a date function on its own ("=TODAY()", "=EDATE(A1,1)", "=TODAY()+7").
+ */
+export function dateKind(style: CellStyle | undefined, raw: string | undefined): "date" | "datetime" | null {
+  const format = style?.format;
+  if (format === "date" || format === "datetime") return format;
+  if ((format && format !== "auto") || !raw) return null;
+  if (raw.charCodeAt(0) !== 61) {
+    const n = parseDate(raw);
+    return n === null ? null : Number.isInteger(n) ? "date" : "datetime";
+  }
+  const call = DATE_CALL.exec(raw);
+  if (!call) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = call[0].length - 1; i < raw.length && end < 0; i++) {
+    if (raw[i] === "(") depth++;
+    else if (raw[i] === ")" && --depth === 0) end = i;
+  }
+  if (end < 0 || !/^\s*([+-]\s*[\d.]+\s*)?$/.test(raw.slice(end + 1))) return null;
+  return call[1]!.toUpperCase() === "NOW" ? "datetime" : "date";
+}
+
 export function formatValue(value: Scalar, style: CellStyle | undefined, raw?: string): Display {
   let text: string;
   let align: Display["align"] = "left";
   let error = false;
   if (value === null) text = "";
   else if (typeof value === "number") {
-    text = formatNumber(value, style?.format, raw, style?.decimals);
+    const kind = dateKind(style, raw);
+    text = kind ? formatDate(value, kind === "datetime") : formatNumber(value, style?.format, raw, style?.decimals);
     if (style?.format !== "text") align = "right";
   } else if (typeof value === "boolean") {
     text = value ? "TRUE" : "FALSE";

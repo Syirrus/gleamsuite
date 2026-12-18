@@ -484,7 +484,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics }: { stor
       const shown: ReturnType<typeof formatValue> =
         showFormulas && data?.v?.startsWith("=")
           ? { text: data.v, align: "left", error: false }
-          : formatValue(value, data?.s, data?.v);
+          : store.display(r, c);
       (cells ??= []).push(
         <div
           key={c}

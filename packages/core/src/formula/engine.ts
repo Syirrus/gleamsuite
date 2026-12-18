@@ -2,7 +2,7 @@ import { MAX_COLS, MAX_ROWS } from "./refs";
 import { FormulaSyntaxError, parseFormula, type BinaryOp, type Node } from "./parser";
 import { FUNCTIONS, type Arg } from "./functions";
 import {
-  ERR, compareValues, isError, isFormula, parseLiteral, sameValue, toNumber, toText,
+  ERR, compareValues, isError, isFormula, parseDate, parseLiteral, sameValue, toNumber, toText,
   type Scalar,
 } from "./values";
 
@@ -12,7 +12,7 @@ export {
   shiftFormula, restructureFormula, moveFormulaRefs, renameSheetInFormula, quoteSheetName, hasBrokenRef, parseFormula, FormulaSyntaxError,
   type SheetTest,
 } from "./parser";
-export { FUNCTION_NAMES, criterion } from "./functions";
+export { FUNCTION_NAMES, DATE_FUNCTIONS, criterion } from "./functions";
 
 export interface CellInput {
   row: number;
@@ -82,6 +82,9 @@ const keyOf = (si: number, row: number, col: number) => si * SPAN + row * MAX_CO
 function binary(op: BinaryOp, a: Scalar, b: Scalar): Scalar {
   if (isError(a)) return a;
   if (isError(b)) return b;
+  // A date written as text beside a number is meant as that date: A1>"2026-01-01".
+  if (op !== "&" && typeof a === "number" && typeof b === "string") b = parseDate(b) ?? b;
+  else if (op !== "&" && typeof b === "number" && typeof a === "string") a = parseDate(a) ?? a;
   switch (op) {
     case "&": {
       return (toText(a) as string) + (toText(b) as string);

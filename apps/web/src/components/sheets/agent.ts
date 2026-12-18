@@ -135,7 +135,7 @@ function plan(call: AIToolCall): Step {
       }
       if (a.number_format !== undefined) {
         const f = String(a.number_format);
-        if (!["auto", "number", "percent", "currency", "text"].includes(f)) fail(`Unknown number_format "${f}".`);
+        if (!["auto", "number", "percent", "currency", "text", "date", "datetime"].includes(f)) fail(`Unknown number_format "${f}".`);
         patch.format = f as CellStyle["format"];
         parts.push(`${f} format`);
       }

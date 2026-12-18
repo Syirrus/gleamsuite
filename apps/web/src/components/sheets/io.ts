@@ -2,7 +2,7 @@ import type { Cell, Workbook } from "exceljs";
 import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle } from "@gleamsuite/core";
 import { MAX_COLS, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
-import { valueText } from "./format";
+import { dateKind, valueText } from "./format";
 import type { SheetStore } from "./store";
 
 /** Imports stop here so a huge file cannot freeze the tab or the sync server. */
@@ -107,6 +107,8 @@ export interface XlsxSource {
   cols: { forEach: (fn: (width: number, key: string) => void) => void };
   /** The cell's value; for a formula, its result when known. */
   getValue: (row: number, col: number, sheetId: string) => unknown;
+  /** Whether the cell reads as a date; without it only the cell's own format and text are looked at. */
+  dateKindAt?: (row: number, col: number, sheetId: string) => "date" | "datetime" | null;
   name: string;
 }
 
@@ -139,6 +141,9 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
           cell.value = value;
         }
       }
+      // A number shown as a date is one in Excel too, once the cell says so.
+      const kind = typeof value === "number" ? (store.dateKindAt ? store.dateKindAt(row, col, tab.id) : dateKind(data.s, data.v)) : null;
+      if (kind) cell.numFmt = kind === "date" ? "yyyy-mm-dd" : "yyyy-mm-dd hh:mm";
       const s = data.s;
       if (!s) continue;
       const color = toArgb(s.color);
@@ -154,7 +159,7 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
       if (s.align) cell.alignment = { horizontal: s.align };
       const numFmt = s.format ? NUM_FORMATS[s.format] : undefined;
-      if (numFmt) cell.numFmt = numFmt;
+      if (numFmt && !kind) cell.numFmt = numFmt;
     }
   }
   const buffer = await workbook.xlsx.writeBuffer();
@@ -224,6 +229,8 @@ function cellStyle(cell: Cell): CellStyle | undefined {
     else if (numFmt.includes("%")) style.format = "percent";
     else if (/[$€£¥]/.test(numFmt)) style.format = "currency";
     else if (/^#,##0\.0+$/.test(numFmt) || /^0\.0+$/.test(numFmt)) style.format = "number";
+    // A formula that gives a date keeps looking like one.
+    else if (/[ymd]/i.test(numFmt.replace(/\[[^\]]*\]|"[^"]*"/g, "")) && cell.formula) style.format = /h/i.test(numFmt) ? "datetime" : "date";
   }
   return Object.keys(style).length ? style : undefined;
 }

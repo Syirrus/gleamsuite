@@ -1,3 +1,4 @@
+import { FUNCTION_NAMES } from "./formula";
 /**
  * Module-aware AI tasks. Each task turns structured input from an editor into
  * a system prompt and a user message. Safe to import in the browser: this file
@@ -60,12 +61,8 @@ export function tasksFor(module: AIModule): AITaskDef[] {
   return AI_TASKS.filter((t) => t.module === module && !t.hidden);
 }
 
-export const SUPPORTED_FUNCTIONS = [
-  "SUM", "AVERAGE", "MIN", "MAX", "COUNT", "COUNTA", "IF", "IFERROR", "AND", "OR", "NOT",
-  "VLOOKUP", "HLOOKUP", "INDEX", "MATCH", "SUMIF", "COUNTIF", "AVERAGEIF", "ROUND", "ROUNDUP",
-  "ROUNDDOWN", "ABS", "SQRT", "POWER", "MOD", "INT", "CONCAT", "CONCATENATE", "LEN", "UPPER",
-  "LOWER", "TRIM", "LEFT", "RIGHT", "MID", "TODAY", "NOW", "MEDIAN", "PRODUCT",
-];
+/** Every function the formula engine knows; the assistant is told to use only these. */
+export const SUPPORTED_FUNCTIONS = FUNCTION_NAMES;
 
 const ctx = (input: AITaskInput, label: string) =>
   input.context?.trim() ? `\n\n<${label}>\n${input.context.trim()}\n</${label}>` : "";
@@ -848,7 +845,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           range: { type: "string", description: "Range in A1 notation" },
           bold: { type: "boolean" },
           italic: { type: "boolean" },
-          number_format: { type: "string", enum: ["auto", "number", "percent", "currency", "text"] },
+          number_format: { type: "string", enum: ["auto", "number", "percent", "currency", "text", "date", "datetime"] },
           text_color: { type: "string", description: "Hex colour such as #b3261e" },
           fill_color: { type: "string", description: "Hex colour such as #ffe08a" },
           align: { type: "string", enum: ["left", "center", "right"] },
@@ -922,7 +919,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     "When a picture is attached, it shows the part of the sheet the user is looking at, with column letters and row numbers, the selection outlined, and any charts. Use it to understand layout, formatting and charts; take exact values from the sheet data and read_range, not from the picture.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
     "Merging cells and filters are not available in this editor: call cannot_do for those.",
-    `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. There are no cross-sheet references.`,
+    `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; write one as DATE(2026,3,9) or as text like "2026-03-09", and give a cell the date number_format when a formula's result should read as a date.`,
     AGENT_RULES,
     "Call read_range when you need cells that are not in the sample below. If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
     `${meta({ instruction: "", ...input })}${ctx({ instruction: "", ...input }, "sheet")}`.trim(),

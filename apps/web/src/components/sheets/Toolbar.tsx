@@ -230,6 +230,8 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
         <option value="number">Number (1,234.50)</option>
         <option value="percent">Percent (12.5%)</option>
         <option value="currency">Currency ($1,234.50)</option>
+        <option value="date">Date (2026-03-09)</option>
+        <option value="datetime">Date and time</option>
         <option value="text">Plain text</option>
       </Select>
       <ToolbarDivider />

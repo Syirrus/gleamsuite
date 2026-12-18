@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef } from "../src/formula";
+import { SheetEngine, colToName, nameToCol, refToA1, parseA1, parseRangeA1, rangeToA1, shiftFormula, parseLiteral, isError, FUNCTION_NAMES, type Scalar, WorkbookEngine, ERR, restructureFormula, renameSheetInFormula, moveFormulaRefs, quoteSheetName, hasBrokenRef, formatDate } from "../src/formula";
 import { SUPPORTED_FUNCTIONS } from "../src/ai-tasks";
 
 /** Builds an engine from A1-keyed inputs. */
@@ -294,8 +294,8 @@ describe("text functions", () => {
     expect(calc('=MID("hello",0,3)')).toBe("#VALUE!");
   });
   it("TODAY and NOW", () => {
-    expect(calc("=TODAY()")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(calc("=NOW()")).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+    expect(formatDate(Number(calc("=TODAY()")))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(formatDate(Number(calc("=NOW()")), true)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 });
 
@@ -580,5 +580,142 @@ describe("rewriting formulas when the sheet changes", () => {
     const from = { r1: 0, c1: 0, r2: 0, c2: 0 };
     expect(moveFormulaRefs("=A1*2", from, 2, 0, undefined, "Archive")).toBe("=Archive!A3*2");
     expect(moveFormulaRefs("=Sales!A1*2", from, 2, 0, on("Sales"), null)).toBe("=A3*2");
+  });
+});
+
+describe("dates", () => {
+  const value = (cells: Record<string, string>, at: string) => {
+    const engine = sheet(cells);
+    const pos = parseA1(at)!;
+    return engine.getValue(pos.row, pos.col);
+  };
+
+  it("reads typed dates as day numbers, matching other spreadsheets", () => {
+    expect(parseLiteral("2026-03-09")).toBe(46090);
+    expect(parseLiteral("3/9/2026")).toBe(46090);
+    expect(parseLiteral("9 Mar 2026")).toBe(46090);
+    expect(parseLiteral("March 9, 2026")).toBe(46090);
+    expect(parseLiteral("2026-03-09 12:00")).toBe(46090.5);
+    expect(formatDate(46090)).toBe("2026-03-09");
+    expect(formatDate(46090.5)).toBe("2026-03-09 12:00");
+  });
+
+  it("leaves text that is not a real date alone", () => {
+    expect(parseLiteral("2026-02-30")).toBe("2026-02-30");
+    expect(parseLiteral("1/2")).toBe("1/2");
+    expect(parseLiteral("Marble 9, 2026")).toBe("Marble 9, 2026");
+    expect(parseLiteral("'2026-03-09")).toBe("2026-03-09");
+  });
+
+  it("does arithmetic and comparisons on dates", () => {
+    expect(value({ A1: "2026-03-09", A2: "2026-03-01", B1: "=A1-A2" }, "B1")).toBe(8);
+    expect(value({ A1: "2026-03-09", B1: '=A1>"2026-01-01"' }, "B1")).toBe(true);
+    expect(value({ A1: "2026-03-09", B1: "=A1+7" }, "B1")).toBe(46097);
+  });
+
+  it("takes dates apart and builds them", () => {
+    const cells = { A1: "2026-03-09 14:30" };
+    expect(value({ ...cells, B1: "=YEAR(A1)*10000+MONTH(A1)*100+DAY(A1)" }, "B1")).toBe(20260309);
+    expect(value({ ...cells, B1: "=HOUR(A1)*100+MINUTE(A1)" }, "B1")).toBe(1430);
+    expect(value({ B1: "=DATE(2026,3,9)" }, "B1")).toBe(46090);
+    expect(value({ B1: "=DATE(2026,14,1)" }, "B1")).toBe(parseLiteral("2027-02-01"));
+    expect(value({ ...cells, B1: "=WEEKDAY(A1)" }, "B1")).toBe(2);
+    expect(value({ ...cells, B1: "=WEEKDAY(A1,2)" }, "B1")).toBe(1);
+    expect(value({ B1: '=DATEVALUE("2026-03-09 14:30")' }, "B1")).toBe(46090);
+  });
+
+  it("moves by months and finds month ends", () => {
+    expect(value({ A1: "2026-01-31", B1: "=EDATE(A1,1)" }, "B1")).toBe(parseLiteral("2026-02-28"));
+    expect(value({ A1: "2026-01-15", B1: "=EOMONTH(A1,1)" }, "B1")).toBe(parseLiteral("2026-02-28"));
+    expect(value({ A1: "2024-01-15", B1: "=EOMONTH(A1,1)" }, "B1")).toBe(parseLiteral("2024-02-29"));
+    expect(value({ A1: "2026-03-15", B1: "=EDATE(A1,-3)" }, "B1")).toBe(parseLiteral("2025-12-15"));
+  });
+
+  it("measures the time between dates", () => {
+    const cells = { A1: "2024-01-31", A2: "2026-03-09" };
+    expect(value({ ...cells, B1: "=DAYS(A2,A1)" }, "B1")).toBe(768);
+    expect(value({ ...cells, B1: '=DATEDIF(A1,A2,"Y")' }, "B1")).toBe(2);
+    expect(value({ ...cells, B1: '=DATEDIF(A1,A2,"M")' }, "B1")).toBe(25);
+    expect(value({ ...cells, B1: '=DATEDIF(A1,A2,"YM")' }, "B1")).toBe(1);
+    expect(value({ A1: "2026-03-09", A2: "2026-03-20", B1: "=NETWORKDAYS(A1,A2)" }, "B1")).toBe(10);
+    expect(value({ A1: "2026-03-09", A2: "2026-03-20", A3: "2026-03-11", B1: "=NETWORKDAYS(A1,A2,A3)" }, "B1")).toBe(9);
+    expect(value({ A1: "2026-03-06", B1: "=WORKDAY(A1,1)" }, "B1")).toBe(parseLiteral("2026-03-09"));
+  });
+
+  it("gives today as a whole day number", () => {
+    const today = value({ A1: "=TODAY()" }, "A1") as number;
+    expect(Number.isInteger(today)).toBe(true);
+    expect(today).toBeGreaterThan(46000);
+    expect(value({ A1: "=NOW()-TODAY()" }, "A1")).toBeLessThan(1);
+  });
+
+  it("writes numbers and dates as text in a pattern", () => {
+    expect(value({ A1: "1234.5", B1: '=TEXT(A1,"#,##0.00")' }, "B1")).toBe("1,234.50");
+    expect(value({ A1: "0.256", B1: '=TEXT(A1,"0.0%")' }, "B1")).toBe("25.6%");
+    expect(value({ A1: "1234.5", B1: '=TEXT(A1,"$#,##0")' }, "B1")).toBe("$1,235");
+    expect(value({ A1: "2026-03-09 14:05", B1: '=TEXT(A1,"mmm d, yyyy")' }, "B1")).toBe("Mar 9, 2026");
+    expect(value({ A1: "2026-03-09 14:05", B1: '=TEXT(A1,"dddd dd/mm/yy hh:mm")' }, "B1")).toBe("Monday 09/03/26 14:05");
+    expect(value({ A1: "2026-03-09 14:05", B1: '=TEXT(A1,"h:mm AM/PM")' }, "B1")).toBe("2:05 PM");
+  });
+});
+
+describe("more functions", () => {
+  const data = {
+    A1: "Region", B1: "Item", C1: "Units", D1: "Date",
+    A2: "North", B2: "Apple", C2: "10", D2: "2026-01-05",
+    A3: "South", B3: "Pear", C3: "4", D3: "2026-02-10",
+    A4: "North", B4: "Pear", C4: "7", D4: "2026-03-15",
+    A5: "North", B5: "Apple", C5: "3", D5: "2026-03-20",
+  };
+  const value = (formula: string) => sheet({ ...data, F1: formula }).getValue(0, 5);
+
+  it("adds, counts and averages on several conditions", () => {
+    expect(value('=SUMIFS(C2:C5,A2:A5,"North",B2:B5,"Apple")')).toBe(13);
+    expect(value('=COUNTIFS(A2:A5,"North",C2:C5,">5")')).toBe(2);
+    expect(value('=AVERAGEIFS(C2:C5,A2:A5,"North")')).toBeCloseTo(20 / 3);
+    expect(value('=MAXIFS(C2:C5,B2:B5,"Pear")')).toBe(7);
+    expect(value('=MINIFS(C2:C5,A2:A5,"North")')).toBe(3);
+    expect(value('=SUMIFS(C2:C5,D2:D5,">=2026-03-01")')).toBe(10);
+    expect(value('=SUMIF(D2:D5,"<2026-03-01",C2:C5)')).toBe(14);
+  });
+
+  it("looks things up with XLOOKUP", () => {
+    expect(value('=XLOOKUP("Pear",B2:B5,C2:C5)')).toBe(4);
+    expect(value('=XLOOKUP("Plum",B2:B5,C2:C5,"none")')).toBe("none");
+    expect(isError(value('=XLOOKUP("Plum",B2:B5,C2:C5)'))).toBe(true);
+    expect(value("=XLOOKUP(5,C2:C5,B2:B5,,-1)")).toBe("Pear");
+    expect(value("=XLOOKUP(5,C2:C5,A2:A5,,1)")).toBe("North");
+  });
+
+  it("chooses between cases", () => {
+    expect(value('=IFS(C2>20,"big",C2>5,"mid",TRUE,"small")')).toBe("mid");
+    expect(value('=SWITCH(A3,"North",1,"South",2,0)')).toBe(2);
+    expect(value('=SWITCH("East","North",1,"South",2,0)')).toBe(0);
+    expect(value('=IFNA(VLOOKUP("x",A2:C5,3,FALSE),"missing")')).toBe("missing");
+    expect(value('=ISNA(MATCH("x",A2:A5,0))')).toBe(true);
+  });
+
+  it("ranks and multiplies", () => {
+    expect(value("=SUMPRODUCT(C2:C5,C2:C5)")).toBe(174);
+    expect(value("=LARGE(C2:C5,2)")).toBe(7);
+    expect(value("=SMALL(C2:C5,1)")).toBe(3);
+    expect(value("=RANK(C4,C2:C5)")).toBe(2);
+    expect(value("=COUNTUNIQUE(A2:A5)")).toBe(2);
+    expect(value("=TRUNC(-3.78,1)")).toBe(-3.7);
+    expect(value("=LOG(8,2)")).toBeCloseTo(3);
+  });
+
+  it("works on text", () => {
+    expect(value('=SUBSTITUTE("a-b-c","-","+")')).toBe("a+b+c");
+    expect(value('=SUBSTITUTE("a-b-c","-","+",2)')).toBe("a-b+c");
+    expect(value('=REPLACE("abcdef",2,3,"X")')).toBe("aXef");
+    expect(value('=FIND("b","abcabc",3)')).toBe(5);
+    expect(value('=SEARCH("B?A","abcabca")')).toBe(2);
+    expect(isError(value('=FIND("z","abc")'))).toBe(true);
+    expect(value('=PROPER("ada o\'neil-smith")')).toBe("Ada O'neil-Smith");
+    expect(value('=TEXTJOIN(", ",TRUE,B2:B5)')).toBe("Apple, Pear, Pear, Apple");
+    expect(value('=REPT("ab",3)')).toBe("ababab");
+    expect(value('=EXACT("a","A")')).toBe(false);
+    expect(value('=VALUE("1,234.5")+1')).toBe(1235.5);
   });
 });

@@ -7,7 +7,7 @@ import {
 import { MAX_COLS, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
-import { formatValue, type Display } from "./format";
+import { formatValue, type Display, dateKind } from "./format";
 
 export const ROW_H = 24;
 export const HEAD_H = 26;
@@ -324,7 +324,21 @@ export class SheetStore {
 
   display(row: number, col: number, sheetId = this.activeSheet): Display {
     const cell = this.getCell(row, col, sheetId);
-    return formatValue(this.getValue(row, col, sheetId), cell?.s, cell?.v);
+    const kind = this.dateKindAt(row, col, sheetId);
+    return formatValue(this.getValue(row, col, sheetId), kind && cell?.s?.format !== kind ? { ...cell?.s, format: kind } : cell?.s, cell?.v);
+  }
+
+  /**
+   * Whether a cell reads as a date. Besides what the cell itself says, a formula that is one cell plus or minus a
+   * number ("=E1+30") is a date when that cell is.
+   */
+  dateKindAt(row: number, col: number, sheetId = this.activeSheet, depth = 0): "date" | "datetime" | null {
+    const cell = this.getCell(row, col, sheetId);
+    const kind = dateKind(cell?.s, cell?.v);
+    if (kind || depth > 4 || !cell?.v || (cell.s?.format && cell.s.format !== "auto")) return kind;
+    const hit = /^=\s*\$?([A-Za-z]{1,3})\$?(\d+)\s*([+-]\s*[\d.]+\s*)?$/.exec(cell.v);
+    const ref = hit ? parseRangeA1(`${hit[1]}${hit[2]}`) : null;
+    return ref ? this.dateKindAt(ref.r1, ref.c1, sheetId, depth + 1) : null;
   }
 
   /** Bottom-right corner of the cells ever filled in a sheet (never shrinks during a session). */

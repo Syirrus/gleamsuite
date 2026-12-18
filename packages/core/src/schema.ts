@@ -50,7 +50,7 @@ export interface CellStyle {
   bg?: string;
   align?: "left" | "center" | "right";
   /** Number format. */
-  format?: "auto" | "number" | "percent" | "currency" | "text";
+  format?: "auto" | "number" | "percent" | "currency" | "text" | "date" | "datetime";
 }
 
 export interface CellData {

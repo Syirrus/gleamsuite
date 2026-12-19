@@ -30,6 +30,9 @@ function settle(text: string): string {
   return s;
 }
 
+/** A line that is only bold text, as models write for a heading, gets its own paragraph instead of running into the next line. */
+const spaceHeadings = (text: string) => text.replace(/^(\s*\*\*[^*\n]+\*\*:?[ \t]*)\n(?=[ \t]*\S)/gm, "$1\n\n");
+
 /** Reveals `text` at a smooth, even pace, speeding up only when the model runs well ahead. */
 function useSmoothLength(text: string, streaming: boolean): number {
   const [shown, setShown] = React.useState(() => (streaming && !reducedMotion() ? 0 : text.length));
@@ -111,11 +114,28 @@ function fadeFresh(root: HTMLElement, marks: Mark[], now: number) {
 }
 
 /** An assistant reply shown as formatted text, streamed in smoothly while it is being written. */
-export function StreamedMarkdown({ text, streaming, className }: { text: string; streaming: boolean; className?: string }) {
+/**
+ * Where a long text starts being shown when only about `keep` characters of it are kept. The start moves forward
+ * in large steps and always at a line break, so it stays put for long stretches and the fade carries on undisturbed.
+ */
+function windowStart(text: string, upto: number, keep: number): number {
+  if (upto <= keep) return 0;
+  const step = Math.max(1, Math.floor(keep / 2));
+  const want = Math.floor((upto - keep) / step + 1) * step;
+  const brk = text.lastIndexOf("\n", want);
+  return brk > want - step ? brk + 1 : want;
+}
+
+/**
+ * An assistant reply shown as formatted text, streamed in smoothly while it is being written.
+ * `keep` shows only the last few thousand characters of a long text, such as the model's reasoning.
+ * `className` replaces the default text size and colour.
+ */
+export function StreamedMarkdown({ text, streaming, className, keep }: { text: string; streaming: boolean; className?: string; keep?: number }) {
   const length = useSmoothLength(text, streaming);
-  const visible = text.slice(0, length);
+  const visible = text.slice(keep ? windowStart(text, length, keep) : 0, length);
   const animating = streaming || length < text.length;
-  const html = React.useMemo(() => markdownToHtml(animating ? settle(visible) : visible), [visible, animating]);
+  const html = React.useMemo(() => markdownToHtml(spaceHeadings(animating ? settle(visible) : visible)), [visible, animating]);
   const box = React.useRef<HTMLDivElement>(null);
   const marks = React.useRef<Mark[]>([]);
   const renderedLength = React.useRef(0);
@@ -140,5 +160,5 @@ export function StreamedMarkdown({ text, streaming, className }: { text: string;
     renderedLength.current = total;
   }, [html, animating]);
 
-  return <div ref={box} className={cn("gs-md break-words text-sm leading-relaxed text-text", className)} aria-busy={animating} />;
+  return <div ref={box} className={cn("gs-md break-words", className ?? "text-sm leading-relaxed text-text")} aria-busy={animating} />;
 }

@@ -92,6 +92,24 @@ button {
   to { opacity: 1; filter: none; }
 }
 .gs-md-in { animation: gs-md-in 420ms cubic-bezier(0.2, 0.6, 0.3, 1) both; }
+/* The "Thinking" label while the model reasons: a soft light passing across the word. */
+@keyframes gs-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+.gs-shimmer {
+  background: linear-gradient(90deg, var(--text) 35%, var(--accent) 50%, var(--text) 65%) 0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gs-shimmer 1.8s linear infinite;
+}
+/* Each new headline in the closed thinking box slides up into place. */
+@keyframes gs-tick {
+  from { opacity: 0; transform: translateY(0.6em); }
+  to { opacity: 1; transform: none; }
+}
+.gs-tick { animation: gs-tick 0.35s cubic-bezier(0.2, 0.6, 0.3, 1) both; }
 .gs-md > :first-child { margin-top: 0; }
 .gs-md > :last-child { margin-bottom: 0; }
 .gs-md p, .gs-md ul, .gs-md ol, .gs-md pre, .gs-md blockquote, .gs-md table { margin: 0 0 0.65em; }
@@ -122,7 +140,8 @@ button {
 .gs-md th { background: var(--surface-2); font-weight: 600; }
 .gs-md th > p, .gs-md td > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .gs-pulse, .gs-rise, .gs-md-in { animation: none; }
+  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick { animation: none; }
+  .gs-shimmer { animation: none; background: none; color: var(--text); }
   .gs-collapse { transition: none; }
 }
 

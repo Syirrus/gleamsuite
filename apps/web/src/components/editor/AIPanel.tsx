@@ -15,27 +15,84 @@ const IMAGES_KEY = "gleamsuite.ai.images";
 
 const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n));
 
-/** The model's reasoning as it arrives: one line while closed, the full text sliding open on a click. */
+/** Markup taken off a line so it reads as plain words in the one-line preview. */
+const plainLine = (line: string) => line.replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * The line that sums up where the reasoning is: the latest heading the model wrote, such as "**Reading the file**",
+ * or else the latest finished sentence. It changes only when a thought is complete, so it does not flicker.
+ */
+function headline(text: string): string {
+  const headings = [...text.matchAll(/^\s*(?:#{1,6}\s+(.+)|\*\*(.+?)\*\*:?)\s*$/gm)];
+  const heading = headings.at(-1);
+  if (heading && heading.index >= text.length - 1500) return plainLine(heading[1] ?? heading[2] ?? "");
+  const tail = text.slice(-800);
+  const sentences = tail.match(/[^.!?\n]+[.!?]+(?=\s|$)/g);
+  const last = sentences?.at(-1) ?? tail.trimEnd().split("\n").pop() ?? "";
+  return plainLine(last);
+}
+
+/** The model's reasoning as it arrives: one sliding headline while closed, the full text streaming in on a click. */
 function Thinking({ text, active }: { text: string; active: boolean }) {
   const [open, setOpen] = React.useState(false);
   const box = React.useRef<HTMLDivElement>(null);
+  const inner = React.useRef<HTMLDivElement>(null);
+  // Follows the newest text while the reader is at the bottom; scrolling up to read stops it until they return.
+  const stick = React.useRef(true);
   React.useEffect(() => {
     const el = box.current;
-    if (open && el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [text, open]);
-  const last = text.trimEnd().split("\n").pop() ?? "";
+    const content = inner.current;
+    if (!open || !el || !content) return;
+    stick.current = true;
+    el.scrollTop = el.scrollHeight;
+    const watch = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(content);
+    return () => watch.disconnect();
+  }, [open]);
+  const line = headline(text);
   return (
     <div className="gs-rise mb-2 rounded-lg border border-border bg-surface-2 text-xs text-muted">
       <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left">
         <span className={cn("size-1.5 shrink-0 rounded-full bg-accent", active && "gs-pulse")} />
-        <span className="shrink-0 font-medium text-text">{active ? "Thinking" : "Thought"}</span>
-        <span className="min-w-0 flex-1 truncate italic">{open ? `${text.length.toLocaleString()} characters` : last.slice(-80)}</span>
+        <span className={cn("shrink-0 font-medium text-text", active && "gs-shimmer")}>{active ? "Thinking" : "Thought"}</span>
+        <span className="relative min-w-0 flex-1 overflow-hidden">
+          {open ? (
+            <span className="block truncate italic">{text.length.toLocaleString()} characters</span>
+          ) : (
+            <span key={line} className="gs-tick block truncate italic">
+              {line}
+            </span>
+          )}
+        </span>
         <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />
       </button>
-      <div className={cn("gs-collapse", open && "gs-open")}>
+      <div
+        className={cn("gs-collapse", open && "gs-open")}
+        onTransitionEnd={() => {
+          if (open && stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+        }}
+      >
         <div>
-          <div ref={box} className="gs-fade-top max-h-56 overflow-y-auto whitespace-pre-wrap break-words px-2.5 pb-2 pt-3 leading-relaxed">
-            {text.slice(-6000)}
+          <div
+            ref={box}
+            // Only the reader scrolling up lets go of the newest text; reaching the bottom again picks it back up.
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) stick.current = true;
+            }}
+            onWheel={(e) => {
+              if (e.deltaY < 0) stick.current = false;
+            }}
+            onTouchMove={() => {
+              stick.current = false;
+            }}
+            className="gs-fade-top max-h-56 overflow-y-auto px-2.5 pb-2 pt-3"
+          >
+            <div ref={inner}>
+              <StreamedMarkdown text={text} streaming={active} keep={6000} className="text-xs leading-relaxed text-muted" />
+            </div>
           </div>
         </div>
       </div>

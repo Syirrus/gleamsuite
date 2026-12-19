@@ -50,6 +50,82 @@
   opacity: 0.8;
 }
 
+/* Pages on screen: where one page ends, space for its bottom margin, a band, and the next page's top margin. */
+.docs-gap-spacer {
+  display: block;
+  height: var(--page-gap, 220px);
+  pointer-events: none;
+  user-select: none;
+}
+/* A page's text ends at its last block and the next starts at its first: their outer spacing would only stretch the margins. */
+.docs-content > :has(+ .docs-gap-spacer) {
+  margin-bottom: 0;
+}
+.docs-content > .docs-gap-spacer + * {
+  margin-top: 0;
+}
+.docs-pagegap {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  user-select: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.docs-pagegap-foot,
+.docs-pagegap-head {
+  display: flex;
+  flex-direction: column;
+}
+.docs-pagegap-foot {
+  justify-content: flex-start;
+  padding-top: 24px;
+}
+.docs-pagegap-head {
+  justify-content: flex-end;
+  padding-bottom: 24px;
+}
+.docs-pagegap-strip {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.docs-pagegap-foot .docs-pagegap-strip {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+.docs-pagegap-head .docs-pagegap-strip {
+  justify-content: center;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.docs-pagegap-band {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -12px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 4px 6px -4px rgb(0 0 0 / 0.12), inset 0 -4px 6px -4px rgb(0 0 0 / 0.12);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+@media screen {
+  .docs-paged .docs-content .doc-page-break {
+    height: var(--page-gap, 220px);
+    margin: 0;
+    border: 0;
+  }
+  .docs-paged .docs-content .doc-page-break::after {
+    content: none;
+  }
+}
+
 .docs-content {
   min-height: calc(var(--paper-h, 11in) - 2 * var(--paper-m, 1in) - 2px);
   outline: none;

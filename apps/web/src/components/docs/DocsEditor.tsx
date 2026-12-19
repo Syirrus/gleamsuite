@@ -46,7 +46,8 @@ import {
   suggestionAt, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents } from "./extensions";
 import { Find } from "./find";
 import { FindBar } from "./FindBar";
-import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
+import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup, type PageLayout } from "./pageSetup";
+import { PageGaps } from "./pageGaps";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
@@ -72,6 +73,7 @@ function DocSurface({
 }) {
   const toast = useToast();
   const setup = usePageSetup(collab.doc);
+  const [layout, setLayout] = React.useState<PageLayout>({ paged: false, fill: 0, pages: 1 });
 
   const editor = useEditor(
     {
@@ -93,6 +95,7 @@ function DocSurface({
         TableKit.configure({ table: { resizable: true } }),
         DocImage.configure({ allowBase64: false }),
         PageBreak,
+        PageGaps,
         TableOfContents,
         Find,
         SafeYoutube.configure({ nocookie: true, width: 640, height: 360 }),
@@ -163,7 +166,7 @@ function DocSurface({
     {panel === "page" && <PageSetupDialog doc={collab.doc} onClose={() => onPanel(null)} />}
     <div className="docs-scroll">
       <div
-        className="docs-paper"
+        className={layout.paged ? "docs-paper docs-paged" : "docs-paper"}
         style={paperVars(setup.paper)}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget && editor?.isEditable) {
@@ -172,10 +175,10 @@ function DocSurface({
           }
         }}
       >
-        <PageStrips setup={setup} onEdit={collab.readOnly ? undefined : () => onPanel("page")}>
+        <PageStrips setup={setup} fill={layout.fill} pages={layout.pages} onEdit={collab.readOnly ? undefined : () => onPanel("page")}>
           <EditorContent editor={editor} />
         </PageStrips>
-        <PageGuides paper={setup.paper} />
+        <PageGuides setup={setup} editor={editor} onLayout={setLayout} />
       </div>
     </div>
     </div>

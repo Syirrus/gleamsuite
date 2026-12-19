@@ -1,6 +1,8 @@
 "use client";
 import * as React from "react";
 import type * as Y from "yjs";
+import type { Editor } from "@tiptap/core";
+import { setPageGaps, type PageGap } from "./pageGaps";
 import { DEFAULT_PAPER, DOC_PAGE, PAPER_MARGINS, PAPER_SIZES, cleanPaper, paperBox, paperCss, type Paper } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, Select } from "@gleamsuite/ui";
 
@@ -70,7 +72,7 @@ const cssText = (text: string) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, 
  * The header above the text and the footer under it. On screen they show once, as on a single long page.
  * In print they repeat on every page where the browser can do that; elsewhere they print once, at the start and the end.
  */
-export function PageStrips({ setup, onEdit, children }: { setup: PageSetup; onEdit?: () => void; children: React.ReactNode }) {
+export function PageStrips({ setup, onEdit, fill = 0, pages = 1, children }: { setup: PageSetup; onEdit?: () => void; fill?: number; pages?: number; children: React.ReactNode }) {
   const margins = React.useMemo(printsInMargins, []);
   const strip = (text: string, where: "header" | "footer") =>
     text || (where === "footer" && setup.numbers) ? (
@@ -86,7 +88,7 @@ export function PageStrips({ setup, onEdit, children }: { setup: PageSetup; onEd
         }}
       >
         <span>{text}</span>
-        {where === "footer" && setup.numbers && <span className="docs-strip-number">Page 1</span>}
+        {where === "footer" && setup.numbers && <span className="docs-strip-number">Page {pages}</span>}
       </div>
     ) : null;
   const font = "font: 9pt system-ui, sans-serif; color: #555;";
@@ -101,6 +103,7 @@ export function PageStrips({ setup, onEdit, children }: { setup: PageSetup; onEd
       {margins && rules.length > 0 && <style>{`@media print { @page { ${rules.join(" ")} } }`}</style>}
       {strip(setup.header, "header")}
       {children}
+      {fill > 0 && <div className="no-print" style={{ height: fill }} aria-hidden="true" />}
       {strip(setup.footer, "footer")}
     </>
   );
@@ -196,7 +199,7 @@ export function PaperFields({ paper, onChange }: { paper: Paper; onChange: (pape
 /** The paper's measurements as CSS variables for the on-screen page. */
 export function paperVars(paper: Paper): React.CSSProperties {
   const box = paperBox(paper);
-  return { "--paper-w": `${box.width}in`, "--paper-h": `${box.height}in`, "--paper-m": `${box.margin}in` } as React.CSSProperties;
+  return { "--paper-w": `${box.width}in`, "--paper-h": `${box.height}in`, "--paper-m": `${box.margin}in`, "--page-gap": `${gapHeight(paper)}px` } as React.CSSProperties;
 }
 
 const PX_PER_INCH = 96;
@@ -223,57 +226,162 @@ function snap(el: Element, y: number, depth = 0): number {
 }
 
 /**
- * Thin lines across the page where the printed pages will end. The document stays one long sheet; these are a
- * guide, placed by the paper's height and by the page breaks put in by hand. Hidden on screens narrower than the paper.
+ * A heading is not left alone at the foot of a page: when a page would start just after one, it starts with the
+ * heading instead, as print does. `at` and the result are in the text's own heights (`own`).
  */
-export function PageGuides({ paper }: { paper: Paper }) {
+function keepWithHeading(content: HTMLElement, own: (y: number) => number, start: number, at: number): number {
+  const blocks = Array.from(content.children).filter((el) => !el.classList.contains("docs-gap-spacer"));
+  for (const [i, child] of blocks.entries()) {
+    const box = child.getBoundingClientRect();
+    if (own(box.bottom) <= at + 1) continue;
+    const top = own(box.top);
+    const before = blocks[i - 1];
+    // The break must fall on the block's first line (a line's text sits a little below the top of its line box).
+    if (at - top > 14 || !before || !/^H[1-6]$/.test(before.tagName)) return at;
+    const headingTop = own(before.getBoundingClientRect().top);
+    // Only when the heading would still leave the page with something on it.
+    return headingTop > start + 8 ? headingTop : at;
+  }
+  return at;
+}
+
+/** The grey band between two pages on screen, in pixels. */
+const PAGE_BAND = 28;
+
+/** Height of the space where one page ends and the next begins: bottom margin, band, top margin. */
+export const gapHeight = (paper: Paper) => 2 * paperBox(paper).margin * PX_PER_INCH + PAGE_BAND;
+
+interface Boundary {
+  /** Top of the space, from the top of the sheet. */
+  top: number;
+  /** A gap is drawn as two page edges; a guide is a thin line, used where a gap cannot go (inside a table). */
+  kind: "gap" | "guide";
+  manual?: boolean;
+}
+
+/** Whether the sheet is drawn as separate pages, and how much to add below the text so the last page is full. */
+export interface PageLayout {
+  paged: boolean;
+  fill: number;
+  pages: number;
+}
+
+/**
+ * Splits the sheet into pages on screen, the way they will print: where a page's text area is full, the rest moves
+ * past that page's bottom margin, a band, and the next page's top margin, each page showing the header, footer and
+ * its number. Page breaks put in by hand start a new page too. Only the view changes. On a screen narrower than the
+ * paper the text wraps differently, so it stays one long sheet.
+ */
+export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; editor: Editor | null; onLayout: (layout: PageLayout) => void }) {
   const anchor = React.useRef<HTMLDivElement>(null);
-  const [guides, setGuides] = React.useState<{ y: number; page: number }[]>([]);
-  const key = JSON.stringify(paper);
+  const [marks, setMarks] = React.useState<Boundary[]>([]);
+  const report = React.useRef(onLayout);
+  report.current = onLayout;
+  const key = JSON.stringify(setup.paper);
 
   React.useEffect(() => {
     const found = anchor.current?.parentElement;
-    if (!found) return;
+    if (!found || !editor) return;
     const sheet: HTMLElement = found;
+    const ed: Editor = editor;
     const box = paperBox(JSON.parse(key) as Paper);
     const pageHeight = (box.height - 2 * box.margin) * PX_PER_INCH;
     let frame = 0;
     let watched: HTMLElement | null = null;
+    let placed = "[]";
+    let layout = "";
     const queue = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
     const watch = new ResizeObserver(queue);
+    const publish = (out: Boundary[], next: PageLayout) => {
+      setMarks((old) => (JSON.stringify(old) === JSON.stringify(out) ? old : out));
+      const text = JSON.stringify(next);
+      if (text !== layout) {
+        layout = text;
+        report.current(next);
+      }
+    };
+    const place = (gaps: PageGap[]) => {
+      const text = JSON.stringify(gaps);
+      if (text === placed || ed.isDestroyed) return;
+      placed = text;
+      setPageGaps(ed.view, gaps);
+    };
     function measure() {
       frame = 0;
-      const out: { y: number; page: number }[] = [];
-      // The editor puts its content in a little after the sheet itself appears.
+      if (ed.isDestroyed) return;
       const content = sheet.querySelector<HTMLElement>(".docs-content");
       if (content && content !== watched) {
         watched = content;
         watch.observe(content);
       }
       if (!content) return;
-      // On a narrow screen the text wraps differently from paper, so the lines would mislead.
-      if (sheet.clientWidth >= box.width * PX_PER_INCH - 4) {
-        const sheetTop = sheet.getBoundingClientRect().top;
-        const contentBox = content.getBoundingClientRect();
-        const forced = Array.from(content.querySelectorAll<HTMLElement>(":scope > .doc-page-break")).map((el) => el.getBoundingClientRect());
-        let start = contentBox.top;
-        let page = 1;
-        for (const stop of [...forced.map((f) => ({ top: f.top, next: f.bottom })), { top: contentBox.bottom, next: 0 }]) {
-          // Automatic breaks until the next break put in by hand (or the end).
-          for (let guard = 0; start + pageHeight < stop.top - 1 && guard < 2000; guard++) {
-            const at = snap(content, start + pageHeight);
-            // A block taller than a page cannot be moved whole; break it where the paper ends.
-            start = at > start + 8 ? at : start + pageHeight;
-            page += 1;
-            out.push({ y: start - sheetTop, page });
-          }
-          start = stop.next;
-          page += 1;
-        }
+      if (sheet.clientWidth < box.width * PX_PER_INCH - 4) {
+        place([]);
+        publish([], { paged: false, fill: 0, pages: 1 });
+        return;
       }
-      setGuides((old) => (JSON.stringify(old) === JSON.stringify(out) ? old : out));
+      const sheetTop = sheet.getBoundingClientRect().top;
+      // The gaps already on screen push the text down; measuring works in the text's own heights, without them.
+      const spacers = Array.from(content.querySelectorAll<HTMLElement>(".docs-gap-spacer"))
+        .map((el) => el.getBoundingClientRect())
+        .sort((x, y) => x.top - y.top);
+      let pushed = 0;
+      const shifts = spacers.map((r) => {
+        const s = { own: r.top - pushed, top: r.top, h: r.height };
+        pushed += r.height;
+        return s;
+      });
+      const onScreen = (y: number) => y + shifts.reduce((sum, s) => (s.own <= y + 0.5 ? sum + s.h : sum), 0);
+      const own = (y: number) => y - shifts.reduce((sum, s) => (s.top + s.h <= y + 0.5 ? sum + s.h : sum), 0);
+
+      const contentBox = content.getBoundingClientRect();
+      const manual = Array.from(content.querySelectorAll<HTMLElement>(":scope > .doc-page-break")).map((el) => el.getBoundingClientRect());
+      const breaks: number[] = [];
+      let start = own(contentBox.top);
+      let lastStart = start;
+      for (const stop of [...manual.map((f) => ({ top: own(f.top), next: own(f.bottom) })), { top: own(contentBox.bottom), next: 0 }]) {
+        // Automatic breaks until the next break put in by hand (or the end).
+        for (let guard = 0; start + pageHeight < stop.top - 1 && guard < 2000; guard++) {
+          const at = keepWithHeading(content, own, start, own(snap(content, onScreen(start + pageHeight))));
+          // A block taller than a page cannot be moved whole; break it where the paper ends.
+          start = at > start + 8 ? at : start + pageHeight;
+          breaks.push(start);
+        }
+        lastStart = start;
+        start = stop.next;
+      }
+
+      // Each break becomes a place in the text: before a block, or at the start of a line.
+      const { view } = ed;
+      const gaps: PageGap[] = [];
+      const guides: number[] = [];
+      for (const b of breaks) {
+        const y = onScreen(b);
+        const hit = view.posAtCoords({ left: contentBox.left + 2, top: y + 2 });
+        const $pos = hit && view.state.doc.resolve(hit.pos);
+        let inTable = false;
+        for (let d = $pos?.depth ?? 0; $pos && d > 0; d--) if (/^table/.test($pos.node(d).type.name)) inTable = true;
+        if (!hit || !$pos || inTable) {
+          guides.push(own(y));
+          continue;
+        }
+        const atom = hit.inside >= 0 ? view.state.doc.nodeAt(hit.inside) : null;
+        if (atom && atom.isAtom && !atom.isText) gaps.push({ pos: hit.inside, block: atom.isBlock });
+        else if ($pos.parent.isTextblock && $pos.parentOffset === 0 && $pos.depth > 0) gaps.push({ pos: $pos.before(), block: true });
+        else gaps.push({ pos: hit.pos, block: !$pos.parent.isTextblock });
+      }
+      place(gaps);
+
+      // What to draw comes from the spaces as they are now; placing new ones measures again.
+      const out: Boundary[] = [
+        ...spacers.map((r): Boundary => ({ top: r.top - sheetTop, kind: "gap" })),
+        ...manual.map((r): Boundary => ({ top: r.top - sheetTop, kind: "gap", manual: true })),
+        ...guides.map((g): Boundary => ({ top: onScreen(g) - sheetTop, kind: "guide" })),
+      ].sort((x, y) => x.top - y.top);
+      const used = own(contentBox.bottom) - lastStart;
+      publish(out, { paged: true, fill: Math.max(0, Math.round(pageHeight - used)), pages: out.length + 1 });
     }
     watch.observe(sheet);
     // Text can move between lines without the height changing.
@@ -284,16 +392,39 @@ export function PageGuides({ paper }: { paper: Paper }) {
       watch.disconnect();
       changes.disconnect();
       if (frame) cancelAnimationFrame(frame);
+      if (!ed.isDestroyed) setPageGaps(ed.view, []);
+      report.current({ paged: false, fill: 0, pages: 1 });
     };
-  }, [key]);
+  }, [key, editor]);
 
+  const gap = gapHeight(setup.paper);
+  const margin = paperBox(setup.paper).margin * PX_PER_INCH;
   return (
     <div ref={anchor} className="no-print" aria-hidden="true">
-      {guides.map((g) => (
-        <div key={g.page} className="docs-guide" style={{ top: g.y - 4 }}>
-          <span>Page {g.page}</span>
-        </div>
-      ))}
+      {marks.map((m, i) =>
+        m.kind === "guide" ? (
+          <div key={i} className="docs-guide" style={{ top: m.top - 4 }}>
+            <span>Page {i + 2}</span>
+          </div>
+        ) : (
+          <div key={i} className="docs-pagegap" style={{ top: m.top, height: gap }}>
+            <div className="docs-pagegap-foot" style={{ height: margin, paddingLeft: margin, paddingRight: margin }}>
+              {(setup.footer || setup.numbers) && (
+                <div className="docs-pagegap-strip">
+                  <span>{setup.footer}</span>
+                  {setup.numbers && <span className="docs-strip-number">Page {i + 1}</span>}
+                </div>
+              )}
+            </div>
+            <div className="docs-pagegap-band" style={{ height: PAGE_BAND }}>
+              {m.manual && <span>Page break</span>}
+            </div>
+            <div className="docs-pagegap-head" style={{ height: margin, paddingLeft: margin, paddingRight: margin }}>
+              {setup.header && <div className="docs-pagegap-strip">{setup.header}</div>}
+            </div>
+          </div>
+        ),
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { Copy, Link2, Lock, Trash2 } from "lucide-react";
 import type { PermissionEntry, Role, ShareLink } from "@gleamsuite/core";
 import { Avatar, Button, Dialog, Field, IconButton, Input, Select, Spinner, useToast } from "@gleamsuite/ui";
 import { colorFor } from "@gleamsuite/core";
+import { copyText } from "@/lib/clipboard";
 import { api, errorMessage } from "@/lib/api";
 
 interface Sharing {
@@ -88,8 +89,8 @@ export function ShareDialog({
     });
 
   const copy = async (token: string) => {
-    await navigator.clipboard.writeText(`${window.location.origin}/s/${token}`);
-    toast("Link copied");
+    const done = await copyText(`${window.location.origin}/s/${token}`);
+    toast(done ? "Link copied" : "Could not copy. Select the link and copy it by hand.", done ? undefined : "error");
   };
 
   return (

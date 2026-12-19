@@ -20,10 +20,14 @@ function show(theme: UserTheme | null) {
 
 const BLANK: UserTheme = { preset: "default" };
 
-export function ThemeForm({ initial }: { initial: UserTheme | null }) {
+/**
+ * `workspace` is the look an admin chose for everyone: what a person sees until they pick their own, and all
+ * they see when it is `locked`.
+ */
+export function ThemeForm({ initial, workspace, locked }: { initial: UserTheme | null; workspace: UserTheme | null; locked: boolean }) {
   const toast = useToast();
   const router = useRouter();
-  const [theme, setTheme] = React.useState<UserTheme>(initial ?? BLANK);
+  const [theme, setTheme] = React.useState<UserTheme>(initial ?? workspace ?? BLANK);
   const [saved, setSaved] = React.useState<UserTheme | null>(initial);
   const [busy, setBusy] = React.useState(false);
   const [dark, setDark] = React.useState(false);
@@ -40,7 +44,7 @@ export function ThemeForm({ initial }: { initial: UserTheme | null }) {
   // Leaving without saving puts the saved look back.
   const savedRef = React.useRef(saved);
   savedRef.current = saved;
-  React.useEffect(() => () => show(savedRef.current), []);
+  React.useEffect(() => () => show(savedRef.current ?? workspace), [workspace]);
 
   const change = (patch: Partial<UserTheme>) => {
     const next = { ...theme, ...patch };
@@ -54,7 +58,7 @@ export function ThemeForm({ initial }: { initial: UserTheme | null }) {
   const textContrast = contrastRatio(base.text, base.bg);
   const accentContrast = contrastRatio(accent, base.bg);
   const hard = textContrast < 4.5;
-  const changed = JSON.stringify(cleanTheme(theme)) !== JSON.stringify(saved);
+  const changed = JSON.stringify(cleanTheme(theme)) !== JSON.stringify(saved ?? cleanTheme(workspace));
 
   const save = async (next: UserTheme | null) => {
     setBusy(true);
@@ -62,8 +66,8 @@ export function ThemeForm({ initial }: { initial: UserTheme | null }) {
       const clean = cleanTheme(next);
       await api("/auth/me", { method: "PATCH", body: { theme: clean } });
       setSaved(clean);
-      setTheme(clean ?? BLANK);
-      show(clean);
+      setTheme(clean ?? workspace ?? BLANK);
+      show(clean ?? workspace);
       router.refresh();
       toast(clean ? "Appearance saved" : "Back to the default look");
     } catch (err) {
@@ -79,6 +83,10 @@ export function ThemeForm({ initial }: { initial: UserTheme | null }) {
       {label}
     </label>
   );
+
+  if (locked) {
+    return <p className="text-sm text-muted">The look of this workspace is set by its admin for everyone, so there is nothing to choose here.</p>;
+  }
 
   return (
     <div className="space-y-8">
@@ -179,7 +187,7 @@ export function ThemeForm({ initial }: { initial: UserTheme | null }) {
           Save
         </Button>
         <Button disabled={busy || (!saved && !changed)} onClick={() => save(null)}>
-          Reset to default
+          {workspace ? "Use the workspace look" : "Reset to default"}
         </Button>
       </div>
     </div>

@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import type { Branding } from "@gleamsuite/core";
+import { THEME_PRESETS, type Branding, type UserTheme } from "@gleamsuite/core";
+import { currentMode } from "@/lib/theme";
 import { Button, Field, Input, WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { AdminOnly } from "./SettingsNav";
@@ -80,7 +81,16 @@ function LogoSlot({
   );
 }
 
-export function BrandingForm({ initial, isAdmin }: { initial: Branding; isAdmin: boolean }) {
+const MODES = { light: "light", dark: "dark", system: "light or dark to match each device" } as const;
+
+/** In words, the look everyone starts with. */
+function describeLook(b: Branding): string {
+  if (!b.theme && b.themeMode === "system") return "The built-in look.";
+  const name = b.theme?.custom ? "Own colours" : (THEME_PRESETS.find((p) => p.id === b.theme?.preset)?.name ?? "Default");
+  return `${name}, ${MODES[b.themeMode]}.`;
+}
+
+export function BrandingForm({ initial, isAdmin, ownTheme }: { initial: Branding; isAdmin: boolean; ownTheme: UserTheme | null }) {
   const toast = useToast();
   const router = useRouter();
   const [branding, setBranding] = React.useState(initial);
@@ -97,6 +107,18 @@ export function BrandingForm({ initial, isAdmin }: { initial: Branding; isAdmin:
     try {
       update(await api<Branding>("/settings/branding", { method: "PUT", body: { workspaceName: name } }));
       toast("Workspace name saved");
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
+  };
+
+  const saveLook = async (patch: { theme?: UserTheme | null; mode?: Branding["themeMode"]; locked?: boolean }, done: string) => {
+    try {
+      const body = { theme: branding.theme, mode: branding.themeMode, locked: branding.themeLocked, ...patch };
+      setBranding(await api<Branding>("/settings/look", { method: "PUT", body }));
+      toast(done);
+      // The look is part of every page, so load this one afresh to show it.
+      window.location.reload();
     } catch (err) {
       toast(errorMessage(err), "error");
     }
@@ -125,6 +147,41 @@ export function BrandingForm({ initial, isAdmin }: { initial: Branding; isAdmin:
           <LogoSlot variant="light" url={branding.logoUrl} disabled={!isAdmin} onChange={update} />
           <LogoSlot variant="dark" url={branding.logoDarkUrl} disabled={!isAdmin} onChange={update} />
         </div>
+      </section>
+
+      <section className="space-y-3 border-t border-border pt-6">
+        <div>
+          <h2 className="text-base font-semibold">Look for everyone</h2>
+          <p className="text-sm text-muted">
+            What people see before they choose their own colours, and what visitors see on the sign-in page and on shared links. Set your own look
+            under Appearance first, then make it the workspace's.
+          </p>
+        </div>
+        <p className="text-sm">{describeLook(branding)}</p>
+        {isAdmin && (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => saveLook({ theme: ownTheme, mode: currentMode() }, "Everyone now starts with your look")}>Use my current look</Button>
+              {(branding.theme || branding.themeMode !== "system") && (
+                <Button variant="ghost" onClick={() => saveLook({ theme: null, mode: "system", locked: false }, "Back to the built-in look")}>
+                  Back to the built-in look
+                </Button>
+              )}
+            </div>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={branding.themeLocked}
+                onChange={(e) => saveLook({ locked: e.target.checked }, e.target.checked ? "Everyone now has this look" : "People can choose their own look again")}
+              />
+              <span>
+                Everyone uses this look
+                <span className="block text-xs text-muted">On: people cannot choose their own colours, font, size, or light and dark.</span>
+              </span>
+            </label>
+          </>
+        )}
       </section>
 
       <section className="space-y-3 border-t border-border pt-6">

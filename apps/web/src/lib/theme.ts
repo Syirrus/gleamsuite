@@ -3,6 +3,13 @@ import { useEffect, useState } from "react";
 
 export type Theme = "light" | "dark" | "system";
 
+/** The choice in force: this device's own, or the workspace default; the workspace's alone when the look is locked. */
+export function currentMode(): Theme {
+  const root = document.documentElement;
+  const fallback = (root.dataset.mode as Theme) || "system";
+  if (root.dataset.modeLocked !== undefined) return fallback;
+  return (localStorage.getItem("theme") as Theme) || fallback;
+}
 
 function apply(theme: Theme) {
   const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -12,9 +19,9 @@ function apply(theme: Theme) {
 export function useTheme(): [Theme, (t: Theme) => void] {
   const [theme, setTheme] = useState<Theme>("system");
   useEffect(() => {
-    setTheme((localStorage.getItem("theme") as Theme) || "system");
+    setTheme(currentMode());
     const mq = matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => apply((localStorage.getItem("theme") as Theme) || "system");
+    const onChange = () => apply(currentMode());
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);

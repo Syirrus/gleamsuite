@@ -1,4 +1,5 @@
 import { fontName, fontPt } from "./fonts";
+import { PAPER_SIZES, paperBox, type Paper } from "@gleamsuite/core";
 import type { JSONContent } from "@tiptap/core";
 import type { IParagraphOptions, IRunOptions, Paragraph, ParagraphChild, Table } from "docx";
 
@@ -280,7 +281,7 @@ class Converter {
 }
 
 /** Converts the editor's JSON document to a .docx file. */
-export async function exportDocx(json: JSONContent, title: string, page?: { header: string; footer: string; numbers: boolean }): Promise<Blob> {
+export async function exportDocx(json: JSONContent, title: string, page?: { header: string; footer: string; numbers: boolean; paper?: Paper }): Promise<Blob> {
   const d = await import("docx");
   const converter = new Converter(d);
   const plain = (node: JSONContent): string => node.text ?? (node.content ?? []).map(plain).join("");
@@ -309,6 +310,17 @@ export async function exportDocx(json: JSONContent, title: string, page?: { head
         }
       : undefined;
   const children = await converter.blocks(json.content, { indent: 0, quote: false });
+  // Word measures in twentieths of a point; it turns the sheet itself when told it is landscape.
+  const sheet = page?.paper ? PAPER_SIZES.find((s) => s.id === page.paper!.size) : undefined;
+  const edge = page?.paper ? paperBox(page.paper).margin * 1440 : 0;
+  const properties = sheet
+    ? {
+        page: {
+          size: { width: Math.round(sheet.w * 1440), height: Math.round(sheet.h * 1440), orientation: page!.paper!.landscape ? d.PageOrientation.LANDSCAPE : d.PageOrientation.PORTRAIT },
+          margin: { top: edge, right: edge, bottom: edge, left: edge },
+        },
+      }
+    : undefined;
 
   const doc = new d.Document({
     title,
@@ -326,7 +338,7 @@ export async function exportDocx(json: JSONContent, title: string, page?: { head
         },
       ],
     },
-    sections: [{ ...(headers ? { headers } : {}), ...(footers ? { footers } : {}), children: children.length ? children : [new d.Paragraph({})] }],
+    sections: [{ ...(properties ? { properties } : {}), ...(headers ? { headers } : {}), ...(footers ? { footers } : {}), children: children.length ? children : [new d.Paragraph({})] }],
   });
   return d.Packer.toBlob(doc);
 }

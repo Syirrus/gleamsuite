@@ -107,3 +107,8 @@ button {
 .gs-no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Corner panels move up while the assistant's pill sits in that corner. */
+html[data-assistant-pill] .gs-above-pill {
+  bottom: 4.25rem;
+}

@@ -493,3 +493,54 @@ export const PageBreak = Node.create({
     return ["div", { "data-page-break": "", class: "doc-page-break", contenteditable: "false" }];
   },
 });
+
+/** Line spacing choices, as the line height each one sets. The first is what a paragraph has when none is chosen. */
+export const LINE_SPACINGS: { id: string; name: string; value: number | null }[] = [
+  { id: "default", name: "Default", value: null },
+  { id: "single", name: "Single", value: 1.2 },
+  { id: "1.15", name: "1.15", value: 1.4 },
+  { id: "1.5", name: "1.5", value: 1.8 },
+  { id: "double", name: "Double", value: 2.4 },
+];
+
+/** The spacing id for a stored line height; "default" when there is none or it is not one of ours. */
+export const lineSpacingId = (value: unknown): string => LINE_SPACINGS.find((l) => l.value !== null && l.value === Number(value))?.id ?? "default";
+
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    lineSpacing: {
+      /** Sets the line spacing of the selected paragraphs and headings; null returns them to the default. */
+      setLineSpacing: (value: number | null) => ReturnType;
+    };
+  }
+}
+
+/** Line spacing per paragraph or heading, kept as a `lineHeight` attribute. */
+export const LineSpacing = Extension.create({
+  name: "lineSpacing",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["paragraph", "heading"],
+        attributes: {
+          lineHeight: {
+            default: null,
+            parseHTML: (el) => {
+              const n = Number.parseFloat(el.style.lineHeight);
+              return LINE_SPACINGS.some((l) => l.value === n) ? n : null;
+            },
+            renderHTML: (attrs) => (attrs.lineHeight ? { style: `line-height: ${attrs.lineHeight}` } : {}),
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    return {
+      setLineSpacing:
+        (value) =>
+        ({ commands }) =>
+          ["paragraph", "heading"].map((type) => commands.updateAttributes(type, { lineHeight: value })).some(Boolean),
+    };
+  },
+});

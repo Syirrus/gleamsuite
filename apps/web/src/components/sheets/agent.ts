@@ -5,7 +5,8 @@ import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { valueText } from "./format";
 import { sheetImage } from "./snapshot";
-import { describeRule, type SheetStore } from "./store";
+import { describeRule, type SheetPage, type SheetStore } from "./store";
+import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "@gleamsuite/core";
 
 const MAX_READ_CELLS = 4000;
 const MAX_WRITE_CELLS = 5000;
@@ -336,6 +337,31 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       }
       if (!parts.length) fail("Pass currency, date_format or numbers.");
       return { summary: `For the whole spreadsheet: ${parts.join(", ")}`, run: (store) => store.setDefaults(next) };
+    }
+    case "set_page_setup": {
+      const now = store.pageSetup();
+      const size = a.paper_size === undefined ? now.paper.size : String(a.paper_size).toLowerCase();
+      const turn = a.orientation === undefined ? (now.paper.landscape ? "landscape" : "portrait") : String(a.orientation).toLowerCase();
+      const margin = a.margins === undefined ? now.paper.margin : String(a.margins).toLowerCase();
+      if (!PAPER_SIZES.some((s) => s.id === size)) fail("paper_size must be letter, a4, legal or a5.");
+      if (turn !== "portrait" && turn !== "landscape") fail("orientation must be portrait or landscape.");
+      if (!PAPER_MARGINS.some((m) => m.id === margin)) fail("margins must be normal, narrow or wide.");
+      const patch: Partial<SheetPage> = {};
+      const parts: string[] = [];
+      if (a.paper_size !== undefined || a.orientation !== undefined || a.margins !== undefined) {
+        patch.paper = cleanPaper({ size, landscape: turn === "landscape", margin });
+        parts.push(describePaper(patch.paper));
+      }
+      if (typeof a.fit_to_width === "boolean") {
+        patch.fit = a.fit_to_width;
+        parts.push(a.fit_to_width ? "fit all columns on one page across" : "print at full size");
+      }
+      if (typeof a.print_headings === "boolean") {
+        patch.headings = a.print_headings;
+        parts.push(a.print_headings ? "with column letters and row numbers" : "without column letters and row numbers");
+      }
+      if (!parts.length) fail("Pass paper_size, orientation, margins, fit_to_width or print_headings.");
+      return { summary: `Page setup for printing: ${parts.join(", ")}`, run: (s) => s.setPageSetup(patch) };
     }
     case "clean_data": {
       const target = range(a.range);

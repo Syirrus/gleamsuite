@@ -16,10 +16,12 @@ import { VersionHistory } from "@/components/editor/VersionHistory";
 import { useUser } from "@/components/shell/AppShell";
 import { listingPath, type DriveQuery, type Listing } from "./query";
 import { uploadFile } from "./upload";
-import { AIPanel } from "@/components/editor/AIPanel";
-import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "./agent";
+import { DRIVE_CHANGED, useAssistant } from "@/components/assistant/AssistantHost";
+import type { TreeItem } from "./agent";
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
+/** Every id being dragged, as a JSON list; read by the Trash in the sidebar. */
+export const DRAG_MANY = "application/x-gleamsuite-files";
 const CLIP_KEY = "gleamsuite.drive.clip";
 // Columns follow the width of the list itself, not of the window: with the sidebar open a medium window is still
 // a narrow list. Narrow lists show the name only, with the date and size beneath it.
@@ -293,41 +295,15 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     }
   };
 
-  /** The organising assistant: the folder tree it works on, and the steps that take back what it last did. */
-  const [tree, setTree] = React.useState<{ name: string; truncated: boolean; items: TreeItem[] } | null>(null);
-  const [undo, setUndo] = React.useState<DriveOp[] | null>(null);
+  /** The assistant lives at the root of the app, so it keeps working when this screen is left. */
+  const assistant = useAssistant();
+  React.useEffect(() => {
+    const changed = () => void reload();
+    window.addEventListener(DRIVE_CHANGED, changed);
+    return () => window.removeEventListener(DRIVE_CHANGED, changed);
+  }, [reload]);
   /** Progress text while a full download is being prepared. */
   const [zipping, setZipping] = React.useState<string | null>(null);
-  const loadTree = React.useCallback(async () => {
-    setTree(await api(`/drive/tree${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`));
-  }, [folderId]);
-  const assistant = React.useMemo(
-    () =>
-      tree
-        ? createDriveAgent({
-            rootId: folderId,
-            rootName: tree.name,
-            items: tree.items,
-            truncated: tree.truncated,
-            onApplied: async (steps) => {
-              setUndo(steps);
-              await Promise.all([reload(), loadTree()]);
-            },
-          })
-        : null,
-    [tree, folderId, reload, loadTree],
-  );
-  const undoAssistant = async () => {
-    if (!undo) return;
-    try {
-      await runDriveOps(undo);
-      setUndo(null);
-      toast("The assistant's changes were undone");
-    } catch (err) {
-      toast(`Could not undo everything: ${errorMessage(err)}`, "error");
-    }
-    await Promise.all([reload(), tree ? loadTree() : Promise.resolve()]);
-  };
 
   const menuItems = (file: FileMeta): MenuItem[] => {
     const owner = file.role === "owner" || file.ownerId === me.id;
@@ -493,17 +469,17 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               if (e.target.files?.length) startUploads(e.target.files);
               e.target.value = "";
             }} />
-            {undo && (
-              <Button onClick={() => void undoAssistant()} title="Takes back everything the assistant last changed here">
+            {assistant.canUndo && (
+              <Button onClick={() => void assistant.undo()} title="Takes back everything the assistant last changed">
                 <Undo2 size={15} /> Undo assistant changes
               </Button>
             )}
             {!query.view && !query.q && (
               <Button
-                title="Describe how you want this folder organised. Nothing changes until you approve it."
-                onClick={() => (tree ? setTree(null) : void loadTree().catch((err) => toast(errorMessage(err), "error")))}
+                title="Say what you need: open, find, move, copy, rename or remove files. Changes wait for your approval."
+                onClick={() => assistant.open(folderId)}
               >
-                <Sparkles size={15} /> Organise
+                <Sparkles size={15} /> Assistant
               </Button>
             )}
             {query.view !== "shared" && (
@@ -693,6 +669,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               draggable={!inTrash && (file.role === "owner" || file.ownerId === me.id)}
               onDragStart={(e) => {
                 e.dataTransfer.setData(DRAG_TYPE, file.id);
+                // Dragging one of several ticked items takes them all along (for the Trash).
+                e.dataTransfer.setData(DRAG_MANY, JSON.stringify(checked.has(file.id) ? [...checked] : [file.id]));
                 e.dataTransfer.effectAllowed = "move";
               }}
               onDragOver={(e) => {
@@ -796,7 +774,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       )}
 
       {uploads.length > 0 && (
-        <section aria-label="Uploads" className="absolute bottom-4 right-4 z-20 w-80 rounded-xl border border-border bg-surface shadow-xl">
+        <section aria-label="Uploads" className="gs-above-pill absolute bottom-4 right-4 z-20 w-80 rounded-xl border border-border bg-surface shadow-xl">
           <header className="flex items-center justify-between border-b border-border px-4 py-2">
             <h2 className="text-sm font-semibold">
               {uploads.some((u) => u.status === "uploading") ? `Uploading ${uploads.filter((u) => u.status === "uploading").length}` : "Uploads finished"}
@@ -829,15 +807,6 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
       {menu && <MenuPopup x={menu.x} y={menu.y} align="end" items={menuItems(menu.file)} onClose={() => setMenu(null)} />}
 
-      {assistant && (
-        <div className="fixed inset-y-0 right-0 z-30 flex shadow-2xl">
-          <AIPanel
-            collab={{ fileId: "", readOnly: false }}
-            config={{ module: "drive", agent: assistant, getInput: () => assistant.getInput() }}
-            onClose={() => setTree(null)}
-          />
-        </div>
-      )}
       {templates && (
         <Dialog open onClose={() => setTemplates(false)} title="New from a template">
           <div className="space-y-4">

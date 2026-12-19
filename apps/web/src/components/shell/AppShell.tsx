@@ -4,8 +4,9 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Star, Sun, Trash2, Users } from "lucide-react";
 import { formatBytes, type Branding, type User } from "@gleamsuite/core";
-import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn } from "@gleamsuite/ui";
-import { api } from "@/lib/api";
+import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
+import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
+import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 
 const NAV = [
@@ -43,6 +44,23 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     e.preventDefault();
     const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
     router.push(q ? `/drive?q=${encodeURIComponent(q)}` : "/drive");
+  };
+
+  const toast = useToast();
+  const [overBin, setOverBin] = React.useState(false);
+  const toTrash = async (data: string) => {
+    let ids: string[];
+    try {
+      ids = (JSON.parse(data) as unknown[]).filter((v): v is string => typeof v === "string").slice(0, 500);
+    } catch {
+      return;
+    }
+    const done = await Promise.allSettled(ids.map((id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: true } })));
+    const moved = done.filter((d) => d.status === "fulfilled").length;
+    const failed = done.find((d): d is PromiseRejectedResult => d.status === "rejected");
+    if (moved) toast(`Moved ${moved} ${moved === 1 ? "item" : "items"} to the trash`);
+    if (failed) toast(errorMessage(failed.reason), "error");
+    window.dispatchEvent(new Event(DRIVE_CHANGED));
   };
 
   const signOut = async () => {
@@ -87,9 +105,14 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
               items={[
                 { label: `${user.name} (${user.email})`, disabled: true },
                 { label: "Settings", icon: <Settings size={15} />, onSelect: () => router.push("/settings"), separator: true },
-                { label: `Light theme${theme === "light" ? " ✓" : ""}`, icon: <Sun size={15} />, onSelect: () => setTheme("light"), separator: true },
-                { label: `Dark theme${theme === "dark" ? " ✓" : ""}`, icon: <Moon size={15} />, onSelect: () => setTheme("dark") },
-                { label: `Match system${theme === "system" ? " ✓" : ""}`, icon: <Monitor size={15} />, onSelect: () => setTheme("system") },
+                // When an admin has fixed the look for everyone, light or dark is not a personal choice.
+                ...(branding.themeLocked
+                  ? []
+                  : [
+                      { label: `Light theme${theme === "light" ? " ✓" : ""}`, icon: <Sun size={15} />, onSelect: () => setTheme("light"), separator: true },
+                      { label: `Dark theme${theme === "dark" ? " ✓" : ""}`, icon: <Moon size={15} />, onSelect: () => setTheme("dark") },
+                      { label: `Match system${theme === "system" ? " ✓" : ""}`, icon: <Monitor size={15} />, onSelect: () => setTheme("system") },
+                    ]),
                 { label: "Sign out", icon: <LogOut size={15} />, onSelect: signOut, separator: true },
               ]}
             />
@@ -101,14 +124,29 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
             <ul className="space-y-0.5">
               {NAV.map((item) => {
                 const active = !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+                // Files dragged from the list can be dropped on the Trash.
+                const bin = item.view === "trash";
                 return (
                   <li key={item.label}>
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
+                      onDragOver={(e) => {
+                        if (!bin || !e.dataTransfer.types.includes("application/x-gleamsuite-files")) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        setOverBin(true);
+                      }}
+                      onDragLeave={() => bin && setOverBin(false)}
+                      onDrop={(e) => {
+                        if (!bin || !e.dataTransfer.types.includes("application/x-gleamsuite-files")) return;
+                        e.preventDefault();
+                        setOverBin(false);
+                        void toTrash(e.dataTransfer.getData("application/x-gleamsuite-files"));
+                      }}
                       className={cn(
                         "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium",
-                        active ? "bg-accent/10 text-accent" : "text-text hover:bg-surface-2",
+                        bin && overBin ? "bg-danger/10 text-danger ring-1 ring-danger" : active ? "bg-accent/10 text-accent" : "text-text hover:bg-surface-2",
                       )}
                     >
                       <item.icon size={17} /> {item.label}

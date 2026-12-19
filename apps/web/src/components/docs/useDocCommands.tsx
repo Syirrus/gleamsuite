@@ -268,7 +268,8 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     exportPdf: () => void exportPdf(),
     exportMarkdown: () => void exportMarkdown(),
     buildDocx,
-    print: () => window.print(),
+    // After the menu that asked for it has closed, so it is not in the printout.
+    print: () => void setTimeout(() => window.print(), 80),
     wordCount,
     dialogs,
   };

@@ -366,15 +366,39 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     ASK_USER,
     READ_RESULT,
     {
+      name: "open_item",
+      description: "Open one file or folder on the user's screen. It happens at once and changes nothing. Use it when the user asks to open, show or go to something.",
+      parameters: { type: "object", properties: { item: { type: "integer", description: "Item number from the listing" } }, required: ["item"] },
+    },
+    {
+      name: "find_items",
+      description:
+        "Find the listed items whose name or contents contain some words. Use it when the request depends on what files say, such as \"the documents that mention the budget\". Returns item numbers.",
+      parameters: { type: "object", properties: { text: { type: "string", description: "Words to look for" } }, required: ["text"] },
+    },
+    {
       name: "move_items",
-      description: "Move items into a folder. Folders in the path that do not exist yet are created.",
+      description: "Move items, files or whole folders, into a folder. Folders in the path that do not exist yet are created.",
       parameters: {
         type: "object",
         properties: {
           items: ITEM_NUMBERS,
-          to: { type: "string", description: "Folder path inside the listed folder, folder names separated by /, for example Finance/2025. An empty string means the top of the listed folder." },
+          to: {
+            type: "string",
+            description:
+              "Where to: a folder path inside the listed folder, folder names separated by /, for example Finance/2025; or the number of a folder in the listing written with a hash, for example #4. An empty string means the top of the listed folder.",
+          },
         },
         required: ["items", "to"],
+      },
+    },
+    {
+      name: "copy_items",
+      description: "Make a copy of files. Each copy is named \"Copy of ...\" and lands next to its original, or in the folder given. Folders cannot be copied.",
+      parameters: {
+        type: "object",
+        properties: { items: ITEM_NUMBERS, to: { type: "string", description: "Optional folder for the copies, written like the to of move_items" } },
+        required: ["items"],
       },
     },
     {
@@ -662,7 +686,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "format_blocks",
       description:
-        "Change the alignment or the style of whole blocks without changing their text: left, center, right or justify, and normal text or a heading level. Works on paragraphs and headings.",
+        "Change the alignment, the line spacing or the style of whole blocks without changing their text: left, center, right or justify; single, 1.15, 1.5 or double spacing; and normal text or a heading level. Works on paragraphs and headings. For the whole document, pass the first and the last block.",
       parameters: {
         type: "object",
         properties: {
@@ -670,6 +694,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           last_block: { type: "integer", description: "Last block to format, default the same as first_block" },
           align: { type: "string", enum: ["left", "center", "right", "justify"] },
           style: { type: "string", enum: ["normal", "heading1", "heading2", "heading3", "heading4"] },
+          line_spacing: { type: "string", enum: ["single", "1.15", "1.5", "double", "default"], description: "Space between the lines of each block" },
         },
         required: ["first_block"],
       },
@@ -695,13 +720,16 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "set_page_setup",
       description:
-        "Set the text printed at the top (header) and bottom (footer) of every page, and whether pages are numbered. They show in print, PDF and Word export. Give only what should change; an empty string removes a header or footer.",
+        "Set the paper (size, portrait or landscape, margins), the text printed at the top (header) and bottom (footer) of every page, and whether pages are numbered. They apply in print, PDF and Word export. Give only what should change; an empty string removes a header or footer.",
       parameters: {
         type: "object",
         properties: {
           header: { type: "string" },
           footer: { type: "string" },
           page_numbers: { type: "boolean" },
+          paper_size: { type: "string", enum: ["letter", "a4", "legal", "a5"] },
+          orientation: { type: "string", enum: ["portrait", "landscape"] },
+          margins: { type: "string", enum: ["normal", "narrow", "wide"] },
         },
       },
     },
@@ -991,6 +1019,21 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "set_page_setup",
+      description:
+        "Set how the spreadsheet prints: the paper size, portrait or landscape, the margins, whether a wide sheet is shrunk so all its columns fit on one page across, and whether the column letters and row numbers are printed. Give only what should change.",
+      parameters: {
+        type: "object",
+        properties: {
+          paper_size: { type: "string", enum: ["letter", "a4", "legal", "a5"] },
+          orientation: { type: "string", enum: ["portrait", "landscape"] },
+          margins: { type: "string", enum: ["normal", "narrow", "wide"] },
+          fit_to_width: { type: "boolean" },
+          print_headings: { type: "boolean" },
+        },
+      },
+    },
+    {
       name: "clean_data",
       description:
         "Tidy a range on the tab the user is working in. remove_duplicates deletes rows that repeat an earlier row and closes the gaps; trim_whitespace removes extra spaces in text cells; split_to_columns splits the text of the range's first column at commas, tabs or semicolons into the columns to its right.",
@@ -1046,7 +1089,8 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
 };
 
 /** Tools that only look: they run at once and change nothing. */
-export const isReadTool = (name: string) => name.startsWith("read_") || name === "trace_cell" || name === "test_formula";
+export const isReadTool = (name: string) =>
+  name.startsWith("read_") || name === "trace_cell" || name === "test_formula" || name === "open_item" || name === "find_items";
 
 /** System prompt for an agent run in a module, with the document context appended. */
 export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, simple = false): string {
@@ -1089,11 +1133,11 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
   }
   if (module === "drive") {
     return [
-      "You are an assistant inside a file manager, the user's Drive. You help organise it: making folders, moving items, renaming them and moving them to the trash.",
-      "How changes work: every tool only proposes a change. The user sees the list and a preview of the resulting folder, and the changes are made only after the user approves them. So do not ask for confirmation; propose the changes, then end with one or two sentences saying what you proposed.",
+      "You are an assistant inside a file manager, the user's Drive. You carry out what the user asks with their files: opening them, finding them, making folders, moving, copying and renaming items, and moving them to the trash.",
+      "How it works: looking is immediate, changing is proposed. open_item and find_items happen at once. Every other tool only proposes a change: the user sees the list and a preview of the resulting folder, and the changes are made only after the user approves them. So do not ask for confirmation, also not before moving something to the trash; propose the changes, then end with one or two sentences saying what you proposed.",
       "The folder is given below as a list of items, each with a number, its kind and its path. Always refer to items by their number; the numbers do not shift because of your own proposed changes. Folder paths are relative to the listed folder.",
-      "You see only names, kinds and where items are, not what is inside files. Group and name things by what the names and kinds tell you, and do not guess at contents. If it is unclear how the user wants things grouped or named, call ask_user.",
-      "Limits: nothing can be deleted for good, only moved to the trash. You cannot change who items are shared with, cannot read or edit file contents, and cannot reach items outside this list. For those parts of a request, call cannot_do.",
+      "You see only names, kinds and where items are, not what is inside files. Group and name things by what the names and kinds tell you, and do not guess at contents; when a request depends on what files say, use find_items. If it is unclear which item the user means, or how they want things grouped or named, call ask_user.",
+      "Limits: nothing can be deleted for good, only moved to the trash. You cannot change who items are shared with, cannot edit what is inside a file (the user opens the file and asks its own assistant), and cannot reach items outside this list. For those parts of a request, call cannot_do.",
       "Propose each move once, with all the items that go to the same folder in one move_items call. Do not move items that are already in the right place.",
       AGENT_RULES,
       "If the request is only a question, answer it in plain text without proposing changes.",

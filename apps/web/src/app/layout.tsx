@@ -3,6 +3,7 @@ import { ToastProvider } from "@gleamsuite/ui";
 import { themeScript } from "@/lib/theme-script";
 import { themeCss } from "@gleamsuite/core";
 import { getBranding, getUser } from "@/lib/server";
+import { AssistantHost } from "@/components/assistant/AssistantHost";
 import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -15,15 +16,19 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // The signed-in user's own colours, font and size; empty for the default look and for visitors.
-  const css = themeCss((await getUser())?.theme ?? null);
+  // Without those, or when an admin has fixed the look for everyone, the workspace's look applies.
+  const [user, branding] = await Promise.all([getUser(), getBranding()]);
+  const css = themeCss(branding.themeLocked ? branding.theme : (user?.theme ?? branding.theme));
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning data-mode={branding.themeMode} data-mode-locked={branding.themeLocked ? "" : undefined}>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script dangerouslySetInnerHTML={{ __html: themeScript(branding.themeMode, branding.themeLocked) }} />
         <style id="user-theme" dangerouslySetInnerHTML={{ __html: css }} />
       </head>
       <body>
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider>
+          <AssistantHost>{children}</AssistantHost>
+        </ToastProvider>
       </body>
     </html>
   );

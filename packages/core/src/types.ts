@@ -1,3 +1,4 @@
+import type { UserTheme } from "./theme";
 /** Shared domain types used by the API and the web app. */
 
 export type Role = "owner" | "editor" | "commenter" | "viewer";
@@ -134,12 +135,21 @@ export interface Branding {
   logoUrl: string | null;
   /** Optional logo for dark mode; falls back to `logoUrl`. */
   logoDarkUrl: string | null;
+  /** The look everyone starts with, and the one visitors see; null is the built-in look. */
+  theme: UserTheme | null;
+  /** Light or dark for anyone who has not chosen on their device. */
+  themeMode: "light" | "dark" | "system";
+  /** True when people cannot choose a look of their own. */
+  themeLocked: boolean;
 }
 
 export const DEFAULT_BRANDING: Branding = {
   workspaceName: "GleamSuite",
   logoUrl: null,
   logoDarkUrl: null,
+  theme: null,
+  themeMode: "system",
+  themeLocked: false,
 };
 
 export const PRESENCE_COLORS = [

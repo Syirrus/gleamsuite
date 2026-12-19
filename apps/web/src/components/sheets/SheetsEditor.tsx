@@ -1,6 +1,7 @@
 "use client";
+import { copyText } from "@/lib/clipboard";
 import * as React from "react";
-import { ChartColumn, ChartLine, ChartPie, Download, Globe, Paintbrush, Table2, Upload } from "lucide-react";
+import { ChartColumn, ChartLine, ChartPie, Download, Globe, Paintbrush, PanelTop, Printer, Table2, Upload } from "lucide-react";
 import { extractFormula, toCsv, type AITaskDef } from "@gleamsuite/core";
 import { colToName, parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -17,6 +18,8 @@ import { FormulaBar } from "./FormulaBar";
 import { Grid } from "./Grid";
 import { DataToolsMenus, EditViewMenus } from "./Menus";
 import { PivotDialog } from "./PivotDialog";
+import { SheetPageSetupDialog } from "./PageSetupDialog";
+import { printSheet } from "./print";
 import { SheetTabs } from "./SheetTabs";
 import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
@@ -64,7 +67,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const toast = useToast();
   const { collab, synced } = state;
   const [store, setStore] = React.useState<SheetStore | null>(null);
-  const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | null>(null);
+  const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | "page" | null>(null);
   const [pendingCsv, setPendingCsv] = React.useState<{ name: string; text: string } | null>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
   /** Cell the AI answer goes into: the active cell when the request was sent. */
@@ -186,10 +189,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     onApply: (task: AITaskDef, text: string) => {
       if (!store) return;
       if (task.id !== "sheets.formula") {
-        navigator.clipboard.writeText(text).then(
-          () => toast("Answer copied"),
-          () => toast("Could not copy the answer", "error"),
-        );
+        void copyText(text).then((done) => toast(done ? "Answer copied" : "Could not copy the answer", done ? undefined : "error"));
         return;
       }
       const formula = extractFormula(text);
@@ -213,6 +213,12 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   agentInput.current = ai.getInput;
 
   const readOnly = !store || store.readOnly;
+  const print = () => {
+    // After the menu or dialog that asked for it has closed.
+    setTimeout(() => {
+      if (store && !printSheet(store)) toast("This sheet is empty");
+    }, 80);
+  };
   const fileItems: MenuItem[] = [
     { label: "Import CSV or XLSX", icon: <Upload size={15} />, disabled: readOnly, onSelect: () => fileInput.current?.click() },
     { label: "Download sheet as CSV", icon: <Download size={15} />, separator: true, onSelect: () => store && exportCsv(store) },
@@ -239,6 +245,8 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
           },
         ]
       : []),
+    { label: "Page setup", icon: <PanelTop size={15} />, separator: true, onSelect: () => setDialog("page") },
+    { label: "Print or save as PDF", icon: <Printer size={15} />, onSelect: print },
   ];
   const insertItems: MenuItem[] = [
     { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },
@@ -291,6 +299,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
 
       {store && dialog === "cf" && <ConditionalFormatDialog store={store} onClose={() => setDialog(null)} />}
       {store && dialog === "formats" && <FormatDefaultsDialog store={store} onClose={() => setDialog(null)} />}
+      {store && dialog === "page" && <SheetPageSetupDialog store={store} onClose={() => setDialog(null)} onPrint={print} />}
       {store && dialog === "pivot" && <PivotDialog store={store} onClose={() => setDialog(null)} />}
       <Dialog
         open={pendingCsv !== null}

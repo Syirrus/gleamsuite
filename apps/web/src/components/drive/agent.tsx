@@ -16,6 +16,8 @@ export interface TreeItem {
 export type DriveOp =
   | { op: "mkdir"; id: string; name: string; parent: string | null }
   | { op: "move"; id: string; parent: string | null }
+  /** `parent` undefined leaves the copy where the server puts it, next to the original. */
+  | { op: "copy"; id: string; copy: string; parent?: string | null }
   | { op: "rename"; id: string; name: string }
   | { op: "trash"; id: string }
   | { op: "restore"; id: string }
@@ -48,6 +50,7 @@ class Sim {
     items: TreeItem[],
     private rootId: string | null,
     private byNumber: TreeItem[],
+    private rootName = "",
   ) {
     for (const i of items) this.nodes.set(i.id, { id: i.id, name: i.name, kind: i.kind, parent: i.parentId === rootId || !items.some((x) => x.id === i.parentId) ? ROOT : i.parentId! });
   }
@@ -71,10 +74,20 @@ class Sim {
 
   /** Finds the folder at a path under the listed folder, making the folders that do not exist yet. */
   folder(path: unknown): string {
+    // A folder of the listing can be named by its number, the way items are.
+    const byNumber = /^#?\s*(\d+)$/.exec(String(path ?? "").trim());
+    if (byNumber && (typeof path === "number" || String(path).trim().startsWith("#"))) {
+      const node = this.item(Number(byNumber[1]));
+      if (node.kind !== "folder") return fail(`Item ${byNumber[1]} ("${node.name}") is not a folder.`);
+      return node.id;
+    }
     const parts = String(path ?? "")
       .split("/")
       .map((p) => p.trim())
       .filter((p) => p && p !== ".");
+    // Models often start the path with the listed folder's own name; that is this folder, not a new one inside it.
+    const top = (name: string) => [...this.nodes.values()].some((n) => n.parent === ROOT && n.kind === "folder" && !n.trashed && n.name.toLowerCase() === name.toLowerCase());
+    if (parts.length && parts[0]!.toLowerCase() === this.rootName.toLowerCase() && !top(parts[0]!)) parts.shift();
     let at = ROOT;
     for (const name of parts) {
       if (name === ".." || name.length > 200) return fail("A folder path uses folder names separated by /, inside the listed folder.");
@@ -112,6 +125,17 @@ class Sim {
           this.ops.push({ op: "move", id: n.id, parent: this.real(to) });
         }
         return `Move ${items.map((n) => `"${n.name}"`).join(", ")} to ${to === ROOT ? "the top of this folder" : `${this.pathOf(to)}/`}`;
+      }
+      case "copy_items": {
+        const items = list(a.items);
+        const to = a.to === undefined || a.to === null ? null : this.folder(a.to);
+        for (const n of items) {
+          if (n.kind === "folder") return fail(`"${n.name}" is a folder; folders cannot be copied.`);
+          const id = `new:${++this.made}`;
+          this.nodes.set(id, { id, name: `Copy of ${n.name}`, kind: n.kind, parent: to ?? n.parent, note: "new copy" });
+          this.ops.push({ op: "copy", id: n.id, copy: id, ...(to === null ? {} : { parent: this.real(to) }) });
+        }
+        return `Copy ${items.map((n) => `"${n.name}"`).join(", ")}${to === null ? "" : ` into ${to === ROOT ? "the top of this folder" : `${this.pathOf(to)}/`}`}`;
       }
       case "rename_item": {
         const n = this.item(a.item);
@@ -182,6 +206,11 @@ export async function runDriveOps(ops: DriveOp[]): Promise<DriveOp[]> {
       const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "folder", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
+    } else if (op.op === "copy") {
+      const { file } = await api<{ file: { id: string } }>(`/files/${id(op.id)}/copy`, { method: "POST" });
+      real.set(op.copy, file.id);
+      if (op.parent !== undefined) await api(`/files/${file.id}`, { method: "PATCH", body: { parentId: id(op.parent) } });
+      undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "move") {
       const was = await meta(id(op.id)!);
       await api(`/files/${id(op.id)}`, { method: "PATCH", body: { parentId: id(op.parent) } });
@@ -214,11 +243,15 @@ export function createDriveAgent(opts: {
   truncated: boolean;
   /** Called after the changes were made, with the steps that undo them. */
   onApplied: (undo: DriveOp[], count: number) => void | Promise<void>;
+  /** Shows a file or folder to the user. */
+  onOpen: (item: TreeItem) => void;
+  /** Ids of the user's files whose name or contents match the words. */
+  search: (text: string) => Promise<string[]>;
 }): AgentConfig {
   const base = new Sim(opts.items, opts.rootId, []);
   const numbered = [...opts.items].sort((a, b) => base.pathOf(a.id).localeCompare(base.pathOf(b.id)));
   const replay = (calls: AIToolCall[]) => {
-    const sim = new Sim(opts.items, opts.rootId, numbered);
+    const sim = new Sim(opts.items, opts.rootId, numbered, opts.rootName);
     for (const call of calls) sim.run(call);
     return sim;
   };
@@ -230,9 +263,26 @@ export function createDriveAgent(opts: {
   return {
     alwaysReview: true,
     getInput: () => ({ context: listing }),
-    read: () => fail("There is nothing to read here."),
+    read: async (call) => {
+      if (call.name === "open_item") {
+        const i = Number(call.arguments.item);
+        const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
+        if (!item) return fail(`item must be a number from 1 to ${numbered.length}.`);
+        opts.onOpen(item);
+        return `Opened "${item.name}" on the user's screen.`;
+      }
+      if (call.name === "find_items") {
+        const text = String(call.arguments.text ?? "").trim();
+        if (!text) return fail("text is empty.");
+        const hits = new Set(await opts.search(text));
+        const found = numbered.map((item, n) => ({ item, n: n + 1 })).filter((x) => hits.has(x.item.id));
+        if (!found.length) return `None of the listed items has "${text}" in its name or contents.`;
+        return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${base.pathOf(x.item.id)}`).join("\n")}`;
+      }
+      return fail("There is nothing to read here.");
+    },
     // Each step is checked on its own here; the whole plan is checked together before anything is changed.
-    describe: (call) => new Sim(opts.items, opts.rootId, numbered).run(call),
+    describe: (call) => new Sim(opts.items, opts.rootId, numbered, opts.rootName).run(call),
     apply: async (calls) => {
       const sim = replay(calls);
       const undo = await runDriveOps(sim.ops);

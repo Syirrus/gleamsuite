@@ -5,6 +5,7 @@ import { ChevronDown, Mic, Paperclip, Sparkles, Square, X } from "lucide-react";
 import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Select, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { copyText } from "@/lib/clipboard";
 import { runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
@@ -129,10 +130,28 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
   );
 }
 
+/** What a run is doing, for whoever shows the panel's state while the panel itself is out of sight. */
+export interface PanelStatus {
+  running: boolean;
+  /** "Thinking", "Writing an edit" and so on, while running. */
+  phase: string;
+  /** Minutes and seconds the run has taken. */
+  clock: string;
+  /** Proposed changes waiting for approval. */
+  staged: number;
+  /** The assistant asked something and waits for the answer. */
+  question: boolean;
+  ended: "done" | "stopped" | "failed" | null;
+}
+
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed,
+  collab, config, onClose, seed, onStatus, controls,
 }: {
+  /** Told about every change of the run's state. */
+  onStatus?: (status: PanelStatus) => void;
+  /** Filled with a way to stop the run from outside the panel. */
+  controls?: React.RefObject<{ stop: () => void } | null>;
   collab: Pick<Collab, "fileId" | "readOnly">;
   config: AIConfig;
   onClose: () => void;
@@ -340,7 +359,9 @@ export function AIPanel({
             result = await agent.read(call);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             const did =
-              call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
+              call.name === "open_item" ? result.replace(" on the user's screen", "")
+              : call.name === "find_items" ? `Searched names and contents for "${String(call.arguments.text ?? "")}"`
+              : call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
               : call.name === "trace_cell" ? `Traced ${String(call.arguments.cell)}`
               : call.name === "read_workbook" ? "Looked over every tab"
               : `Read ${String(what)}`;
@@ -456,6 +477,20 @@ export function AIPanel({
               : "No changes were proposed, so nothing in the file has changed."
         }`;
 
+  const shortPhase = live?.edit ? "Writing changes" : phase;
+  const stagedCount = staged.length;
+  const asking = !!question;
+  React.useEffect(() => {
+    onStatus?.({ running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null });
+  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode]);
+  React.useEffect(() => {
+    if (!controls) return;
+    controls.current = { stop: () => abort.current?.abort() };
+    return () => {
+      controls.current = null;
+    };
+  }, [controls]);
+
   const unavailable = status && !status.configured;
   const full = status?.contextTokens ? Math.min(100, Math.round((used / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
@@ -526,7 +561,7 @@ export function AIPanel({
                 setStaged([]);
               }}
             >
-              {agent && <option value="agent">{config.module === "drive" ? "Assistant (organises this folder)" : "Assistant (can edit this file)"}</option>}
+              {agent && <option value="agent">{config.module === "drive" ? "Assistant (works with your files)" : "Assistant (can edit this file)"}</option>}
               {tasks.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -536,7 +571,7 @@ export function AIPanel({
             <Textarea
               rows={3}
               placeholder={mode === "agent" ? config.module === "drive"
-                    ? "Tell the assistant how to organise this folder, for example: put the spreadsheets in a folder called Finance"
+                    ? "Say what you need, for example: open the budget sheet, or put the spreadsheets in a folder called Finance"
                     : config.module === "slides"
                     ? "Tell the assistant what to change, for example: tidy up this slide"
                     : config.module === "docs"
@@ -830,8 +865,8 @@ export function AIPanel({
               )}
               <Button
                 onClick={async () => {
-                  await navigator.clipboard.writeText(output);
-                  toast("Copied");
+                  const done = await copyText(output);
+                  toast(done ? "Copied" : "Could not copy", done ? undefined : "error");
                 }}
               >
                 Copy

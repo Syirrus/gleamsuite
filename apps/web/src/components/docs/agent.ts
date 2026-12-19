@@ -1,4 +1,6 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
+import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "@gleamsuite/core";
+import { LINE_SPACINGS } from "./extensions";
 import * as React from "react";
 import { DOMSerializer, Fragment, Slice, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -508,11 +510,15 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
       const styleName = a.style === undefined || a.style === null ? null : String(a.style).toLowerCase().replace(/[\s_-]/g, "");
       const level = styleName && styleName !== "normal" ? Number(/^heading([1-4])$/.exec(styleName)?.[1]) : 0;
       if (styleName && styleName !== "normal" && !level) fail("style must be normal, heading1, heading2, heading3 or heading4.");
-      if (!align && !styleName) fail("Nothing to change: pass align or style.");
+      const spacingName = a.line_spacing === undefined || a.line_spacing === null ? null : String(a.line_spacing).toLowerCase().trim();
+      const spacing = spacingName ? LINE_SPACINGS.find((l) => l.id === spacingName || (spacingName === "1" && l.id === "single") || (spacingName === "2" && l.id === "double")) : null;
+      if (spacingName && !spacing) fail("line_spacing must be single, 1.15, 1.5, double or default.");
+      if (!align && !styleName && !spacing) fail("Nothing to change: pass align, style or line_spacing.");
       const run = base.blocks.slice(first.n - 1, last.n);
       const wrong = run.find((b) => !["paragraph", "heading"].includes(base.doc.nodeAt(b.from)?.type.name ?? ""));
-      if (wrong) fail(`Block ${wrong.n} is a ${wrong.label}; format_blocks works on paragraphs and headings only.`);
-      const parts = [styleName ? (level ? `heading ${level}` : "normal text") : "", align ? `aligned ${align}` : ""].filter(Boolean);
+      // Line spacing alone reaches the paragraphs inside lists, quotes and tables too; alignment and style do not.
+      if (wrong && (align || styleName)) fail(`Block ${wrong.n} is a ${wrong.label}; align and style work on paragraphs and headings only.`);
+      const parts = [styleName ? (level ? `heading ${level}` : "normal text") : "", align ? `aligned ${align}` : "", spacing ? `${spacing.name.toLowerCase()} line spacing` : ""].filter(Boolean);
       return {
         summary: `Format ${blockName(first, last)} (${quote(first.text, 28)}): ${parts.join(", ")}`,
         run: (tr) => {
@@ -529,6 +535,13 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
             }
             if (align) attrs.textAlign = align === "left" ? null : align;
             tr.setNodeMarkup(pos, type, attrs);
+          }
+          if (spacing) {
+            const from = tr.mapping.map(first.from, 1);
+            const to = tr.mapping.map(last.to, -1);
+            tr.doc.nodesBetween(from, to, (node, pos) => {
+              if (["paragraph", "heading"].includes(node.type.name)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineHeight: spacing.value });
+            });
           }
         },
       };
@@ -562,12 +575,23 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
       if (typeof a.header === "string") patch.header = a.header;
       if (typeof a.footer === "string") patch.footer = a.footer;
       if (typeof a.page_numbers === "boolean") patch.numbers = a.page_numbers;
+      if (a.paper_size !== undefined || a.orientation !== undefined || a.margins !== undefined) {
+        const now = access.get().paper;
+        const size = a.paper_size === undefined ? now.size : String(a.paper_size).toLowerCase();
+        const turn = a.orientation === undefined ? (now.landscape ? "landscape" : "portrait") : String(a.orientation).toLowerCase();
+        const margin = a.margins === undefined ? now.margin : String(a.margins).toLowerCase();
+        if (!PAPER_SIZES.some((s) => s.id === size)) fail("paper_size must be letter, a4, legal or a5.");
+        if (turn !== "portrait" && turn !== "landscape") fail("orientation must be portrait or landscape.");
+        if (!PAPER_MARGINS.some((m) => m.id === margin)) fail("margins must be normal, narrow or wide.");
+        patch.paper = cleanPaper({ size, landscape: turn === "landscape", margin });
+      }
       const parts = [
         patch.header !== undefined && (patch.header ? `header ${quote(patch.header)}` : "no header"),
         patch.footer !== undefined && (patch.footer ? `footer ${quote(patch.footer)}` : "no footer"),
         patch.numbers !== undefined && (patch.numbers ? "page numbers on" : "page numbers off"),
+        patch.paper && describePaper(patch.paper),
       ].filter(Boolean);
-      if (!parts.length) fail("Give header, footer or page_numbers.");
+      if (!parts.length) fail("Give header, footer, page_numbers, paper_size, orientation or margins.");
       return { summary: `Page setup: ${parts.join(", ")}`, run: () => {}, effect: () => access.set(patch) };
     }
     case "replace_text": {

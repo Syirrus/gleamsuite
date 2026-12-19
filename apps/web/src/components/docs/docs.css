@@ -5,11 +5,12 @@
 }
 
 .docs-paper {
-  width: 816px;
+  position: relative;
+  width: var(--paper-w, 8.5in);
   max-width: 100%;
-  min-height: 1056px;
+  min-height: var(--paper-h, 11in);
   margin: 0 auto;
-  padding: 72px 88px;
+  padding: var(--paper-m, 1in);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 2px;
@@ -28,8 +29,29 @@
   }
 }
 
+/* Where a printed page will end: a quiet line across the sheet, named in the margin. */
+.docs-guide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+.docs-guide span {
+  position: absolute;
+  right: 10px;
+  top: 4px;
+  font-size: 10px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  opacity: 0.8;
+}
+
 .docs-content {
-  min-height: 880px;
+  min-height: calc(var(--paper-h, 11in) - 2 * var(--paper-m, 1in) - 2px);
   outline: none;
   color: var(--text);
   font-size: 16px;
@@ -347,9 +369,6 @@
   .docs-content .doc-page-break::after {
     content: none;
   }
-  @page {
-    margin: 18mm;
-  }
   html,
   body {
     height: auto !important;
@@ -386,9 +405,9 @@
     box-shadow: none;
     background: #fff;
   }
+  /* The same text size as on screen, so pages end where the guide lines say. */
   .docs-content {
     min-height: 0;
-    font-size: 11.5pt;
   }
   .docs-content h1,
   .docs-content h2,
@@ -508,6 +527,24 @@
 }
 
 @media print {
+  /* A table set wider than the paper is refitted to it, so no column falls off the edge. */
+  .docs-content .tableWrapper {
+    overflow: visible;
+  }
+  .docs-content table {
+    table-layout: auto;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .docs-content col {
+    width: auto !important;
+    min-width: 0 !important;
+  }
+  .docs-content img,
+  .docs-content video {
+    max-width: 100% !important;
+    height: auto !important;
+  }
   .docs-find {
     display: none;
   }

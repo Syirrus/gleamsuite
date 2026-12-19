@@ -3,7 +3,7 @@ import * as React from "react";
 import { useEditorState, type Editor } from "@tiptap/react";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, ImagePlus, Italic, Link2, List,
-  ListChecks, ListOrdered, Minus, PaintRoller, Plus, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
+  ListChecks, ListOrdered, Minus, PaintRoller, Plus, Printer, UnfoldVertical, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
   Undo2, Video,
 } from "lucide-react";
 import { IconButton, Menu, Select, cn } from "@gleamsuite/ui";
@@ -11,6 +11,7 @@ import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import type { Mark as PMMark } from "@tiptap/pm/model";
 import type { DocCommands } from "./useDocCommands";
 import { DEFAULT_FONT_PT, DOC_FONTS, fontName, fontPt } from "./fonts";
+import { LINE_SPACINGS, lineSpacingId } from "./extensions";
 
 // Character formatting that paint format copies; comments, suggestions and links stay put.
 const PAINT_MARKS = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight"];
@@ -174,6 +175,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         size: fontPt(e.getAttributes("textStyle").fontSize) ?? DEFAULT_FONT_PT,
         highlight: e.isActive("highlight") ? ((e.getAttributes("highlight").color as string | undefined) ?? "#fff2a8") : null,
         align: (["center", "right", "justify"] as const).find((a) => e.isActive({ textAlign: a })) ?? "left",
+        spacing: lineSpacingId(e.getAttributes(level ? "heading" : "paragraph").lineHeight),
         bulletList: e.isActive("bulletList"),
         orderedList: e.isActive("orderedList"),
         taskList: e.isActive("taskList"),
@@ -193,6 +195,9 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
 
   return (
     <>
+      <Tool label="Print or save as PDF" onClick={commands.print}>
+        <Printer size={size} />
+      </Tool>
       <Tool label="Undo" onClick={() => chain().undo().run()}>
         <Undo2 size={size} />
       </Tool>
@@ -300,6 +305,14 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label="Justify" active={s.align === "justify"} onClick={() => chain().setTextAlign("justify").run()}>
         <AlignJustify size={size} />
       </Tool>
+      <Menu
+        trigger={
+          <IconButton label="Line spacing" active={s.spacing !== "default"} onMouseDown={keepSelection}>
+            <UnfoldVertical size={size} />
+          </IconButton>
+        }
+        items={LINE_SPACINGS.map((l) => ({ label: l.name, checked: s.spacing === l.id, onSelect: () => chain().setLineSpacing(l.value).run() }))}
+      />
       <ToolbarDivider />
 
       <Tool label="Bulleted list" active={s.bulletList} onClick={() => chain().toggleBulletList().run()}>

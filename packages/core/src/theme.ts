@@ -136,7 +136,7 @@ export function themeCss(input: UserTheme | null): string {
   const font = THEME_FONTS.find((f) => f.id === theme.font);
   if (font) {
     // The interface font changes; document content keeps the standard one.
-    out.push(`html,.font-sans{font-family:${font.stack}}`, `.docs-content{font-family:${THEME_FONTS[0]!.stack}}`);
+    out.push(`html,body,.font-sans{font-family:${font.stack}}`, `.docs-content{font-family:${THEME_FONTS[0]!.stack}}`);
   }
   const size = THEME_SIZES.find((s) => s.id === theme.size);
   if (size) out.push(`html{font-size:${size.px}px}`);

@@ -149,7 +149,7 @@ export function MenuPopup({
       ref={ref}
       role="menu"
       style={style}
-      className="fixed z-[100] max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
+      className="no-print fixed z-[100] max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
     >
       {items.map((item, i) => (
         <React.Fragment key={i}>
@@ -201,7 +201,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div aria-live="polite" className="pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2">
+      <div aria-live="polite" className="no-print pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2">
         {toasts.map((t) => (
           <div
             key={t.id}

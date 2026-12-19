@@ -9,6 +9,17 @@ import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display, type FormatDefaults, dateKind } from "./format";
 
+import { cleanPaper, type Paper } from "@gleamsuite/core";
+
+/** How a spreadsheet prints. */
+export interface SheetPage {
+  paper: Paper;
+  /** Print the column letters and row numbers. */
+  headings: boolean;
+  /** Shrink a sheet wider than the paper so every column fits on one page across. */
+  fit: boolean;
+}
+
 export const ROW_H = 24;
 export const HEAD_H = 26;
 export const HEAD_W = 48;
@@ -247,6 +258,30 @@ export class SheetStore {
       ...(isDateFormat(dateFormat) ? { dateFormat } : {}),
       ...(numbers === "comma" || numbers === "point" ? { numbers } : {}),
     };
+  }
+
+  /** How the spreadsheet prints: the paper, whether the A, B, C and 1, 2, 3 headings show, and whether a wide sheet is shrunk to one page across. */
+  pageSetup(): SheetPage {
+    const s = this.settings;
+    return {
+      paper: cleanPaper({ size: s.get("paper"), landscape: s.get("landscape") === "true", margin: s.get("margin") }),
+      headings: s.get("printHeadings") !== "false",
+      fit: s.get("printFit") !== "false",
+    };
+  }
+
+  setPageSetup(patch: Partial<SheetPage>): void {
+    if (this.readOnly) return;
+    this.transact(() => {
+      if (patch.paper) {
+        const paper = cleanPaper(patch.paper);
+        this.settings.set("paper", paper.size);
+        this.settings.set("landscape", String(paper.landscape));
+        this.settings.set("margin", paper.margin);
+      }
+      if (patch.headings !== undefined) this.settings.set("printHeadings", String(patch.headings));
+      if (patch.fit !== undefined) this.settings.set("printFit", String(patch.fit));
+    });
   }
 
   /** `numbers: null` goes back to following each reader's browser. */

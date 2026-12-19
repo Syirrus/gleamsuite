@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { DEFAULT_BRANDING, type Branding } from "@gleamsuite/core";
+import { DEFAULT_BRANDING, cleanTheme, type Branding } from "@gleamsuite/core";
 import { requireAdmin } from "../auth";
 import { getSetting, setSetting } from "../db";
 import { storage } from "../storage";
@@ -26,6 +26,21 @@ export async function settingsRoutes(app: FastifyInstance) {
     await requireAdmin(req);
     const body = z.object({ workspaceName: z.string().trim().min(1).max(60) }).parse(req.body);
     const next = { ...(await branding()), workspaceName: body.workspaceName };
+    await setSetting("branding", next);
+    return next;
+  });
+
+  /** The look everyone starts with, and whether people may choose their own. */
+  app.put("/settings/look", async (req) => {
+    await requireAdmin(req);
+    const body = z
+      .object({
+        theme: z.record(z.string(), z.unknown()).nullable(),
+        mode: z.enum(["light", "dark", "system"]),
+        locked: z.boolean(),
+      })
+      .parse(req.body);
+    const next: Branding = { ...(await branding()), theme: cleanTheme(body.theme), themeMode: body.mode, themeLocked: body.locked };
     await setSetting("branding", next);
     return next;
   });

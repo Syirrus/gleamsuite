@@ -43,10 +43,10 @@ import { usePdfDownload } from "@/lib/pdf";
 import { useTemplateOnOpen } from "@/lib/templates";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
-  suggestionAt, type SuggestionMode, DocImage, PageBreak, TableOfContents } from "./extensions";
+  suggestionAt, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents } from "./extensions";
 import { Find } from "./find";
 import { FindBar } from "./FindBar";
-import { PAGE_ORIGIN, PageSetupDialog, PageStrips, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
+import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
@@ -87,6 +87,7 @@ function DocSurface({
         FontSize,
         Highlight.configure({ multicolor: true }),
         TextAlign.configure({ types: ["heading", "paragraph"] }),
+        LineSpacing,
         TaskList,
         TaskItem.configure({ nested: true }),
         TableKit.configure({ table: { resizable: true } }),
@@ -163,6 +164,7 @@ function DocSurface({
     <div className="docs-scroll">
       <div
         className="docs-paper"
+        style={paperVars(setup.paper)}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget && editor?.isEditable) {
             e.preventDefault();
@@ -173,6 +175,7 @@ function DocSurface({
         <PageStrips setup={setup} onEdit={collab.readOnly ? undefined : () => onPanel("page")}>
           <EditorContent editor={editor} />
         </PageStrips>
+        <PageGuides paper={setup.paper} />
       </div>
     </div>
     </div>
@@ -240,7 +243,7 @@ function DocsActions({
       icon: <ListTree size={icon} />,
       onSelect: () => editor?.chain().focus().insertContent([{ type: "toc" }, { type: "paragraph" }]).run(),
     },
-    { label: "Header, footer and page numbers", icon: <PanelTop size={icon} />, onSelect: () => onPanel("page") },
+    { label: "Page setup", icon: <PanelTop size={icon} />, onSelect: () => onPanel("page") },
     {
       label: "Page break",
       icon: <FileText size={icon} />,

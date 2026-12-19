@@ -86,8 +86,43 @@ button {
 .gs-collapse.gs-open { grid-template-rows: 1fr; }
 .gs-collapse > div { min-height: 0; overflow: hidden; }
 .gs-fade-top { mask-image: linear-gradient(to bottom, transparent 0, #000 1.25rem); }
+/* Assistant replies: formatted text, with each newly written stretch fading in. */
+@keyframes gs-md-in {
+  from { opacity: 0; filter: blur(2px); }
+  to { opacity: 1; filter: none; }
+}
+.gs-md-in { animation: gs-md-in 420ms cubic-bezier(0.2, 0.6, 0.3, 1) both; }
+.gs-md > :first-child { margin-top: 0; }
+.gs-md > :last-child { margin-bottom: 0; }
+.gs-md p, .gs-md ul, .gs-md ol, .gs-md pre, .gs-md blockquote, .gs-md table { margin: 0 0 0.65em; }
+.gs-md h1, .gs-md h2, .gs-md h3, .gs-md h4, .gs-md h5, .gs-md h6 { margin: 1em 0 0.4em; font-weight: 600; line-height: 1.3; }
+.gs-md h1 { font-size: 1.2em; }
+.gs-md h2 { font-size: 1.1em; }
+.gs-md h3, .gs-md h4, .gs-md h5, .gs-md h6 { font-size: 1em; }
+.gs-md ul, .gs-md ol { padding-left: 1.35em; }
+.gs-md ul { list-style: disc; }
+.gs-md ol { list-style: decimal; }
+.gs-md ul ul { list-style: circle; }
+.gs-md li { margin: 0.2em 0; }
+.gs-md li > p { margin: 0; }
+.gs-md li > ul, .gs-md li > ol { margin: 0.2em 0 0; }
+.gs-md ul[data-type="taskList"] { list-style: none; padding-left: 0.2em; }
+.gs-md li[data-type="taskItem"]::before { content: "\2610\00a0"; color: var(--muted); }
+.gs-md li[data-type="taskItem"][data-checked="true"]::before { content: "\2611\00a0"; }
+.gs-md li[data-type="taskItem"] > p { display: inline; }
+.gs-md strong { font-weight: 600; }
+.gs-md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.gs-md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em; background: var(--surface-2); border-radius: 4px; padding: 0.1em 0.3em; }
+.gs-md pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 0.6em 0.75em; overflow-x: auto; white-space: pre; }
+.gs-md pre code { background: none; padding: 0; font-size: 0.85em; }
+.gs-md blockquote { border-left: 3px solid var(--border); padding-left: 0.75em; color: var(--muted); }
+.gs-md hr { border: 0; border-top: 1px solid var(--border); margin: 0.9em 0; }
+.gs-md table { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.95em; }
+.gs-md th, .gs-md td { border: 1px solid var(--border); padding: 0.3em 0.55em; text-align: left; vertical-align: top; }
+.gs-md th { background: var(--surface-2); font-weight: 600; }
+.gs-md th > p, .gs-md td > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .gs-pulse, .gs-rise { animation: none; }
+  .gs-pulse, .gs-rise, .gs-md-in { animation: none; }
   .gs-collapse { transition: none; }
 }
 

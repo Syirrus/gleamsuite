@@ -9,6 +9,7 @@ import { copyText } from "@/lib/clipboard";
 import { runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
+import { StreamedMarkdown } from "./StreamedMarkdown";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
 
@@ -794,7 +795,7 @@ export function AIPanel({
             {output ? (
               <>
                 {verdict && <p className="mb-1 text-xs text-muted">What the model said:</p>}
-                <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-text">{output}</pre>
+                <StreamedMarkdown text={output} streaming={running} />
               </>
             ) : staged.length > 0 ? null : (
               <p className="text-sm text-muted">{running ? (mode === "agent" ? "" : "Thinking...") : verdict ? "" : mode === "agent" ? "The assistant lists the changes it wants to make. Nothing changes until you apply them." : "The answer appears here. You decide whether it goes into the file."}</p>

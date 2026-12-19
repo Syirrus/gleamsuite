@@ -20,7 +20,7 @@ APP_SECRET=$(rand 48)
 POSTGRES_PASSWORD=$(rand 24)
 PUBLIC_WEB_URL=http://localhost:3000
 PUBLIC_WS_URL=ws://localhost:4000/ws
-ALLOW_SIGNUP=true
+ALLOW_SIGNUP=false
 # Optional AI provider (can also be set later in Settings > AI):
 AI_PROVIDER=
 AI_MODEL=

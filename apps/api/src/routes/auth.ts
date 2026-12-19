@@ -2,7 +2,8 @@ import { cleanTheme } from "@gleamsuite/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
-import { db } from "../db";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { db, getSetting, setSetting } from "../db";
 import { SESSION_COOKIE, createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
 import { mailReady, sendResetLink } from "../mail";
 import { HttpError, hashPassword, id, rateLimiter, sha256, verifyPassword } from "../util";
@@ -17,19 +18,79 @@ const allowAttempt = rateLimiter(10, 10 * 60 * 1000);
 const allowAccount = rateLimiter(20, 10 * 60 * 1000);
 const allowSignups = rateLimiter(40, 60 * 60 * 1000);
 
+/** Whether anyone may create an account: what an admin chose in Settings, else the server's ALLOW_SIGNUP. */
+const signupOpen = async () => (await getSetting<{ open?: boolean }>("signup"))?.open ?? config.allowSignup;
+
+const sameText = (a: string, b: string) => {
+  const x = Buffer.from(sha256(a));
+  const y = Buffer.from(sha256(b));
+  return timingSafeEqual(x, y);
+};
+
 export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/status", async () => {
     const rows = await db.query<{ n: number }>("select count(*)::int as n from users");
     const first = (rows[0]?.n ?? 0) === 0;
-    return { signupOpen: config.allowSignup || first, firstUser: first, mail: await mailReady() };
+    return { signupOpen: first || (await signupOpen()), firstUser: first, setupCode: first && !!config.setupCode, mail: await mailReady() };
+  });
+
+  /** Admin: whether people may create their own accounts. */
+  app.get("/settings/signup", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    return { open: await signupOpen() };
+  });
+
+  app.put("/settings/signup", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const body = z.object({ open: z.boolean() }).parse(req.body);
+    await setSetting("signup", { open: body.open });
+    return { open: body.open };
+  });
+
+  /**
+   * Admin: makes an account for someone. With a password, the admin passes it on; without one, the person gets a
+   * link by email to choose their own (needs outgoing mail).
+   */
+  app.post("/users", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const body = z
+      .object({
+        name: z.string().trim().min(1).max(80),
+        email: z.string().trim().toLowerCase().email().max(254),
+        password: z.string().min(8, "Use at least 8 characters").max(200).optional(),
+      })
+      .parse(req.body);
+    if (!body.password && !(await mailReady())) throw new HttpError(400, "Outgoing mail is not set up, so no link can be sent. Give the account a password instead.");
+    if ((await db.query("select 1 from users where email = $1", [body.email]))[0]) throw new HttpError(409, "An account with that email already exists");
+    const userId = id();
+    // Without a password the account gets one nobody knows, until the person follows their link.
+    const hash = await hashPassword(body.password ?? randomBytes(32).toString("base64url"));
+    await db.query("insert into users (id, email, name, password_hash, is_admin, quota_bytes) values ($1, $2, $3, $4, false, $5)", [userId, body.email, body.name, hash, config.defaultQuotaBytes]);
+    let invited = false;
+    let mailError: string | null = null;
+    if (!body.password) {
+      try {
+        await sendResetLink({ id: userId, email: body.email, name: body.name }, me.name);
+        invited = true;
+      } catch (err) {
+        mailError = (err as Error).message;
+      }
+    }
+    const rows = await db.query("select * from users where id = $1", [userId]);
+    return { user: await toUser(rows[0]), invited, mailError };
   });
 
   app.post("/auth/register", async (req, reply) => {
-    const body = credentials.extend({ name: z.string().trim().min(1).max(80) }).parse(req.body);
+    const body = credentials.extend({ name: z.string().trim().min(1).max(80), setupCode: z.string().max(200).optional() }).parse(req.body);
     if (!allowAttempt(`register:${req.ip}`) || !allowSignups("all")) throw new HttpError(429, "Too many attempts. Try again later.");
     const count = await db.query<{ n: number }>("select count(*)::int as n from users");
     const first = (count[0]?.n ?? 0) === 0;
-    if (!config.allowSignup && !first) throw new HttpError(403, "Sign-ups are closed for this workspace");
+    if (!first && !(await signupOpen())) throw new HttpError(403, "Sign-ups are closed for this workspace. Ask a workspace admin for an account.");
+    // On a fresh install the first account is the admin: with a setup code set, only whoever installed it can take it.
+    if (first && config.setupCode && !sameText(body.setupCode?.trim() ?? "", config.setupCode)) throw new HttpError(403, "The setup code is not right. It is the SETUP_CODE value in the server's settings.");
     const existing = await db.query("select 1 from users where email = $1", [body.email]);
     if (existing.length) throw new HttpError(409, "An account with that email already exists");
     const userId = id();

@@ -54,6 +54,9 @@ export const config = {
     ? { baseUrl: env.STT_BASE_URL.replace(/\/+$/, "").replace(/\/v1$/, ""), model: env.STT_MODEL || "whisper-1", apiKey: env.STT_API_KEY || "" }
     : null,
   maxMediaBytes: 50 * 1024 ** 2,
-  allowSignup: env.ALLOW_SIGNUP !== "false",
+  /** Whether anyone may create an account once the first one exists, until an admin chooses in Settings. Off unless asked for. */
+  allowSignup: env.ALLOW_SIGNUP === "true",
+  /** When set, creating the first (admin) account needs this code. */
+  setupCode: (env.SETUP_CODE || "").trim(),
   sessionDays: 30,
 };

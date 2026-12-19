@@ -158,6 +158,13 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
   }, [id, popup, router]);
 
   const slide = slides[index];
+  // Going back shows the slide at once: its entrance is for arriving, not for returning.
+  const [seen, setSeen] = React.useState(index);
+  const [back, setBack] = React.useState(false);
+  if (seen !== index) {
+    setBack(index < seen);
+    setSeen(index);
+  }
   const scale = Math.min(size.w / SLIDE_W, size.h / SLIDE_H);
 
   return (
@@ -180,7 +187,7 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
             transformOrigin: "0 0",
           }}
         >
-          <div key={slide.id} className={slide.transition ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
+          <div key={slide.id} className={slide.transition && !back ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
             <SlideView slide={slide} master={master} number={index + 1} media="playable" />
           </div>
         </div>

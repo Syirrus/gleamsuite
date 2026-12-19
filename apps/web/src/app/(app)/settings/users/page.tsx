@@ -8,5 +8,6 @@ export default async function UsersPage() {
   if (!user.isAdmin) redirect("/settings");
   const data = await serverApi<{ users: User[] }>("/users");
   const mail = await serverApi<{ enabled: boolean }>("/mail/status");
-  return <UsersTable initial={data?.users ?? []} meId={user.id} mail={mail?.enabled === true} />;
+  const signup = await serverApi<{ open: boolean }>("/settings/signup");
+  return <UsersTable initial={data?.users ?? []} meId={user.id} mail={mail?.enabled === true} signupOpen={signup?.open === true} />;
 }

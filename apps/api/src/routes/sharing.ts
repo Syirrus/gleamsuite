@@ -50,7 +50,7 @@ export async function sharingRoutes(app: FastifyInstance) {
     const body = z.object({ email: z.string().trim().toLowerCase().email(), role: grantRole, notify: z.boolean().optional() }).parse(req.body);
     const { file } = await requireAccess(ctx, fileId, "owner");
     const users = await db.query("select id, email, name from users where email = $1", [body.email]);
-    if (!users[0]) throw new HttpError(404, "No account uses that email. Ask them to sign up first, or share a link instead.");
+    if (!users[0]) throw new HttpError(404, "No account uses that email. A workspace admin can add them under Settings > People, or share a link instead.");
     if (users[0].id === file.owner_id) throw new HttpError(400, "That person already owns this file");
     await db.query(
       `insert into permissions (file_id, user_id, role) values ($1, $2, $3)

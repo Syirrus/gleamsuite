@@ -33,7 +33,7 @@ web:
     limits: { memory: 768Mi }
 
 config:
-  allowSignup: "true"
+  allowSignup: "false"
   defaultQuotaBytes: "5368709120"
   s3Region: us-east-1
   s3Bucket: gleamsuite

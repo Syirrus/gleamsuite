@@ -7,7 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 /** Only same-site paths are allowed as a post-login destination. */
 const safeNext = (next: string | undefined) => (next && /^\/[A-Za-z0-9_-][^\\\s]*$/.test(next) ? next : "/drive");
 
-export function AuthForm({ mode, next, signupOpen, firstUser, mail }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean }) {
+export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean; setupCode?: boolean }) {
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const target = safeNext(next);
@@ -56,6 +56,11 @@ export function AuthForm({ mode, next, signupOpen, firstUser, mail }: { mode: "l
       <Field label="Password" hint={mode === "register" ? "At least 8 characters." : undefined}>
         <Input name="password" type="password" required minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
       </Field>
+      {mode === "register" && firstUser && setupCode && (
+        <Field label="Setup code" hint="The SETUP_CODE value from this server's settings (.env).">
+          <Input name="setupCode" required autoComplete="off" />
+        </Field>
+      )}
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

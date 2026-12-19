@@ -15,6 +15,8 @@ export function printSheet(store: SheetStore): boolean {
   for (let c = used.c1; c <= used.c2; c++) header += `<th>${colToName(c)}</th>`;
   rows.push(`${header}</tr>`);
   for (let r = used.r1; r <= used.r2; r++) {
+    // Rows a filter hides are not printed.
+    if (store.isHidden(r)) continue;
     let line = `<tr><th>${r + 1}</th>`;
     for (let c = used.c1; c <= used.c2; c++) {
       const shown = store.display(r, c);

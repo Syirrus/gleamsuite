@@ -43,6 +43,17 @@ class Client {
     expect(r.status).toBe(200);
     return Object.assign(c, { user: r.json.user as { id: string; isAdmin: boolean } });
   }
+
+  /** An account made by an admin, signed in with the password the admin chose. */
+  static async added(admin: Client, name: string) {
+    const email = `${name.toLowerCase()}@example.com`;
+    const made = await admin.req("POST", "/api/users", { name, email, password: "correct horse" });
+    expect(made.status).toBe(200);
+    const c = new Client();
+    const r = await c.req("POST", "/api/auth/login", { email, password: "correct horse" });
+    expect(r.status).toBe(200);
+    return Object.assign(c, { user: r.json.user as { id: string; isAdmin: boolean } });
+  }
 }
 
 async function upload(c: Client, name: string, data: Buffer, parentId: string | null = null) {
@@ -114,9 +125,16 @@ describe("api", () => {
 
   it("makes the first account the admin", async () => {
     ada = await Client.register("Ada");
-    bob = await Client.register("Bob");
     expect(ada.user.isAdmin).toBe(true);
+    // After the first account, sign-up is closed: people are added by an admin.
+    const stranger = await new Client().req("POST", "/api/auth/register", { name: "Eve", email: "eve@example.com", password: "correct horse" });
+    expect(stranger.status).toBe(403);
+    bob = await Client.added(ada, "Bob");
     expect(bob.user.isAdmin).toBe(false);
+    expect((await bob.req("POST", "/api/users", { name: "Mal", email: "mal@example.com", password: "correct horse" })).status).toBe(403);
+    // Without outgoing mail an account needs a password to pass on.
+    expect((await ada.req("POST", "/api/users", { name: "Cy", email: "cy@example.com" })).status).toBe(400);
+    expect((await ada.req("POST", "/api/users", { name: "Bob Again", email: "bob@example.com", password: "correct horse" })).status).toBe(409);
     expect((await new Client().req("GET", "/api/auth/me")).status).toBe(401);
     const bad = await new Client().req("POST", "/api/auth/login", { email: "ada@example.com", password: "wrong" });
     expect(bad.status).toBe(401);
@@ -262,5 +280,62 @@ describe("api", () => {
     expect(JSON.stringify(saved.json)).not.toContain("secret");
     expect((await bob.req("GET", "/api/ai/config")).json).toMatchObject({ configured: true, hasApiKey: false, baseUrl: null });
     expect((await ada.req("DELETE", "/api/settings/ai")).json.configured).toBe(false);
+  });
+
+  // One pass through what a release must not break: accounts, each kind of file, sharing, comments, trash, export.
+  it("smoke: a workspace from sign-up switch to shared files", async () => {
+    // The admin can open sign-up, and close it again.
+    expect((await bob.req("PUT", "/api/settings/signup", { open: true })).status).toBe(403);
+    expect((await ada.req("PUT", "/api/settings/signup", { open: true })).json.open).toBe(true);
+    expect((await new Client().req("GET", "/api/auth/status")).json).toMatchObject({ signupOpen: true, firstUser: false });
+    const cara = await Client.register("Cara");
+    expect(cara.user.isAdmin).toBe(false);
+    expect((await ada.req("PUT", "/api/settings/signup", { open: false })).json.open).toBe(false);
+    expect((await new Client().req("POST", "/api/auth/register", { name: "Dan", email: "dan@example.com", password: "correct horse" })).status).toBe(403);
+
+    // Every kind of file can be made, opened for editing, renamed and listed.
+    const made: Record<string, string> = {};
+    for (const kind of ["doc", "sheet", "slides"] as const) {
+      const file = (await cara.req("POST", "/api/files", { name: `Smoke ${kind}`, kind })).json.file;
+      expect(file.kind).toBe(kind);
+      made[kind] = file.id;
+      const ticket = await cara.req("POST", `/api/files/${file.id}/ticket`);
+      expect(ticket.status).toBe(200);
+      const live = connect(file.id, ticket.json.ticket);
+      await live.opened;
+      live.ws.close();
+      await live.closed;
+    }
+    expect((await cara.req("PATCH", `/api/files/${made.doc}`, { name: "Smoke renamed" })).status).toBe(200);
+    const listed = (await cara.req("GET", "/api/files")).json.files.map((f: { name: string }) => f.name);
+    expect(listed).toEqual(expect.arrayContaining(["Smoke renamed", "Smoke sheet", "Smoke slides"]));
+
+    // Sharing: nobody else gets in until asked, and then only as far as granted.
+    expect((await bob.req("GET", `/api/files/${made.doc}`)).status).toBe(404);
+    expect((await cara.req("PUT", `/api/files/${made.doc}/permissions`, { email: "bob@example.com", role: "commenter", notify: false })).status).toBe(200);
+    expect((await bob.req("GET", `/api/files/${made.doc}`)).json.file.role).toBe("commenter");
+    const comment = await bob.req("POST", `/api/files/${made.doc}/comments`, { body: "Looks good" });
+    expect(comment.status).toBe(200);
+    expect(JSON.stringify((await cara.req("GET", `/api/files/${made.doc}/comments`)).json)).toContain("Looks good");
+    // A collaborator sees who else is on the file, but not their email addresses or the share links.
+    const sharing = (await bob.req("GET", `/api/files/${made.doc}/sharing`)).json;
+    expect(JSON.stringify(sharing)).not.toContain("cara@example.com");
+
+    // Trash hides the file from everyone but its owner, and restoring brings it back.
+    expect((await cara.req("PATCH", `/api/files/${made.doc}`, { trashed: true })).status).toBe(200);
+    expect((await bob.req("GET", `/api/files/${made.doc}`)).status).toBe(404);
+    expect((await cara.req("PATCH", `/api/files/${made.doc}`, { trashed: false })).status).toBe(200);
+    expect((await bob.req("GET", `/api/files/${made.doc}`)).status).toBe(200);
+
+    // An upload with a made-up type never opens as a page of this site.
+    const done = await upload(cara, "note.txt", Buffer.from("<script>1</script>"));
+    expect(done.status).toBe(200);
+    const shown = await cara.req("GET", `/api/files/${done.json.file.id}/download?inline=1`);
+    expect(String(shown.res.headers["content-type"])).toMatch(/^text\/plain/);
+    expect(String(shown.res.headers["content-security-policy"])).toContain("sandbox");
+
+    // A deactivated account is signed out at once.
+    expect((await ada.req("PATCH", `/api/users/${cara.user.id}`, { disabled: true })).status).toBe(200);
+    expect((await cara.req("GET", "/api/auth/me")).status).toBe(401);
   });
 });

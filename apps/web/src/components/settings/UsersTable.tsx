@@ -7,7 +7,7 @@ import { api, errorMessage } from "@/lib/api";
 
 const GB = 1024 ** 3;
 
-export function UsersTable({ initial, meId, mail }: { initial: User[]; meId: string; mail: boolean }) {
+export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[]; meId: string; mail: boolean; signupOpen: boolean }) {
   const toast = useToast();
   const [users, setUsers] = React.useState(initial);
   const [draft, setDraft] = React.useState<Record<string, string>>({});
@@ -16,6 +16,40 @@ export function UsersTable({ initial, meId, mail }: { initial: User[]; meId: str
   const [password, setPassword] = React.useState("");
   const [show, setShow] = React.useState(false);
   const [closing, setClosing] = React.useState<User | null>(null);
+  const [open, setOpen] = React.useState(signupOpen);
+  const [adding, setAdding] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+
+  const setSignup = async (next: boolean) => {
+    setOpen(next);
+    try {
+      await api("/settings/signup", { method: "PUT", body: { open: next } });
+      toast(next ? "Anyone who can reach this address can now create an account" : "Sign-up is closed. Only admins add people.");
+    } catch (err) {
+      setOpen(!next);
+      toast(errorMessage(err), "error");
+    }
+  };
+
+  const addPerson = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    const typed = String(form.get("password") ?? "");
+    setBusy(true);
+    try {
+      const res = await api<{ user: User; invited: boolean; mailError: string | null }>("/users", {
+        body: { name: form.get("name"), email: form.get("email"), ...(typed ? { password: typed } : {}) },
+      });
+      setUsers((list) => [...list, res.user]);
+      setAdding(false);
+      if (res.mailError) toast(`The account was made, but the email was not sent: ${res.mailError}. Set a password for them instead.`, "error");
+      else toast(res.invited ? `${res.user.name} was sent a link to choose a password` : `Account made. Give ${res.user.name} the password yourself.`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const patch = async (id: string, body: object, done: string) => {
     try {
@@ -30,7 +64,19 @@ export function UsersTable({ initial, meId, mail }: { initial: User[]; meId: str
   return (
     <div className="space-y-3">
       <AIRequests />
-      <h2 className="pt-4 text-sm font-semibold">People</h2>
+      <div className="flex items-center justify-between gap-3 pt-4">
+        <h2 className="text-sm font-semibold">People</h2>
+        <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
+          Add a person
+        </Button>
+      </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-0.5" checked={open} onChange={(e) => void setSignup(e.target.checked)} />
+        <span>
+          Let people create their own account
+          <span className="block text-xs text-muted">Off: only admins add people. On: anyone who can reach this address can sign up.</span>
+        </span>
+      </label>
       <p className="text-sm text-muted">
         Set how much storage each person may use, change a password, or deactivate an account. A deactivated person is signed out and cannot
         sign in; their files and shares stay as they are, and the account can be reactivated. New accounts start with the DEFAULT_QUOTA_BYTES
@@ -121,6 +167,32 @@ export function UsersTable({ initial, meId, mail }: { initial: User[]; meId: str
         ))}
       </ul>
 
+      {adding && (
+        <Dialog open onClose={() => setAdding(false)} title="Add a person" width="max-w-sm">
+          <form className="space-y-4" onSubmit={addPerson}>
+            <Field label="Name">
+              <Input name="name" required maxLength={80} autoFocus autoComplete="off" />
+            </Field>
+            <Field label="Email">
+              <Input name="email" type="email" required autoComplete="off" />
+            </Field>
+            <Field
+              label="Password"
+              hint={mail ? "Leave empty to email them a link to choose their own." : "At least 8 characters. Pass it on yourself; they can change it under Settings."}
+            >
+              <Input name="password" type="password" minLength={8} required={!mail} autoComplete="new-password" />
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy}>
+                Add
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
       {setting && (
         <Dialog open onClose={() => setSetting(null)} title={`Set a new password for ${setting.name}`} width="max-w-sm">
           <form

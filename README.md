@@ -27,15 +27,24 @@ cd gleamsuite
 ./scripts/install.sh
 ```
 
-The script writes a `.env` with generated secrets and runs `docker compose up -d --build`, which starts Postgres, Redis, the API and the web app (uploaded files are kept on a Docker volume). Open <http://localhost:3000> and register: **the first account becomes the workspace admin**.
+The script writes a `.env` with generated secrets and runs `docker compose up -d --build`, which starts Postgres, Redis, the API and the web app (uploaded files are kept on a Docker volume). Open <http://localhost:3000> and register: **the first account becomes the workspace admin**. After that, sign-up is closed and you add people under Settings > People.
 
 Useful commands:
 
 ```bash
 docker compose logs -f        # follow logs
 docker compose down           # stop (data is kept in volumes)
-docker compose up -d --build  # upgrade after pulling new code
 ```
+
+### Updating
+
+```bash
+./scripts/backup.sh           # first, always
+git pull
+docker compose up -d --build
+```
+
+The database is brought up to date by itself when the API starts. Nothing in `.env` needs changing unless [CHANGELOG.md](CHANGELOG.md) says so for the version you are moving to. The version an install runs is shown at the bottom of Settings.
 
 ### Putting it on a domain
 
@@ -44,7 +53,6 @@ Browsers talk to two things: the web app (port 3000) and the collaboration WebSo
 ```bash
 PUBLIC_WEB_URL=https://suite.example.com
 PUBLIC_WS_URL=wss://suite.example.com/ws
-ALLOW_SIGNUP=false   # once your team has registered
 ```
 
 Caddy example:
@@ -186,7 +194,8 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
-| `ALLOW_SIGNUP` | `false` closes registration. |
+| `ALLOW_SIGNUP` | `true` lets anyone who can reach the address create an account. Off by default: after the first account, admins add people under Settings > People, where this can also be switched. |
+| `SETUP_CODE` | Optional. When set, creating the first (admin) account asks for this code. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
@@ -280,7 +289,8 @@ Please report vulnerabilities privately through GitHub security advisories rathe
 
 What an installer should know:
 
-- **The first account is the admin.** Create it right after installing, before the address is reachable by anyone else. Sign-up stays open after that unless `ALLOW_SIGNUP=false` is set.
+- **The first account is the admin.** Create it right after installing. If the address is reachable by others before you do, set `SETUP_CODE` in `.env`: the first sign-up then asks for it.
+- **After that, sign-up is closed.** Admins add people under Settings > People, with a password to pass on or, when outgoing mail is set up, a link by email. The same page can open sign-up to everyone.
 - **Use HTTPS on a network.** With a plain `http://` address, sign-in cookies travel unprotected. The API prints a warning at start-up when `PUBLIC_WEB_URL` is not HTTPS.
 - **Set both secrets.** `APP_SECRET` and `POSTGRES_PASSWORD` are required; `./scripts/install.sh` generates them. An install made by hand before the database password became required used `gleam`: put `POSTGRES_PASSWORD=gleam` in `.env` to keep it running, then change it.
 - **Removing access takes effect within a minute**, also for a document someone already has open.

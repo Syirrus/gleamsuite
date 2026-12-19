@@ -105,7 +105,8 @@ export function PivotDialog({ store, onClose }: { store: SheetStore; onClose: ()
       const row: Scalar[] = [];
       let any = false;
       for (let c = range.c1; c <= range.c2; c++) {
-        const v = store.getValue(r, c);
+        // A date is grouped and shown as the date the cell shows, not as the day number behind it.
+        const v = store.dateKindAt(r, c) ? store.display(r, c).text : store.getValue(r, c);
         if (v !== null) any = true;
         row.push(v);
       }

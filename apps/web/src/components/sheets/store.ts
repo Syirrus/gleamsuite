@@ -946,7 +946,8 @@ export class SheetStore {
     const sheetId = this.activeSheet;
     this.transact(() => {
       for (const { row, col, data } of this.existing(range, sheetId)) {
-        if (data.v) this.put(sheetId, row, col, { s: data.s });
+        // Rows a filter hides are left alone: clearing what is on screen must not empty what is not.
+        if (data.v && !this.isHidden(row)) this.put(sheetId, row, col, { s: data.s });
       }
     });
   }
@@ -968,6 +969,8 @@ export class SheetStore {
     const dense = rangeSize(range) <= DENSE_LIMIT;
     this.transact(() => {
       const merge = (row: number, col: number, data: CellData | undefined) => {
+        // Formatting goes to the rows on screen, not to rows a filter hides.
+        if (this.isHidden(row)) return;
         this.put(sheetId, row, col, { v: data?.v, s: patch ? (replace ? patch : { ...data?.s, ...patch }) : undefined });
       };
       if (dense) {

@@ -74,11 +74,20 @@ export async function sendMail(message: MailMessage, settings?: StoredMail | nul
 export const workspaceName = async () => (await getSetting<{ workspaceName?: string }>("branding"))?.workspaceName?.trim() || "GleamSuite";
 
 /** Emails a link that lets the person choose a new password. It works once, for one hour, and replaces earlier links. */
-export async function sendResetLink(user: { id: string; email: string; name: string }): Promise<void> {
+export async function sendResetLink(user: { id: string; email: string; name: string }, invitedBy?: string): Promise<void> {
   const token = randomBytes(32).toString("base64url");
   await db.query("delete from password_resets where user_id = $1 or expires_at < now()", [user.id]);
-  await db.query("insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + interval '1 hour')", [sha256(token), user.id]);
+  // An invitation waits in an inbox longer than a reset someone just asked for.
+  await db.query(`insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, now() + interval '${invitedBy ? "7 days" : "1 hour"}')`, [sha256(token), user.id]);
   const name = await workspaceName();
+  if (invitedBy) {
+    await sendMail({
+      to: user.email,
+      subject: `${invitedBy} added you to ${name}`,
+      text: `Hello ${user.name},\n\n${invitedBy} made an account for you on ${name}. Choose your password with this link; it works once, for seven days:\n\n${config.publicWebUrl}/reset?token=${token}\n\nAfter that, sign in with ${user.email}.`,
+    });
+    return;
+  }
   await sendMail({
     to: user.email,
     subject: `Reset your ${name} password`,

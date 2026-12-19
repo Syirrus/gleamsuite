@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { extractText, type FileKind } from "@gleamsuite/core";
 import { CLOSE_RELOAD, Room } from "@gleamsuite/core/sync";
+import type * as Y from "yjs";
 import { config } from "./config";
 import { db } from "./db";
 import { id } from "./util";
@@ -84,27 +85,47 @@ async function load(fileId: string): Promise<Entry | null> {
       entry.dirty = true;
       entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
     },
-    onEmpty: function retire() {
-      void persist(fileId, entry).then(() => {
-        // Saving failed: keep the document in memory and try again, instead of dropping the edits.
-        if (entry.dirty) {
-          entry.timer ??= setTimeout(() => {
-            entry.timer = null;
-            if (entry.room.size === 0) retire();
-          }, 15_000);
-          return;
-        }
-        if (entry.room.size === 0 && rooms.get(fileId) === entry) {
-          rooms.delete(fileId);
-          sub?.unsubscribe(channel(fileId)).catch(() => {});
-          entry.room.destroy();
-        }
-      });
-    },
+    onEmpty: () => retire(fileId, entry),
   });
   rooms.set(fileId, entry);
   if (sub) await sub.subscribe(channel(fileId));
   return entry;
+}
+
+/** Saves a document no one has open any more and lets it go from memory. */
+function retire(fileId: string, entry: Entry): void {
+  void persist(fileId, entry).then(() => {
+    // Saving failed: keep the document in memory and try again, instead of dropping the edits.
+    if (entry.dirty) {
+      entry.timer ??= setTimeout(() => {
+        entry.timer = null;
+        if (entry.room.size === 0) retire(fileId, entry);
+      }, 15_000);
+      return;
+    }
+    if (entry.room.size === 0 && rooms.get(fileId) === entry) {
+      rooms.delete(fileId);
+      sub?.unsubscribe(channel(fileId)).catch(() => {});
+      entry.room.destroy();
+    }
+  });
+}
+
+/**
+ * Changes a document on the server, as one more editor would: people who have it open see the change arrive and keep
+ * their own edits. A version of the document as it was is saved first, so the change can be taken back; its id is
+ * returned.
+ */
+export async function editDocument(fileId: string, userId: string, label: string, change: (doc: Y.Doc) => void): Promise<string> {
+  const entry = await getRoom(fileId);
+  if (!entry) throw new Error("The document was not found");
+  await persist(fileId, entry);
+  const versionId = await saveVersion(fileId, Buffer.from(entry.room.encodeState()), label, userId);
+  entry.room.doc.transact(() => change(entry.room.doc));
+  entry.lastEditor = userId;
+  await persist(fileId, entry);
+  if (entry.room.size === 0) retire(fileId, entry);
+  return versionId;
 }
 
 export async function getRoom(fileId: string): Promise<Entry | null> {
@@ -158,9 +179,10 @@ async function persist(fileId: string, entry: Entry): Promise<void> {
   }
 }
 
-export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null): Promise<void> {
+export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null): Promise<string> {
+  const versionId = id();
   await db.query("insert into file_versions (id, file_id, label, size, snapshot, created_by) values ($1, $2, $3, $4, $5, $6)", [
-    id(),
+    versionId,
     fileId,
     label,
     state.length,
@@ -175,6 +197,7 @@ export async function saveVersion(fileId: string, state: Buffer, label: string |
      )`,
     [fileId, MAX_AUTO_VERSIONS],
   );
+  return versionId;
 }
 
 /** Latest state of a document, flushing pending edits first. */

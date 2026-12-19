@@ -6,7 +6,7 @@ import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, 
 import { Button, Dialog, IconButton, Input, Select, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
-import { runAgentStep, runAI } from "@/lib/ai";
+import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
@@ -16,7 +16,8 @@ const IMAGES_KEY = "gleamsuite.ai.images";
 const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n));
 
 /** Markup taken off a line so it reads as plain words in the one-line preview. */
-const plainLine = (line: string) => line.replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim();
+// Underscores inside a word, as in a tool name, are kept; those used for emphasis go.
+const plainLine = (line: string) => line.replace(/[*`#>]+|(?<!\w)_+|_+(?!\w)/g, "").replace(/\s+/g, " ").trim();
 
 /**
  * The line that sums up where the reasoning is: the latest heading the model wrote, such as "**Reading the file**",
@@ -414,7 +415,8 @@ export function AIPanel({
             result = proposed.length ? agent.preview(proposed.map((p) => p.call)).text : "Nothing is proposed yet, so the file is unchanged.";
             setActivity((a) => [...a, "Checked the result of its proposed changes"]);
           } else if (isReadTool(call.name)) {
-            result = await agent.read(call);
+            // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
+            result = HISTORY_TOOLS.includes(call.name) && config.module !== "drive" ? await readHistory(collab.fileId, call) : await agent.read(call);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             const did =
               call.name === "open_item" ? result.replace(" on the user's screen", "")
@@ -423,6 +425,10 @@ export function AIPanel({
               : call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
               : call.name === "trace_cell" ? `Traced ${String(call.arguments.cell)}`
               : call.name === "read_workbook" ? "Looked over every tab"
+              : call.name === "look_at_images" ? `Looked at ${[call.arguments.items].flat().length === 1 ? "1 picture" : `${[call.arguments.items].flat().length} pictures`}`
+              : call.name === "read_comments" ? "Read the comments"
+              : call.name === "list_versions" ? "Looked at the version history"
+              : call.name === "read_version" ? `Read saved version ${String(call.arguments.version)}`
               : `Read ${String(what)}`;
             setActivity((a) => [...a, did]);
           } else {

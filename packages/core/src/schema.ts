@@ -262,15 +262,33 @@ export function layoutElements(layout: SlideLayout): SlideElement[] {
   }
 }
 
-/** Builds the Y.Map for a new slide. Must be inserted into a document before reading. */
-export function createSlide(layout: SlideLayout): Y.Map<unknown> {
+/**
+ * The largest font size, at most `max`, at which text should fit a box: a rough measure, with an average character
+ * about half the font size wide.
+ */
+export function fittingFontSize(text: string, w: number, h: number, max: number, min = 12, lineHeight = 1.3): number {
+  for (let size = max; size > min; size--) {
+    const perLine = Math.max(1, Math.floor(w / (size * 0.52)));
+    const lines = text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / perLine)), 0);
+    if (lines * size * lineHeight <= h) return size;
+  }
+  return min;
+}
+
+/** Builds the Y.Map for a new slide, with its placeholders' text when given. Must be inserted into a document before reading. */
+export function createSlide(layout: SlideLayout, fill?: { title?: string; body?: string; notes?: string }): Y.Map<unknown> {
   const slide = new Y.Map<unknown>();
   slide.set("id", newId());
   slide.set("layout", layout);
   slide.set("background", "");
-  slide.set("notes", "");
+  slide.set("notes", fill?.notes ?? "");
   const elements = new Y.Map<SlideElement>();
-  for (const e of layoutElements(layout)) elements.set(e.id, e);
+  for (const e of layoutElements(layout)) {
+    const text = e.role === "title" ? fill?.title : e.role === "body" ? fill?.body : undefined;
+    // Long text is made smaller so all of it shows inside its box.
+    const fontSize = text && e.fontSize ? fittingFontSize(text, e.w, e.h, e.fontSize) : e.fontSize;
+    elements.set(e.id, text === undefined ? e : { ...e, text, fontSize });
+  }
   slide.set("elements", elements);
   return slide;
 }

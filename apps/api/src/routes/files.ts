@@ -3,12 +3,28 @@ import type { FastifyInstance } from "fastify";
 import { ZipFile } from "yazl";
 import * as Y from "yjs";
 import { z } from "zod";
-import { DOC_FRAGMENT, createInitialState, extractText, isEditorKind, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
+import {
+  DOC_FRAGMENT,
+  SHEETS_CELLS,
+  SHEETS_TABS,
+  SLIDES_LIST,
+  cellKey,
+  createInitialState,
+  createSlide,
+  extractText,
+  isEditorKind,
+  parseCellKey,
+  type CellData,
+  type FileKind,
+  type FileMeta,
+  type Role,
+  type SheetTab,
+} from "@gleamsuite/core";
 import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
 import { db } from "../db";
-import { currentState, noteEditor, replaceState, saveVersion } from "../rooms";
+import { currentState, editDocument, noteEditor, replaceState, saveVersion } from "../rooms";
 import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
@@ -680,6 +696,86 @@ export async function fileRoutes(app: FastifyInstance) {
     if (!state) throw new HttpError(400, "This file has no content yet");
     await saveVersion(fileId, state, body.label || `Saved ${new Date().toISOString().slice(0, 16).replace("T", " ")}`, ctx.user?.id ?? null);
     return { ok: true };
+  });
+
+  /**
+   * Adds to the end of a document, spreadsheet or presentation and never changes what is there: text after the last
+   * paragraph, rows below the last filled row, or a slide after the last one. People who have the file open see it
+   * arrive. A version of the file as it was is saved first, and its id returned, so the addition can be taken back.
+   */
+  app.post("/files/:id/append", { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const body = z
+      .object({
+        /** Documents: what to add, as an encoded document whose content goes after the last paragraph. */
+        state: z.string().max(900_000).optional(),
+        /** Spreadsheets: rows of cell values, and the tab they go on (the first tab when not named). */
+        rows: z.array(z.array(z.string().max(5_000)).max(50)).min(1).max(1_000).optional(),
+        sheet: z.string().max(200).optional(),
+        /** Presentations: the new slide's title, body text and speaker notes. */
+        slide: z.object({ title: z.string().max(300), body: z.string().max(5_000).optional(), notes: z.string().max(10_000).optional() }).optional(),
+      })
+      .parse(req.body);
+    const { file } = await requireAccess(ctx, fileId, "editor");
+    if (file.trashed_at) throw new HttpError(400, "This file is in the trash");
+    const label = "Before the assistant added to it";
+    let added: number;
+    let versionId: string;
+    if (file.kind === "doc") {
+      if (!body.state) throw new HttpError(400, "Send the text to add");
+      const extra = new Y.Doc();
+      try {
+        Y.applyUpdate(extra, new Uint8Array(Buffer.from(body.state, "base64")));
+      } catch {
+        throw new HttpError(400, "The text to add could not be read");
+      }
+      const blocks = extra.getXmlFragment(DOC_FRAGMENT).toArray();
+      if (!blocks.length) throw new HttpError(400, "The text to add is empty");
+      await assertQuota(user.id, body.state.length);
+      versionId = await editDocument(fileId, user.id, label, (doc) => {
+        const content = doc.getXmlFragment(DOC_FRAGMENT);
+        content.insert(content.length, blocks.map((b) => b.clone() as Y.XmlElement | Y.XmlText));
+      });
+      added = blocks.length;
+    } else if (file.kind === "sheet") {
+      if (!body.rows) throw new HttpError(400, "Send the rows to add");
+      await assertQuota(user.id, JSON.stringify(body.rows).length);
+      let missing = false;
+      versionId = await editDocument(fileId, user.id, label, (doc) => {
+        const tabs = doc.getArray<SheetTab>(SHEETS_TABS).toArray();
+        const wanted = body.sheet?.trim().toLowerCase();
+        const tab = wanted ? tabs.find((t) => t.name.toLowerCase() === wanted) : tabs[0];
+        if (!tab) {
+          missing = true;
+          return;
+        }
+        const cells = doc.getMap<CellData>(SHEETS_CELLS);
+        let last = -1;
+        for (const [key, cell] of cells) {
+          const at = parseCellKey(key);
+          if (at?.sheetId === tab.id && cell.v !== undefined && cell.v !== "") last = Math.max(last, at.row);
+        }
+        body.rows!.forEach((row, r) =>
+          row.forEach((v, c) => {
+            if (v !== "") cells.set(cellKey(tab.id, last + 1 + r, c), { v });
+          }),
+        );
+      });
+      if (missing) throw new HttpError(400, body.sheet ? `There is no tab named "${body.sheet}"` : "The spreadsheet has no tabs");
+      added = body.rows.length;
+    } else if (file.kind === "slides") {
+      if (!body.slide) throw new HttpError(400, "Send the slide to add");
+      const { title, body: text, notes } = body.slide;
+      versionId = await editDocument(fileId, user.id, label, (doc) => {
+        doc.getArray(SLIDES_LIST).push([createSlide(text ? "title-content" : "section", { title, body: text ?? "", notes: notes ?? "" })]);
+      });
+      added = 1;
+    } else {
+      throw new HttpError(400, "Only documents, spreadsheets and presentations can be added to");
+    }
+    return { ok: true, versionId, added };
   });
 
   app.post("/files/:id/versions/:versionId/restore", async (req) => {

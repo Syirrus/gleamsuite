@@ -1,5 +1,6 @@
 "use client";
 import type { AIAgentMessage, AIModule, AIStreamEvent, AIToolCall, AITaskId, AITaskInput } from "@gleamsuite/core";
+import { api } from "./api";
 
 /**
  * Runs an AI task and streams the answer. Resolves with the full text.
@@ -125,4 +126,59 @@ export async function runAgentStep(
     }
   }
   return step;
+}
+
+/** The read steps that look at a file's comments and saved versions. */
+export const HISTORY_TOOLS = ["read_comments", "list_versions", "read_version"];
+
+/** Answers one of `HISTORY_TOOLS` for a file, as the text the assistant reads. */
+export async function readHistory(fileId: string, call: AIToolCall): Promise<string> {
+  const what = call.name === "read_comments" ? "comments" : call.name === "list_versions" ? "versions" : "version";
+  const version = Number(call.arguments.version);
+  if (what === "version" && !(Number.isInteger(version) && version >= 1)) throw new Error("version must be a number from list_versions.");
+  const { text } = await api<{ text: string }>("/ai/history", { body: { id: fileId, what, ...(what === "version" ? { version } : {}) } });
+  return text;
+}
+
+/** Image files the assistant can look at: what browsers can open. */
+export const PICTURE_FILE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
+
+/** The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. */
+const PICTURE_SIDE = 1024;
+
+/** Shrinks a picture in the browser and returns it as a JPEG data URL. */
+async function shrinkPicture(blob: Blob): Promise<string> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+  } catch {
+    throw new Error("this browser cannot open this kind of picture.");
+  }
+  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("the picture could not be prepared.");
+  // Transparent areas become white rather than black.
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  for (const quality of [0.85, 0.7, 0.5]) {
+    const url = canvas.toDataURL("image/jpeg", quality);
+    if (url.length < 1_900_000) return url;
+  }
+  throw new Error("the picture is too detailed to send.");
+}
+
+/** Asks the model what a picture in Drive shows; `question` adds something to check. */
+export async function describePicture(fileId: string, question?: string): Promise<string> {
+  const res = await fetch(`/api/files/${fileId}/download`, { credentials: "same-origin" });
+  if (!res.ok) throw new Error(`the picture could not be downloaded (${res.status}).`);
+  const blob = await res.blob();
+  if (blob.size > 60 * 1024 ** 2) throw new Error("the picture is too large to look at.");
+  const image = await shrinkPicture(blob);
+  const { text } = await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}) } });
+  return text;
 }

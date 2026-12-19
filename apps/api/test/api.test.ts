@@ -8,7 +8,7 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { buildApp } from "../src/app";
 import { flushAll } from "../src/rooms";
-import { DOC_FRAGMENT } from "@gleamsuite/core";
+import { DOC_FRAGMENT, SHEETS_CELLS, SLIDES_LIST, cellKey } from "@gleamsuite/core";
 
 let app: FastifyInstance;
 let port: number;
@@ -190,6 +190,17 @@ describe("api", () => {
     expect((await ada.req("GET", "/api/files")).json.files.map((f: any) => f.id)).toContain(folder.id);
   });
 
+  it("lists a file's saved versions for the assistant, only to people who can see it", async () => {
+    const doc = (await ada.req("POST", "/api/files", { name: "History test", kind: "sheet" })).json.file;
+    const none = await ada.req("POST", "/api/ai/history", { id: doc.id, what: "versions" });
+    expect(none.json.text).toContain("no saved versions");
+    expect((await ada.req("POST", `/api/files/${doc.id}/versions`, { label: "First draft" })).status).toBe(200);
+    const list = await ada.req("POST", "/api/ai/history", { id: doc.id, what: "versions" });
+    expect(list.json.text).toContain('1. ');
+    expect(list.json.text).toContain('named "First draft"');
+    expect((await bob.req("POST", "/api/ai/history", { id: doc.id, what: "versions" })).status).toBeGreaterThanOrEqual(403);
+  });
+
   it("creates a document that starts with content, and refuses anything else", async () => {
     const made = new Y.Doc();
     const para = new Y.XmlElement("paragraph");
@@ -209,6 +220,53 @@ describe("api", () => {
     expect((await ada.req("POST", "/api/files", { name: "Junk", kind: "doc", state: Buffer.from("not a document").toString("base64") })).status).toBe(400);
     const empty = Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString("base64");
     expect((await ada.req("POST", "/api/files", { name: "Empty", kind: "doc", state: empty })).status).toBe(400);
+  });
+
+  it("adds to the end of a file, keeps what was there, and can take the addition back", async () => {
+    const block = (text: string) => {
+      const d = new Y.Doc();
+      const p = new Y.XmlElement("paragraph");
+      p.insert(0, [new Y.XmlText(text)]);
+      d.getXmlFragment(DOC_FRAGMENT).insert(0, [p]);
+      return Buffer.from(Y.encodeStateAsUpdate(d)).toString("base64");
+    };
+    const stateOf = async (fileId: string) => {
+      const saved = await ada.req("GET", `/api/files/${fileId}/state`);
+      const back = new Y.Doc();
+      Y.applyUpdate(back, new Uint8Array(saved.res.rawPayload));
+      return back;
+    };
+
+    const doc = (await ada.req("POST", "/api/files", { name: "Recipes", kind: "doc", state: block("Pancakes") })).json.file;
+    const added = await ada.req("POST", `/api/files/${doc.id}/append`, { state: block("Lemon cake") });
+    expect(added.status).toBe(200);
+    const text = (await stateOf(doc.id)).getXmlFragment(DOC_FRAGMENT).toString();
+    expect(text.indexOf("Pancakes")).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf("Lemon cake")).toBeGreaterThan(text.indexOf("Pancakes"));
+    expect((await ada.req("POST", `/api/files/${doc.id}/versions/${added.json.versionId}/restore`)).status).toBe(200);
+    expect((await stateOf(doc.id)).getXmlFragment(DOC_FRAGMENT).toString()).not.toContain("Lemon cake");
+
+    const sheet = (await ada.req("POST", "/api/files", { name: "Shopping", kind: "sheet" })).json.file;
+    await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["Item", "Qty"], ["Flour", "2"]] });
+    await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["Eggs", "6"]] });
+    const cells = (await stateOf(sheet.id)).getMap<{ v?: string }>(SHEETS_CELLS);
+    expect([0, 1, 2].map((r) => cells.get(cellKey("s1", r, 0))?.v)).toEqual(["Item", "Flour", "Eggs"]);
+    expect((await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["x"]], sheet: "Nope" })).status).toBe(400);
+
+    const deck = (await ada.req("POST", "/api/files", { name: "Talk", kind: "slides" })).json.file;
+    expect((await ada.req("POST", `/api/files/${deck.id}/append`, { slide: { title: "Lemon cake", body: "Zest two lemons" } })).status).toBe(200);
+    const slides = (await stateOf(deck.id)).getArray<Y.Map<unknown>>(SLIDES_LIST);
+    expect(slides.length).toBe(2);
+    expect(JSON.stringify(slides.get(1).toJSON())).toContain("Zest two lemons");
+
+    // The wrong kind of addition, a folder, and someone who may only look are all refused.
+    expect((await ada.req("POST", `/api/files/${doc.id}/append`, { rows: [["x"]] })).status).toBe(400);
+    const folder = (await ada.req("POST", "/api/files", { name: "Box", kind: "folder" })).json.file;
+    expect((await ada.req("POST", `/api/files/${folder.id}/append`, { rows: [["x"]] })).status).toBe(400);
+    const link = (await ada.req("POST", `/api/files/${doc.id}/links`, { role: "viewer" })).json.link;
+    const guest = new Client();
+    expect((await guest.req("POST", `/api/links/${link.token}/access`)).status).toBe(200);
+    expect([401, 403]).toContain((await guest.req("POST", `/api/files/${doc.id}/append`, { state: block("Hacked") })).status);
   });
 
   it("applies roles from grants, folders and links", async () => {

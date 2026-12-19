@@ -2,7 +2,12 @@
 
 An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and **Slides** with real-time collaboration, sharing, version history, comments and a pluggable AI layer. MIT licensed.
 
-> **Status: early (0.1).** The core works end to end and is covered by tests, but this is not a drop-in replacement for a mature office suite yet. See [What is and is not here](#what-is-and-is-not-here) before relying on it.
+> **Status: early (0.1). Expect bugs.** GleamSuite is built and maintained by one person. The core works end to end and is covered by tests, but it is new, and it will have bugs that have not been found yet.
+>
+> - **Keep backups**, and do not make it the only copy of anything you cannot afford to lose. See [Backing up](#backing-up).
+> - **Keep it off the open internet for now.** Run it on your own network or behind a VPN such as Tailscale. See [Security](#security).
+> - It is not a drop-in replacement for a mature office suite. See [What is and is not here](#what-is-and-is-not-here).
+> - It comes as is, with no warranty ([MIT license](#license)). Found a bug? [Tell me](#reporting-bugs).
 
 ## Features
 
@@ -281,9 +286,19 @@ Honest scope for 0.1, so you know what you are forking:
 3. Run `npm run lint && npm run typecheck && npm test`.
 4. Open a pull request describing what changed and why.
 
-Good first areas: more spreadsheet functions, cross-tab references, structural suggestions in Docs, SSO.
+Good first areas: more spreadsheet functions, structural suggestions in Docs, SSO.
+
+## Reporting bugs
+
+Open a GitHub issue and say what you did, what you expected and what happened, with the version from the bottom of Settings. A file that shows the problem helps most, if it holds nothing private. This is a spare-time project: reports are read and fixes come when they can, with no promised response time.
 
 ## Security
+
+**Where this stands.** The code has had one security review, by its author, and no outside audit. Problems that review found were fixed; others will exist. Until it has had more eyes on it:
+
+- Run it on a network you control, or behind a VPN (Tailscale, WireGuard), not on a public address.
+- If it must be reachable from the internet, put it behind HTTPS, keep sign-up closed, set `SETUP_CODE` before the first start, and keep it updated.
+- Back up before every update.
 
 Please report vulnerabilities privately through GitHub security advisories rather than public issues.
 

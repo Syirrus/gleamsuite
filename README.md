@@ -137,19 +137,19 @@ GleamSuite only sends mail. It has no inbox.
 
 ## The assistant in Drive
 
-**Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "rename these by what they are about").
+**Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "which of these photos have cats? Move them into a folder called Cats").
 
-- **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations and plain text files. PDFs, images and Office uploads cannot be read.
-- **Changing is shown first.** Making folders, moving, copying, renaming and moving to the trash are proposed, shown as the folder would look, and made only when you approve. **Undo assistant changes** takes the last batch back.
-- It cannot delete anything for good, change sharing, or edit a file that is not open. To edit a file, open it and ask its own assistant.
+- **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations and plain text files, with their comments and saved versions. It can look at pictures (JPG, PNG, GIF, WebP and others) and say what each one shows, if the AI model can see images: the connection test in **Settings > AI** shows whether it can. PDFs and Office uploads cannot be read.
+- **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. **Undo assistant changes** takes the last batch back.
+- It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
 Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it.
 
 ## The assistant and your privacy
 
-Whatever the assistant works with is sent to the AI service set in **Settings > AI**: the file you have open, files you attach, and files it reads in Drive. That is only private if you run the model yourself (LM Studio, Ollama or another service on your own machines). With any other provider, assume what the assistant reads is in someone else's hands. With no AI service set, nothing is sent anywhere.
+Whatever the assistant works with is sent to the AI service set in **Settings > AI**: the file you have open, files you attach, and files and pictures it reads in Drive. That is only private if you run the model yourself (LM Studio, Ollama or another service on your own machines). With any other provider, assume what the assistant reads is in someone else's hands. With no AI service set, nothing is sent anywhere.
 
-An admin can turn on **Keep other files on this network** in **Settings > AI**. Attaching files and reading files in Drive then only work while the AI service is on this machine or the local network. The file you have open is still sent when you ask its assistant.
+An admin can turn on **Keep other files on this network** in **Settings > AI**. Attaching files, reading files and their comments and versions, and looking at pictures in Drive then only work while the AI service is on this machine or the local network. The file you have open is still sent when you ask its assistant.
 
 ## Opening Office, PDF and Markdown files
 

@@ -103,6 +103,8 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         // Out of the way of what was just opened; the pill shows it is still there.
         setVisible(false);
       },
+      readText: async (ids) =>
+        ids.length ? (await api<{ files: { id: string; readable: boolean; text: string; truncated: boolean }[] }>("/ai/read", { body: { ids } })).files : [],
       search: async (text) => (await api<{ files: { id: string }[] }>(`/files?q=${encodeURIComponent(text)}`)).files.map((f) => f.id),
     });
   }, [session, load, router]);

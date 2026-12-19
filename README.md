@@ -135,9 +135,21 @@ An admin can connect a mail server (SMTP) in **Settings > Mail**, or set `SMTP_U
 
 GleamSuite only sends mail. It has no inbox.
 
-## Organising Drive with the assistant
+## The assistant in Drive
 
-**Organise** in Drive opens the assistant for the folder you are looking at. Describe what you want ("put the spreadsheets in a folder called Finance"); it proposes folders, moves and renames, shows the folder as it would look, and changes nothing until you approve. It sees names and kinds only, never file contents. It can move items to the trash but not delete them, and it cannot change sharing. **Undo assistant changes** takes the last batch back.
+**Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "rename these by what they are about").
+
+- **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations and plain text files. PDFs, images and Office uploads cannot be read.
+- **Changing is shown first.** Making folders, moving, copying, renaming and moving to the trash are proposed, shown as the folder would look, and made only when you approve. **Undo assistant changes** takes the last batch back.
+- It cannot delete anything for good, change sharing, or edit a file that is not open. To edit a file, open it and ask its own assistant.
+
+Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it.
+
+## The assistant and your privacy
+
+Whatever the assistant works with is sent to the AI service set in **Settings > AI**: the file you have open, files you attach, and files it reads in Drive. That is only private if you run the model yourself (LM Studio, Ollama or another service on your own machines). With any other provider, assume what the assistant reads is in someone else's hands. With no AI service set, nothing is sent anywhere.
+
+An admin can turn on **Keep other files on this network** in **Settings > AI**. Attaching files and reading files in Drive then only work while the AI service is on this machine or the local network. The file you have open is still sent when you ask its assistant.
 
 ## Opening Office, PDF and Markdown files
 

@@ -245,6 +245,8 @@ export function createDriveAgent(opts: {
   onApplied: (undo: DriveOp[], count: number) => void | Promise<void>;
   /** Shows a file or folder to the user. */
   onOpen: (item: TreeItem) => void;
+  /** The text inside files, by id. */
+  readText: (ids: string[]) => Promise<{ id: string; readable: boolean; text: string; truncated: boolean }[]>;
   /** Ids of the user's files whose name or contents match the words. */
   search: (text: string) => Promise<string[]>;
 }): AgentConfig {
@@ -278,6 +280,29 @@ export function createDriveAgent(opts: {
         const found = numbered.map((item, n) => ({ item, n: n + 1 })).filter((x) => hits.has(x.item.id));
         if (!found.length) return `None of the listed items has "${text}" in its name or contents.`;
         return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${base.pathOf(x.item.id)}`).join("\n")}`;
+      }
+      if (call.name === "read_items") {
+        const raw = Array.isArray(call.arguments.items) ? call.arguments.items : [call.arguments.items];
+        const picked = [...new Set(raw.map(Number))];
+        if (!picked.length || picked.some((i) => !Number.isInteger(i) || !numbered[i - 1])) return fail(`items must be numbers from 1 to ${numbered.length}.`);
+        if (picked.length > 5) return fail("Read at most 5 files in one call.");
+        const files = picked.map((i) => numbered[i - 1]!);
+        const read = await opts.readText(files.filter((f) => f.kind !== "folder").map((f) => f.id)).catch((err: unknown) => (err instanceof Error ? err.message : "The files could not be read."));
+        // The admin can keep file contents away from outside AI services; the model is told, so it can say so.
+        if (typeof read === "string") return fail(`${read} Work from names and kinds, or tell the user with cannot_do.`);
+        const texts = new Map(read.map((t) => [t.id, t]));
+        return files
+          .map((f, n) => {
+            const t = texts.get(f.id);
+            const head = `#${picked[n]} ${base.pathOf(f.id)}`;
+            if (f.kind === "folder") return `${head}: a folder; read the files inside it instead.`;
+            if (!t?.readable) return `${head}: this kind of file cannot be read (only documents, spreadsheets, presentations and plain text can).`;
+            if (!t.text.trim()) return `${head}: empty.`;
+            // A file cannot close its own block and pose as something else.
+            const safe = t.text.replace(/<\/?file_content\b/gi, "<\u200bfile_content");
+            return `${head}${t.truncated ? " (only the first part)" : ""}:\n<file_content>\n${safe}\n</file_content>`;
+          })
+          .join("\n\n");
       }
       return fail("There is nothing to read here.");
     },

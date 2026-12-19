@@ -56,6 +56,12 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
         <div className="font-medium">{status.configured ? `Active: ${PROVIDERS[status.provider!].label} · ${status.model}` : "AI is off"}</div>
         <p className="mt-1 text-muted">{sourceText}</p>
         {status.configured && (
+          <p className="mt-2 text-muted">
+            Whatever the assistant works with is sent to this service. That is only private if you run the model yourself; with any other
+            provider, assume it is in someone else&apos;s hands.
+          </p>
+        )}
+        {status.configured && (
           <ul className="mt-3 space-y-1">
             {status.caps ? (
               <>
@@ -94,9 +100,10 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           <span>
             <span className="font-medium">Keep other files on this network</span>
             <span className="block text-muted">
-              People can attach other Drive files to an assistant request as reference material. With this on, that only works while the AI
-              service runs on this machine or the local network, so file contents are never sent to an outside service.
-              {status.refsLocalOnly && !status.refsAllowed && " The current service is outside this network, so attaching is switched off."}
+              People can attach other Drive files to an assistant request, and the assistant in Drive can read files to sort, rename or
+              summarise them. With this on, both only work while the AI service runs on this machine or the local network. The file a
+              person has open is still sent when they ask its assistant.
+              {status.refsLocalOnly && !status.refsAllowed && " The current service is outside this network, so attaching and reading are switched off."}
             </span>
           </span>
         </label>

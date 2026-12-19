@@ -360,6 +360,7 @@ export function AIPanel({
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             const did =
               call.name === "open_item" ? result.replace(" on the user's screen", "")
+              : call.name === "read_items" ? `Read ${[call.arguments.items].flat().length === 1 ? "1 file" : `${[call.arguments.items].flat().length} files`}`
               : call.name === "find_items" ? `Searched names and contents for "${String(call.arguments.text ?? "")}"`
               : call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
               : call.name === "trace_cell" ? `Traced ${String(call.arguments.cell)}`

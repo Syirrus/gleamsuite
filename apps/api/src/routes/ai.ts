@@ -66,6 +66,27 @@ const REF_CHARS_EACH = 20_000;
 const REF_CHARS_ALL = 60_000;
 const TEXT_UPLOAD = /\.(md|markdown|txt|csv|tsv|json|log|xml|html?|ya?ml)$/i;
 
+/** The text inside one file, cut to `cap` characters. Uploads other than plain text cannot be read. */
+async function fileText(row: FileRow, cap: number): Promise<{ text: string; truncated: boolean; readable: boolean }> {
+  if (isEditorKind(row.kind as FileKind)) {
+    const state = await currentState(row.id);
+    if (!state) return { text: "", truncated: false, readable: true };
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, new Uint8Array(state));
+    const out = referenceText(row.kind as FileKind, doc, cap);
+    doc.destroy();
+    return { ...out, readable: true };
+  }
+  if (row.blob_key && (TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
+    const all = (await readAll(row.blob_key)).toString("utf8");
+    return { text: all.slice(0, cap), truncated: all.length > cap, readable: true };
+  }
+  return { text: "", truncated: false, readable: false };
+}
+
+const READ_FILES = 5;
+const READ_CHARS_EACH = 6_000;
+
 /** Reads the files a user attached as reference material. Folders stand for the files directly inside them. */
 async function readReferences(ctx: Ctx, ids: string[]): Promise<{ info: AIReferenceInfo[]; block: string }> {
   const files: { row: FileRow; folder?: string }[] = [];
@@ -87,22 +108,9 @@ async function readReferences(ctx: Ctx, ids: string[]): Promise<{ info: AIRefere
   for (const { row, folder } of files.slice(0, REF_FILES)) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
-    let text = "";
-    let truncated = false;
-    let readable = true;
-    if (isEditorKind(row.kind as FileKind)) {
-      const state = await currentState(row.id);
-      if (state) {
-        const doc = new Y.Doc();
-        Y.applyUpdate(doc, new Uint8Array(state));
-        ({ text, truncated } = referenceText(row.kind as FileKind, doc, REF_CHARS_EACH));
-        doc.destroy();
-      }
-    } else if (row.blob_key && (TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
-      const all = (await readAll(row.blob_key)).toString("utf8");
-      truncated = all.length > REF_CHARS_EACH;
-      text = all.slice(0, REF_CHARS_EACH);
-    } else readable = false;
+    const read = await fileText(row, REF_CHARS_EACH);
+    let { text, truncated } = read;
+    const readable = read.readable;
     if (text.length > budget) {
       text = text.slice(0, Math.max(0, budget));
       truncated = true;
@@ -488,6 +496,25 @@ export async function aiRoutes(app: FastifyInstance) {
     const ctx = await getCtx(req);
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(REF_FILES) }).parse(req.body);
     return { files: (await readReferences(ctx, body.ids)).info };
+  });
+
+  /** The text inside a few files, for the Drive assistant when a request depends on what files say. */
+  app.post("/ai/read", async (req) => {
+    await requireUser(req);
+    const ctx = await getCtx(req);
+    const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(READ_FILES) }).parse(req.body);
+    const { config } = await resolveConfig();
+    if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
+    if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
+      throw new HttpError(403, "Reading inside files is switched off for AI services outside this network.");
+    }
+    const files = [];
+    for (const fileId of body.ids) {
+      const { file } = await requireAccess(ctx, fileId, "viewer");
+      if (file.kind === "folder") files.push({ id: file.id, readable: false, text: "", truncated: false });
+      else files.push({ id: file.id, ...(await fileText(file, READ_CHARS_EACH)) });
+    }
+    return { files };
   });
 
   app.post("/ai/agent", { bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {

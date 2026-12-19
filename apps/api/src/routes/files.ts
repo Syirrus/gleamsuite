@@ -1,8 +1,9 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { ZipFile } from "yazl";
+import * as Y from "yjs";
 import { z } from "zod";
-import { createInitialState, isEditorKind, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
+import { DOC_FRAGMENT, createInitialState, extractText, isEditorKind, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
 import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
@@ -186,18 +187,43 @@ export async function fileRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
     const body = z
-      .object({ name, kind: z.enum(["folder", "doc", "sheet", "slides"]), parentId: z.string().nullable().optional() })
+      .object({
+        name,
+        kind: z.enum(["folder", "doc", "sheet", "slides"]),
+        parentId: z.string().nullable().optional(),
+        // A new document can start with content: its saved state, base64, as the assistant builds it in the browser.
+        state: z.string().max(900_000).optional(),
+      })
       .parse(req.body);
+    if (body.state !== undefined && body.kind !== "doc") throw new HttpError(400, "Only a new document can start with content");
     const parent = await resolveParent(ctx, body.parentId);
+    let state: Buffer | null = null;
+    let searchText = "";
+    if (body.state !== undefined) {
+      // The state is read here and saved afresh, so only a well-formed document with text in it is stored.
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, Buffer.from(body.state, "base64"));
+      } catch {
+        throw new HttpError(400, "The document content could not be read");
+      }
+      if (!doc.getXmlFragment(DOC_FRAGMENT).length) throw new HttpError(400, "The document content is empty");
+      state = Buffer.from(Y.encodeStateAsUpdate(doc));
+      searchText = extractText("doc", doc);
+      doc.destroy();
+      await assertQuota(user.id, state.length);
+    }
     const fileId = id();
-    await db.query("insert into files (id, owner_id, parent_id, name, kind) values ($1, $2, $3, $4, $5)", [
+    await db.query("insert into files (id, owner_id, parent_id, name, kind, size, search_text) values ($1, $2, $3, $4, $5, $6, $7)", [
       fileId,
       user.id,
       parent?.id ?? null,
       body.name,
       body.kind,
+      state?.length ?? 0,
+      searchText,
     ]);
-    const initial = createInitialState(body.kind as FileKind);
+    const initial = state ?? createInitialState(body.kind as FileKind);
     if (initial) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [fileId, Buffer.from(initial)]);
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
     return { file: toMeta(rows[0]!, "owner") };

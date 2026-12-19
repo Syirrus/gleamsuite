@@ -476,7 +476,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             )}
             {!query.view && !query.q && (
               <Button
-                title="Say what you need: open, find, move, copy, rename or remove files. Changes wait for your approval."
+                title="Say what you need: open, find, read, move, copy, rename or remove files, or write a new document. Changes wait for your approval."
                 onClick={() => assistant.open(folderId)}
               >
                 <Sparkles size={15} /> Assistant

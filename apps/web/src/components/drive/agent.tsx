@@ -3,6 +3,8 @@ import * as React from "react";
 import type { AIToolCall } from "@gleamsuite/core";
 import { api } from "@/lib/api";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
+import { docStateFromMarkdown } from "@/components/docs/newDocState";
 
 export interface TreeItem {
   id: string;
@@ -19,6 +21,8 @@ export type DriveOp =
   /** `parent` undefined leaves the copy where the server puts it, next to the original. */
   | { op: "copy"; id: string; copy: string; parent?: string | null }
   | { op: "rename"; id: string; name: string }
+  /** A new document with the text the assistant wrote, in Markdown. */
+  | { op: "create"; id: string; name: string; parent: string | null; markdown: string }
   | { op: "trash"; id: string }
   | { op: "restore"; id: string }
   | { op: "star"; id: string; on: boolean };
@@ -44,6 +48,8 @@ interface Node {
 class Sim {
   nodes = new Map<string, Node>();
   ops: DriveOp[] = [];
+  /** New documents in this plan, for the preview to show their text. */
+  created: { name: string; path: string; markdown: string }[] = [];
   private made = 0;
 
   constructor(
@@ -137,6 +143,21 @@ class Sim {
         }
         return `Copy ${items.map((n) => `"${n.name}"`).join(", ")}${to === null ? "" : ` into ${to === ROOT ? "the top of this folder" : `${this.pathOf(to)}/`}`}`;
       }
+      case "create_document": {
+        // An extension the model adds out of habit is dropped: a document here has none.
+        const name = String(a.name ?? "").trim().replace(/\.(docx?|md|txt|odt)$/i, "").trim();
+        if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
+        const markdown = String(a.content ?? "").trim();
+        if (!markdown) return fail("content is empty; write the whole text of the document.");
+        if (markdown.length > 200_000) return fail("content is too long for one document; keep it under 200,000 characters.");
+        const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        const id = `new:${++this.made}`;
+        this.nodes.set(id, { id, name, kind: "doc", parent: to, note: "new document" });
+        this.ops.push({ op: "create", id, name, parent: this.real(to), markdown });
+        this.created.push({ name, path: this.pathOf(id), markdown });
+        const words = markdown.split(/\s+/).filter(Boolean).length;
+        return `Create document "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`} (${words.toLocaleString()} ${words === 1 ? "word" : "words"})`;
+      }
       case "rename_item": {
         const n = this.item(a.item);
         const name = String(a.name ?? "").trim();
@@ -206,6 +227,10 @@ export async function runDriveOps(ops: DriveOp[]): Promise<DriveOp[]> {
       const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "folder", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
+    } else if (op.op === "create") {
+      const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "doc", parentId: id(op.parent), state: docStateFromMarkdown(op.markdown) } });
+      real.set(op.id, file.id);
+      undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "copy") {
       const { file } = await api<{ file: { id: string } }>(`/files/${id(op.id)}/copy`, { method: "POST" });
       real.set(op.copy, file.id);
@@ -234,7 +259,8 @@ export async function runDriveOps(ops: DriveOp[]): Promise<DriveOp[]> {
 
 /**
  * The Drive assistant: it sees the names and kinds of the items in one folder tree and proposes folders, moves,
- * renames and moves to the trash. Nothing is deleted for good and sharing is never touched.
+ * renames, moves to the trash and new documents. Existing files keep their contents, nothing is deleted for good
+ * and sharing is never touched.
  */
 export function createDriveAgent(opts: {
   rootId: string | null;
@@ -314,7 +340,8 @@ export function createDriveAgent(opts: {
       await opts.onApplied(undo, calls.length);
     },
     preview: (calls) => {
-      const lines = replay(calls).lines();
+      const sim = replay(calls);
+      const lines = sim.lines();
       return {
         text: lines.map((l) => `${l.text}${l.note ? `   (${l.note})` : ""}`).join("\n"),
         view: (
@@ -328,6 +355,12 @@ export function createDriveAgent(opts: {
                 </li>
               ))}
             </ul>
+            {sim.created.map((c, i) => (
+              <section key={i} className="mt-4 rounded-lg border border-border">
+                <p className="border-b border-border bg-surface-2 px-3 py-1.5 text-xs font-medium text-muted">New document: {c.path}</p>
+                <StreamedMarkdown text={c.markdown} streaming={false} className="max-h-96 overflow-y-auto px-3 py-2 text-sm leading-relaxed text-text" />
+              </section>
+            ))}
           </div>
         ),
       };

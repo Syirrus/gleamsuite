@@ -8,6 +8,7 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { buildApp } from "../src/app";
 import { flushAll } from "../src/rooms";
+import { DOC_FRAGMENT } from "@gleamsuite/core";
 
 let app: FastifyInstance;
 let port: number;
@@ -187,6 +188,27 @@ describe("api", () => {
     expect((await ada.req("DELETE", `/api/files/${doc.id}`)).status).toBe(200);
     await ada.req("PATCH", `/api/files/${folder.id}`, { trashed: false });
     expect((await ada.req("GET", "/api/files")).json.files.map((f: any) => f.id)).toContain(folder.id);
+  });
+
+  it("creates a document that starts with content, and refuses anything else", async () => {
+    const made = new Y.Doc();
+    const para = new Y.XmlElement("paragraph");
+    para.insert(0, [new Y.XmlText("Rewritten resume with a stronger summary")]);
+    made.getXmlFragment(DOC_FRAGMENT).insert(0, [para]);
+    const state = Buffer.from(Y.encodeStateAsUpdate(made)).toString("base64");
+
+    const doc = await ada.req("POST", "/api/files", { name: "Resume 2026", kind: "doc", state });
+    expect(doc.status).toBe(200);
+    const saved = await ada.req("GET", `/api/files/${doc.json.file.id}/state`);
+    const back = new Y.Doc();
+    Y.applyUpdate(back, new Uint8Array(saved.res.rawPayload));
+    expect(back.getXmlFragment(DOC_FRAGMENT).toString()).toContain("stronger summary");
+    expect((await ada.req("GET", "/api/files?q=stronger")).json.files.map((f: any) => f.id)).toContain(doc.json.file.id);
+
+    expect((await ada.req("POST", "/api/files", { name: "Sheet", kind: "sheet", state })).status).toBe(400);
+    expect((await ada.req("POST", "/api/files", { name: "Junk", kind: "doc", state: Buffer.from("not a document").toString("base64") })).status).toBe(400);
+    const empty = Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString("base64");
+    expect((await ada.req("POST", "/api/files", { name: "Empty", kind: "doc", state: empty })).status).toBe(400);
   });
 
   it("applies roles from grants, folders and links", async () => {

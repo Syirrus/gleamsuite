@@ -6,11 +6,13 @@ export type ValueCell = [row: number, col: number, value: Scalar];
 /** Questions about the workbook that only the engine can answer. They change nothing. */
 export type EngineQuery =
   | { kind: "try"; sheetId: string; row: number; col: number; raw: string }
+  | { kind: "tryCells"; cells: { sheetId: string; row: number; col: number; raw: string }[] }
   | { kind: "precedents"; sheetId: string; row: number; col: number }
   | { kind: "dependents"; sheetId: string; row: number; col: number };
 
 export type EngineAnswer =
   | { kind: "try"; value: Scalar; changed: number; errors: number }
+  | { kind: "tryCells"; values: Scalar[] }
   | { kind: "precedents"; ranges: RangeAddress[] }
   | { kind: "dependents"; cells: CellAddress[] };
 
@@ -33,7 +35,9 @@ export function createEngineHost(post: (msg: EngineResponse) => void): (msg: Eng
       const answer: EngineAnswer =
         q.kind === "try"
           ? { kind: "try", ...engine.tryFormula(q.sheetId, q.row, q.col, q.raw) }
-          : q.kind === "precedents"
+          : q.kind === "tryCells"
+            ? { kind: "tryCells", values: engine.tryCells(q.cells) }
+            : q.kind === "precedents"
             ? { kind: "precedents", ranges: engine.precedents(q.sheetId, q.row, q.col) }
             : { kind: "dependents", cells: engine.dependents(q.sheetId, q.row, q.col) };
       post({ type: "answer", id: msg.id, answer });

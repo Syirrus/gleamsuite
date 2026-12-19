@@ -7,6 +7,7 @@ import { cn, useToast } from "@gleamsuite/ui";
 import { AIPanel, type PanelStatus } from "@/components/editor/AIPanel";
 import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "@/components/drive/agent";
 import { api, errorMessage } from "@/lib/api";
+import { startHandoffs } from "@/lib/handoff";
 
 /** Sent on the window after the assistant, or a drop on the Trash, changed files, so an open Drive list reloads. */
 export const DRIVE_CHANGED = "gs:drive-changed";
@@ -95,6 +96,13 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         // The next request starts from the folder as it is now.
         const tree = await load(session.folderId).catch(() => null);
         if (tree) setSession((s) => (s && s.run === session.run ? { ...s, tree } : s));
+      },
+      onHandoff: (list) => {
+        const href = startHandoffs(list);
+        if (!href) return;
+        // Out of the way: the file's own assistant takes over there.
+        setVisible(false);
+        router.push(href);
       },
       onOpen: (item) => {
         const href = hrefOf(item);

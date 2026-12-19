@@ -288,6 +288,15 @@ export class WorkbookEngine {
     return result;
   }
 
+  /** What several cells would show if they were all written at once; nothing is kept. */
+  tryCells(cells: { sheetId: string; row: number; col: number; raw: string }[]): Scalar[] {
+    const old = cells.map((c) => this.getRaw(c.sheetId, c.row, c.col));
+    for (const c of cells) this.setCell(c.sheetId, c.row, c.col, c.raw);
+    const values = cells.map((c) => this.getValue(c.sheetId, c.row, c.col));
+    for (let i = cells.length - 1; i >= 0; i--) this.setCell(cells[i]!.sheetId, cells[i]!.row, cells[i]!.col, old[i]);
+    return values;
+  }
+
   private recompute(roots: number[], before: Map<number, Scalar>): WorkbookUpdate[] {
     if (roots.length === 0) return [];
 

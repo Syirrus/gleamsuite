@@ -109,6 +109,29 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
         </label>
       )}
       {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={status.photoLocation}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { photoLocation: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Let the assistant read where photos were taken</span>
+            <span className="block text-muted">
+              Many photos record the place they were taken. With this on, the assistant in Drive is given that location when it looks at a
+              photo&apos;s details, so it can answer questions such as which photos were taken in the same place. The location is sent to the
+              AI service like other file details. With it off, the assistant only learns that a location is recorded.
+            </span>
+          </span>
+        </label>
+      )}
+      {isAdmin && status.configured && (
         <div className="grid gap-4 rounded-lg border border-border bg-surface p-4 sm:grid-cols-2">
           <Field
             label="Thinking level"

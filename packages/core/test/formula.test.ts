@@ -762,3 +762,21 @@ describe("more functions", () => {
     expect(value('=VALUE("1,234.5")+1')).toBe(1235.5);
   });
 });
+
+describe("trying several cells at once", () => {
+  it("shows what new formulas would give over new values, and keeps nothing", () => {
+    const wb = new WorkbookEngine();
+    wb.setSheets([{ id: "a", name: "Sheet1" }]);
+    wb.setCell("a", 0, 0, "1");
+    const values = wb.tryCells([
+      { sheetId: "a", row: 1, col: 0, raw: "2.5" },
+      { sheetId: "a", row: 2, col: 0, raw: "=SUM(A1:A2)" },
+      { sheetId: "a", row: 3, col: 0, raw: "=A3*B9/B8" },
+    ]);
+    expect(values[1]).toBe(3.5);
+    expect(values[2]).toEqual(ERR.DIV0);
+    expect(wb.getRaw("a", 1, 0)).toBeFalsy();
+    expect(wb.getRaw("a", 2, 0)).toBeFalsy();
+    expect(wb.getValue("a", 0, 0)).toBe(1);
+  });
+});

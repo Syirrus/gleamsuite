@@ -143,18 +143,22 @@ export async function readHistory(fileId: string, call: AIToolCall): Promise<str
 /** Image files the assistant can look at: what browsers can open. */
 export const PICTURE_FILE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
 
-/** The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. */
+/**
+ * The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. Reading text
+ * exactly, as on a receipt, needs more.
+ */
 const PICTURE_SIDE = 1024;
+const TEXT_SIDE = 2048;
 
 /** Shrinks a picture in the browser and returns it as a JPEG data URL. */
-async function shrinkPicture(blob: Blob): Promise<string> {
+async function shrinkPicture(blob: Blob, side = PICTURE_SIDE): Promise<string> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(blob);
   } catch {
     throw new Error("this browser cannot open this kind of picture.");
   }
-  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(bitmap.width * scale));
   canvas.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -172,13 +176,13 @@ async function shrinkPicture(blob: Blob): Promise<string> {
   throw new Error("the picture is too detailed to send.");
 }
 
-/** Asks the model what a picture in Drive shows; `question` adds something to check. */
-export async function describePicture(fileId: string, question?: string): Promise<string> {
+/** Asks the model what a picture in Drive shows, or with `transcribe` to write out its text; `question` adds something to check. */
+export async function describePicture(fileId: string, question?: string, transcribe = false): Promise<string> {
   const res = await fetch(`/api/files/${fileId}/download`, { credentials: "same-origin" });
   if (!res.ok) throw new Error(`the picture could not be downloaded (${res.status}).`);
   const blob = await res.blob();
   if (blob.size > 60 * 1024 ** 2) throw new Error("the picture is too large to look at.");
-  const image = await shrinkPicture(blob);
-  const { text } = await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}) } });
+  const image = await shrinkPicture(blob, transcribe ? TEXT_SIDE : PICTURE_SIDE);
+  const { text } = await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } });
   return text;
 }

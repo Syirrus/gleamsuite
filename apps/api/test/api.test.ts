@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import * as Y from "yjs";
+import { strToU8, zipSync } from "fflate";
 import * as syncProtocol from "y-protocols/sync";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
@@ -220,6 +221,78 @@ describe("api", () => {
     expect((await ada.req("POST", "/api/files", { name: "Junk", kind: "doc", state: Buffer.from("not a document").toString("base64") })).status).toBe(400);
     const empty = Buffer.from(Y.encodeStateAsUpdate(new Y.Doc())).toString("base64");
     expect((await ada.req("POST", "/api/files", { name: "Empty", kind: "doc", state: empty })).status).toBe(400);
+  });
+
+  it("gives the assistant file details, and a photo's location only when an admin allows it", async () => {
+    // A tiny JPEG whose EXIF block names a camera and records a place (51.5 N, 0.125 W).
+    const exif = (() => {
+      const ifd = (list: [number, number, number, Buffer][], start: number) => {
+        const head = Buffer.alloc(2 + list.length * 12 + 4);
+        head.writeUInt16LE(list.length, 0);
+        let extra = start + head.length;
+        const tail: Buffer[] = [];
+        list.forEach(([tag, type, count, value], i) => {
+          const at = 2 + i * 12;
+          head.writeUInt16LE(tag, at);
+          head.writeUInt16LE(type, at + 2);
+          head.writeUInt32LE(count, at + 4);
+          if (value.length <= 4) value.copy(head, at + 8);
+          else {
+            head.writeUInt32LE(extra, at + 8);
+            tail.push(value);
+            extra += value.length;
+          }
+        });
+        return Buffer.concat([head, ...tail]);
+      };
+      const rational = (...pairs: [number, number][]) => Buffer.concat(pairs.map(([a, b]) => { const x = Buffer.alloc(8); x.writeUInt32LE(a, 0); x.writeUInt32LE(b, 4); return x; }));
+      const ascii = (t: string) => Buffer.from(`${t}\0`, "latin1");
+      const u32 = (n: number) => { const x = Buffer.alloc(4); x.writeUInt32LE(n, 0); return x; };
+      const make = ascii("TestCam");
+      // IFD0 at 8 holds Make and a pointer to the GPS block, which follows it.
+      const ifd0Size = 2 + 2 * 12 + 4 + make.length;
+      const gpsAt = 8 + ifd0Size;
+      const ifd0 = ifd([[0x010f, 2, make.length, make], [0x8825, 4, 1, u32(gpsAt)]], 8);
+      const gps = ifd([[1, 2, 2, ascii("N")], [2, 5, 3, rational([51, 1], [30, 1], [0, 1])], [3, 2, 2, ascii("W")], [4, 5, 3, rational([0, 1], [7, 1], [30, 1])]], gpsAt);
+      const tiff = Buffer.concat([Buffer.from("II*\0", "latin1"), u32(8), ifd0, gps]);
+      const app1 = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
+      const len = Buffer.alloc(2);
+      len.writeUInt16BE(app1.length + 2, 0);
+      const sof = Buffer.from([0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x30, 0x00, 0x40, 0x01, 0x01, 0x11, 0x00]);
+      return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), len, app1, sof, Buffer.from([0xff, 0xd9])]);
+    })();
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Pages /Count 3 /Kids [] >> endobj\n2 0 obj << /Title (Lemon \\(cake\\) notes) /Author <FEFF004100640061> /CreationDate (D:20240131093000+01'00') >> endobj\ntrailer << /Info 2 0 R >>\n%%EOF", "latin1");
+    const docx = Buffer.from(zipSync({ "docProps/core.xml": strToU8('<cp:coreProperties><dc:title>Quarterly &amp; plan</dc:title><dc:creator>Grace</dc:creator></cp:coreProperties>'), "word/document.xml": strToU8("<w:document/>") }));
+
+    const ids: Record<string, string> = {};
+    for (const [name, data] of [["beach.jpg", exif], ["notes.pdf", pdf], ["plan.docx", docx]] as const) {
+      const done = await upload(ada, name, data);
+      expect(done.status).toBe(200);
+      ids[name] = done.json.file.id;
+    }
+    const ask = async (c: Client) => {
+      const r = await c.req("POST", "/api/ai/details", { ids: Object.values(ids) });
+      return { status: r.status, text: (r.json.files ?? []).map((f: any) => f.text).join("\n---\n") as string };
+    };
+    let got = await ask(ada);
+    expect(got.status).toBe(200);
+    expect(got.text).toContain("Camera: TestCam");
+    expect(got.text).toContain("Picture size: 64 × 48 pixels");
+    expect(got.text).toContain("not shared with the assistant");
+    expect(got.text).not.toContain("51.5");
+    expect(got.text).toContain("Title: Lemon (cake) notes");
+    expect(got.text).toContain("Author: Ada");
+    expect(got.text).toContain("Pages: 3");
+    expect(got.text).toContain("Created in the file: 2024-01-31 09:30 (+01:00)");
+    expect(got.text).toContain("Title: Quarterly & plan");
+    expect(got.text).toContain("Author: Grace");
+
+    expect((await ada.req("PUT", "/api/settings/ai/mode", { photoLocation: true })).json.photoLocation).toBe(true);
+    got = await ask(ada);
+    expect(got.text).toContain("Location: 51.50000, -0.12500");
+    await ada.req("PUT", "/api/settings/ai/mode", { photoLocation: false });
+
+    expect((await bob.req("POST", "/api/ai/details", { ids: [ids["notes.pdf"]] })).status).toBeGreaterThanOrEqual(403);
   });
 
   it("adds to the end of a file, keeps what was there, and can take the addition back", async () => {

@@ -582,6 +582,36 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       }
       return step.summary;
     },
+    check: async (calls) => {
+      // Every proposed write at once, the last one to a cell winning: a total over new cells then shows what it will.
+      const last = new Map<string, { sheetId: string; row: number; col: number; raw: string }>();
+      for (const call of calls) {
+        let step: ReturnType<typeof plan>;
+        try {
+          step = plan(call, store, sheetId);
+        } catch {
+          continue;
+        }
+        for (const w of step.writes ?? []) last.set(`${w.sheetId}!${w.row},${w.col}`, { sheetId: w.sheetId, row: w.row, col: w.col, raw: w.value });
+      }
+      const cells = [...last.values()];
+      const formulas = cells.map((c, i) => ({ c, i })).filter(({ c }) => isFormula(c.raw));
+      if (!formulas.length) return null;
+      const { values } = await store.ask({ kind: "tryCells", cells });
+      const lines = formulas.slice(0, 200).map(({ c, i }) => {
+        const shows = valueText(values[i] ?? null) || "(empty)";
+        return `${label(store, sheetId, c.sheetId, refToA1(c.row, c.col))}: ${c.raw} shows ${shows}${isError(values[i] ?? null) ? "  <- error" : ""}`;
+      });
+      const errors = formulas.filter(({ i }) => isError(values[i] ?? null)).length;
+      return [
+        `With all your proposed changes applied, the new formulas would show:`,
+        lines.join("\n"),
+        formulas.length > 200 ? `…and ${formulas.length - 200} more formulas.` : "",
+        errors ? `${errors} of them show an error.` : "None shows an error.",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    },
     preview: (calls) => {
       const steps = calls.map((call) => plan(call, store, sheetId));
       // Later writes to a cell win. Rows or columns being inserted or deleted are not simulated: they are listed.

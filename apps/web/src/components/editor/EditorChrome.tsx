@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Eye, History, Mail, MessageSquare, Share2, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
@@ -12,6 +13,7 @@ import { ShareDialog } from "./ShareDialog";
 import { CommentsPanel } from "./CommentsPanel";
 import { VersionHistory } from "./VersionHistory";
 import { AIPanel } from "./AIPanel";
+import { takeHandoff } from "@/lib/handoff";
 
 export interface CommentsConfig {
   /**
@@ -55,6 +57,11 @@ export interface AgentConfig {
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
    */
   preview?: (calls: AIToolCall[]) => { text: string; view: React.ReactNode; image?: () => Promise<string | null> };
+  /**
+   * A check of the proposed edits for the model to read once before it finishes, when no picture is used to check:
+   * for a spreadsheet, what its new formulas would show.
+   */
+  check?: (calls: AIToolCall[]) => Promise<string | null>;
   /** Pictures of what the user is looking at, for models that accept images. Data URLs. */
   getImages?: () => Promise<string[]>;
   /** Label of the switch that turns the pictures on or off. */
@@ -109,7 +116,19 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   const peers = usePeers(collab?.awareness);
   const [panel, setPanel] = React.useState<"comments" | "ai" | null>(null);
   /** A request another part of the editor hands to the assistant, which opens with it filled in. */
-  const [seed, setSeed] = React.useState<{ text: string; auto?: boolean } | null>(null);
+  const [seed, setSeed] = React.useState<{ text: string; auto?: boolean; review?: boolean } | null>(null);
+  const router = useRouter();
+  /** After work the Drive assistant handed to this file, the next file it handed work to. */
+  const [next, setNext] = React.useState<{ name: string; href: string } | null>(null);
+  const fileId = state.collab?.fileId;
+  React.useEffect(() => {
+    if (!fileId) return;
+    const handed = takeHandoff(fileId);
+    if (!handed) return;
+    setNext(handed.next);
+    setSeed({ text: handed.text, auto: true, review: true });
+    setPanel("ai");
+  }, [fileId]);
   React.useEffect(() => {
     const ask = (e: Event) => {
       const detail = (e as CustomEvent<string | { text: string; auto?: boolean }>).detail;
@@ -252,7 +271,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
         {collab && panel === "comments" && (
           <CommentsPanel collab={collab} config={comments ?? {}} onClose={() => setPanel(null)} />
         )}
-        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} seed={seed} onClose={() => setPanel(null)} />}
+        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />}
       </div>
 
       {collab && emailOpen && (

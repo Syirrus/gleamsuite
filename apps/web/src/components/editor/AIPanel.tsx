@@ -205,7 +205,7 @@ export interface PanelStatus {
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls,
+  collab, config, onClose, seed, onStatus, controls, next,
 }: {
   /** Told about every change of the run's state. */
   onStatus?: (status: PanelStatus) => void;
@@ -215,7 +215,9 @@ export function AIPanel({
   config: AIConfig;
   onClose: () => void;
   /** A request filled in by another part of the editor. With `auto` it is sent at once and its changes are applied. */
-  seed?: { text: string; auto?: boolean } | null;
+  seed?: { text: string; auto?: boolean; review?: boolean } | null;
+  /** A file the Drive assistant handed more work to, after this one: offered once this run is done. */
+  next?: { name: string; go: () => void } | null;
 }) {
   const toast = useToast();
   const tasks = React.useMemo(() => tasksFor(config.module), [config.module]);
@@ -227,15 +229,19 @@ export function AIPanel({
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
   const form = React.useRef<HTMLFormElement>(null);
-  /** The next request was handed over to be carried out in one go: its changes are applied without asking. */
-  const handoff = React.useRef(false);
+  /**
+   * The next request was handed over rather than typed: "apply" carries it out in one go without asking;
+   * "review" (from the Drive assistant) still waits for approval.
+   */
+  const handoff = React.useRef<"apply" | "review" | null>(null);
   const busy = React.useRef(false);
   React.useEffect(() => {
     if (!seed) return;
     if (agent) setMode("agent");
     setInstruction(seed.text);
     if (!seed.auto || !agent || busy.current) return;
-    handoff.current = true;
+    // A request handed over from Drive starts at once but still waits for approval.
+    handoff.current = seed.review ? "review" : "apply";
     const timer = setTimeout(() => form.current?.requestSubmit(), 50);
     return () => clearTimeout(timer);
   }, [seed, agent]);
@@ -370,8 +376,28 @@ export function AIPanel({
       record.said = said;
       setOutput(said);
       if (!step.toolCalls.length) {
+        if (verified || !proposed.length) return;
+        // A file that can work out its own result, such as a spreadsheet's formulas, is checked from that.
+        if (agent.check) {
+          verified = true;
+          limit = round + 3;
+          let report: string | null = null;
+          try {
+            report = await agent.check(proposed.map((p) => p.call));
+          } catch {
+            /* no report, no check */
+          }
+          if (!report) return;
+          messages.push({ role: "assistant", content: step.text.trim() || "The edits are proposed." });
+          messages.push({
+            role: "user",
+            content: `${report}\n\nCompare this with the request. If a formula shows an error or a value that cannot be right, propose the corrections now, all in this one turn. Leave alone what is already right. If it is fine, reply with one short sentence and call no tools.`,
+          });
+          setActivity((a) => [...a, "Checked what its formulas would show"]);
+          continue;
+        }
         // One look at the outcome for models that can see: a picture of the file with the edits applied.
-        if (verified || !images.length || !proposed.length || !agent.preview) return;
+        if (!images.length || !agent.preview) return;
         verified = true;
         // The check gets two more turns at most: one to correct, one to finish. It must not turn into endless nudging.
         limit = round + 3;
@@ -425,6 +451,7 @@ export function AIPanel({
               : call.name === "test_formula" ? `Tested a formula in ${String(call.arguments.cell)}`
               : call.name === "trace_cell" ? `Traced ${String(call.arguments.cell)}`
               : call.name === "read_workbook" ? "Looked over every tab"
+              : call.name === "read_details" ? `Looked at the details of ${[call.arguments.items].flat().length === 1 ? "1 item" : `${[call.arguments.items].flat().length} items`}`
               : call.name === "look_at_images" ? `Looked at ${[call.arguments.items].flat().length === 1 ? "1 picture" : `${[call.arguments.items].flat().length} pictures`}`
               : call.name === "read_comments" ? "Read the comments"
               : call.name === "list_versions" ? "Looked at the version history"
@@ -456,7 +483,7 @@ export function AIPanel({
   const run = async (e: React.FormEvent) => {
     e.preventDefault();
     const handed = handoff.current;
-    handoff.current = false;
+    handoff.current = null;
     busy.current = true;
     let appliedNow = false;
     setRunning(true);
@@ -483,7 +510,7 @@ export function AIPanel({
           setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
         }
         outcome = record.proposed.length ? "pending" : "none";
-        if ((autoApply || handed) && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
+        if ((autoApply || handed === "apply") && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
           try {
             await agent.apply(record.proposed.map((p) => p.call));
             appliedNow = true;
@@ -513,7 +540,7 @@ export function AIPanel({
       }
     } finally {
       busy.current = false;
-      if (handed) window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
+      if (handed === "apply") window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
       if (mode === "agent" && (record.said || record.proposed.length || record.question)) {
@@ -904,6 +931,13 @@ export function AIPanel({
                 }}
               >
                 Discard
+              </Button>
+            </div>
+          )}
+          {next && !running && staged.length === 0 && output && (
+            <div className="gs-rise border-t border-border p-3">
+              <Button variant="primary" onClick={next.go}>
+                Continue in {next.name}
               </Button>
             </div>
           )}

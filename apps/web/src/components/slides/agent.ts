@@ -503,7 +503,11 @@ export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApp
       const inserted: Inserted = new Map();
       let firstNew: string | null = null;
       doc.transact(() => {
-        for (const step of steps) firstNew ??= step.run(doc, inserted) ?? null;
+        for (const step of steps) {
+          // Every step runs; the first new slide is the one to show.
+          const made = step.run(doc, inserted);
+          if (made && !firstNew) firstNew = made;
+        }
       }, LOCAL_ORIGIN);
       onApplied(firstNew);
     },

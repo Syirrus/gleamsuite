@@ -34,7 +34,7 @@ import {
   Video,
   Languages, ListTree, PanelTop, Search,
 } from "lucide-react";
-import { DOC_FRAGMENT, newId } from "@gleamsuite/core";
+import { DOC_FRAGMENT, DOC_PAGE, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { useCollab, type Collab } from "@/lib/collab";
@@ -46,7 +46,9 @@ import {
   suggestionAt, type SuggestionMode, DocImage, PageBreak, TableOfContents } from "./extensions";
 import { Find } from "./find";
 import { FindBar } from "./FindBar";
-import { PageSetupDialog, PageStrips, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
+import { PAGE_ORIGIN, PageSetupDialog, PageStrips, readPageSetup, usePageSetup, writePageSetup } from "./pageSetup";
+import { yUndoPluginKey } from "@tiptap/y-tiptap";
+import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
@@ -131,17 +133,28 @@ function DocSurface({
     return () => onEditor(null);
   }, [editor, onEditor]);
 
+  // Undo covers the header, footer and page numbers too.
+  React.useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    const undo = (yUndoPluginKey.getState(editor.state) as { undoManager?: Y.UndoManager } | undefined)?.undoManager;
+    if (!undo) return;
+    undo.addToScope(collab.doc.getMap(DOC_PAGE));
+    undo.addTrackedOrigin(PAGE_ORIGIN);
+  }, [editor, collab]);
+
   // Find opens with the usual shortcut in place of the browser's own search, which cannot replace.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
+        // An open dialog keeps what was typed into it.
+        if (panel === "page") return;
         onPanel("find");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onPanel]);
+  }, [onPanel, panel]);
 
   return (
     <div className="relative h-full">

@@ -15,7 +15,9 @@ export function FindBar({ editor, onClose }: { editor: Editor; onClose: () => vo
     },
   });
   const [query, setQuery] = React.useState(() => {
-    const { from, to } = editor.state.selection;
+    const { from, to, $from, $to } = editor.state.selection;
+    // A match never spans paragraphs, so a selection that does is not offered as the text to find.
+    if (!$from.sameParent($to)) return "";
     const picked = editor.state.doc.textBetween(from, to, " ");
     return picked.length <= 80 && !picked.includes("\n") ? picked : "";
   });

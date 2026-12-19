@@ -281,7 +281,9 @@ function plan(base: Base, call: AIToolCall): Step {
           const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
           if (!now) return;
           const next = { ...now, ...patch };
-          putElements(doc, slide.id, [clean({ ...next, ...clampBox(next) })]);
+          // Only a change of place or size is fitted to the slide; a turn or a restyle leaves the box where it is.
+          const boxed = ["x", "y", "w", "h"].some((k) => k in patch);
+          putElements(doc, slide.id, [clean(boxed ? { ...next, ...clampBox(next) } : next)]);
         },
       };
     }
@@ -332,7 +334,7 @@ function plan(base: Base, call: AIToolCall): Step {
     case "set_layout": {
       const { slide, n } = slideAt(base, a.slide);
       const layout = isLayout(a.layout) ? a.layout : fail("layout must be title, title-content, two-column, section or blank.");
-      return { summary: `Slide ${n}: ${layout} layout`, needs: [{ slide: slide.id }], run: (doc) => applyLayout(doc, slide.id, layout) };
+      return { summary: `Slide ${n}: ${layout} layout (placeholders this layout does not have are removed)`, needs: [{ slide: slide.id }], run: (doc) => applyLayout(doc, slide.id, layout) };
     }
     case "set_transition": {
       const raw = String(a.transition ?? "").trim().toLowerCase();
@@ -407,6 +409,7 @@ function plan(base: Base, call: AIToolCall): Step {
     }
     case "delete_slide": {
       const { slide, n } = slideAt(base, a.slide);
+      if (base.slides.length <= 1) fail("A deck keeps at least one slide, so the only slide cannot be deleted. Clear its content instead.");
       return {
         summary: `Delete slide ${n}`,
         needs: [{ slide: slide.id }],

@@ -20,13 +20,16 @@ export function readPageSetup(doc: Y.Doc): PageSetup {
   return { header: clean(map.get("header")), footer: clean(map.get("footer")), numbers: map.get("numbers") === true };
 }
 
+/** Marks page setup changes, so the editor's undo covers them (see DocsEditor). */
+export const PAGE_ORIGIN = { pageSetup: true };
+
 export function writePageSetup(doc: Y.Doc, patch: Partial<PageSetup>): void {
   const map = doc.getMap<unknown>(DOC_PAGE);
   doc.transact(() => {
     if (patch.header !== undefined) map.set("header", clean(patch.header));
     if (patch.footer !== undefined) map.set("footer", clean(patch.footer));
     if (patch.numbers !== undefined) map.set("numbers", patch.numbers);
-  });
+  }, PAGE_ORIGIN);
 }
 
 export function usePageSetup(doc: Y.Doc | undefined): PageSetup {
@@ -91,9 +94,15 @@ export function PageStrips({ setup, onEdit, children }: { setup: PageSetup; onEd
 }
 
 export function PageSetupDialog({ doc, onClose }: { doc: Y.Doc; onClose: () => void }) {
-  const [draft, setDraft] = React.useState(() => readPageSetup(doc));
+  const [opened] = React.useState(() => readPageSetup(doc));
+  const [draft, setDraft] = React.useState(opened);
   const save = () => {
-    writePageSetup(doc, draft);
+    // Only what was changed here is saved, so what someone else changed meanwhile is kept.
+    const patch: Partial<PageSetup> = {};
+    if (draft.header !== opened.header) patch.header = draft.header;
+    if (draft.footer !== opened.footer) patch.footer = draft.footer;
+    if (draft.numbers !== opened.numbers) patch.numbers = draft.numbers;
+    if (Object.keys(patch).length) writePageSetup(doc, patch);
     onClose();
   };
   return (

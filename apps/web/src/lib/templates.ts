@@ -32,7 +32,7 @@ export const TEMPLATES: Template[] = [
     description: "Attendees, agenda, decisions and action items",
     doc: [
       "# Meeting notes",
-      "**Date:** \n**Attendees:** ",
+      "**Date:** \n\n**Attendees:** ",
       "## Agenda",
       "1. First topic\n2. Second topic",
       "## Notes",
@@ -70,9 +70,9 @@ export const TEMPLATES: Template[] = [
     name: "Letter",
     description: "A plain business letter",
     doc: [
-      "Your name\nStreet address\nCity, postcode",
+      "Your name\n\nStreet address\n\nCity, postcode",
       "Date",
-      "Recipient name\nOrganisation\nStreet address\nCity, postcode",
+      "Recipient name\n\nOrganisation\n\nStreet address\n\nCity, postcode",
       "Dear Recipient,",
       "Say why you are writing in the first paragraph.",
       "Give the details in the second.",

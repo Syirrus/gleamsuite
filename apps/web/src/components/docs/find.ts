@@ -2,6 +2,7 @@ import { Extension, type Editor } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { trackedReplace } from "./extensions";
 
 export interface Match {
   from: number;
@@ -30,9 +31,9 @@ export function findMatches(doc: PMNode, query: string, matchCase: boolean): Mat
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
     const raw = node.textBetween(0, node.content.size, undefined, LEAF);
-    const text = matchCase ? raw : raw.toLowerCase();
-    // Lower-casing can change a string's length in a few scripts; positions would then be off, so skip such blocks.
-    if (text.length !== raw.length) return false;
+    // Lower-casing changes the length of a few letters (such as İ); those are left as they are, so positions hold.
+    const lower = (ch: string) => (ch.toLowerCase().length === ch.length ? ch.toLowerCase() : ch);
+    const text = matchCase ? raw : raw.toLowerCase().length === raw.length ? raw.toLowerCase() : Array.from(raw, lower).join("");
     for (let i = text.indexOf(needle); i >= 0 && out.length < 5000; i = text.indexOf(needle, i + needle.length)) {
       out.push({ from: pos + 1 + i, to: pos + 1 + i + needle.length });
     }
@@ -65,6 +66,12 @@ export const Find = Extension.create({
             const searched = tr.docChanged || query !== prev.query || matchCase !== prev.matchCase;
             const matches = searched ? findMatches(tr.doc, query, matchCase) : prev.matches;
             let current = meta?.current ?? (query !== prev.query || matchCase !== prev.matchCase ? 0 : prev.current);
+            // Someone else's edit earlier in the document moves every match: stay on the same one, not the same number.
+            if (meta?.current === undefined && tr.docChanged && searched && prev.matches[prev.current] && query === prev.query) {
+              const at = tr.mapping.map(prev.matches[prev.current]!.from, 1);
+              const same = matches.findIndex((m) => m.from >= at);
+              if (same >= 0) current = same;
+            }
             current = matches.length ? ((current % matches.length) + matches.length) % matches.length : 0;
             return { query, matchCase, matches, current, deco: decorate(tr.doc, matches, current) };
           },
@@ -97,14 +104,17 @@ export function replaceMatches(editor: Editor, replacement: string, all: boolean
   if (!state?.matches.length || !editor.isEditable) return 0;
   const targets = all ? state.matches : [state.matches[state.current]!];
   const tr = editor.state.tr;
+  let tracked = false;
   for (const match of [...targets].reverse()) {
-    if (replacement) tr.insertText(replacement, match.from, match.to);
+    // In Suggesting mode a replacement is a suggestion like any other edit.
+    if (trackedReplace(editor.state, tr, match.from, match.to, replacement)) tracked = true;
+    else if (replacement) tr.insertText(replacement, match.from, match.to);
     else tr.delete(match.from, match.to);
   }
   editor.view.dispatch(tr.setMeta(findKey, { current: state.current }));
   if (!all) {
     // Move on to the first match after the new text, so text that was just put in is never replaced again.
-    const after = targets[0]!.from + replacement.length;
+    const after = (tracked ? targets[0]!.to : targets[0]!.from) + replacement.length;
     const matches = findKey.getState(editor.state)?.matches ?? [];
     const next = matches.findIndex((m) => m.from >= after);
     editor.view.dispatch(editor.state.tr.setMeta(findKey, { current: next < 0 ? 0 : next }));

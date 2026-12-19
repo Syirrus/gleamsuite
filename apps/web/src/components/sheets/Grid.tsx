@@ -709,7 +709,7 @@ interface OverlayProps {
   metrics: Metrics;
   fillPreview: CellRange | null;
   onFillStart: () => void;
-  /** Drawn over the frozen rows: only the selection, since the editor and the handles live in the main layer. */
+  /** Drawn over the frozen rows: the selection, and the editor while a frozen cell is being edited. */
   pinned?: boolean;
 }
 
@@ -744,6 +744,9 @@ function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayPr
       <>
         {multi && rangeBox && <div className="pointer-events-none absolute z-[1] border border-accent bg-accent/10" style={rangeBox} />}
         {activeBox && <div className="pointer-events-none absolute z-[2] border-2 border-accent" style={activeBox} />}
+        {editing && editBox && editing.row < metrics.frozen && (
+          <CellEditor store={store} left={Number(editBox.left)} top={Number(editBox.top)} minWidth={Number(editBox.width)} />
+        )}
       </>
     );
   }
@@ -796,7 +799,7 @@ function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayPr
           </div>
         );
       })}
-      {editing && editBox && (
+      {editing && editBox && editing.row >= metrics.frozen && (
         <CellEditor store={store} left={Number(editBox.left)} top={Number(editBox.top)} minWidth={Number(editBox.width)} />
       )}
     </>

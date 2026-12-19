@@ -4,7 +4,7 @@ import {
   SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
   type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
+import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
 import { formatValue, type Display, type FormatDefaults, dateKind } from "./format";
@@ -171,7 +171,7 @@ export class SheetStore {
     this.dv = this.doc.getArray<DataValidation>(SHEETS_DV);
     this.settings = this.doc.getMap<string>(SHEETS_SETTINGS);
     this.readDefaults();
-    this.undoManager = new Y.UndoManager(this.cells, { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
+    this.undoManager = new Y.UndoManager([this.cells, this.cols, this.charts, this.cf, this.dv, this.tabs, this.settings], { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
 
     if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
     this.activeSheet = this.tabs.length ? this.tabs.get(0).id : "s1";
@@ -489,7 +489,7 @@ export class SheetStore {
     if (this.readOnly || index < 0) return;
     const next: SheetTab = { ...this.sheets[index]!, ...patch };
     for (const key of Object.keys(next) as (keyof SheetTab)[]) if (next[key] === undefined) delete next[key];
-    this.doc.transact(() => this.replaceTab(id, next));
+    this.transact(() => this.replaceTab(id, next));
   }
 
   /** Puts a tab's new record in its place. Any second entry for the same tab (left by two people editing at once) goes too. */
@@ -520,11 +520,47 @@ export class SheetStore {
     this.updateTab(sheetId, { filter: range ? { range, hide: {} } : undefined });
   }
 
+  /**
+   * What a filter remembers a cell by: the value itself rather than how it is shown, so a hidden row stays hidden
+   * for a reader with another number style, and after the column's format changes.
+   */
+  private filterKey(row: number, col: number, sheetId = this.activeSheet): string {
+    const value = this.getValue(row, col, sheetId);
+    if (typeof value !== "number") return this.display(row, col, sheetId).text;
+    const kind = this.dateKindAt(row, col, sheetId);
+    return kind ? formatDate(value, kind === "datetime") : String(value);
+  }
+
+  /** The shown values of a filter column that are hidden now. */
+  filterHidden(col: number): Set<string> {
+    const stored = new Set(this.filter?.hide[String(col)] ?? []);
+    const rows = this.filterRows();
+    const shown = new Set<string>();
+    if (rows && stored.size) {
+      for (let row = rows.r1; row <= rows.r2; row++) {
+        const text = this.display(row, col).text;
+        if (stored.has(this.filterKey(row, col)) || stored.has(text)) shown.add(text);
+      }
+    }
+    return shown;
+  }
+
   /** Hides the rows whose cell in `col` shows one of `values`; an empty list shows them all again. */
   setFilterHide(col: number, values: string[], sheetId = this.activeSheet): void {
     const filter = this.tab(sheetId)?.filter;
     if (!filter || col < filter.range.c1 || col > filter.range.c2) return;
     const hide = { ...filter.hide };
+    const wanted = new Set(values);
+    const keys = new Set<string>();
+    const last = Math.max(filter.range.r2, this.extent(sheetId).row);
+    for (let row = filter.range.r1 + 1; row <= last; row++) {
+      const text = this.display(row, col, sheetId).text;
+      if (wanted.delete(text)) keys.add(this.filterKey(row, col, sheetId));
+      else if (values.includes(text)) keys.add(this.filterKey(row, col, sheetId));
+    }
+    // A value no row shows right now is kept as given.
+    for (const value of wanted) keys.add(value);
+    values = [...keys];
     if (values.length) hide[String(col)] = [...new Set(values)];
     else delete hide[String(col)];
     this.updateTab(sheetId, { filter: { range: filter.range, hide } });
@@ -557,7 +593,7 @@ export class SheetStore {
     const tests = Object.entries(filter?.hide ?? {}).map(([col, values]) => ({ col: Number(col), values: new Set(values) }));
     if (span && tests.length) {
       for (let row = span.r1; row <= span.r2; row++) {
-        if (tests.some((t) => t.values.has(this.display(row, t.col).text))) rows.push(row);
+        if (tests.some((t) => t.values.has(this.filterKey(row, t.col)) || t.values.has(this.display(row, t.col).text))) rows.push(row);
       }
     }
     const same = cache && cache.sheet === this.activeSheet && cache.rows.length === rows.length && cache.rows.every((r, i) => r === rows[i]);
@@ -608,7 +644,7 @@ export class SheetStore {
   /** Sets the rule for a range, replacing rules that lie wholly inside it; null only removes them. */
   setValidation(range: CellRange, rule: Omit<DataValidation, "id" | "sheetId" | "range"> | null, sheetId = this.activeSheet): void {
     if (this.readOnly) return;
-    this.doc.transact(() => {
+    this.transact(() => {
       for (let i = this.dv.length - 1; i >= 0; i--) {
         const r = this.dv.get(i);
         const q = r.range;
@@ -667,7 +703,7 @@ export class SheetStore {
 
   setColWidth(col: number, width: number, sheetId = this.activeSheet): void {
     if (this.readOnly) return;
-    this.cols.set(`${sheetId}!${col}`, Math.max(MIN_COL_W, Math.round(width)));
+    this.transact(() => this.cols.set(`${sheetId}!${col}`, Math.max(MIN_COL_W, Math.round(width))));
   }
 
   /* -------------------------------- selection ------------------------------- */
@@ -853,9 +889,32 @@ export class SheetStore {
     this.cells.set(key, next);
   }
 
+  private refused: { count: number; rule: DataValidation } | null = null;
+
+  /**
+   * Whether a value being entered (typed, pasted, filled, imported or written by the assistant) may go into a cell.
+   * A range that refuses anything else refuses it here too; formulas are judged by their result, later.
+   */
+  private mayEnter(sheetId: string, row: number, col: number, v: string | undefined): boolean {
+    if (!v || isFormula(v)) return true;
+    const rule = this.validationAt(row, col, sheetId);
+    if (!rule?.strict || allows(rule, v, parseLiteral(v))) return true;
+    this.refused = { count: (this.refused?.count ?? 0) + 1, rule: this.refused?.rule ?? rule };
+    return false;
+  }
+
+  /** Says once what a paste, fill or import left out. */
+  private reportRefused(): void {
+    const r = this.refused;
+    this.refused = null;
+    if (r) this.onReject(`${r.count === 1 ? "One cell was" : `${r.count} cells were`} left as ${r.count === 1 ? "it was" : "they were"}: only ${describeRule(r.rule)} is accepted there.`);
+  }
+
   /** `exact` stores the text as given, for values already written the way cells store them (the assistant's). */
   setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet, exact = false): void {
-    this.transact(() => this.put(sheetId, row, col, { v: exact ? raw : this.typed(raw), s: this.getCell(row, col, sheetId)?.s }));
+    const v = exact ? raw : this.typed(raw);
+    if (this.mayEnter(sheetId, row, col, v)) this.transact(() => this.put(sheetId, row, col, { v, s: this.getCell(row, col, sheetId)?.s }));
+    this.reportRefused();
   }
 
   /** Writes a block of raw values starting at a cell, keeping existing styles. */
@@ -868,10 +927,12 @@ export class SheetStore {
           if (col >= MAX_COLS) return;
           const existing = this.cells.get(cellKey(sheetId, row, col));
           if (!raw && !existing) return;
-          this.put(sheetId, row, col, { v: raw ? (exact ? raw : this.typed(raw)) : undefined, s: existing?.s });
+          const v = raw ? (exact ? raw : this.typed(raw)) : undefined;
+          if (this.mayEnter(sheetId, row, col, v)) this.put(sheetId, row, col, { v, s: existing?.s });
         });
       });
     });
+    this.reportRefused();
   }
 
   /** Writes full cells (value and style), replacing what is there. */
@@ -1043,11 +1104,13 @@ export class SheetStore {
             const sc = tile ? 0 : col - target.c1;
             const cell = src.cells[sr]?.[sc] ?? null;
             const v = !cell?.v ? undefined : moved ? cell.v : shiftFormula(cell.v, row - (src.r1 + sr), col - (src.c1 + sc));
-            this.put(sheetId, row, col, cell ? { v, s: cell.s, was: moved ? cell.was : undefined } : null);
+            // Cells that are being moved always land; copies obey the rules of where they are pasted.
+            if (moved || this.mayEnter(sheetId, row, col, v)) this.put(sheetId, row, col, cell ? { v, s: cell.s, was: moved ? cell.was : undefined } : null);
           }
         }
         if (moved) this.followMove(moved.sheetId, moved.range, sheetId, target.r1 - moved.range.r1, target.c1 - moved.range.c1);
       });
+      this.reportRefused();
       this.selectRange(target);
       return;
     }
@@ -1099,13 +1162,15 @@ export class SheetStore {
           if (run) {
             const index = vertical ? row - src.r1 : col - src.c1;
             const n = Number((run.first + run.step * index).toPrecision(12));
-            this.put(sheetId, row, col, { v: String(n), s: cell?.s });
+            if (this.mayEnter(sheetId, row, col, String(n))) this.put(sheetId, row, col, { v: String(n), s: cell?.s });
           } else {
-            this.put(sheetId, row, col, cell ? { v: cell.v ? shiftFormula(cell.v, row - sr, col - sc) : undefined, s: cell.s } : null);
+            const v = cell?.v ? shiftFormula(cell.v, row - sr, col - sc) : undefined;
+            if (this.mayEnter(sheetId, row, col, v)) this.put(sheetId, row, col, cell ? { v, s: cell.s } : null);
           }
         }
       }
     });
+    this.reportRefused();
     this.selectRange(target, { row: src.r1, col: src.c1 });
   }
 
@@ -1162,7 +1227,7 @@ export class SheetStore {
     if (this.sheets.some((t) => t.id !== id && t.name.toLowerCase() === label.toLowerCase())) return;
     const tab = this.sheets[index]!;
     const old = tab.name;
-    this.doc.transact(() => {
+    this.transact(() => {
       this.replaceTab(id, { ...tab, name: label });
       // Formulas that name the tab are rewritten, so they keep pointing at it.
       for (const [key, data] of [...this.cells]) {
@@ -1202,7 +1267,9 @@ export class SheetStore {
       const landed = pos.sheetId === toSheet && pos.row >= from.r1 + dRow && pos.row <= from.r2 + dRow && pos.col >= from.c1 + dCol && pos.col <= from.c2 + dCol;
       const home = landed ? fromSheet : pos.sheetId;
       const to = fromSheet === toSheet ? undefined : pos.sheetId === toSheet ? null : toName;
-      this.rewrite(key, data, moveFormulaRefs(data.v, from, dRow, dCol, this.pointsAt(fromSheet, home), to));
+      // A formula that changed tab keeps reading the cells it left behind.
+      const stay = landed && fromSheet !== toSheet ? this.sheetName(fromSheet) : undefined;
+      this.rewrite(key, data, moveFormulaRefs(data.v, from, dRow, dCol, this.pointsAt(fromSheet, home), to, stay));
     }
   }
 
@@ -1210,7 +1277,9 @@ export class SheetStore {
     const index = this.sheets.findIndex((t) => t.id === id);
     if (this.readOnly || index < 0 || this.tabs.length <= 1) return;
     const prefix = `${id}!`;
-    // Not tracked by undo, so a later undo cannot bring back cells of a sheet that no longer exists.
+    // Deleting a tab cannot be undone, and earlier steps are forgotten with it, so no undo can bring back
+    // cells or settings of a tab that no longer exists. (Also when this runs inside a larger change.)
+    this.doc.once("afterAllTransactions", () => this.undoManager.clear());
     this.doc.transact(() => {
       this.replaceTab(id, null);
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
@@ -1244,7 +1313,7 @@ export class SheetStore {
       w: 460,
       h: 300,
     };
-    this.doc.transact(() => this.charts.push([chart]));
+    this.transact(() => this.charts.push([chart]));
   }
 
   /** Adds a chart over a given range, placed just right of the data. */
@@ -1264,14 +1333,14 @@ export class SheetStore {
       w: 460,
       h: 300,
     };
-    this.doc.transact(() => this.charts.push([chart]));
+    this.transact(() => this.charts.push([chart]));
   }
 
   updateChart(id: string, patch: Partial<ChartDef>): void {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
     const next = { ...this.charts.get(index), ...patch };
-    this.doc.transact(() => {
+    this.transact(() => {
       this.charts.delete(index, 1);
       this.charts.insert(index, [next]);
     });
@@ -1280,7 +1349,7 @@ export class SheetStore {
   removeChart(id: string): void {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
-    this.charts.delete(index, 1);
+    this.transact(() => this.charts.delete(index, 1));
   }
 
   /* ------------------------------ view options ------------------------------ */
@@ -1552,13 +1621,13 @@ export class SheetStore {
 
   addRule(rule: Omit<ConditionalFormat, "id" | "sheetId">): void {
     if (this.readOnly) return;
-    this.cf.push([{ ...rule, id: newId(), sheetId: this.activeSheet }]);
+    this.transact(() => this.cf.push([{ ...rule, id: newId(), sheetId: this.activeSheet }]));
   }
 
   removeRule(id: string): void {
     const index = this.cf.toArray().findIndex((r) => r.id === id);
     if (this.readOnly || index < 0) return;
-    this.cf.delete(index, 1);
+    this.transact(() => this.cf.delete(index, 1));
   }
 }
 

@@ -159,6 +159,9 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
     if (style.decimals !== undefined) return style.decimals;
     const { row, col } = store.anchor;
     const m = store.display(row, col).text.match(/[.,](\d+)\D*$/);
+    // Three digits after the last mark of a whole number are a thousands group ("¥1,234"), not decimals.
+    const value = store.getValue(row, col);
+    if (m && m[1]!.length === 3 && typeof value === "number" && Number.isInteger(value)) return 0;
     return m ? m[1]!.length : 0;
   };
   const stepDecimals = (by: number) => apply({ decimals: Math.min(10, Math.max(0, shownDecimals() + by)) });

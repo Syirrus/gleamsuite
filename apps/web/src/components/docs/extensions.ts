@@ -217,6 +217,21 @@ function trackKeyDelete(view: EditorView, event: KeyboardEvent, author: string):
 export const suggestionPluginKey = new PluginKey("suggestions");
 
 /**
+ * Replaces a stretch of text as a suggestion: the old text is marked deleted and the new text marked inserted.
+ * Returns false, changing nothing, when this user is not in Suggesting mode.
+ */
+export function trackedReplace(state: EditorState, tr: Transaction, from: number, to: number, text: string): boolean {
+  const mode = (suggestionPluginKey.get(state)?.spec as { suggestMode?: { current: SuggestionMode } } | undefined)?.suggestMode?.current;
+  if (!mode?.enabled) return false;
+  const base = (tr.doc.nodeAt(from)?.marks ?? []).filter((m) => !["insertion", "deletion", "comment"].includes(m.type.name));
+  const before = tr.steps.length;
+  trackDelete(tr, from, to, mode.author);
+  const pos = tr.mapping.slice(before).map(to);
+  if (text) tr.insert(pos, state.schema.text(text, base.concat(insertionMarkAt(tr.doc, pos, mode.author))));
+  return true;
+}
+
+/**
  * Suggestion mode ("track changes"). While `mode.current.enabled` is true, text
  * the user types or pastes is marked as an insertion and text they delete is
  * marked as a deletion instead of being removed. The mode is local to this
@@ -240,6 +255,8 @@ export function createSuggestions(mode: { current: SuggestionMode }) {
       return [
         new Plugin({
           key: suggestionPluginKey,
+          // Read by trackedReplace, for edits made by commands rather than by typing.
+          suggestMode: mode,
           props: {
             handleTextInput(view, from, to, text) {
               if (!active(view) || view.composing) return false;

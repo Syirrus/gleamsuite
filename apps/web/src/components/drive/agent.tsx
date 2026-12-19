@@ -136,6 +136,8 @@ class Sim {
         const items = list(a.items);
         const on = a.starred !== false;
         for (const n of items) {
+          // Already that way: nothing to do, and nothing for an undo to take away later.
+          if (n.starred === on) continue;
           n.starred = on;
           n.note = on ? "starred" : "star removed";
           this.ops.push({ op: "star", id: n.id, on });

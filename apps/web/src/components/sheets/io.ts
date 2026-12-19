@@ -1,5 +1,5 @@
-import type { Cell, Workbook } from "exceljs";
-import { parseCellKey, parseCsv, toCsv, type CellData, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
+import type { Cell, Workbook, Worksheet } from "exceljs";
+import { parseCellKey, parseCsv, toCsv, type CellData, type CellRange, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
 import { DATE_FORMATS, MAX_COLS, formatDate, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
 import { dateKind, valueText } from "./format";
@@ -238,6 +238,8 @@ function dateText(d: Date): string {
   // Excel dates carry no time zone; ExcelJS reads them as UTC.
   const day = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
   const hasTime = d.getUTCHours() || d.getUTCMinutes() || d.getUTCSeconds();
+  // A time of day with no date comes through as a day in 1899: keep the time, as text.
+  if (d.getUTCFullYear() < 1900) return `'${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
   return hasTime ? `${day} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` : day;
 }
 
@@ -310,6 +312,74 @@ function cellStyle(cell: Cell): CellStyle | undefined {
   return Object.keys(style).length ? style : undefined;
 }
 
+const a1Range = (text: string): CellRange | null => {
+  const hit = /^\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/i.exec(text.trim());
+  if (!hit) return null;
+  const col = (name: string) => [...name.toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const r1 = Number(hit[2]) - 1;
+  const c1 = col(hit[1]!);
+  return { r1, c1, r2: hit[4] ? Number(hit[4]) - 1 : r1, c2: hit[3] ? col(hit[3]) : c1 };
+};
+
+function filterRange(filter: unknown): CellRange | null {
+  if (typeof filter === "string") return a1Range(filter);
+  const f = filter as { from?: unknown; to?: unknown } | null | undefined;
+  if (!f?.from || !f.to) return null;
+  const point = (p: unknown) => (typeof p === "string" ? a1Range(p) : { r1: Number((p as { row: number }).row) - 1, c1: Number((p as { column: number }).column) - 1 });
+  const from = point(f.from);
+  const to = point(f.to);
+  return from && to && Number.isFinite(from.r1) && Number.isFinite(to.r1) ? { r1: from.r1, c1: from.c1, r2: to.r1, c2: to.c1 } : null;
+}
+
+type ImportedRule = { range: CellRange; rule: Omit<DataValidation, "id" | "sheetId" | "range"> };
+
+/** Typed lists and number limits of a worksheet. Rules of other kinds (dates, lists read from cells) are left out. */
+function readValidations(sheet: Worksheet): ImportedRule[] {
+  const model = (sheet as unknown as { dataValidations?: { model?: Record<string, { type?: string; operator?: string; formulae?: unknown[]; showErrorMessage?: boolean }> } }).dataValidations?.model;
+  if (!model) return [];
+  // Excel files list them cell by cell; cells of one column with the same rule are joined again.
+  const runs = new Map<string, { rule: ImportedRule["rule"]; cells: Map<number, number[]> }>();
+  for (const [address, v] of Object.entries(model).slice(0, 50_000)) {
+    const at = a1Range(address);
+    if (!at) continue;
+    let rule: ImportedRule["rule"] | null = null;
+    if (v.type === "list") {
+      const text = /^"(.*)"$/.exec(String(v.formulae?.[0] ?? ""))?.[1];
+      const values = text?.split(",").map((x) => x.trim()).filter(Boolean);
+      if (values?.length) rule = { kind: "list", values, strict: !!v.showErrorMessage };
+    } else if (v.type === "decimal" || v.type === "whole") {
+      const [a, b] = (v.formulae ?? []).map(Number);
+      const op = v.operator ?? "between";
+      if (op === "between" && Number.isFinite(a) && Number.isFinite(b)) rule = { kind: "number", min: a, max: b, strict: !!v.showErrorMessage };
+      else if (op === "greaterThanOrEqual" && Number.isFinite(a)) rule = { kind: "number", min: a, strict: !!v.showErrorMessage };
+      else if (op === "lessThanOrEqual" && Number.isFinite(a)) rule = { kind: "number", max: a, strict: !!v.showErrorMessage };
+    }
+    if (!rule) continue;
+    const key = JSON.stringify(rule);
+    let entry = runs.get(key);
+    if (!entry) runs.set(key, (entry = { rule, cells: new Map() }));
+    for (let col = at.c1; col <= at.c2 && col < MAX_COLS; col++) {
+      let rows = entry.cells.get(col);
+      if (!rows) entry.cells.set(col, (rows = []));
+      for (let row = at.r1; row <= Math.min(at.r2, at.r1 + 20_000); row++) rows.push(row);
+    }
+  }
+  const out: ImportedRule[] = [];
+  for (const { rule, cells } of runs.values()) {
+    for (const [col, rows] of cells) {
+      rows.sort((x, y) => x - y);
+      let start = rows[0]!;
+      rows.forEach((row, i) => {
+        if (rows[i + 1] !== row + 1 && rows[i + 1] !== row) {
+          out.push({ range: { r1: start, c1: col, r2: row, c2: col }, rule });
+          start = rows[i + 1] ?? row;
+        }
+      });
+    }
+  }
+  return out.slice(0, 500);
+}
+
 /** Adds every worksheet of an .xlsx file as a new tab. Returns how many tabs were added and whether cells were dropped. */
 export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<{ sheets: number; complete: boolean }> {
   const workbook = await newWorkbook();
@@ -338,6 +408,12 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     (sheet.columns ?? []).forEach((column, i) => {
       if (column.width && Math.abs(column.width * 7 - 104) > 8) store.setColWidth(i, Math.min(600, column.width * 7), id);
     });
+    // Rows kept in place, the filter, and dropdowns or number limits come along too.
+    const frozen = ((sheet.views ?? []) as { state?: string; ySplit?: number }[]).find((v) => v.state === "frozen")?.ySplit;
+    if (frozen && frozen > 0) store.setFrozen(Math.min(20, Math.round(frozen)), id);
+    const filter = filterRange(sheet.autoFilter);
+    if (filter) store.setFilter(filter, id);
+    for (const rule of readValidations(sheet)) store.setValidation(rule.range, rule.rule, id);
   }
   if (first) store.setActiveSheet(first);
   return { sheets, complete: budget > 0 };

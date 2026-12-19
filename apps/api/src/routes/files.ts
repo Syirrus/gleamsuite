@@ -110,8 +110,11 @@ export async function fileRoutes(app: FastifyInstance) {
       const filters: string[] = [];
       const params: unknown[] = [user.id];
       const accessible = `(f.owner_id = $1 or f.id in (select id from acc))`;
+      // Shared with the caller, or theirs, and everything inside: what others put in the caller's folders counts too.
       const cte = `with recursive acc(id) as (
         select file_id from permissions where user_id = $1
+        union
+        select id from files where owner_id = $1 and kind = 'folder'
         union
         select c.id from files c join acc on c.parent_id = acc.id
       ) `;
@@ -353,7 +356,8 @@ export async function fileRoutes(app: FastifyInstance) {
   });
 
   /** Whether "Download as PDF" is available: it needs the optional converter. */
-  app.get("/convert/status", async () => ({ pdf: !!config.convertUrl }));
+  // Signed-in people only, as the conversion itself is: a guest on a share link is not offered what would be refused.
+  app.get("/convert/status", async (req) => ({ pdf: !!config.convertUrl && !!(await getCtx(req)).user }));
 
   /** Turns a Word, Excel or PowerPoint file the editor just built into a PDF. Nothing is stored. */
   app.post("/convert/pdf", { bodyLimit: 60 * 1024 * 1024 }, async (req, reply) => {

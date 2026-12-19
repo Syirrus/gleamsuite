@@ -1,7 +1,8 @@
 "use client";
 import * as Y from "yjs";
 import type { JSONContent } from "@tiptap/core";
-import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_COLS, SHEETS_TABS, parseCellKey, type CellData, type SheetTab } from "@gleamsuite/core";
+import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type DataValidation, type SheetTab } from "@gleamsuite/core";
+import { parseLiteral } from "@gleamsuite/core/formula";
 import { api } from "./api";
 
 /** A saved document as the JSON the Word exporter reads, without opening an editor. */
@@ -30,12 +31,13 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
   if (state.length) Y.applyUpdate(doc, state);
   try {
     if (file.kind === "doc") {
-      const { exportDocx } = await import("@/components/docs/exportDocx");
-      return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name), ext: "docx" };
+      const [{ exportDocx }, { readPageSetup }] = await Promise.all([import("@/components/docs/exportDocx"), import("@/components/docs/pageSetup")]);
+      return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name, readPageSetup(doc)), ext: "docx" };
     }
     if (file.kind === "sheet") {
       const { buildXlsxFrom } = await import("@/components/sheets/io");
       const cells = doc.getMap<CellData>(SHEETS_CELLS);
+      const settings = doc.getMap<string>(SHEETS_SETTINGS);
       const raw = new Map<string, string>();
       cells.forEach((data, key) => {
         const at = parseCellKey(key);
@@ -49,10 +51,12 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
         getValue: (row, col, sheetId) => {
           const v = raw.get(`${sheetId}!${row},${col}`);
           if (v === undefined || v.startsWith("=")) return undefined;
-          const n = Number(v);
-          return v.trim() !== "" && Number.isFinite(n) ? n : /^(true|false)$/i.test(v) ? v.toLowerCase() === "true" : v;
+          // Read the way the editor reads it, so dates, percentages and amounts stay numbers.
+          return parseLiteral(v) ?? undefined;
         },
         name: file.name,
+        dv: doc.getArray<DataValidation>(SHEETS_DV),
+        defaults: { currency: settings.get("currency"), dateFormat: settings.get("dateFormat") },
       });
       return { blob: made.blob, ext: "xlsx" };
     }

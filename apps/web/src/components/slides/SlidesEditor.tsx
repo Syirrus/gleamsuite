@@ -14,6 +14,7 @@ import {
   type SlideElement,
   type SlideLayout,
   type SlideTheme,
+  layoutElements,
 } from "@gleamsuite/core";
 import { Button, Menu, useToast } from "@gleamsuite/ui";
 import { EditorChrome } from "@/components/editor/EditorChrome";
@@ -530,7 +531,9 @@ export default function SlidesEditor({ id }: { id: string }) {
   // A deck made from a template is filled once, and only while it is still a single slide with nothing added to it.
   useTemplateOnOpen(!!doc && state.synced && !readOnly, "slides", (template) => {
     const first = slides[0];
-    if (!doc || !template.slides || slides.length !== 1 || !first || first.elements.some((e) => !e.role)) return;
+    // Only a deck nobody has typed in yet: one slide, whose placeholders still say what a new slide says.
+    const fresh = new Set(layoutElements(first?.layout ?? "title").map((e) => `${e.role}:${e.text ?? ""}`));
+    if (!doc || !template.slides || slides.length !== 1 || !first || first.elements.some((e) => !e.role || !fresh.has(`${e.role}:${e.text ?? ""}`))) return;
     const { title, subtitle, outline } = template.slides;
     putElements(doc, first.id, first.elements.map((e) => (e.role === "title" ? { ...e, text: title } : e.role ? { ...e, text: subtitle } : e)));
     appendOutline(doc, outline);

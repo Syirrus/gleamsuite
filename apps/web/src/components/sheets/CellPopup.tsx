@@ -73,7 +73,7 @@ export function CellPopup({ store, target, onClose }: { store: SheetStore; targe
   const rows = store.filterRows();
   if (!filter) return null;
   const values = store.filterValues(target.col);
-  const hidden = new Set(filter.hide[String(target.col)] ?? []);
+  const hidden = store.filterHidden(target.col);
   const set = (next: Set<string>) => {
     store.setFilterHide(target.col, [...next]);
     redraw();

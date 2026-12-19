@@ -399,7 +399,8 @@ export function renameSheetInFormula(raw: string, oldName: string, newName: stri
 /**
  * Rewrites a formula after the cells of `from` were moved by (dRow, dCol), as cut and paste does: a reference to a
  * moved cell follows it, `$` or not, and a range follows only if all of it moved. `to` names the tab the cells
- * landed on when that is a different tab from the one the formula is on.
+ * landed on when that is a different tab from the one the formula is on. `stay` is for a formula that itself moved
+ * to another tab: the name of the tab it left, put in front of its plain references to cells that stayed behind.
  */
 export function moveFormulaRefs(
   raw: string,
@@ -408,6 +409,7 @@ export function moveFormulaRefs(
   dCol: number,
   applies: SheetTest = OWN_SHEET,
   to?: string | null,
+  stay?: string,
 ): string {
   if (!isFormula(raw)) return raw;
   const src = raw.slice(1);
@@ -432,10 +434,16 @@ export function moveFormulaRefs(
     if (tk.t !== "ref" || !applies(tk.sheet)) continue;
     const next = refs[i + 1];
     const isRange = next?.t === "ref" && src.slice(tk.end, next.pos).trim() === ":";
-    if (isRange && next.t === "ref") {
-      i++;
-      if (!inside(tk.row, tk.col) || !inside(next.row, next.col)) continue;
-    } else if (!inside(tk.row, tk.col)) continue;
+    if (isRange && next.t === "ref") i++;
+    const moved = isRange && next.t === "ref" ? inside(tk.row, tk.col) && inside(next.row, next.col) : inside(tk.row, tk.col);
+    if (!moved) {
+      if (stay !== undefined && tk.sheet === undefined) {
+        out += `${src.slice(last, tk.pos)}${quoteSheetName(stay)}!`;
+        last = tk.pos;
+        changed = true;
+      }
+      continue;
+    }
     // The tab name in front is replaced when the cells changed tab: to the new name, or to nothing when they
     // landed on the formula's own tab.
     const start = to !== undefined && tk.sheetPos !== undefined ? tk.sheetPos : tk.pos;

@@ -55,7 +55,8 @@ export function MentionBox({ value, onChange, people, onKeyDown, ...rest }: Prop
               setPick((at + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
               return;
             }
-            if (e.key === "Enter" || e.key === "Tab") {
+            // With Ctrl or Cmd held, Enter sends the comment instead of picking a name.
+            if ((e.key === "Enter" && !e.ctrlKey && !e.metaKey) || e.key === "Tab") {
               e.preventDefault();
               choose(matches[at]!);
               return;

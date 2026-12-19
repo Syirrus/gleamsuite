@@ -548,7 +548,12 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
       if (base.blocks.some((b) => b.label === "table of contents")) fail("The document already has a table of contents; it updates itself.");
       return {
         summary: `Table of contents before block ${block.n} (${quote(block.text, 28)})`,
-        run: (tr) => void tr.insert(tr.mapping.map(block.from, -1), type.create()),
+        run: (tr) => {
+          // Asked for twice in one go, it is still put in once.
+          let has = false;
+          tr.doc.descendants((node) => !(has ||= node.type === type));
+          if (!has) tr.insert(tr.mapping.map(block.from, -1), type.create());
+        },
       };
     }
     case "set_page_setup": {

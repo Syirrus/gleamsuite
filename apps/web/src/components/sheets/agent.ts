@@ -595,8 +595,9 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       };
     },
     apply: (calls) => {
-      const steps = calls.map((call) => plan(call, store, sheetId));
+      // Back to the tab the request was made on first: some steps read that tab's rules and filter as they are planned.
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);
+      const steps = calls.map((call) => plan(call, store, sheetId));
       store.batch(() => steps.forEach((step) => step.run(store)));
       store.focusGrid();
     },

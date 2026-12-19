@@ -289,11 +289,30 @@ export function Stage({
     if (!d) return;
     drag.current = null;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-    if (d.moved) onCommit(Object.values(d.latest));
+    if (d.moved) {
+      // Only where the element sits is written, onto the element as it is now: text someone else changed during
+      // the drag is kept, and an element they deleted stays deleted.
+      const live = new Map(slide.elements.map((el) => [el.id, el]));
+      const moved = Object.values(d.latest).flatMap((el) => {
+        const now = live.get(el.id);
+        return now ? [{ ...now, x: el.x, y: el.y, w: el.w, h: el.h, rotation: el.rotation }] : [];
+      });
+      if (moved.length) onCommit(moved);
+    }
     setOverride(null);
     setGuides(null);
     setRotating(null);
   };
+
+  // An element that someone else deletes while it is being dragged ends the drag.
+  React.useEffect(() => {
+    const d = drag.current;
+    if (!d || d.originals.every((o) => slide.elements.some((el) => el.id === o.id))) return;
+    drag.current = null;
+    setOverride(null);
+    setGuides(null);
+    setRotating(null);
+  }, [slide]);
 
   const single = selection.length === 1 ? shown.elements.find((e) => e.id === selection[0]) : undefined;
   const editing = editingId ? shown.elements.find((e) => e.id === editingId) : undefined;

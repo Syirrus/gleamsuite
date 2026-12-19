@@ -574,6 +574,8 @@ describe("rewriting formulas when the sheet changes", () => {
     const from = { r1: 0, c1: 0, r2: 1, c2: 0 };
     expect(moveFormulaRefs("=A1+$A$2+A3+SUM(A1:A2)+SUM(A1:A3)", from, 4, 2)).toBe("=C5+$C$6+A3+SUM(C5:C6)+SUM(A1:A3)");
     expect(moveFormulaRefs("=Sales!A1+A1", from, 0, 1, on("Sales"))).toBe("=Sales!B1+A1");
+    // A formula cut to another tab keeps reading the cells that stayed behind.
+    expect(moveFormulaRefs("=Z1+A1+SUM(Y1:Y9)+Other!B2", from, 0, 0, undefined, null, "Sheet 1")).toBe("='Sheet 1'!Z1+A1+SUM('Sheet 1'!Y1:Y9)+Other!B2");
   });
 
   it("names the new tab when cells move to another tab, and drops the name when they land on the formula's own", () => {

@@ -1,0 +1,112 @@
+# GleamSuite from prebuilt images: nothing is built on the machine that runs it.
+# For TrueNAS (Apps > Discover Apps > the menu next to Custom App > Install via YAML), Portainer, Dockge,
+# or plain Docker:  docker compose -f docker-compose.images.yml up -d
+#
+# 1. Change the four values just below. Nothing else needs editing.
+# 2. Start it, open the web address, and create the first account: it becomes the admin.
+#
+# Updating: change "latest" to the new version (or pull again) and restart. Back up first.
+
+x-settings:
+  # A long random string (40 or more letters and digits, no $ signs). It signs sessions and encrypts stored keys.
+  # Keep it the same for the life of the install.
+  app-secret: &app_secret "CHANGE-ME-to-a-long-random-string"
+  # Password of the bundled database. Letters and digits only. Choose it before the first start; it is fixed after that.
+  db-password: &db_password "CHANGE-ME-too"
+  # The address people type to reach GleamSuite, and the same host on port 4000 for live editing.
+  # Use the machine's name or IP address, not "localhost", unless you only use it on the machine itself.
+  web-url: &web_url "http://192.168.1.50:3000"
+  ws-url: &ws_url "ws://192.168.1.50:4000/ws"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gleam
+      POSTGRES_PASSWORD: *db_password
+      POSTGRES_DB: gleamsuite
+    volumes:
+      # Everything typed into documents, sheets and slides lives here. To keep it in a dataset of your own,
+      # replace "pgdata" with a path, for example /mnt/tank/gleamsuite/db
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gleam -d gleamsuite"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    image: ghcr.io/syirrus/gleamsuite-api:latest
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      APP_SECRET: *app_secret
+      API_PORT: 4000
+      POSTGRES_HOST: postgres
+      POSTGRES_PASSWORD: *db_password
+      REDIS_URL: redis://redis:6379
+      DATA_DIR: /data
+      PUBLIC_WEB_URL: *web_url
+      PUBLIC_WS_URL: *ws_url
+      # After the first account, only admins add people (Settings > People).
+      ALLOW_SIGNUP: "false"
+      # Optional: a code the very first sign-up must give. Set it if others can reach the address before you do.
+      SETUP_CODE: ""
+      # Optional: old Office files and "Download as PDF". Remove the # from the converter service at the bottom
+      # of this file and set this to http://converter:8080
+      CONVERT_URL: ""
+    volumes:
+      # Uploaded files and pictures. To keep them in a dataset of your own, replace "filedata" with a path,
+      # for example /mnt/tank/gleamsuite/files (it must be writable by user 1000).
+      - filedata:/data
+    networks: [default, convert]
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  web:
+    image: ghcr.io/syirrus/gleamsuite-web:latest
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      API_INTERNAL_URL: http://api:4000
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  # Optional: opens old Office files (.doc, .xls, .ppt) and makes PDF downloads. It is a large image.
+  # converter:
+  #   image: ghcr.io/syirrus/gleamsuite-converter:latest
+  #   restart: unless-stopped
+  #   mem_limit: 1g
+  #   networks: [convert]
+
+networks:
+  # The converter opens files from anyone, so it sits alone: no database, no internet.
+  convert:
+    internal: true
+
+volumes:
+  pgdata:
+  filedata:

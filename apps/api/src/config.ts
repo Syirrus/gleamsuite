@@ -29,7 +29,12 @@ export const config = {
   port: num(env.API_PORT ?? env.PORT, 4000),
   secret: resolveSecret(),
   dataDir,
-  databaseUrl: env.DATABASE_URL?.trim() || null,
+  // Either one address, or its parts: the parts let a compose file hold the password in a single place.
+  databaseUrl:
+    env.DATABASE_URL?.trim() ||
+    (env.POSTGRES_HOST && env.POSTGRES_PASSWORD
+      ? `postgres://${encodeURIComponent(env.POSTGRES_USER || "gleam")}:${encodeURIComponent(env.POSTGRES_PASSWORD)}@${env.POSTGRES_HOST}:${num(env.POSTGRES_PORT, 5432)}/${env.POSTGRES_DB || "gleamsuite"}`
+      : null),
   redisUrl: env.REDIS_URL?.trim() || null,
   s3: env.S3_ENDPOINT?.trim()
     ? {

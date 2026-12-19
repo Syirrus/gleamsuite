@@ -41,6 +41,20 @@ docker compose logs -f        # follow logs
 docker compose down           # stop (data is kept in volumes)
 ```
 
+### Installing from images (TrueNAS, Portainer, any Docker host)
+
+No source code and no build: [`docker-compose.images.yml`](docker-compose.images.yml) downloads ready-made images. It needs a 64-bit Intel/AMD or ARM machine.
+
+1. Open `docker-compose.images.yml` and change the four values at the top: a long random secret, a database password, and the address of the machine twice (once for the web page on port 3000, once for live editing on port 4000). Use the machine's name or IP address, not `localhost`.
+2. Start it:
+   - **TrueNAS** (24.10 or newer): Apps > Discover Apps > the menu next to **Custom App** > **Install via YAML**. Give it a name, paste the file, and save.
+   - **Anything else**: `docker compose -f docker-compose.images.yml up -d`
+3. Open the web address and create the first account. It becomes the admin.
+
+Documents and uploads are kept in two Docker volumes. To keep them in datasets of your own instead, replace `pgdata` and `filedata` in the file with paths, as the comments there show; the uploads folder must be writable by user 1000.
+
+To update, back up, then pull the new images and restart (on TrueNAS: the app's **Update** or **Edit > Save**).
+
 ### Updating
 
 ```bash
@@ -199,6 +213,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
+| `POSTGRES_HOST`, `POSTGRES_PASSWORD` | Instead of `DATABASE_URL`: the database host and password as separate values (also `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PORT`) |
 | `ALLOW_SIGNUP` | `true` lets anyone who can reach the address create an account. Off by default: after the first account, admins add people under Settings > People, where this can also be switched. |
 | `SETUP_CODE` | Optional. When set, creating the first (admin) account asks for this code. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |

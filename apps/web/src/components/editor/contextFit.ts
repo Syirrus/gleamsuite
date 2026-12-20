@@ -12,6 +12,38 @@ export interface Turn {
   proposed: string[];
   outcome: "applied" | "discarded" | "pending" | "none";
   question?: string;
+  /** Web pages the answer drew on, so it can go into a file with its sources. */
+  sources?: { title: string; url: string }[];
+}
+
+/** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */
+const EARLIER_ANSWER_CHARS = 1500;
+const LATEST_ANSWER_CHARS = 16_000;
+
+/**
+ * The latest answer in a conversation: the newest turn that answered without proposing changes. A turn that proposed
+ * a file ("I've proposed a document…") is about the answer, not the answer itself.
+ */
+export function latestAnswer(turns: Turn[]): Turn | undefined {
+  return turns.findLast((t) => t.said.trim() && !t.proposed.length);
+}
+
+/** A chat lead-in such as "Here's a summary of where things stand:", which reads oddly at the top of a file. */
+const LEAD_IN = /^(here'?s|here is|here are|below is|sure|okay|ok|great)\b[^\n]{0,200}:\s*$/i;
+/** A closing offer such as "Want me to dig deeper into any part?", which belongs to the conversation, not the file. */
+const OFFER = /^(want me|would you like|do you want|shall i|should i|let me know|if you'?d like|i can also|need me)\b/i;
+
+/**
+ * An answer as it goes into a file: the text as written, without the chat lead-in and closing offer, then its
+ * sources as a list of links.
+ */
+export function answerText(t: Turn): string {
+  const parts = t.said.trim().slice(0, LATEST_ANSWER_CHARS).split(/\n\s*\n/);
+  if (parts.length > 1 && LEAD_IN.test(parts[0]!.trim())) parts.shift();
+  while (parts.length > 1 && OFFER.test(parts.at(-1)!.replace(/^[*_>\s-]+/, "").trim())) parts.pop();
+  const said = parts.join("\n\n").trim();
+  if (!t.sources?.length) return said;
+  return `${said}\n\n## Sources\n\n${t.sources.map((s) => `- [${s.title.replace(/[[\]]/g, "")}](${s.url})`).join("\n")}`;
 }
 
 /**
@@ -19,7 +51,9 @@ export interface Turn {
  * done. With a token budget, the newest turns that fit are kept and older ones left out.
  */
 export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
-  const all = turns.slice(-6).map(turnMessages);
+  const recent = turns.slice(-6);
+  const answer = latestAnswer(recent);
+  const all = recent.map((t) => turnMessages(t, t === answer));
   const kept: AIAgentMessage[][] = [];
   let used = 0;
   for (let i = all.length - 1; i >= 0; i--) {
@@ -31,13 +65,13 @@ export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
   return kept.flat();
 }
 
-function turnMessages(t: Turn): AIAgentMessage[] {
+function turnMessages(t: Turn, latest = false): AIAgentMessage[] {
   return [
     { role: "user", content: t.ask.slice(0, 3000) },
     {
       role: "assistant",
       content: [
-        t.said.slice(0, 1500),
+        t.said.slice(0, latest ? LATEST_ANSWER_CHARS : EARLIER_ANSWER_CHARS),
         t.question ? `I asked the user: ${t.question}` : "",
         t.proposed.length
           ? `Edits I proposed (${t.outcome === "applied" ? "the user applied them; they are in the file now" : t.outcome === "discarded" ? "the user discarded them; they are not in the file" : "not applied; they are not in the file"}):\n${t.proposed.map((p) => `- ${p}`).join("\n")}`

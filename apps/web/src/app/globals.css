@@ -82,6 +82,26 @@ button {
 }
 .gs-pulse { animation: gs-pulse 1.4s ease-in-out infinite; }
 .gs-rise { animation: gs-rise 0.25s ease-out both; }
+/* My Search: a slow glow behind the first screen, source cards rising one after another, and the answer's own type. */
+.gs-aurora {
+  position: absolute; inset: -25% -10%; pointer-events: none;
+  background:
+    radial-gradient(38% 32% at 32% 38%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 70%),
+    radial-gradient(30% 28% at 70% 62%, color-mix(in oklab, var(--accent) 12%, transparent), transparent 70%);
+  filter: blur(24px);
+  animation: gs-aurora 16s ease-in-out infinite alternate;
+}
+@keyframes gs-aurora {
+  from { transform: translate3d(-4%, -2%, 0) scale(1); opacity: 0.8; }
+  to { transform: translate3d(4%, 3%, 0) scale(1.1); opacity: 1; }
+}
+.gs-orb { box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent), 0 10px 40px -10px color-mix(in oklab, var(--accent) 55%, transparent); }
+@keyframes gs-card-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.gs-card-in { animation: gs-card-in 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.gs-answer h1, .gs-answer h2, .gs-answer h3 { margin-top: 1.1em; }
 .gs-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.28s ease; }
 .gs-collapse.gs-open { grid-template-rows: 1fr; }
 .gs-collapse > div { min-height: 0; overflow: hidden; }
@@ -283,7 +303,7 @@ button {
 .gs-md th { background: var(--surface-2); font-weight: 600; }
 .gs-md th > p, .gs-md td > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick, .gs-spark, .gs-ask, .gs-pop, .gs-flip { animation: none; }
+  .gs-aurora, .gs-card-in, .gs-pulse, .gs-rise, .gs-md-in, .gs-tick, .gs-spark, .gs-ask, .gs-pop, .gs-flip { animation: none; }
   .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
   :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }

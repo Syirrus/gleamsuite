@@ -2,15 +2,17 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Star, Sun, Trash2, Users } from "lucide-react";
+import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Sparkles, Star, Sun, Trash2, Users } from "lucide-react";
 import { formatBytes, type Branding, type User } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
+import { clearRecent } from "@/components/assistant/recentSearches";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
+  { href: "/search", view: null, label: "My Search", short: "Search", icon: Sparkles },
   { href: "/drive?view=shared", view: "shared", label: "Shared with me", short: "Shared", icon: Users },
   { href: "/drive?view=recent", view: "recent", label: "Recent", short: "Recent", icon: Clock },
   { href: "/drive?view=starred", view: "starred", label: "Starred", short: "Starred", icon: Star },
@@ -64,6 +66,8 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   };
 
   const signOut = async () => {
+    // Recent searches stay in this browser; the next person to sign in here must not see them.
+    clearRecent();
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     window.location.href = "/login";
   };
@@ -123,7 +127,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
           <nav aria-label="Drive" className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface p-3 md:flex">
             <ul className="space-y-0.5">
               {NAV.map((item) => {
-                const active = !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+                const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
                 // Files dragged from the list can be dropped on the Trash.
                 const bin = item.view === "trash";
                 return (
@@ -171,7 +175,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         {/* On phones the sidebar is replaced by a bar along the bottom. */}
         <nav aria-label="Drive" className="flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
           {NAV.map((item) => {
-            const active = !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
+            const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
             return (
               <Link
                 key={item.label}

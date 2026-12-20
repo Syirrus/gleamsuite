@@ -291,6 +291,40 @@ class Sim {
         this.sheets.push({ path: this.pathOf(id), rows });
         return `Create spreadsheet "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`} (${rows.length} ${rows.length === 1 ? "row" : "rows"})`;
       }
+      case "save_answer": {
+        // The app filled in `answer`: the previous answer as written, with its sources.
+        const answer = String(a.answer ?? "").trim();
+        if (!answer) return fail("There is no earlier answer in this conversation to save. Write the file with create_document or create_spreadsheet instead.");
+        const kind = a.kind === "spreadsheet" ? "sheet" : a.kind === "presentation" ? "slides" : "doc";
+        const name = String(a.name ?? "").trim().replace(/\.(docx?|md|txt|odt|xlsx?|csv|ods|pptx?|odp|key)$/i, "").trim();
+        if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
+        const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        const id = `new:${++this.made}`;
+        const where = to === ROOT ? "" : ` in ${this.pathOf(to)}/`;
+        // A document is the answer as it is; asking for more is done in the document afterwards.
+        const request = kind === "doc" ? "" : String(a.request ?? "").trim().slice(0, 4_000);
+        if (kind === "doc") {
+          // A saved answer reads as a document: its name as the title, unless the answer starts with one.
+          const markdown = (/^#\s/.test(answer) ? answer : `# ${name}\n\n${answer}`).slice(0, 200_000);
+          this.nodes.set(id, { id, name, kind: "doc", parent: to, note: "new document" });
+          this.ops.push({ op: "create", id, name, parent: this.real(to), markdown });
+          this.created.push({ name, path: this.pathOf(id), markdown });
+          const words = markdown.split(/\s+/).filter(Boolean).length;
+          return `Save the answer as document "${name}"${where} (${words.toLocaleString()} words, with its sources)`;
+        }
+        const ask =
+          request ||
+          (kind === "sheet"
+            ? "Build a spreadsheet from this research: a clear table of its main facts and figures, with a column for each source's link."
+            : "Make a presentation from this research: a title slide, a few slides of key points, and the sources on the last slide.");
+        this.nodes.set(id, { id, name, kind, parent: to, note: kind === "sheet" ? "new spreadsheet" : "new presentation" });
+        if (kind === "sheet") {
+          this.ops.push({ op: "create_sheet", id, name, parent: this.real(to), rows: [] });
+          this.sheets.push({ path: this.pathOf(id), rows: [] });
+        } else this.ops.push({ op: "create_slides", id, name, parent: this.real(to) });
+        this.handoffs.push({ id, name, kind, request: ask, material: answer.slice(0, 30_000) });
+        return `Create ${kind === "sheet" ? "spreadsheet" : "presentation"} "${name}"${where}, then have its assistant build it from the answer: ${ask.length > 120 ? `${ask.slice(0, 120)}…` : ask}`;
+      }
       case "create_presentation": {
         const name = String(a.name ?? "").trim().replace(/\.(pptx?|odp|key)$/i, "").trim();
         if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
@@ -418,7 +452,7 @@ export async function runDriveOps(ops: DriveOp[], real = new Map<string, string>
       const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "sheet", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
-      await api(`/files/${file.id}/append`, { body: { rows: op.rows } });
+      if (op.rows.length) await api(`/files/${file.id}/append`, { body: { rows: op.rows } });
     } else if (op.op === "create_slides") {
       const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "slides", parentId: id(op.parent) } });
       real.set(op.id, file.id);
@@ -476,6 +510,8 @@ export function createDriveAgent(opts: {
   onApplied: (undo: DriveOp[], count: number) => void | Promise<void>;
   /** After the changes are made: files whose own assistant takes over, in order. */
   onHandoff?: (list: Handoff[]) => void;
+  /** After the changes are made: the one file they created, when they made exactly one and handed nothing over. */
+  onMade?: (file: { id: string; kind: FileKind; name: string }) => void;
   /** Shows a file or folder to the user. */
   onOpen: (item: TreeItem) => void;
   /** The text inside files, by id. */
@@ -609,6 +645,11 @@ export function createDriveAgent(opts: {
       const real = new Map<string, string>();
       const undo = await runDriveOps(sim.ops, real);
       await opts.onApplied(undo, calls.length);
+      const made = sim.ops.filter((o) => o.op === "create" || o.op === "create_sheet" || o.op === "create_slides");
+      if (!sim.handoffs.length && made.length === 1 && real.get(made[0]!.id)) {
+        const m = made[0]!;
+        opts.onMade?.({ id: real.get(m.id)!, kind: m.op === "create" ? "doc" : m.op === "create_sheet" ? "sheet" : "slides", name: m.name });
+      }
       if (sim.handoffs.length) {
         opts.onHandoff?.(
           sim.handoffs.map((h) => ({ id: real.get(h.id) ?? h.id, kind: h.kind as FileKind, name: h.name, text: handoffText(h.request, h.material) })),

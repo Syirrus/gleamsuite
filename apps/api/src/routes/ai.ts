@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { AI_TASKS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -12,6 +12,7 @@ import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
 import { cleanInstanceUrl, searchWeb, webSearchOn, webSearchSetting } from "../websearch";
+import { readPage } from "../webpage";
 
 interface StoredAI {
   provider: AIProviderId;
@@ -376,11 +377,29 @@ export async function aiRoutes(app: FastifyInstance) {
   /** One web search for the assistant, through the workspace's SearXNG instance. */
   app.post("/ai/search", async (req) => {
     const user = await requireUser(req);
-    const body = z.object({ query: z.string().trim().min(1).max(200) }).parse(req.body);
+    const body = z
+      .object({
+        query: z.string().trim().min(1).max(200),
+        // Pages to read from the top results, and how much text of each, for questions snippets cannot answer.
+        pages: z.number().int().min(0).max(MAX_WEB_PAGES).default(0),
+        chars: z.number().int().min(500).max(PAGE_CHARS).default(PAGE_CHARS),
+      })
+      .parse(req.body);
     const setting = await webSearchSetting();
     if (!setting?.enabled) throw new HttpError(403, "Web search is switched off for this workspace.");
     if (!allowSearch(user.id)) throw new HttpError(429, "Too many web searches. Wait a minute and try again.");
-    return { results: await searchWeb(setting.url, body.query) };
+    const results = await searchWeb(setting.url, body.query);
+    // The top pages are read at the same time; one that fails says why and the rest still count.
+    await Promise.all(
+      results.slice(0, body.pages).map(async (r) => {
+        try {
+          r.text = await readPage(r.url, body.chars);
+        } catch (err) {
+          r.unread = (err as Error).message;
+        }
+      }),
+    );
+    return { results };
   });
 
   app.delete("/settings/ai", async (req) => {

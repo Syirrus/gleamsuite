@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { useRouter } from "next/navigation";
-import { Sparkles, Square, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ArrowLeft, Sparkles, Square, X } from "lucide-react";
 import { fileHref, type FileKind } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
@@ -25,12 +25,17 @@ interface Host {
   /** Whether what the assistant last changed can be taken back. */
   canUndo: boolean;
   undo: () => Promise<void>;
+  /** My Search's page area: the assistant draws itself there as a full page while it is on screen. */
+  slot: (el: HTMLElement | null) => void;
 }
 
-const HostContext = React.createContext<Host>({ open: () => {}, canUndo: false, undo: async () => {} });
+const HostContext = React.createContext<Host>({ open: () => {}, canUndo: false, undo: async () => {}, slot: () => {} });
 export const useAssistant = () => React.useContext(HostContext);
 
-const IDLE: PanelStatus = { running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null };
+const IDLE: PanelStatus = { running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false };
+
+/** Pages of a file, where there is no sidebar to get back to My Search. */
+const FILE_PAGE = /^\/(docs|sheets|slides|md|page)\//;
 
 /** Opening an upload needs its name; everything else opens by its kind. */
 function hrefOf(item: TreeItem): string {
@@ -47,6 +52,7 @@ function hrefOf(item: TreeItem): string {
  */
 export function AssistantHost({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const toast = useToast();
   /** One conversation: the folder it is about and the listing the assistant works from. `run` changes when a new conversation starts. */
   const [session, setSession] = React.useState<{ run: number; folderId: string | null; tree: Tree } | null>(null);
@@ -56,7 +62,39 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   /** The pill for a finished run is put away once the user has seen the result. */
   const [seen, setSeen] = React.useState(true);
   const [undoSteps, setUndoSteps] = React.useState<DriveOp[] | null>(null);
+  /** The file the last approved plan made, offered to open: a saved answer goes straight on to its document. */
+  const [made, setMade] = React.useState<{ name: string; href: string } | null>(null);
   const controls = React.useRef<{ stop: () => void } | null>(null);
+  /** My Search's page area, while that page is open, and where it is on screen. */
+  const [slotEl, setSlotEl] = React.useState<HTMLElement | null>(null);
+  const [rect, setRect] = React.useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const page = !!slotEl && !!rect;
+  const pageRef = React.useRef(page);
+  pageRef.current = page;
+  /** The person went from My Search to a file, so the file offers the way back until they take it or close it. */
+  const [cameFromSearch, setCameFromSearch] = React.useState(false);
+  const wasPage = React.useRef(false);
+  React.useEffect(() => {
+    // Only a move from My Search straight to a file counts; going to Drive or elsewhere first drops the offer.
+    if (page || !FILE_PAGE.test(pathname)) setCameFromSearch(false);
+    else if (wasPage.current) setCameFromSearch(true);
+    wasPage.current = page;
+  }, [page, pathname]);
+  React.useLayoutEffect(() => {
+    if (!slotEl) return setRect(null);
+    const update = () => {
+      const r = slotEl.getBoundingClientRect();
+      setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(slotEl);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [slotEl]);
   const busy = status.running || status.staged > 0;
   const busyRef = React.useRef(busy);
   busyRef.current = busy;
@@ -85,6 +123,14 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     [load, toast],
   );
 
+  // My Search opens on the conversation already going, or starts one at the top of My Drive.
+  React.useEffect(() => {
+    if (!slotEl || sessionRef.current) return;
+    load(null)
+      .then((tree) => setSession((s) => s ?? { run: 1, folderId: null, tree }))
+      .catch((err) => toast(errorMessage(err), "error"));
+  }, [slotEl, load, toast]);
+
   const agent = React.useMemo(() => {
     if (!session) return null;
     return createDriveAgent({
@@ -106,6 +152,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         setVisible(false);
         router.push(href);
       },
+      onMade: (file) => setMade({ name: file.name, href: fileHref({ id: file.id, kind: file.kind }) }),
       onOpen: (item) => {
         const href = hrefOf(item);
         if (href.startsWith("/api/")) window.open(href, "_blank", "noopener");
@@ -138,15 +185,17 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
 
   const onStatus = React.useCallback((next: PanelStatus) => {
     setStatus((old) => {
-      // A run that has just ended is news until the user looks at it.
-      if (old.running && !next.running) setSeen(false);
+      // A run that has just ended is news until the user looks at it; on My Search it is in front of them.
+      if (old.running && !next.running && !pageRef.current) setSeen(false);
+      // A new request moves on from the file the last one made.
+      if (!old.running && next.running) setMade(null);
       return next;
     });
   }, []);
 
-  const host = React.useMemo<Host>(() => ({ open, canUndo: !!undoSteps, undo }), [open, undoSteps, undo]);
+  const host = React.useMemo<Host>(() => ({ open, canUndo: !!undoSteps, undo, slot: setSlotEl }), [open, undoSteps, undo]);
 
-  const pill = !session || visible
+  const pill = !session || visible || page
     ? null
     : status.running
       ? { tone: "work", text: "Assistant working", detail: status.clock }
@@ -158,6 +207,9 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
             ? { tone: "done", text: status.ended === "failed" ? "The request failed" : status.ended === "stopped" ? "Stopped" : "The assistant is done", detail: "Show" }
             : null;
 
+  // In a file opened from My Search: the way back to the research, when nothing more pressing is showing.
+  const backToSearch = !pill && !page && !visible && cameFromSearch && status.talking && FILE_PAGE.test(pathname);
+
   // A finished run with nothing left to decide says so briefly, then gets out of the way.
   const fading = !!session && !visible && !seen && !status.running && !status.question && status.staged === 0 && status.ended !== "failed";
   React.useEffect(() => {
@@ -168,16 +220,35 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
 
   // Lets other corner panels (uploads) sit above the pill instead of under it.
   React.useEffect(() => {
-    document.documentElement.toggleAttribute("data-assistant-pill", !!pill);
-  }, [pill]);
+    document.documentElement.toggleAttribute("data-assistant-pill", !!pill || backToSearch);
+  }, [pill, backToSearch]);
 
   return (
     <HostContext.Provider value={host}>
       {children}
       {session && agent && (
-        <div className={cn("gs-float no-print fixed inset-y-0 right-0 z-30 flex", !shown.present && "hidden")} data-state={shown.state}>
+        // One element in one place for both looks, so the conversation is the same one on My Search and in Drive.
+        <div
+          className={page ? "no-print fixed z-10 flex" : cn("gs-float no-print fixed inset-y-0 right-0 z-30 flex", !shown.present && "hidden")}
+          style={page ? rect! : undefined}
+          data-state={page ? undefined : shown.state}
+        >
           <AIPanel
             key={session.run}
+            layout={page ? "page" : "panel"}
+            next={
+              made
+                ? {
+                    name: made.name,
+                    label: "Open",
+                    go: () => {
+                      setMade(null);
+                      setVisible(false);
+                      router.push(made.href);
+                    },
+                  }
+                : null
+            }
             collab={{ fileId: "", readOnly: false }}
             config={{ module: "drive", agent, getInput: () => agent.getInput() }}
             onClose={() => {
@@ -187,6 +258,17 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
             onStatus={onStatus}
             controls={controls}
           />
+        </div>
+      )}
+      {backToSearch && (
+        <div className="gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border border-border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20">
+          <button type="button" onClick={() => router.push("/search")} className="flex min-w-0 items-center gap-2 rounded-full py-1 pl-2.5 pr-2 hover:bg-surface-2">
+            <ArrowLeft size={14} className="shrink-0 text-accent" />
+            <span className="truncate font-medium">Back to your search</span>
+          </button>
+          <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => setCameFromSearch(false)} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
+            <X size={13} />
+          </button>
         </div>
       )}
       {pill && (

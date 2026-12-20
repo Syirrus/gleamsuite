@@ -3,12 +3,14 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Sparkles, Star, Sun, Trash2, Users } from "lucide-react";
-import { formatBytes, type Branding, type User } from "@gleamsuite/core";
+import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
 import { clearRecent } from "@/components/assistant/recentSearches";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
+import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
+import { WallpaperLayer } from "./Wallpaper";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
@@ -31,6 +33,21 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   const [quota, setQuota] = React.useState({ used: user.usedBytes, total: user.quotaBytes });
   const view = params.get("view");
   const inSettings = pathname.startsWith("/settings");
+
+  // The wallpaper shows behind My Drive and My Search; a change anywhere (settings, the assistant) shows at once.
+  const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(user.wallpaper));
+  React.useEffect(() => setWall(cleanWallpaper(user.wallpaper)), [user.wallpaper]);
+  React.useEffect(() => {
+    const onChange = (e: Event) => setWall(cleanWallpaper((e as CustomEvent<Wallpaper>).detail));
+    window.addEventListener(WALLPAPER_CHANGED, onChange);
+    return () => window.removeEventListener(WALLPAPER_CHANGED, onChange);
+  }, []);
+  const walled = !!wallpaperFill(wall) && (pathname.startsWith("/drive") || pathname === "/search");
+  // On the page itself, so panels drawn outside the shell (the assistant, My Search) turn to glass too.
+  React.useEffect(() => {
+    document.documentElement.classList.toggle("gs-wall", walled);
+    return () => document.documentElement.classList.remove("gs-wall");
+  }, [walled]);
 
   // Uploads and deletes change usage; the Drive browser announces them with this event.
   React.useEffect(() => {
@@ -76,8 +93,10 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
 
   return (
     <UserContext.Provider value={user}>
-      <div className="flex h-dvh flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 md:gap-4 md:px-4">
+      {walled && <WallpaperLayer wall={wall} />}
+      {/* Also on the shell itself, so its glass shows from the first paint, before scripts run. */}
+      <div className={cn("flex h-dvh flex-col", walled && "gs-wall")}>
+        <header className="gs-glass relative z-10 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 md:gap-4 md:px-4">
           <Link href="/drive" aria-label={branding.workspaceName} className="flex shrink-0 items-center rounded-md py-1 md:w-52">
             <span className="hidden md:contents">
               <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
@@ -124,7 +143,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Drive" className="hidden w-60 shrink-0 flex-col border-r border-border bg-surface p-3 md:flex">
+          <nav aria-label="Drive" className="gs-glass hidden w-60 shrink-0 flex-col border-r border-border bg-surface p-3 md:flex">
             <ul className="space-y-0.5">
               {NAV.map((item) => {
                 const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
@@ -173,7 +192,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         </div>
 
         {/* On phones the sidebar is replaced by a bar along the bottom. */}
-        <nav aria-label="Drive" className="flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+        <nav aria-label="Drive" className="gs-glass flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
           {NAV.map((item) => {
             const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
             return (

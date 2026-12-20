@@ -2,10 +2,10 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
+  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
   Search, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { ASK_USER_TOOL, CANNOT_DO_TOOL, MAX_WEB_PAGES, MAX_WEB_SEARCHES, PAGE_CHARS, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { ASK_USER_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -15,6 +15,7 @@ import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
 import { PhotoStrip, VideoCards } from "./WebMediaView";
 import { answerText, history, latestAnswer, planRequest, type Turn } from "./contextFit";
+import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
@@ -111,6 +112,7 @@ function Thinking({ text, active }: { text: string; active: boolean }) {
 const AUTO_KEY = "gleamsuite.ai.autoApply";
 const WEB_KEY = "gleamsuite.ai.web";
 const DISCOVER_KEY = "gleamsuite.search.discover";
+const DEPTH_KEY = "gleamsuite.search.depth";
 
 /** Search results as the model reads them: marked as material from the web, in a block they cannot close. */
 function webBlock(query: string, results: WebResult[]): string {
@@ -146,16 +148,6 @@ const host = (url: string) => {
     return url;
   }
 };
-
-/**
- * How much of the top pages one search reads, from the model's context: the full amount with room to spare, less
- * of fewer pages when the context is small, so research still fits.
- */
-function pageBudget(contextTokens: number | null | undefined): { pages: number; chars: number } {
-  if (!contextTokens || contextTokens >= 32_000) return { pages: MAX_WEB_PAGES, chars: PAGE_CHARS };
-  if (contextTokens >= 16_000) return { pages: 2, chars: 3000 };
-  return { pages: 1, chars: 2000 };
-}
 
 /**
  * My Search's source cards, above the answer: one per page found, the pages it read marked, rising in one after
@@ -196,6 +188,7 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
           title={r.snippet || r.title}
           className={cn(
             "group flex h-full flex-col justify-between gap-2.5 rounded-xl border p-3 transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-md",
+            "gs-tile",
             independent ? "border-dashed bg-accent/[0.04]" : "bg-surface",
             cited ? "border-accent/40" : "border-border",
           )}
@@ -510,6 +503,18 @@ const MAX_AGENT_ROUNDS = 8;
 const FADE = 40;
 
 const MAX_REFS = 8;
+/** How many files the @ list offers at once. */
+const MENTION_ROWS = 6;
+
+/** The "@name" being typed just before the caret, if any: an @ at the start or after a space, then up to 40 characters on one line. */
+function mentionAt(text: string, caret: number): { at: number; q: string } | null {
+  const before = text.slice(0, caret);
+  const at = before.lastIndexOf("@");
+  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]!))) return null;
+  const q = before.slice(at + 1);
+  if (q.length > 40 || /[\n@]/.test(q) || /^\s/.test(q)) return null;
+  return { at, q };
+}
 
 /** Lets the user pick other Drive files to give the assistant as reference material. */
 function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string; chosen: string[]; onPick: (file: FileMeta) => void; onClose: () => void }) {
@@ -655,9 +660,21 @@ export function AIPanel({
   const [webOn, setWebOn] = React.useState(false);
   /** Discover on My Search: also ask independent engines, for the sites big search engines tend to miss. Kept in this browser. */
   const [discoverOn, setDiscoverOn] = React.useState(false);
+  /** How far a request may research, kept in this browser; what that allows is sized to the model's context. */
+  const [depth, setDepth] = React.useState<SearchDepth>(DEFAULT_SEARCH_DEPTH);
+  const chooseDepth = (d: SearchDepth) => {
+    setDepth(d);
+    try {
+      localStorage.setItem(DEPTH_KEY, d);
+    } catch {
+      // Not kept, but it still applies to this visit.
+    }
+  };
   React.useEffect(() => {
     try {
       setDiscoverOn(localStorage.getItem(DISCOVER_KEY) === "1");
+      const kept = localStorage.getItem(DEPTH_KEY);
+      if (SEARCH_DEPTHS.some((d) => d.id === kept)) setDepth(kept as SearchDepth);
     } catch {
       // Storage is off: Discover starts off.
     }
@@ -694,6 +711,52 @@ export function AIPanel({
   const [refIds, setRefIds] = React.useState<string[]>([]);
   const [refInfo, setRefInfo] = React.useState<AIReferenceInfo[]>([]);
   const [picking, setPicking] = React.useState(false);
+  /** Typing @ offers files to attach, narrowed by what follows it. */
+  const [mention, setMention] = React.useState<{ at: number; q: string } | null>(null);
+  const [mentionFiles, setMentionFiles] = React.useState<FileMeta[] | null>(null);
+  const [mentionRow, setMentionRow] = React.useState(0);
+  const box = React.useRef<HTMLTextAreaElement | null>(null);
+  const mentionQuery = mention?.q.trim() ?? null;
+  React.useEffect(() => {
+    if (mentionQuery === null) return setMentionFiles(null);
+    let live = true;
+    const timer = setTimeout(
+      () => {
+        api<{ files: FileMeta[] }>(mentionQuery ? `/files?q=${encodeURIComponent(mentionQuery)}` : "/files?view=recent")
+          .then((r) => {
+            if (!live) return;
+            setMentionFiles(r.files.filter((f) => f.id !== collab.fileId).slice(0, MENTION_ROWS));
+            setMentionRow(0);
+          })
+          .catch(() => live && setMentionFiles([]));
+      },
+      mentionQuery ? 150 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [mentionQuery, collab.fileId]);
+  const attach = (f: FileMeta) => {
+    if (refIds.includes(f.id)) return;
+    if (refIds.length >= MAX_REFS) return toast(`Up to ${MAX_REFS} files or folders can be attached`, "error");
+    setRefIds((ids) => (ids.includes(f.id) ? ids : [...ids, f.id]));
+  };
+  /** Puts the file's name where "@…" was typed, as plain words, and attaches the file. */
+  const pickMention = (f: FileMeta) => {
+    if (!mention) return;
+    const end = mention.at + 1 + mention.q.length;
+    const rest = instruction.slice(end);
+    const name = `${f.name}${/^\s/.test(rest) ? "" : " "}`;
+    setInstruction(instruction.slice(0, mention.at) + name + rest);
+    setMention(null);
+    attach(f);
+    const caret = mention.at + name.length;
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(caret, caret);
+    });
+  };
   React.useEffect(() => {
     if (!refIds.length) return setRefInfo([]);
     let live = true;
@@ -883,7 +946,7 @@ export function AIPanel({
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true } : {}), messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth } : {}), messages },
           {
             signal,
             onDelta: (t) => setOutput(before + t),
@@ -986,8 +1049,12 @@ export function AIPanel({
             const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
             if (!query) throw new Error("query is empty.");
             if (!web) result = "Web search is not switched on for this request. Answer without it.";
-            else if (searches >= MAX_WEB_SEARCHES) {
-              result = `That is the most searches one request may make (${MAX_WEB_SEARCHES}). Answer with what you found; do not search again.`;
+            else if (searches >= allowance.searches) {
+              result =
+                `That is the most searches one request may make at this search depth (${allowance.searches}). Answer with what you found; do not search again. ` +
+                (depth === "deep"
+                  ? "If something could not be found, say what, in one sentence."
+                  : "If more research would have helped, say so in one sentence, and that a deeper search can be chosen with the Search depth button beside the search box.");
             } else {
               searches++;
               record.searched = true;
@@ -1002,7 +1069,7 @@ export function AIPanel({
                 // Independent engines only when the person asked for that in words; alongside the rest when Discover is on.
                 const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page || webOn) && discoverOn ? "also" : undefined;
                 const res = await api<{ results: WebResult[]; media?: WebMedia[] }>("/ai/search", {
-                  body: { query, ...(deep ? pageBudget(status?.contextTokens) : {}), ...(asks ?? {}), ...(scope ? { discover: scope } : {}) },
+                  body: { query, ...(deep ? { pages: allowance.pages, chars: allowance.chars } : {}), ...(asks ?? {}), ...(scope ? { discover: scope } : {}) },
                 }).finally(() => setSearching(null));
                 const { results } = res;
                 const shown = res.media ?? [];
@@ -1330,26 +1397,63 @@ export function AIPanel({
       on ? "border-accent/50 bg-accent/12 text-accent" : "border-border text-muted hover:border-accent/40 hover:text-text",
     );
   const webChoice = !page && mode === "agent" && !!status?.webSearch && !status.simple;
+  const allowance = searchAllowance(depth, status?.contextTokens);
+  const depthDef = SEARCH_DEPTHS.find((d) => d.id === depth)!;
 
   /**
    * The box to ask in, the same on My Search and in the side panels: one field where Enter sends, with the few
    * choices it needs along its bottom edge.
    */
+  const mentionsOn = mode === "agent" && status?.refsAllowed !== false && !running;
+  // Hidden while nothing matches, so a stray @ in a sentence costs nothing.
+  const mentionOpen = mentionsOn && mention !== null && !!mentionFiles?.length;
   const composer = (hero: boolean) => (
-    <form ref={form} onSubmit={run} className="w-full">
+    // Above what follows it, so the @ list can open over it.
+    <form ref={form} onSubmit={run} className="relative z-20 w-full">
       <div
         className={cn(
-          "gs-searchbox border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
+          "gs-searchbox gs-glass border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
           page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg",
         )}
       >
         <Textarea
+          ref={box}
           rows={hero ? 2 : page ? 1 : 2}
           aria-label={page ? "Search or ask" : "Ask the assistant"}
           placeholder={placeholder(hero)}
           value={instruction}
-          onChange={(e) => setInstruction(e.target.value)}
+          aria-autocomplete={mentionsOn ? "list" : undefined}
+          aria-expanded={mentionsOn ? mentionOpen : undefined}
+          aria-controls={mentionOpen ? "gs-mention-list" : undefined}
+          aria-activedescendant={mentionOpen ? `gs-mention-${mentionRow}` : undefined}
+          onChange={(e) => {
+            setInstruction(e.target.value);
+            setMention(mentionsOn ? mentionAt(e.target.value, e.target.selectionStart) : null);
+          }}
+          onSelect={(e) => {
+            // Moving the caret away from an "@…" closes the list.
+            const t = e.currentTarget;
+            if (mention && t.selectionStart !== mention.at + 1 + mention.q.length) setMention(mentionsOn ? mentionAt(t.value, t.selectionStart) : null);
+          }}
+          onBlur={() => setMention(null)}
           onKeyDown={(e) => {
+            if (mentionOpen && mentionFiles) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const step = e.key === "ArrowDown" ? 1 : -1;
+                return setMentionRow((r) => (r + step + mentionFiles.length) % mentionFiles.length);
+              }
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                return pickMention(mentionFiles[mentionRow]!);
+              }
+            }
+            if (mention && e.key === "Escape") {
+              // Closes the list only, not the panel around it.
+              e.preventDefault();
+              e.stopPropagation();
+              return setMention(null);
+            }
             // Enter sends, as in a search box; Shift+Enter starts a new line.
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
@@ -1361,9 +1465,44 @@ export function AIPanel({
             hero && "min-h-20",
           )}
         />
+        {mentionOpen && mentionFiles && (
+          <div
+            className={cn(
+              "gs-mention absolute left-2 right-2 z-30 overflow-hidden rounded-xl border border-border bg-surface p-1 text-text shadow-xl",
+              hero ? "top-full mt-2" : "bottom-full mb-2",
+              page && "max-w-md",
+            )}
+          >
+            <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">{mention?.q.trim() ? "Attach a file" : "Recently opened"}</p>
+            <ul id="gs-mention-list" role="listbox" aria-label="Files to attach">
+              {mentionFiles.map((f, i) => {
+                const on = refIds.includes(f.id);
+                return (
+                  <li
+                    key={f.id}
+                    id={`gs-mention-${i}`}
+                    role="option"
+                    aria-selected={i === mentionRow}
+                    // Picking keeps the caret in the box.
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      pickMention(f);
+                    }}
+                    onMouseEnter={() => setMentionRow(i)}
+                    className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors duration-100", i === mentionRow && "bg-surface-2")}
+                  >
+                    <KindIcon file={f} size={16} />
+                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                    <span className="shrink-0 text-xs text-muted">{on ? "Attached" : KIND_LABEL[f.kind]}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         <div className={cn("flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
-            <IconButton label="Attach reference files" disabled={running} onClick={() => setPicking(true)} className="text-muted hover:text-text">
+            <IconButton label="Attach reference files (or type @)" disabled={running} onClick={() => setPicking(true)} className="text-muted hover:text-text">
               <Paperclip size={15} />
             </IconButton>
           )}
@@ -1406,6 +1545,28 @@ export function AIPanel({
             <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={chip(discoverOn)}>
               <Compass size={13} className={cn("transition-transform duration-500", discoverOn && "rotate-45")} /> Discover
             </button>
+          )}
+          {(page || (webChoice && webOn)) && !status?.simple && (
+            <Menu
+              items={SEARCH_DEPTHS.map((d) => {
+                const a = searchAllowance(d.id, status?.contextTokens);
+                const reads = a.searches * a.pages;
+                return { label: d.label, checked: d.id === depth, shortcut: `${a.searches} searches · ${reads} page${reads === 1 ? "" : "s"}`, onSelect: () => chooseDepth(d.id) };
+              })}
+              trigger={
+                <button
+                  type="button"
+                  disabled={running}
+                  aria-label={`Search depth: ${depthDef.label}`}
+                  title={`Search depth: ${depthDef.label}. Up to ${allowance.searches} searches, reading ${allowance.pages} page${allowance.pages === 1 ? "" : "s"} each${status?.contextTokens ? `, sized to this model's ${compact(status.contextTokens)} context` : ""}.`}
+                  className={chip(depth !== DEFAULT_SEARCH_DEPTH)}
+                >
+                  <Gauge size={13} />
+                  {/* The narrow panel has room for the icon only; it lights up when the depth is not the usual one. */}
+                  {page && depthDef.label}
+                </button>
+              }
+            />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted">{status.model}</span>}
           {running ? (
@@ -1656,7 +1817,7 @@ export function AIPanel({
   if (page) {
     const fresh = !asked && !output && !running && turns.length === 0;
     return (
-      <section className="relative flex h-full w-full flex-col overflow-hidden bg-bg text-text" aria-label="My Search">
+      <section className="gs-clear relative flex h-full w-full flex-col overflow-hidden bg-bg text-text" aria-label="My Search">
         {unavailable ? (
           <div className="m-auto max-w-md p-6 text-center text-sm text-muted">
             <p className="font-medium text-text">No AI provider is configured for this workspace.</p>
@@ -1710,7 +1871,7 @@ export function AIPanel({
                       Clear all
                     </button>
                   </div>
-                  <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/70 backdrop-blur-sm">
+                  <ul className="gs-glass divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/70 backdrop-blur-sm">
                     {recent.slice(0, 6).map((r) => (
                       <li key={r.id} className="group flex items-center">
                         <button type="button" onClick={() => reopen(r)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-surface-2">
@@ -1736,7 +1897,7 @@ export function AIPanel({
         ) : (
           <>
             {feedBox("@container mx-auto w-full max-w-3xl space-y-5 px-5 pb-10 pt-8")}
-            <div className="relative border-t border-border bg-bg">
+            <div className="gs-glass relative border-t border-border bg-bg">
               <div className="mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
                 {mode === "agent" && staged.length > 0 && !running && agent && (
                   <div className="gs-rise flex flex-wrap items-center gap-2">
@@ -1770,10 +1931,7 @@ export function AIPanel({
             exclude={collab.fileId}
             chosen={refIds}
             onClose={() => setPicking(false)}
-            onPick={(f) => {
-              if (refIds.length >= MAX_REFS) return toast(`Up to ${MAX_REFS} files or folders can be attached`, "error");
-              setRefIds((ids) => (ids.includes(f.id) ? ids : [...ids, f.id]));
-            }}
+            onPick={attach}
           />
         )}
         <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">
@@ -1784,7 +1942,7 @@ export function AIPanel({
   }
 
   return (
-    <aside className="no-print flex w-[22rem] shrink-0 flex-col border-l max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full border-border bg-surface text-text" aria-label="AI assistant">
+    <aside className="gs-glass no-print flex w-[22rem] shrink-0 flex-col border-l max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full border-border bg-surface text-text" aria-label="AI assistant">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Sparkles size={15} className="gs-spark text-accent" /> AI assistant
@@ -1870,10 +2028,7 @@ export function AIPanel({
               exclude={collab.fileId}
               chosen={refIds}
               onClose={() => setPicking(false)}
-              onPick={(f) => {
-                if (refIds.length >= MAX_REFS) return toast(`Up to ${MAX_REFS} files or folders can be attached`, "error");
-                setRefIds((ids) => (ids.includes(f.id) ? ids : [...ids, f.id]));
-              }}
+              onPick={attach}
             />
           )}
           <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">

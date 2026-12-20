@@ -1,9 +1,10 @@
 "use client";
 import * as React from "react";
-import type { AIToolCall, FileKind } from "@gleamsuite/core";
+import { WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type User } from "@gleamsuite/core";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/formula";
 import { handoffText, type Handoff } from "@/lib/handoff";
 import { api } from "@/lib/api";
+import { saveWallpaper, uploadWallpaper } from "@/lib/wallpaper";
 import { HISTORY_TOOLS, PICTURE_FILE, describePicture, readHistory } from "@/lib/ai";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
@@ -501,6 +502,43 @@ export async function runDriveOps(ops: DriveOp[], real = new Map<string, string>
  * file is never changed, nothing is deleted for good
  * and sharing is never touched.
  */
+/** The assistant's set_wallpaper: a picture from the listing or a built-in wallpaper, with its softness. */
+async function setWallpaperFrom(a: Record<string, unknown>, numbered: TreeItem[]): Promise<string> {
+  const { user } = await api<{ user: User }>("/auth/me");
+  let wall = cleanWallpaper(user.wallpaper);
+  const said: string[] = [];
+  if (a.picture !== undefined && a.picture !== null) {
+    const i = Number(a.picture);
+    const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
+    if (!item) return fail(`picture must be a number from 1 to ${numbered.length}.`);
+    if (item.kind !== "blob" || !PICTURE_FILE.test(item.name)) return fail(`Item ${i} ("${item.name}") is not a picture.`);
+    const res = await fetch(`/api/files/${item.id}/download`, { credentials: "same-origin" });
+    if (!res.ok) return fail(`"${item.name}" could not be read (${res.status}).`);
+    const blob = await res.blob();
+    // The download may not say it is a picture; the name already did.
+    wall = await uploadWallpaper(blob.type.startsWith("image/") ? blob : new Blob([blob], { type: "image/jpeg" }));
+    said.push(`"${item.name}" is now the wallpaper`);
+  } else if (typeof a.builtin === "string") {
+    const preset = WALLPAPER_PRESETS.find((p) => p.id === a.builtin);
+    if (a.builtin === "none") {
+      wall = { ...wall, kind: "none" };
+      said.push("The wallpaper is off");
+    } else if (preset) {
+      wall = { ...wall, kind: "preset", preset: preset.id };
+      said.push(`The wallpaper is now ${preset.name}`);
+    } else return fail(`builtin must be none or one of ${WALLPAPER_PRESETS.map((p) => p.id).join(", ")}.`);
+  }
+  const blur = typeof a.blur === "number" ? a.blur : undefined;
+  const shade = typeof a.shade === "number" ? a.shade : undefined;
+  const depth = typeof a.depth === "boolean" ? a.depth : undefined;
+  wall = await saveWallpaper({ ...wall, ...(blur !== undefined ? { blur } : {}), ...(shade !== undefined ? { shade } : {}), ...(depth !== undefined ? { depth } : {}) });
+  if (blur !== undefined) said.push(`blur ${wall.blur}`);
+  if (shade !== undefined) said.push(`shade ${wall.shade}%`);
+  if (depth !== undefined) said.push(`depth ${wall.depth ? "on" : "off"}`);
+  if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade or depth to change.");
+  return `${said.join(", ")}. It shows behind My Drive and My Search; the user can fine-tune it in Settings › Appearance.`;
+}
+
 export function createDriveAgent(opts: {
   rootId: string | null;
   rootName: string;
@@ -537,6 +575,7 @@ export function createDriveAgent(opts: {
     alwaysReview: true,
     getInput: () => ({ context: listing }),
     read: async (call) => {
+      if (call.name === "set_wallpaper") return setWallpaperFrom(call.arguments, numbered);
       if (call.name === "open_item") {
         const i = Number(call.arguments.item);
         const item = Number.isInteger(i) ? numbered[i - 1] : undefined;

@@ -61,8 +61,77 @@ button {
   cursor: pointer;
 }
 
+/* Selects draw their own chevron, 0.75rem in from the right like the text from the left, in the muted colour. */
+.gs-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%236a665d' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 0.875rem;
+}
+.dark .gs-select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23a29e93' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
 ::selection {
   background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* ---- Wallpaper ----
+   Behind My Drive and My Search. The page's own surfaces turn to glass over it, so the picture shows through
+   softly; everything else keeps its colours. The rules apply only while a wallpaper is showing (.gs-wall on html). */
+.gs-wall-drift {
+  will-change: transform;
+  transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+@keyframes gs-wall-in {
+  from { opacity: 0; transform: scale(1.12); }
+}
+.gs-wall-in { animation: gs-wall-in 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+/* Depth: light falling from above, edges sinking into shadow, and a fine grain so soft colours never band. */
+.gs-wall-depth {
+  background:
+    linear-gradient(to bottom, rgb(255 255 255 / 0.07), transparent 28%),
+    radial-gradient(ellipse 120% 90% at 50% 35%, transparent 55%, color-mix(in srgb, var(--bg) 55%, rgb(0 0 0 / 0.35)) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* My Search's own glow would only muddy the picture. */
+.gs-wall .gs-aurora { display: none; }
+/* Clear: a page background that steps aside for the wallpaper. */
+.gs-wall .gs-clear { background-color: transparent; }
+/* Text that lies on the picture itself gets a soft halo of the background colour, so a bright patch, such as a sun,
+   never washes it out; on glass the halo is too faint to see. */
+.gs-wall main,
+.gs-wall .gs-clear {
+  text-shadow: 0 0 18px color-mix(in srgb, var(--bg) 90%, transparent), 0 0 6px color-mix(in srgb, var(--bg) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.gs-wall :is(.gs-glass, .gs-tile, .gs-sheet, input, textarea, select) { text-shadow: none; }
+/* Quieter text needs more weight on a picture than on a plain colour. */
+.gs-wall :is(main, .gs-clear) .text-muted { color: color-mix(in srgb, var(--text) 72%, var(--muted)); }
+.gs-wall :is(.gs-glass, .gs-tile, .gs-sheet) .text-muted { color: color-mix(in srgb, var(--text) 35%, var(--muted)); }
+/* Glass: bars and panels that lie over the page, frosted so what is behind them never competes with their text. */
+.gs-wall .gs-glass {
+  background-color: color-mix(in srgb, var(--surface) 66%, transparent);
+  border-color: color-mix(in srgb, var(--border) 65%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+}
+/* Tiles: cards resting on the wallpaper. The picture is blurred already, so they need no blur of their own. */
+.gs-wall .gs-tile {
+  background-color: color-mix(in srgb, var(--surface) 74%, transparent);
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+.gs-wall .gs-tile:hover { background-color: color-mix(in srgb, var(--surface) 88%, transparent); }
+/* Buttons, menus and fields on the page itself become glass as well, so nothing sits on the picture as a solid block. */
+.gs-wall main :is(button, select).bg-surface,
+.gs-wall header input.bg-surface-2 {
+  background-color: color-mix(in srgb, var(--surface) 62%, transparent);
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+}
+.gs-wall main :is(button, select).bg-surface:hover { background-color: color-mix(in srgb, var(--surface) 82%, transparent); }
+.gs-wall header input.bg-surface-2:focus { background-color: color-mix(in srgb, var(--surface) 90%, transparent); }
+/* A sheet: one large glass area for rows of text, such as the list view. */
+.gs-wall .gs-sheet {
+  background-color: color-mix(in srgb, var(--surface) 70%, transparent);
+  border-radius: 0.75rem;
 }
 
 @media print {
@@ -188,6 +257,8 @@ button {
   60% { opacity: 1; transform: scale(1.18); }
   100% { transform: none; }
 }
+@keyframes gs-mention { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+.gs-mention { animation: gs-mention 160ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }
 .gs-pop { animation: gs-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 /* The assistant's speed on split-flap tiles: each new digit flips down on its hinge, as on an old flip clock. */
 .gs-flap {
@@ -352,7 +423,7 @@ button {
   .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
   :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }
-  .gs-skeleton { animation: none; }
+  .gs-skeleton, .gs-wall-in, .gs-mention { animation: none; }
   .gs-collapse { transition: none; }
 }
 

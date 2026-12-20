@@ -1,4 +1,4 @@
-import { cleanTheme } from "@gleamsuite/core";
+import { WALLPAPER_PHOTO_NAME, cleanTheme, cleanWallpaper } from "@gleamsuite/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
@@ -6,6 +6,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { db, getSetting, setSetting } from "../db";
 import { SESSION_COOKIE, createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
 import { mailReady, sendResetLink } from "../mail";
+import { storage } from "../storage";
 import { HttpError, hashPassword, id, rateLimiter, sha256, verifyPassword } from "../util";
 
 const credentials = z.object({
@@ -26,6 +27,13 @@ const sameText = (a: string, b: string) => {
   const y = Buffer.from(sha256(b));
   return timingSafeEqual(x, y);
 };
+
+const MAX_WALLPAPER_BYTES = 6 * 1024 * 1024;
+
+async function storedWallpaper(userId: string) {
+  const rows = await db.query("select wallpaper from users where id = $1", [userId]);
+  return cleanWallpaper(rows[0]?.wallpaper);
+}
 
 export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/status", async () => {
@@ -137,8 +145,23 @@ export async function authRoutes(app: FastifyInstance) {
         /** Interface theme; null returns to the workspace default. */
         theme: z.record(z.string(), z.unknown()).nullable().optional(),
         notifyComments: z.boolean().optional(),
+        /** Wallpaper choices; the stored picture itself only changes through its own upload. */
+        wallpaper: z
+          .object({
+            kind: z.enum(["none", "preset", "photo"]),
+            preset: z.string().max(40).optional(),
+            blur: z.number().optional(),
+            shade: z.number().optional(),
+            depth: z.boolean().optional(),
+          })
+          .optional(),
       })
       .parse(req.body);
+    if (body.wallpaper) {
+      const before = await storedWallpaper(user.id);
+      const next = cleanWallpaper({ ...before, ...body.wallpaper, photo: before.photo });
+      await db.query("update users set wallpaper = $2::jsonb where id = $1", [user.id, JSON.stringify(next)]);
+    }
     if (body.theme !== undefined) {
       const theme = cleanTheme(body.theme);
       await db.query("update users set theme = $2::jsonb where id = $1", [user.id, theme ? JSON.stringify(theme) : null]);
@@ -159,6 +182,56 @@ export async function authRoutes(app: FastifyInstance) {
     }
     const rows = await db.query("select * from users where id = $1", [user.id]);
     return { user: await toUser(rows[0]) };
+  });
+
+  /**
+   * A new wallpaper picture: the raw JPEG, already made smaller (and stripped of its location and camera details)
+   * by the browser. It replaces the previous one.
+   */
+  app.post("/auth/me/wallpaper", { bodyLimit: MAX_WALLPAPER_BYTES }, async (req) => {
+    const user = await requireUser(req);
+    const mime = String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    const body = req.body;
+    if (mime !== "image/jpeg" || !Buffer.isBuffer(body) || body.length < 4 || body[0] !== 0xff || body[1] !== 0xd8 || body[2] !== 0xff) {
+      throw new HttpError(415, "The wallpaper must be a JPEG picture");
+    }
+    const before = await storedWallpaper(user.id);
+    const name = `wp-${id(16)}.jpg`;
+    await storage.put(`wallpapers/${name}`, body);
+    if (before.photo) await storage.delete(`wallpapers/${before.photo}`).catch(() => {});
+    const next = cleanWallpaper({ ...before, kind: "photo", photo: name });
+    await db.query("update users set wallpaper = $2::jsonb where id = $1", [user.id, JSON.stringify(next)]);
+    return { wallpaper: next };
+  });
+
+  /** Removes the wallpaper picture; a wallpaper that showed it goes back to none. */
+  app.delete("/auth/me/wallpaper", async (req) => {
+    const user = await requireUser(req);
+    const before = await storedWallpaper(user.id);
+    if (before.photo) await storage.delete(`wallpapers/${before.photo}`).catch(() => {});
+    const next = cleanWallpaper({ ...before, photo: undefined, kind: before.kind === "photo" ? "none" : before.kind });
+    await db.query("update users set wallpaper = $2::jsonb where id = $1", [user.id, JSON.stringify(next)]);
+    return { wallpaper: next };
+  });
+
+  /** A wallpaper picture, only for the person whose wallpaper it is: it is often a personal photo. */
+  app.get("/wallpapers/:name", async (req, reply) => {
+    const user = await requireUser(req);
+    const { name } = req.params as { name: string };
+    if (!WALLPAPER_PHOTO_NAME.test(name) || (await storedWallpaper(user.id)).photo !== name) throw new HttpError(404, "Not found");
+    let stream;
+    try {
+      stream = await storage.get(`wallpapers/${name}`);
+    } catch {
+      throw new HttpError(404, "Not found");
+    }
+    return reply
+      .header("content-type", "image/jpeg")
+      // Each upload gets a new name, so the browser may keep it; private, as it belongs to one person.
+      .header("cache-control", "private, max-age=31536000, immutable")
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox")
+      .send(stream);
   });
 
   /** Admin: list users and set per-user storage quotas. */

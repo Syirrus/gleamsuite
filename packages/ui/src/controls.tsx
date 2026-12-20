@@ -104,7 +104,8 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
       <select
         ref={ref}
         className={cn(
-          "h-9 rounded-md border border-border bg-surface px-2 text-sm text-text",
+          // gs-select draws the chevron as far in from the right as the text sits from the left.
+          "gs-select h-9 rounded-md border border-border bg-surface pl-3 pr-9 text-sm text-text",
           "focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25",
           className,
         )}

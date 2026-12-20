@@ -202,7 +202,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label={paint.active ? "Paint format: select text to apply (Esc cancels)" : "Paint format"} active={paint.active} onClick={paint.toggle}>
         <PaintRoller size={size} />
       </Tool>
-      <Select aria-label="Zoom" title="Zoom" className="h-8 w-20" value={String(zoom)} onChange={(e) => setDocZoom(Number(e.target.value))}>
+      <Select aria-label="Zoom" title="Zoom" className="h-8 w-24" value={String(zoom)} onChange={(e) => setDocZoom(Number(e.target.value))}>
         {DOC_ZOOMS.map((z) => (
           <option key={z} value={z}>
             {z}%

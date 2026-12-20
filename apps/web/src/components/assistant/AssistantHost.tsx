@@ -261,7 +261,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         </div>
       )}
       {backToSearch && (
-        <div className="gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border border-border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20">
+        <div className="gs-glass gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border border-border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20">
           <button type="button" onClick={() => router.push("/search")} className="flex min-w-0 items-center gap-2 rounded-full py-1 pl-2.5 pr-2 hover:bg-surface-2">
             <ArrowLeft size={14} className="shrink-0 text-accent" />
             <span className="truncate font-medium">Back to your search</span>
@@ -275,7 +275,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           className={cn(
-            "gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20",
+            "gs-glass gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20",
             pill.tone === "ask" ? "border-accent" : "border-border",
           )}
         >

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { type WebMedia, type WebResult, WEB_RESULTS, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -834,6 +834,8 @@ export async function aiRoutes(app: FastifyInstance) {
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
         /** The person switched on web search for this request. */
         web: z.boolean().optional(),
+        /** How far it may research, scaled below to the model's context. */
+        depth: z.enum(["quick", "standard", "deep"]).optional(),
         messages: z
           .array(
             z.union([
@@ -861,9 +863,10 @@ export async function aiRoutes(app: FastifyInstance) {
     const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
     const simple = (await getSetting<boolean>("ai_simple")) === true;
     const web = !!body.web && !simple && (await webSearchOn());
-    const tools = agentTools(body.module, simple, web);
-    if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     const { config } = await resolveConfig();
+    const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
+    const tools = agentTools(body.module, simple, web, allowance);
+    if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const provider = createProvider(config);
     let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web);

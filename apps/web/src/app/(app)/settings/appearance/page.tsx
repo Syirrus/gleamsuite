@@ -1,7 +1,13 @@
 import { ThemeForm } from "@/components/settings/ThemeForm";
+import { WallpaperForm } from "@/components/settings/WallpaperForm";
 import { getBranding, requireUser } from "@/lib/server";
 
 export default async function AppearancePage() {
   const [user, branding] = await Promise.all([requireUser("/settings/appearance"), getBranding()]);
-  return <ThemeForm initial={user.theme} workspace={branding.theme} locked={branding.themeLocked} />;
+  return (
+    <div className="space-y-8">
+      <ThemeForm initial={user.theme} workspace={branding.theme} locked={branding.themeLocked} />
+      <WallpaperForm initial={user.wallpaper} />
+    </div>
+  );
 }

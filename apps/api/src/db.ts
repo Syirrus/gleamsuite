@@ -188,6 +188,10 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     )`,
   },
   {
+    id: "008_user_wallpaper",
+    sql: "alter table users add column wallpaper jsonb",
+  },
+  {
     id: "007_notify_comments",
     sql: "alter table users add column notify_comments boolean not null default true",
   },

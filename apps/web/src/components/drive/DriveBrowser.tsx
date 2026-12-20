@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
+  ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, FileText, FolderPlus, History, MoreVertical,
   Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star, LayoutTemplate,
   Info, LayoutGrid, List,
 } from "lucide-react";
@@ -20,6 +20,7 @@ import { uploadFile } from "./upload";
 import { DRIVE_CHANGED, useAssistant } from "@/components/assistant/AssistantHost";
 import { TranslationMark } from "./TranslationMark";
 import { MoveDialog } from "./MoveDialog";
+import { KIND_LABEL, KindIcon } from "./KindIcon";
 import { FileDetailsList } from "@/components/editor/fileActions";
 import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
 
@@ -53,24 +54,6 @@ const COLS =
   "grid-cols-[1.25rem_minmax(0,1fr)_2.5rem] @2xl:grid-cols-[1.25rem_minmax(0,1fr)_8rem_6rem_2.5rem] @4xl:grid-cols-[1.25rem_minmax(0,1fr)_9rem_8rem_6rem_2.5rem]";
 const WIDE = "hidden @2xl:block";
 const WIDEST = "hidden @4xl:block";
-
-/** Picks the folder to move the ticked items into. Folders being moved, and what is inside them, are left out. */
-const KIND_LABEL: Record<FileKind, string> = { folder: "Folder", doc: "Document", sheet: "Spreadsheet", slides: "Presentation", blob: "File" };
-
-function KindIcon({ file, size = 18 }: { file: Pick<FileMeta, "kind" | "mime">; size?: number }) {
-  switch (file.kind) {
-    case "folder":
-      return <Folder size={size} className="text-muted" fill="currentColor" fillOpacity={0.18} />;
-    case "doc":
-      return <FileText size={size} className="text-[#2b6cb0] dark:text-[#7fb2e5]" />;
-    case "sheet":
-      return <Table2 size={size} className="text-[#2f8f4e] dark:text-[#7fd09a]" />;
-    case "slides":
-      return <Presentation size={size} className="text-[#c0621a] dark:text-[#eda66b]" />;
-    default:
-      return file.mime?.startsWith("image/") ? <ImageIcon size={size} className="text-muted" /> : <FileIcon size={size} className="text-muted" />;
-  }
-}
 
 interface UploadItem {
   id: number;
@@ -647,7 +630,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       )}
 
       {(checked.size > 0 || (clip && canAdd)) && (
-        <div className="mx-3 mb-2 @2xl:mx-6 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
+        <div className="gs-glass mx-3 mb-2 @2xl:mx-6 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
           {checked.size > 0 ? (
             <>
               <span className="mr-2 font-medium">{checked.size} selected</span>
@@ -763,7 +746,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                     key={file.id}
                     {...itemProps(file)}
                     className={cn(
-                      "group relative flex min-w-0 cursor-default flex-col overflow-hidden rounded-lg border border-border bg-surface text-sm outline-none",
+                      "gs-tile group relative flex min-w-0 cursor-default flex-col overflow-hidden rounded-lg border border-border bg-surface text-sm outline-none transition-colors",
                       "hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent",
                       itemClass(file),
                     )}
@@ -799,7 +782,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       ) : (
         <VirtualList
           role="list"
-          className="mx-3 min-h-0 @2xl:mx-6 flex-1"
+          className="gs-sheet mx-3 min-h-0 @2xl:mx-6 flex-1"
           items={files}
           rowHeight={46}
           getKey={(f) => f.id}
@@ -841,7 +824,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       {prefs.details && (
         <aside
           aria-label="Details"
-          className="absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-border bg-surface shadow-xl @3xl:static @3xl:z-auto @3xl:w-72 @3xl:shadow-none @5xl:w-80"
+          className="gs-glass absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-border bg-surface shadow-xl @3xl:static @3xl:z-auto @3xl:w-72 @3xl:shadow-none @5xl:w-80"
         >
           <header className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-4">
             {described && <KindIcon file={described} />}
@@ -883,7 +866,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       )}
 
       {uploads.length > 0 && (
-        <section aria-label="Uploads" className="gs-above-pill absolute bottom-4 right-4 z-20 w-80 rounded-xl border border-border bg-surface shadow-xl">
+        <section aria-label="Uploads" className="gs-glass gs-above-pill absolute bottom-4 right-4 z-20 w-80 rounded-xl border border-border bg-surface shadow-xl">
           <header className="flex items-center justify-between border-b border-border px-4 py-2">
             <h2 className="text-sm font-semibold">
               {uploads.some((u) => u.status === "uploading") ? `Uploading ${uploads.filter((u) => u.status === "uploading").length}` : "Uploads finished"}

@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { cleanTheme, colorFor, type User } from "@gleamsuite/core";
+import { cleanTheme, cleanWallpaper, colorFor, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db } from "./db";
 import { HttpError, id, sha256, sign, verify } from "./util";
@@ -44,6 +44,7 @@ export async function toUser(row: any): Promise<User> {
     usedBytes: await usedBytes(row.id),
     disabled: !!row.disabled_at,
     theme: cleanTheme(row.theme),
+    wallpaper: cleanWallpaper(row.wallpaper),
     notifyComments: row.notify_comments !== false,
   };
 }

@@ -90,6 +90,8 @@ export interface User {
   disabled?: boolean;
   /** The user's own interface colours, font and size; null for the workspace default. */
   theme: import("./theme").UserTheme | null;
+  /** The wallpaper behind My Drive and My Search. */
+  wallpaper?: import("./wallpaper").Wallpaper;
   /** Email this person when they are mentioned in a comment or someone replies in their thread. */
   notifyComments?: boolean;
 }

@@ -13,6 +13,7 @@ import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
+import { history, planRequest, type Turn } from "./contextFit";
 import { mod } from "./Shortcuts";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
@@ -413,34 +414,6 @@ interface Run {
   searched?: boolean;
 }
 
-/** One finished exchange with the assistant, kept so the next request can build on it. */
-interface Turn {
-  ask: string;
-  said: string;
-  proposed: string[];
-  outcome: "applied" | "discarded" | "pending" | "none";
-  question?: string;
-}
-
-/** Earlier turns as plain messages. The file itself is sent fresh each time, so this only carries what was asked and done. */
-function history(turns: Turn[]): AIAgentMessage[] {
-  return turns.slice(-6).flatMap((t): AIAgentMessage[] => [
-    { role: "user", content: t.ask.slice(0, 3000) },
-    {
-      role: "assistant",
-      content: [
-        t.said.slice(0, 1500),
-        t.question ? `I asked the user: ${t.question}` : "",
-        t.proposed.length
-          ? `Edits I proposed (${t.outcome === "applied" ? "the user applied them; they are in the file now" : t.outcome === "discarded" ? "the user discarded them; they are not in the file" : "not applied; they are not in the file"}):\n${t.proposed.map((p) => `- ${p}`).join("\n")}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n") || "(No reply.)",
-    },
-  ]);
-}
-
 /** Passages the user put in quotation marks, long enough to be meant as wording rather than a name. */
 const quoted = (text: string) =>
   // Quotes are paired off in order first, so the words between two quoted phrases are never mistaken for a quote.
@@ -699,10 +672,48 @@ export function AIPanel({
 
   const runAgent = async (signal: AbortSignal, record: Run) => {
     if (!agent) return;
-    const input = agent.getInput();
+    let input = agent.getInput();
     let images: string[] = [];
     if (agent.getImages && sendImages && !blind) images = await agent.getImages().catch(() => []);
-    const earlier = history(turns);
+    let earlier = history(turns);
+    const web = webOn && !!status?.webSearch && !status.simple;
+    // With a small context the request is fitted in: a shorter outline, fewer earlier turns, fewer pictures.
+    if (status?.contextTokens) {
+      const fit = planRequest({
+        contextTokens: status.contextTokens,
+        module: config.module,
+        simple: !!status.simple,
+        web,
+        outline: input.context ?? "",
+        meta: input.meta,
+        request: instruction,
+        referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
+        turns,
+        pictures: images.length,
+      });
+      if (!fit.fits) {
+        throw new Error(
+          `This request does not fit: the model holds ${compact(status.contextTokens)} tokens, and the assistant's tools and rules with your request${refInfo.length ? " and the attached files" : ""} already take about ${compact(fit.fixed)}. Load the model with a larger context${status.simple ? "" : ", or turn on simple mode in Settings › AI"}${refInfo.length ? ", or remove the attached files" : ""}.`,
+        );
+      }
+      if (fit.tight) {
+        setNotices((n) => [...n, { kind: "warn", text: `The model's context (${compact(status.contextTokens!)} tokens) is nearly filled by the assistant's tools and rules, so answers may be cut short. Load the model with a larger context${status.simple ? "" : ", or turn on simple mode in Settings › AI"}.` }]);
+      }
+      if (fit.outline.cut) {
+        input = { ...input, context: fit.outline.text };
+        setActivity((a) => [...a, { kind: "note", text: config.module === "drive" ? "Listed part of the folder" : "Sent part of the file", detail: "The model's context is small, so it reads the rest when it needs it" }]);
+      }
+      const dropped = turns.slice(-6).length - fit.keptTurns;
+      if (dropped > 0) {
+        earlier = fit.earlier;
+        setActivity((a) => [...a, { kind: "note", text: fit.keptTurns ? `Sent ${plural(fit.keptTurns, "earlier request")} of ${turns.slice(-6).length}` : "Left out the earlier requests", detail: "To fit the model's context" }]);
+      }
+      const pictures = images.length;
+      if (fit.pictures < pictures) {
+        images = images.slice(0, fit.pictures);
+        setActivity((a) => [...a, { kind: "note", text: fit.pictures ? `Sent ${fit.pictures} of ${pictures} pictures` : "Left out the pictures", detail: "To fit the model's context" }]);
+      }
+    }
     const messages: AIAgentMessage[] = [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, { kind: "note", text: images.length === 1 ? "Sent a picture of the file" : `Sent ${images.length} pictures` }]);
     const sent = refInfo.filter((r) => r.readable && r.words > 0);
@@ -712,7 +723,6 @@ export function AIPanel({
     let verified = false;
     let limit = MAX_AGENT_ROUNDS;
     const written = { tokens: 0, seconds: 0 };
-    const web = webOn && !!status?.webSearch && !status.simple;
     let searches = 0;
     for (let round = 0; round < limit; round++) {
       const before = said ? `${said}\n\n` : "";

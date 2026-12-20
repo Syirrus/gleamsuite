@@ -64,6 +64,9 @@ export interface FileMeta {
   shared?: boolean;
   /** The requesting user starred this item. Stars are personal. */
   starred?: boolean;
+  /** Linked translations (documents only): the language this file is a translation into, or, for an original, the
+   * languages of the translations the requesting user owns. */
+  translation?: { language: string } | { languages: string[] };
 }
 
 export interface FileVersion {

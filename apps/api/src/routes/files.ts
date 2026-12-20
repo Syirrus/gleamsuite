@@ -189,10 +189,33 @@ export async function fileRoutes(app: FastifyInstance) {
           )
         : new Set<string>();
 
+    // Linked translations: what each listed translation is in, and which languages each listed original was translated
+    // into. Only the user's own translations are named, so an original does not reveal copies that others made.
+    const translation = new Map<string, NonNullable<FileMeta["translation"]>>();
+    const docs = rows.filter((r) => r.kind === "doc").map((r) => r.id);
+    if (docs.length) {
+      const own = await db.query<{ file_id: string; language: string }>("select file_id, language from translations where file_id = any($1::text[])", [docs]);
+      for (const t of own) translation.set(t.file_id, { language: t.language });
+      if (ctx.user) {
+        const made = await db.query<{ source_id: string; language: string }>(
+          `select t.source_id, t.language from translations t join files f on f.id = t.file_id
+           where t.source_id = any($1::text[]) and f.trashed_at is null and f.owner_id = $2 order by t.language`,
+          [docs, ctx.user.id],
+        );
+        for (const t of made) {
+          if (translation.has(t.source_id) && "language" in translation.get(t.source_id)!) continue;
+          const entry = translation.get(t.source_id) as { languages: string[] } | undefined;
+          if (entry) entry.languages.push(t.language);
+          else translation.set(t.source_id, { languages: [t.language] });
+        }
+      }
+    }
+
     const files = rows.map((r) =>
       toMeta(r, role ?? (ctx.user && r.owner_id === ctx.user.id ? "owner" : undefined), {
         shared: shared.has(r.id),
         ...(starred.has(r.id) ? { starred: true } : {}),
+        ...(translation.has(r.id) ? { translation: translation.get(r.id) } : {}),
       }),
     );
     if (!order) files.sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || a.name.localeCompare(b.name));

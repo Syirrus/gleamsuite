@@ -1,5 +1,5 @@
 /**
- * Checks how well a model drives the editing assistant: 40 requests across Docs, Sheets and Slides,
+ * Checks how well a model drives the editing assistant: requests across Docs, Sheets and Slides,
  * each passing when the model's first move is one of the expected tools (or, for requests the
  * assistant cannot fulfil, when it declines). Nothing is edited; this only looks at tool choice.
  *
@@ -56,6 +56,14 @@ const CASES: Case[] = [
   { module: "docs", ask: "Start a new page before Next steps.", expect: ["insert_page_break"], full: true },
   { module: "docs", ask: "Crop the picture to a circle.", expect: ["decline"] },
   { module: "docs", ask: "Email this document to Dana.", expect: ["decline"] },
+  // Work that belongs in another file, and requests that must stay in this one.
+  { module: "docs", ask: "Translate this document into Spanish and save it as a separate file.", expect: ["translate_to_linked_document"], full: true },
+  { module: "docs", ask: "Translate this report into Yugoslavian in another file.", expect: ["ask_user"], full: true },
+  { module: "docs", ask: "Save a copy of this report with a Risks section added at the end.", expect: ["create_file"], full: true },
+  { module: "docs", ask: "Turn this report into a short presentation.", expect: ["create_file"], full: true },
+  { module: "docs", ask: "Put the Next steps list into a new spreadsheet with a column for an owner.", expect: ["create_file"], full: true },
+  { module: "docs", ask: "Translate the revenue sentence into German, right here.", expect: ["replace_blocks", "replace_text"], full: true },
+  { module: "docs", ask: "Move this document to my Archive folder.", expect: ["decline"], full: true },
 
   { module: "sheets", ask: "Put the total quantity in C5.", expect: ["set_cells", "set_range"] },
   { module: "sheets", ask: "Add a column D called Total that multiplies price by quantity for each row.", expect: ["set_cells", "set_range"] },
@@ -72,6 +80,10 @@ const CASES: Case[] = [
   { module: "sheets", ask: "Highlight quantities below 10 in red.", expect: ["add_highlight_rule"], full: true },
   { module: "sheets", ask: "Rename this tab to Inventory.", expect: ["rename_sheet"], full: true },
   { module: "sheets", ask: "Merge cells A1 to C1.", expect: ["decline"] },
+  { module: "sheets", ask: "Save a copy of this sheet with a Total column that multiplies price by quantity.", expect: ["create_file"], full: true },
+  { module: "sheets", ask: "Write a short report about this table in a new document.", expect: ["create_file"], full: true },
+  { module: "sheets", ask: "Make a French version of this spreadsheet as a separate file.", expect: ["create_file"], full: true },
+  { module: "sheets", ask: "Add a Total column here that multiplies price by quantity.", expect: ["set_cells", "set_range"], full: true },
 
   { module: "slides", ask: "Change the title of slide 1 to Launch plan 2027.", expect: ["update_element"] },
   { module: "slides", ask: "Add a third bullet 'Staff turnover' to the risks.", expect: ["update_element"] },
@@ -83,6 +95,10 @@ const CASES: Case[] = [
   { module: "slides", ask: "Give slide 1 a dark navy background.", expect: ["set_background"], full: true },
   { module: "slides", ask: "Switch the whole deck to a dark theme.", expect: ["set_theme"], full: true },
   { module: "slides", ask: "Add a photo of a rocket to slide 1.", expect: ["decline"] },
+  { module: "slides", ask: "Make a copy of this deck with a dark theme.", expect: ["create_file"], full: true },
+  { module: "slides", ask: "Translate the deck into German as a new presentation.", expect: ["create_file"], full: true },
+  { module: "slides", ask: "Write a handout for this deck as a new document.", expect: ["create_file"], full: true },
+  { module: "slides", ask: "Delete this presentation.", expect: ["decline"], full: true },
 ];
 
 const CONTEXT: Record<string, string> = { docs: DOC, sheets: SHEET, slides: DECK };

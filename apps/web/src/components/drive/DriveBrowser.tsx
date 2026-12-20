@@ -18,6 +18,7 @@ import { listingPath, type DriveQuery, type Listing } from "./query";
 import { uploadFile } from "./upload";
 import { DRIVE_CHANGED, useAssistant } from "@/components/assistant/AssistantHost";
 import type { TreeItem } from "./agent";
+import { TranslationMark } from "./TranslationMark";
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
 /** Every id being dragged, as a JSON list; read by the Trash in the sidebar. */
@@ -737,6 +738,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                 </span>
                 {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
                 {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
+                <TranslationMark file={file} />
               </span>
               <span className={cn("truncate text-muted", WIDEST)}>{file.ownerId === me.id ? "me" : file.ownerName}</span>
               <span className={cn("truncate text-muted", WIDE)}>{relativeDate(file.updatedAt)}</span>

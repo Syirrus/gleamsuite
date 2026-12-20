@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST } from "../src";
+import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST, agentTools, buildAgentSystem, isReadTool, CREATE_FILE_TOOL, TRANSLATE_LINKED_TOOL, FILE_TOOLS } from "../src";
 import { Room, type SyncConnection } from "../src/sync";
 import { configFromEnv, createProvider, AIError } from "../src/ai";
 
@@ -116,5 +116,27 @@ describe("openai-compatible provider", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe("assistant tools for other files", () => {
+  const names = (module: Parameters<typeof agentTools>[0], simple = false) => (agentTools(module, simple) ?? []).map((t) => t.name);
+  it("gives every file assistant create_file, and only Docs the linked translation", () => {
+    for (const module of ["docs", "sheets", "slides"] as const) expect(names(module)).toContain(CREATE_FILE_TOOL);
+    expect(names("docs")).toContain(TRANSLATE_LINKED_TOOL);
+    expect(names("sheets")).not.toContain(TRANSLATE_LINKED_TOOL);
+    expect(names("slides")).not.toContain(TRANSLATE_LINKED_TOOL);
+    expect(names("drive")).not.toContain(CREATE_FILE_TOOL);
+  });
+  it("leaves the tools and their rule out of simple mode", () => {
+    const input = { context: "[1] (paragraph) Hello", meta: {} };
+    for (const module of ["docs", "sheets", "slides"] as const) {
+      expect(names(module, true)).not.toContain(CREATE_FILE_TOOL);
+      expect(buildAgentSystem(module, input)).toContain("Other files:");
+      expect(buildAgentSystem(module, input, true)).not.toContain("Other files:");
+    }
+  });
+  it("counts the new tools as changes, not reads", () => {
+    for (const name of FILE_TOOLS) expect(isReadTool(name)).toBe(false);
   });
 });

@@ -3,7 +3,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { Editor } from "@tiptap/react";
 import { ChevronDown, Languages } from "lucide-react";
-import { Button, Dialog, Field, Input, Menu, Select, useToast } from "@gleamsuite/ui";
+import { Button, Dialog, Field, IconButton, Input, Menu, Select, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import { LANGUAGES, blockTexts, diffBlocks, diffCount, fetchBlockTexts, translateDocument, updateRequest, type BlockDiff } from "./translate";
@@ -17,8 +17,12 @@ interface Info {
 }
 
 export interface TranslationUI {
-  /** Opens the "Translate into" dialog. */
+  /** Opens the "Translate into" dialog; in a translation, opens the original with that dialog. */
   start: () => void;
+  /** The File menu's label for start. */
+  startLabel: string;
+  /** The Translate button for the title row; null in a translation, which is translated from its original. */
+  button: React.ReactNode;
   /** The language switcher; null for documents with no translations. */
   chip: React.ReactNode;
   /** Notices above the page: translating, not translated yet, or the original has changed. */
@@ -122,6 +126,15 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
       stop.current = null;
     }
   }, [editor, fileId, info, markSynced, toast]);
+
+  // Sent here from one of this document's translations to make another language.
+  React.useEffect(() => {
+    if (!info || info.source || !collab) return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("languages")) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    setOpen(true);
+  }, [info, collab]);
 
   // A fresh copy opened from "Translate into" starts by itself.
   const auto = React.useRef(false);
@@ -255,5 +268,17 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
     </Dialog>
   );
 
-  return { start: () => setOpen(true), chip, banner, dialog };
+  const button =
+    collab && info && !info.source ? (
+      <IconButton label="Translate into a linked document" active={open} onClick={() => setOpen(true)}>
+        <Languages size={17} />
+      </IconButton>
+    ) : null;
+
+  // A translation is translated from its original, so every language follows the same text.
+  const source = info?.source;
+  const start = source ? () => router.push(`/docs/${source.id}?languages=1`) : () => setOpen(true);
+  const startLabel = source ? `Translate the original ("${source.name}")` : "Translate into a linked document";
+
+  return { start, startLabel, button, chip, banner, dialog };
 }

@@ -13,6 +13,7 @@ import { ShareDialog } from "./ShareDialog";
 import { CommentsPanel } from "./CommentsPanel";
 import { VersionHistory } from "./VersionHistory";
 import { usePanelPresence } from "./usePanelPresence";
+import { withFileTools } from "./fileTools";
 import { AIPanel } from "./AIPanel";
 import { takeHandoff } from "@/lib/handoff";
 
@@ -53,6 +54,8 @@ export interface AgentConfig {
   apply: (calls: AIToolCall[]) => void | Promise<void>;
   /** Changes are never applied without the user's review, whatever their own setting says. */
   alwaysReview?: boolean;
+  /** These proposed changes are never applied without the user's review, whatever their own setting says. */
+  mustReview?: (calls: AIToolCall[]) => boolean;
   /**
    * The file as it would be with the proposed edits applied, without changing it.
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
@@ -73,6 +76,8 @@ export interface EditorChromeProps {
   state: CollabState;
   /** Menus or buttons shown on the title row, left of the presence avatars. */
   actions?: React.ReactNode;
+  /** Buttons shown right after the AI assistant button, such as Docs' Translate. */
+  besideAssistant?: React.ReactNode;
   /** Formatting toolbar under the title row. */
   toolbar?: React.ReactNode;
   comments?: CommentsConfig;
@@ -108,7 +113,7 @@ function useBranding(): Branding {
  * Frame shared by Docs, Sheets and Slides: logo, editable title, presence,
  * sharing, comments, version history and the AI panel.
  */
-export function EditorChrome({ state, actions, toolbar, comments, ai, children, email }: EditorChromeProps) {
+export function EditorChrome({ state, actions, besideAssistant, toolbar, comments, ai, children, email }: EditorChromeProps) {
   const mailEnabled = useMailEnabled();
   const [emailOpen, setEmailOpen] = React.useState(false);
   const { collab, synced, connected, error } = state;
@@ -124,6 +129,15 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   /** After work the Drive assistant handed to this file, the next file it handed work to. */
   const [next, setNext] = React.useState<{ name: string; href: string } | null>(null);
   const fileId = state.collab?.fileId;
+  /** How many new files the assistant has proposed in the current request; kept here so it outlives a rebuilt agent. */
+  const fileSteps = React.useRef(0);
+  const assistant = React.useMemo(
+    () =>
+      ai?.agent && collab
+        ? { ...ai, agent: withFileTools(ai.agent, { collab, count: fileSteps, go: (href) => router.push(href) }) }
+        : ai,
+    [ai, collab, router],
+  );
   React.useEffect(() => {
     if (!fileId) return;
     const handed = takeHandoff(fileId);
@@ -246,6 +260,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
               <Sparkles size={17} className={panel === "ai" ? "gs-spark" : undefined} />
             </IconButton>
           )}
+          {besideAssistant}
           <IconButton label="Comments" active={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
             <MessageSquare size={17} />
           </IconButton>
@@ -278,7 +293,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
         )}
         {collab && ai && aiDock.present && (
           <div className="gs-dock" data-state={aiDock.state} style={{ "--gs-dock-w": "22rem" } as React.CSSProperties}>
-            <AIPanel collab={collab} config={ai} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />
+            <AIPanel collab={collab} config={assistant!} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />
           </div>
         )}
       </div>

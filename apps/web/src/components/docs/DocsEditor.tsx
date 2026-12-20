@@ -219,7 +219,7 @@ function DocsActions({
           { label: "Import Markdown or text (.md, .txt)", icon: <FileUp size={icon} />, onSelect: commands.importMarkdown, disabled: !ready },
         ]
       : []),
-    { label: "Translate into a linked document", icon: <Languages size={icon} />, onSelect: translation.start, disabled: !ready, separator: true },
+    { label: translation.startLabel, icon: <Languages size={icon} />, onSelect: translation.start, disabled: !ready, separator: true },
     { label: "Download as Word (.docx)", icon: <Download size={icon} />, onSelect: commands.exportDocx, disabled: !ready, separator: true },
     { label: "Download as Markdown (.md)", icon: <Download size={icon} />, onSelect: commands.exportMarkdown, disabled: !ready },
     ...(pdf ? [{ label: "Download as PDF", icon: <Download size={icon} />, onSelect: commands.exportPdf, disabled: !ready }] : []),
@@ -399,6 +399,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
           <DocsActions editor={editor} collab={collab} commands={commands} suggesting={suggesting} onSuggesting={setSuggesting} translation={translation} onPanel={setPanel} />
         ) : undefined
       }
+      besideAssistant={editor ? translation.button : undefined}
       toolbar={editor && collab && !collab.readOnly ? <DocsToolbar editor={editor} commands={commands} /> : undefined}
       comments={comments}
       ai={ai}

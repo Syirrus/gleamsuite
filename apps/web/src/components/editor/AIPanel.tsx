@@ -510,7 +510,8 @@ export function AIPanel({
           setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
         }
         outcome = record.proposed.length ? "pending" : "none";
-        if ((autoApply || handed === "apply") && !agent?.alwaysReview && record.proposed.length && !changed.length && agent) {
+        const review = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call));
+        if ((autoApply || handed === "apply") && !review && record.proposed.length && !changed.length && agent) {
           try {
             await agent.apply(record.proposed.map((p) => p.call));
             appliedNow = true;

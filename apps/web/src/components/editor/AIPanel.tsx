@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { ASK_USER_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -441,6 +441,81 @@ function HeldSearchCard({ held }: { held: HeldSearch }) {
   );
 }
 
+/** The next steps a model offered, tidied: up to three short, different ones. */
+const cleanSteps = (raw: unknown): string[] => {
+  // Some models wrap each one, as { request: "..." }: the words are what counts.
+  const words = (x: unknown): string => {
+    if (typeof x === "string") return x;
+    if (x && typeof x === "object") {
+      const o = x as Record<string, unknown>;
+      const named = o.request ?? o.text ?? o.label ?? o.title ?? o.suggestion;
+      return typeof named === "string" ? named : String(Object.values(o).find((v) => typeof v === "string") ?? "");
+    }
+    return "";
+  };
+  // Written as the user's request, not the assistant's offer: "Want me to clean up the sheet?" becomes "Clean up the sheet".
+  const asRequest = (t: string) => {
+    const bare = t.replace(/^(?:do you )?(?:want|would you like|shall|should|can|could) (?:me to |i )?/i, "").replace(/[?.]$/, "").trim();
+    return bare === t.replace(/[?.]$/, "").trim() ? bare : bare.charAt(0).toUpperCase() + bare.slice(1);
+  };
+  const items = (Array.isArray(raw) ? raw : []).map((x) => asRequest(words(x).replace(/\s+/g, " ").trim()));
+  return [...new Set(items.filter((x) => x && x.length <= 160))].slice(0, 3);
+};
+
+/** Said to the model after its reply, so it offers next steps as buttons; it never reaches the conversation. */
+const NEXT_PROMPT =
+  "[A note from the app, not from the user.] If there is a useful next step you could do for the user with your tools, call suggest_next with one to three of them: plain strings the user would say to you, as requests and not as your offers (“Clean up the target dates”, not “Want me to clean them up?”), about 12 words at most each. Call no other tool. If nothing useful follows, reply with just: none";
+
+/** One answer or next step the person can tap: it sends itself, as if they had typed it. */
+function ChoiceButton({ label, delay, picked, faded, disabled, onPick, className }: { label: string; delay: number; picked: boolean; faded: boolean; disabled: boolean; onPick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onPick}
+      style={{ animationDelay: `${delay}ms` }}
+      className={cn(
+        "gs-rise group flex items-start gap-2 rounded-lg border bg-surface px-3 py-2 text-left text-sm leading-snug text-text",
+        "transition-[background-color,border-color,opacity,transform] duration-150 active:scale-[0.99]",
+        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+        picked ? "border-accent bg-accent/10" : "border-border enabled:hover:border-accent/60 enabled:hover:bg-accent/5",
+        faded && "opacity-50",
+        className,
+      )}
+    >
+      <span className="min-w-0 flex-1 break-words">{label}</span>
+      <ArrowRight
+        size={14}
+        className="mt-[3px] shrink-0 -translate-x-1 text-accent opacity-0 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100"
+      />
+    </button>
+  );
+}
+
+/** What the assistant offered to do next, under its reply: a tap sends it as the next request. */
+function NextSteps({ items, disabled, onPick }: { items: string[]; disabled: boolean; onPick: (text: string) => void }) {
+  const [picked, setPicked] = React.useState<string | null>(null);
+  return (
+    <section aria-label="Suggested next steps" className="flex flex-wrap gap-1.5">
+      {items.map((o, i) => (
+        <ChoiceButton
+          key={o}
+          label={o}
+          delay={160 + i * 70}
+          picked={picked === o}
+          faded={picked !== null && picked !== o}
+          disabled={disabled || picked !== null}
+          onPick={() => {
+            setPicked(o);
+            onPick(o);
+          }}
+          className="max-w-full"
+        />
+      ))}
+    </section>
+  );
+}
+
 /** A question the assistant asked instead of guessing. Each choice is a card that sends itself; any answer can be typed. */
 function QuestionCard({ text, options, onPick }: { text: string; options: string[]; onPick: (answer: string) => void }) {
   const [picked, setPicked] = React.useState<string | null>(null);
@@ -453,29 +528,19 @@ function QuestionCard({ text, options, onPick }: { text: string; options: string
       {options.length > 0 && (
         <div className="mt-3 flex flex-col gap-1.5">
           {options.map((o, i) => (
-            <button
+            <ChoiceButton
               key={o}
-              type="button"
+              label={o}
+              delay={140 + i * 70}
+              picked={picked === o}
+              faded={picked !== null && picked !== o}
               disabled={picked !== null}
-              onClick={() => {
+              onPick={() => {
                 setPicked(o);
                 onPick(o);
               }}
-              style={{ animationDelay: `${140 + i * 70}ms` }}
-              className={cn(
-                "gs-rise group flex w-full items-start gap-2 rounded-lg border bg-surface px-3 py-2 text-left text-sm leading-snug text-text",
-                "transition-[background-color,border-color,opacity,transform] duration-150 active:scale-[0.99]",
-                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                picked === o ? "border-accent bg-accent/10" : "border-border enabled:hover:border-accent/60 enabled:hover:bg-accent/5",
-                picked !== null && picked !== o && "opacity-50",
-              )}
-            >
-              <span className="min-w-0 flex-1 break-words">{o}</span>
-              <ArrowRight
-                size={14}
-                className="mt-[3px] shrink-0 -translate-x-1 text-accent opacity-0 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100"
-              />
-            </button>
+              className="w-full"
+            />
           ))}
         </div>
       )}
@@ -541,6 +606,9 @@ interface Run {
   said: string;
   proposed: { call: AIToolCall; summary: string }[];
   question?: string;
+  offered?: string[];
+  /** Asks the model, once the reply is shown, what it could do next; set when the run ended with a plain reply. */
+  askNext?: (signal: AbortSignal) => Promise<string[]>;
   /** It searched the web, so its changes wait for approval. */
   searched?: boolean;
   /** What its searches found, so the answer keeps its sources. */
@@ -755,6 +823,10 @@ export function AIPanel({
   const [turns, setTurns] = React.useState<Turn[]>([]);
   /** A question the assistant asked instead of guessing; the next message answers it. */
   const [question, setQuestion] = React.useState<{ text: string; options: string[] } | null>(null);
+  /** What the assistant offered to do next, as buttons under its reply. */
+  const [nextSteps, setNextSteps] = React.useState<string[]>([]);
+  /** The request for next steps after a reply, stopped when anything new starts. */
+  const nextAsk = React.useRef<AbortController | null>(null);
   const [autoApply, setAutoApply] = React.useState(false);
   /** The person lets the assistant search the web; only offered when an admin connected a search service. */
   const [webOn, setWebOn] = React.useState(false);
@@ -1116,6 +1188,13 @@ export function AIPanel({
       record.said = said;
       setOutput(said);
       if (!step.toolCalls.length) {
+        if (!proposed.length && said && !record.offered && !status?.simple) {
+          // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
+          // is the same one with a line added, so the model reuses what it has already read.
+          const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
+          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth } : {}), messages: thread };
+          record.askNext = async (s) => cleanSteps((await runAgentStep(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
+        }
         if (verified || !proposed.length) return;
         // A file that can work out its own result, such as a spreadsheet's formulas, is checked from that.
         if (agent.check) {
@@ -1172,7 +1251,13 @@ export function AIPanel({
             // The run ends here; the user's next message is the answer.
             return;
           }
-          if (call.name === CANNOT_DO_TOOL) {
+          if (call.name === SUGGEST_NEXT_TOOL) {
+            const items = cleanSteps(call.arguments.suggestions);
+            if (!items.length) throw new Error("suggestions is empty.");
+            record.offered = items;
+            setNextSteps(items);
+            result = "Shown as buttons under your reply; a tap sends one as the user's next request. Do not repeat these offers in your reply. If you have not replied yet, reply now.";
+          } else if (call.name === CANNOT_DO_TOOL) {
             const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
             setCannot((c) => [...c, reason]);
             result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
@@ -1356,6 +1441,8 @@ export function AIPanel({
     }
     setRunId((n) => n + 1);
     setQuestion(null);
+    nextAsk.current?.abort();
+    setNextSteps([]);
     follow.current = true;
     abort.current = new AbortController();
     const record: Run = { said: "", proposed: [] };
@@ -1408,10 +1495,25 @@ export function AIPanel({
       if (handed === "apply") window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
-      if (mode === "agent" && (record.said || record.proposed.length || record.question)) {
+      if (mode === "agent" && (record.said || record.proposed.length || record.question || record.offered?.length)) {
         if (outcome === "none" && record.proposed.length) outcome = "pending";
         const sources = record.found?.length ? sourcesOf(record.said, record.found) : [];
-        setTurns((t) => [...t, { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) }]);
+        setTurns((t) => [...t, { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) }]);
+      }
+      if (mode === "agent" && record.askNext && !record.question && !abort.current?.signal.aborted) {
+        const ctl = new AbortController();
+        nextAsk.current = ctl;
+        record.askNext(ctl.signal).then(
+          (items) => {
+            if (ctl.signal.aborted || !items.length) return;
+            setNextSteps(items);
+            // Remembered with the turn, so a typed "yes" later still makes sense to the model.
+            setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, offered: items }] : t));
+          },
+          () => {
+            /* no next steps is fine */
+          },
+        );
       }
     }
   };
@@ -1438,6 +1540,8 @@ export function AIPanel({
   const reset = () => {
     setReopened(false);
     setQuestion(null);
+    nextAsk.current?.abort();
+    setNextSteps([]);
     setOutput("");
     setActivity([]);
     setNotices([]);
@@ -2005,6 +2109,18 @@ export function AIPanel({
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
                   <CircleCheck size={13} className="shrink-0" /> No changes proposed. {nothing}
                 </p>
+              )}
+              {mode === "agent" && !running && nextSteps.length > 0 && !question && (
+                <NextSteps
+                  key={`next-${runId}`}
+                  items={nextSteps}
+                  disabled={running}
+                  onPick={(text) => {
+                    // Like a typed request: the box is filled, then the form is sent once it holds the text.
+                    setInstruction(text);
+                    setTimeout(() => form.current?.requestSubmit(), 0);
+                  }}
+                />
               )}
               {notices.map((n, i) => (
                 <p

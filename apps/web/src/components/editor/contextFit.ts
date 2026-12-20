@@ -12,6 +12,8 @@ export interface Turn {
   proposed: string[];
   outcome: "applied" | "discarded" | "pending" | "none";
   question?: string;
+  /** What the assistant offered to do next, as buttons under its reply. */
+  offered?: string[];
   /** Web pages the answer drew on, so it can go into a file with its sources. */
   sources?: { title: string; url: string; discovered?: boolean }[];
   /** Photos and videos shown with the answer on My Search, so a reopened search shows them again. */
@@ -75,6 +77,7 @@ function turnMessages(t: Turn, latest = false): AIAgentMessage[] {
       content: [
         t.said.slice(0, latest ? LATEST_ANSWER_CHARS : EARLIER_ANSWER_CHARS),
         t.question ? `I asked the user: ${t.question}` : "",
+        t.offered?.length ? `I offered to do next: ${t.offered.join("; ")}` : "",
         t.proposed.length
           ? `Edits I proposed (${t.outcome === "applied" ? "the user applied them; they are in the file now" : t.outcome === "discarded" ? "the user discarded them; they are not in the file" : "not applied; they are not in the file"}):\n${t.proposed.map((p) => `- ${p}`).join("\n")}`
           : "",

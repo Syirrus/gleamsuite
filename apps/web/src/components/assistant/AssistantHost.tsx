@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Sparkles, Square, X } from "lucide-react";
 import { fileHref, type FileKind } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
+import { usePanelPresence } from "@/components/editor/usePanelPresence";
 import { AIPanel, type PanelStatus } from "@/components/editor/AIPanel";
 import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "@/components/drive/agent";
 import { api, errorMessage } from "@/lib/api";
@@ -50,6 +51,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   /** One conversation: the folder it is about and the listing the assistant works from. `run` changes when a new conversation starts. */
   const [session, setSession] = React.useState<{ run: number; folderId: string | null; tree: Tree } | null>(null);
   const [visible, setVisible] = React.useState(false);
+  const shown = usePanelPresence(visible);
   const [status, setStatus] = React.useState<PanelStatus>(IDLE);
   /** The pill for a finished run is put away once the user has seen the result. */
   const [seen, setSeen] = React.useState(true);
@@ -173,7 +175,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     <HostContext.Provider value={host}>
       {children}
       {session && agent && (
-        <div className={cn("no-print fixed inset-y-0 right-0 z-30 flex shadow-2xl", !visible && "hidden")}>
+        <div className={cn("gs-float no-print fixed inset-y-0 right-0 z-30 flex", !shown.present && "hidden")} data-state={shown.state}>
           <AIPanel
             key={session.run}
             collab={{ fileId: "", readOnly: false }}

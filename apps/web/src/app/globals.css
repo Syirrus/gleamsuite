@@ -110,6 +110,76 @@ button {
   to { opacity: 1; transform: none; }
 }
 .gs-tick { animation: gs-tick 0.35s cubic-bezier(0.2, 0.6, 0.3, 1) both; }
+/* Side panels (the assistant, comments) slide out from the right edge. In an editor the dock widens so the file
+   makes room as the panel arrives; in Drive the panel floats over the page. Either way it lands with a drop shadow
+   that starts as an accent glow, a light runs down its edge, and its parts come into focus one after another. */
+@keyframes gs-dock-in { from { width: 0; } to { width: var(--gs-dock-w); } }
+@keyframes gs-dock-out { from { width: var(--gs-dock-w); } to { width: 0; } }
+@keyframes gs-float-in { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes gs-float-out { from { transform: none; } to { transform: translateX(100%); } }
+@keyframes gs-sheet-in { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes gs-sheet-out { from { transform: none; } to { transform: translateY(100%); } }
+@keyframes gs-glow {
+  from { box-shadow: -10px 0 60px -6px color-mix(in srgb, var(--accent) 70%, transparent); }
+  to { box-shadow: var(--gs-panel-shadow); }
+}
+@keyframes gs-sweep {
+  0% { opacity: 0; background-position: 0 -80%; }
+  15% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { opacity: 0; background-position: 0 180%; }
+}
+@keyframes gs-focus-in {
+  from { opacity: 0; filter: blur(6px); transform: translateX(14px); }
+  to { opacity: 1; filter: none; transform: none; }
+}
+@keyframes gs-spark {
+  0% { opacity: 0; transform: scale(0.3) rotate(-140deg); }
+  55% { opacity: 1; transform: scale(1.3) rotate(14deg); filter: drop-shadow(0 0 6px var(--accent)); }
+  100% { transform: none; filter: none; }
+}
+:root { --gs-panel-shadow: -14px 0 36px -14px rgb(0 0 0 / 0.28); }
+:root.dark { --gs-panel-shadow: -14px 0 40px -12px rgb(0 0 0 / 0.65); }
+.gs-dock, .gs-float { box-shadow: var(--gs-panel-shadow); }
+/* The floating panel keeps its own fixed position from its classes. */
+.gs-dock { position: relative; display: flex; flex-shrink: 0; overflow: hidden; z-index: 10; }
+.gs-dock::after, .gs-float::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom, transparent, var(--accent), transparent) no-repeat 0 -80% / 100% 40%;
+}
+.gs-spark { animation: gs-spark 650ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.gs-dock .gs-spark, .gs-float .gs-spark { animation-delay: 160ms; }
+@media (width >= 48rem) {
+  .gs-dock[data-state="open"] {
+    animation: gs-dock-in 520ms cubic-bezier(0.16, 1, 0.3, 1) both, gs-glow 1100ms ease-out both;
+  }
+  .gs-dock[data-state="closing"] { animation: gs-dock-out 260ms cubic-bezier(0.5, 0, 0.75, 0) both; }
+  .gs-float[data-state="open"] {
+    animation: gs-float-in 520ms cubic-bezier(0.16, 1, 0.3, 1) both, gs-glow 1100ms ease-out both;
+  }
+  .gs-float[data-state="closing"] { animation: gs-float-out 260ms cubic-bezier(0.5, 0, 0.75, 0) both; }
+  .gs-dock[data-state="open"]::after, .gs-float[data-state="open"]::after { animation: gs-sweep 1100ms 180ms ease-in-out both; }
+  .gs-dock[data-state="open"] > aside > *, .gs-float[data-state="open"] > aside > * {
+    animation: gs-focus-in 480ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation-delay: 300ms;
+  }
+  :is(.gs-dock, .gs-float)[data-state="open"] > aside > :nth-child(1) { animation-delay: 120ms; }
+  :is(.gs-dock, .gs-float)[data-state="open"] > aside > :nth-child(2) { animation-delay: 180ms; }
+  :is(.gs-dock, .gs-float)[data-state="open"] > aside > :nth-child(3) { animation-delay: 240ms; }
+}
+/* On phones the panel covers the screen, so it rises from the bottom instead. */
+@media (width < 48rem) {
+  .gs-dock { display: contents; }
+  .gs-float { box-shadow: none; }
+  :is(.gs-dock, .gs-float)[data-state="open"] > aside { animation: gs-sheet-in 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  :is(.gs-dock, .gs-float)[data-state="closing"] > aside { animation: gs-sheet-out 240ms cubic-bezier(0.5, 0, 0.75, 0) both; }
+}
 .gs-md > :first-child { margin-top: 0; }
 .gs-md > :last-child { margin-bottom: 0; }
 .gs-md p, .gs-md ul, .gs-md ol, .gs-md pre, .gs-md blockquote, .gs-md table { margin: 0 0 0.65em; }
@@ -140,7 +210,9 @@ button {
 .gs-md th { background: var(--surface-2); font-weight: 600; }
 .gs-md th > p, .gs-md td > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick { animation: none; }
+  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick, .gs-spark { animation: none; }
+  .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
+  :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }
   .gs-collapse { transition: none; }
 }

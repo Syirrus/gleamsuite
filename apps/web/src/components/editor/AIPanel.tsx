@@ -592,7 +592,7 @@ export function AIPanel({
     <aside className="no-print flex w-[22rem] shrink-0 flex-col border-l max-md:fixed max-md:inset-0 max-md:z-40 max-md:w-full border-border bg-surface text-text" aria-label="AI assistant">
       <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Sparkles size={15} className="text-accent" /> AI assistant
+          <Sparkles size={15} className="gs-spark text-accent" /> AI assistant
         </h2>
         <IconButton label="Close AI assistant" onClick={onClose}>
           <X size={16} />

@@ -12,6 +12,7 @@ import { usePeers, type Collab, type CollabState } from "@/lib/collab";
 import { ShareDialog } from "./ShareDialog";
 import { CommentsPanel } from "./CommentsPanel";
 import { VersionHistory } from "./VersionHistory";
+import { usePanelPresence } from "./usePanelPresence";
 import { AIPanel } from "./AIPanel";
 import { takeHandoff } from "@/lib/handoff";
 
@@ -115,6 +116,8 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
   const toast = useToast();
   const peers = usePeers(collab?.awareness);
   const [panel, setPanel] = React.useState<"comments" | "ai" | null>(null);
+  const aiDock = usePanelPresence(panel === "ai");
+  const commentsDock = usePanelPresence(panel === "comments");
   /** A request another part of the editor hands to the assistant, which opens with it filled in. */
   const [seed, setSeed] = React.useState<{ text: string; auto?: boolean; review?: boolean } | null>(null);
   const router = useRouter();
@@ -240,7 +243,7 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
           )}
           {ai && (
             <IconButton label="AI assistant" active={panel === "ai"} onClick={() => setPanel(panel === "ai" ? null : "ai")}>
-              <Sparkles size={17} />
+              <Sparkles size={17} className={panel === "ai" ? "gs-spark" : undefined} />
             </IconButton>
           )}
           <IconButton label="Comments" active={panel === "comments"} onClick={() => setPanel(panel === "comments" ? null : "comments")}>
@@ -268,10 +271,16 @@ export function EditorChrome({ state, actions, toolbar, comments, ai, children, 
         <main className={cn("relative min-w-0 flex-1", !synced && "flex items-center justify-center")}>
           {collab && synced ? children(collab) : <Spinner className="h-6 w-6" />}
         </main>
-        {collab && panel === "comments" && (
-          <CommentsPanel collab={collab} config={comments ?? {}} onClose={() => setPanel(null)} />
+        {collab && commentsDock.present && (
+          <div className="gs-dock" data-state={commentsDock.state} style={{ "--gs-dock-w": "20rem" } as React.CSSProperties}>
+            <CommentsPanel collab={collab} config={comments ?? {}} onClose={() => setPanel(null)} />
+          </div>
         )}
-        {collab && panel === "ai" && ai && <AIPanel collab={collab} config={ai} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />}
+        {collab && ai && aiDock.present && (
+          <div className="gs-dock" data-state={aiDock.state} style={{ "--gs-dock-w": "22rem" } as React.CSSProperties}>
+            <AIPanel collab={collab} config={ai} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />
+          </div>
+        )}
       </div>
 
       {collab && emailOpen && (

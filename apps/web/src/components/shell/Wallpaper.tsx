@@ -6,6 +6,63 @@ import { wallpaperFill } from "@/lib/wallpaper";
 
 const clamp = (v: number, max: number) => Math.max(-max, Math.min(max, v));
 
+/** How bright a photo is: the brightness its brighter parts reach, and the one its darker parts fall to (0 to 1). */
+interface Tones {
+  light: number;
+  dark: number;
+}
+const tonesOf = new Map<string, Tones>();
+/** Until a photo is measured, a typical daylight one. */
+const TYPICAL: Tones = { light: 0.78, dark: 0.22 };
+
+/** Reads a photo at a small size and finds where its brighter and darker parts sit. */
+function measure(src: string): Promise<Tones | null> {
+  return new Promise((done) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const side = 48;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = side;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+        ctx.drawImage(img, 0, 0, side, side);
+        const px = ctx.getImageData(0, 0, side, side).data;
+        const lum: number[] = [];
+        for (let i = 0; i < px.length; i += 4) lum.push((0.2126 * px[i]! + 0.7152 * px[i + 1]! + 0.0722 * px[i + 2]!) / 255);
+        lum.sort((x, y) => x - y);
+        // Not the very brightest or darkest pixels, which may be a small highlight: the level a fair share reaches.
+        done({ light: lum[Math.floor(lum.length * 0.85)]!, dark: lum[Math.floor(lum.length * 0.15)]! });
+      } catch {
+        done(null);
+      }
+    };
+    img.onerror = () => done(null);
+    img.src = src;
+  });
+}
+
+/**
+ * How much to darken a photo in the dark theme, and how much to lighten it in the light one, so the theme's text stays
+ * readable on it. The whole picture moves by the same amount, which keeps its contrast and colours: in the dark theme
+ * it looks like the same view at dusk. A photo that is already dark (or light) is left nearly as it is.
+ */
+function toneFilters(t: Tones, shade: number) {
+  // The shade already moves the picture toward the background; this adds what is still missing. In the light theme
+  // the shade is a white veil, which reads as haze, so it is laid on lighter there (see .gs-wall-shade).
+  const keep = 1 - shade / 100;
+  const keepLight = 1 - (shade * LIGHT_SHADE) / 100;
+  const dim = Math.max(0.45, Math.min(1, 0.32 / Math.max(0.01, keep * t.light)));
+  const lift = Math.max(0.55, Math.min(1, 0.45 / Math.max(0.01, keepLight * (1 - t.dark))));
+  return {
+    dark: `brightness(${dim.toFixed(3)})`,
+    // Lightening evenly is darkening the negative: 1 - lift × (1 - value) for every colour. Lifting toward white
+    // also pales colours, so they get back a little of their strength, more the more the picture was lifted.
+    light: `invert(1) brightness(${lift.toFixed(3)}) invert(1) saturate(${(1 + (1 - lift) * 0.6).toFixed(3)})`,
+  };
+}
+/** How much of the chosen shade the light theme lays on: a white veil shows far more than a dark one. */
+const LIGHT_SHADE = 0.55;
+
 /**
  * The wallpaper itself: the picture, softened by its blur, under a shade of the theme's background and a light
  * vignette that gives it depth. `contained` draws it inside its parent, as a preview, with the blur scaled to the
@@ -16,6 +73,22 @@ export function WallpaperLayer({ wall, contained, scale = 1 }: { wall: Wallpaper
   const fill = wallpaperFill(wall);
   const drift = React.useRef<HTMLDivElement>(null);
   const src = fill?.image;
+  const [tones, setTones] = React.useState<Tones | null>(() => (src ? tonesOf.get(src) ?? null : null));
+
+  React.useEffect(() => {
+    if (!src) return;
+    const known = tonesOf.get(src);
+    if (known) return setTones(known);
+    let live = true;
+    void measure(src).then((t) => {
+      if (!t || !live) return;
+      tonesOf.set(src, t);
+      setTones(t);
+    });
+    return () => {
+      live = false;
+    };
+  }, [src]);
 
   React.useEffect(() => {
     const el = drift.current;
@@ -62,6 +135,9 @@ export function WallpaperLayer({ wall, contained, scale = 1 }: { wall: Wallpaper
 
   if (!fill) return null;
   const blur = wall.blur * scale;
+  // Photos keep their own colours; the built-in gradients get a little more life.
+  const soften = blur > 0 ? `blur(${blur.toFixed(1)}px)` : "";
+  const tone = src ? toneFilters(tones ?? TYPICAL, wall.shade) : null;
   return (
     <div aria-hidden className={cn("gs-wallpaper pointer-events-none overflow-hidden bg-bg", contained ? "absolute inset-0" : "fixed inset-0 -z-10")}>
       <div ref={drift} className={cn("gs-wall-drift absolute", contained ? "-inset-4" : "-inset-12")}>
@@ -73,46 +149,16 @@ export function WallpaperLayer({ wall, contained, scale = 1 }: { wall: Wallpaper
             // The built-in ones end in a plain colour, which only the shorthand accepts.
             ...(src ? { backgroundImage: `url("${src}")` } : { background: fill.colours }),
             // A blurred edge fades to nothing; the picture is drawn a little larger so its edges stay off screen.
-            ["--wall-filter" as string]: blur > 0 ? `blur(${blur.toFixed(1)}px) saturate(1.3)` : "saturate(1.1)",
+            ["--wall-filter" as string]: src ? soften || "brightness(1)" : `${soften} saturate(${blur > 0 ? 1.3 : 1.1})`,
+            ["--wall-dark" as string]: tone?.dark ?? "brightness(1)",
+            ["--wall-light" as string]: tone?.light ?? "brightness(1)",
             transform: `scale(${(1.04 + wall.blur / 300).toFixed(3)})`,
           }}
         />
       </div>
-      <div className="absolute inset-0 transition-[background-color] duration-500" style={{ backgroundColor: `color-mix(in srgb, var(--bg) ${wall.shade}%, transparent)` }} />
+      <div className="gs-wall-shade absolute inset-0 transition-[background-color] duration-500" style={{ ["--wall-shade" as string]: `${wall.shade}%`, ["--wall-shade-light" as string]: `${(wall.shade * LIGHT_SHADE).toFixed(1)}%` }} />
       <div className="gs-wall-depth absolute inset-0" />
-      <TameFilters />
     </div>
-  );
-}
-
-/**
- * Keeps every part of a picture readable under the text. In the dark theme the bright parts, such as a sun or a white
- * sky, are brought down while the darker ones keep their colour; in the light theme the dark parts are lifted. The
- * curves leave the middle of the range nearly as it was, so a picture keeps its look and only its extremes soften.
- */
-function TameFilters() {
-  // Each filter blends a darker (or lighter) copy of the picture over it, weighted by how bright each spot is, so
-  // colours keep their hue and strength: a sun becomes a warm glow, not a grey patch.
-  const tame = (id: string, copy: { slope: number; intercept: number }, weight: string) => (
-    <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
-      <feColorMatrix in="SourceGraphic" type="luminanceToAlpha" result="lum" />
-      <feComponentTransfer in="lum" result="weight">
-        <feFuncA type="table" tableValues={weight} />
-      </feComponentTransfer>
-      <feComponentTransfer in="SourceGraphic" result="copy">
-        <feFuncR type="linear" slope={copy.slope} intercept={copy.intercept} />
-        <feFuncG type="linear" slope={copy.slope} intercept={copy.intercept} />
-        <feFuncB type="linear" slope={copy.slope} intercept={copy.intercept} />
-      </feComponentTransfer>
-      <feComposite in="copy" in2="weight" operator="in" result="soft" />
-      <feComposite in="soft" in2="SourceGraphic" operator="over" />
-    </filter>
-  );
-  return (
-    <svg width="0" height="0" className="absolute" aria-hidden focusable="false">
-      {tame("gs-tame-dark", { slope: 0.5, intercept: 0 }, "0 0 0.35 0.8 1")}
-      {tame("gs-tame-light", { slope: 0.5, intercept: 0.5 }, "1 0.8 0.35 0 0")}
-    </svg>
   );
 }
 

@@ -215,6 +215,8 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
         </label>
       )}
 
+      {isAdmin && status.configured && <WebSearchForm onChange={async () => setStatus(await api<AIPublicConfig>("/ai/config"))} />}
+
       {isAdmin && (
         <form onSubmit={save} className="space-y-4">
           <Field label="Provider">
@@ -272,5 +274,89 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
         </form>
       )}
     </div>
+  );
+}
+
+/** The admin's SearXNG connection: people can then let the assistant look things up on the web. */
+function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
+  const toast = useToast();
+  const [saved, setSaved] = React.useState<{ url: string; enabled: boolean } | null>(null);
+  const [url, setUrl] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  React.useEffect(() => {
+    api<{ url: string; enabled: boolean }>("/settings/ai/web")
+      .then((s) => {
+        setSaved(s);
+        setUrl(s.url);
+      })
+      .catch(() => setSaved({ url: "", enabled: false }));
+  }, []);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const store = (next: { url: string; enabled: boolean }) =>
+    run(async () => {
+      setSaved(await api<{ url: string; enabled: boolean }>("/settings/ai/web", { method: "PUT", body: next }));
+      await onChange();
+      toast(next.url.trim() ? "Web search settings saved" : "Web search removed");
+    });
+  if (!saved) return null;
+  return (
+    <form
+      className="space-y-3 rounded-lg border border-border bg-surface p-4 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        store({ url, enabled: saved.enabled || !saved.url });
+      }}
+    >
+      <div>
+        <div className="font-medium">Web search</div>
+        <p className="mt-1 text-muted">
+          Connect your own SearXNG instance and people can switch on web search in the assistant, for light research such as current
+          facts and sources. It is off for each person until they switch it on. The search terms the model writes go to the instance,
+          which passes them on to the search engines it uses. A request that searched always waits for approval before anything changes.
+        </p>
+      </div>
+      <Field label="SearXNG address" hint="For example https://search.example.com. The instance must allow JSON: add json under search > formats in its settings.yml.">
+        <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://" />
+      </Field>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={saved.enabled}
+          disabled={busy || !saved.url}
+          onChange={(e) => store({ url: saved.url, enabled: e.target.checked })}
+        />
+        Let people search the web from the assistant
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="primary" disabled={busy || url.trim() === saved.url}>
+          Save
+        </Button>
+        <Button
+          disabled={busy || !url.trim()}
+          onClick={() =>
+            run(async () => {
+              const r = await api<{ results: number; first: string | null }>("/settings/ai/web/test", { method: "POST", body: { url } });
+              toast(r.results ? `Search works: ${r.results} results, the first "${r.first}".` : "The instance answered, but found nothing for a test search.");
+            })
+          }
+        >
+          Test
+        </Button>
+        {saved.url && (
+          <Button variant="ghost" disabled={busy} onClick={() => store({ url: "", enabled: false })}>
+            Remove
+          </Button>
+        )}
+      </div>
+    </form>
   );
 }

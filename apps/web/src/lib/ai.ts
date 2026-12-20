@@ -65,7 +65,7 @@ export interface AgentStep {
  * tool calls and calls again with their results until no tool calls come back.
  */
 export async function runAgentStep(
-  body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; references?: string[]; messages: AIAgentMessage[] },
+  body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; references?: string[]; web?: boolean; messages: AIAgentMessage[] },
   opts: {
     onDelta?: (text: string) => void;
     /** The model's reasoning so far in this step, when the provider exposes it. */

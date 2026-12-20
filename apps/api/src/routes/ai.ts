@@ -11,6 +11,7 @@ import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
+import { cleanInstanceUrl, searchWeb, webSearchOn, webSearchSetting } from "../websearch";
 
 interface StoredAI {
   provider: AIProviderId;
@@ -23,6 +24,8 @@ const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
 const allowRequest = rateLimiter(30, 60 * 1000);
 // A folder of pictures is looked at one picture per request, so these have room of their own.
 const allowLook = rateLimiter(240, 60 * 1000);
+/** Web searches per person: enough for several requests a minute, too few to use the server as a search proxy. */
+const allowSearch = rateLimiter(20, 60 * 1000);
 /** A description that is really the model saying it could not make the picture out. */
 const NO_LOOK = /\b(cannot|can't|unable to|not able to) (identify|see|view|make out|determine|describe)\b|re-?upload|provide (a|the|more) (image|picture|context)/i;
 
@@ -197,6 +200,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     thinking: await thinkingLevel(),
     contextTokens: context.tokens,
     contextSource: context.source,
+    webSearch: await webSearchOn(),
     simple: (await getSetting<boolean>("ai_simple")) === true,
     voice: !!config.stt,
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
@@ -341,6 +345,42 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.refsLocalOnly !== undefined) await setSetting("ai_refs_local", body.refsLocalOnly);
     if (body.photoLocation !== undefined) await setSetting("ai_photo_location", body.photoLocation);
     return await publicConfig(await resolveConfig());
+  });
+
+  /** The SearXNG connection, for admins only: the address of an instance on the network is not for everyone. */
+  app.get("/settings/ai/web", async (req) => {
+    await requireAdmin(req);
+    return (await webSearchSetting()) ?? { url: "", enabled: false };
+  });
+
+  app.put("/settings/ai/web", async (req) => {
+    await requireAdmin(req);
+    const body = z.object({ url: z.string().max(500), enabled: z.boolean() }).parse(req.body);
+    if (!body.url.trim()) {
+      await deleteSetting("ai_web");
+      return { url: "", enabled: false };
+    }
+    const next = { url: cleanInstanceUrl(body.url), enabled: body.enabled };
+    await setSetting("ai_web", next);
+    return next;
+  });
+
+  /** Tries an address before it is saved, with a real query, and says what came back. */
+  app.post("/settings/ai/web/test", async (req) => {
+    await requireAdmin(req);
+    const body = z.object({ url: z.string().min(1).max(500) }).parse(req.body);
+    const results = await searchWeb(cleanInstanceUrl(body.url), "open source office suite");
+    return { results: results.length, first: results[0]?.title ?? null };
+  });
+
+  /** One web search for the assistant, through the workspace's SearXNG instance. */
+  app.post("/ai/search", async (req) => {
+    const user = await requireUser(req);
+    const body = z.object({ query: z.string().trim().min(1).max(200) }).parse(req.body);
+    const setting = await webSearchSetting();
+    if (!setting?.enabled) throw new HttpError(403, "Web search is switched off for this workspace.");
+    if (!allowSearch(user.id)) throw new HttpError(429, "Too many web searches. Wait a minute and try again.");
+    return { results: await searchWeb(setting.url, body.query) };
   });
 
   app.delete("/settings/ai", async (req) => {
@@ -706,6 +746,8 @@ export async function aiRoutes(app: FastifyInstance) {
         context: z.string().max(60_000).optional(),
         meta: z.record(z.string(), z.string().max(500)).optional(),
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        /** The person switched on web search for this request. */
+        web: z.boolean().optional(),
         messages: z
           .array(
             z.union([
@@ -732,12 +774,13 @@ export async function aiRoutes(app: FastifyInstance) {
     // the changes it proposes there go through the ordinary file routes, which check each item.
     const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
     const simple = (await getSetting<boolean>("ai_simple")) === true;
-    const tools = agentTools(body.module, simple);
+    const web = !!body.web && !simple && (await webSearchOn());
+    const tools = agentTools(body.module, simple, web);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     const { config } = await resolveConfig();
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const provider = createProvider(config);
-    let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple);
+    let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web);
     if (body.references?.length) {
       if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
         throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");

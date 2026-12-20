@@ -110,6 +110,72 @@ button {
   to { opacity: 1; transform: none; }
 }
 .gs-tick { animation: gs-tick 0.35s cubic-bezier(0.2, 0.6, 0.3, 1) both; }
+/* A question from the assistant arrives with a soft ring that fades out, so the eye finds it. */
+@keyframes gs-ask-in {
+  0% { opacity: 0; transform: translateY(6px) scale(0.985); box-shadow: 0 0 0 0 transparent; }
+  55% { opacity: 1; transform: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.gs-ask { animation: gs-ask-in 760ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+/* A check mark or other small sign that something finished: it pops in, overshooting a little. */
+@keyframes gs-pop {
+  0% { opacity: 0; transform: scale(0.4); }
+  60% { opacity: 1; transform: scale(1.18); }
+  100% { transform: none; }
+}
+.gs-pop { animation: gs-pop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+/* The assistant's speed on split-flap tiles: each new digit flips down on its hinge, as on an old flip clock. */
+.gs-flap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1.5em;
+  overflow: hidden;
+  border-radius: 3px;
+  perspective: 4em;
+  /* Dark tiles with light figures in either theme, as on the real clocks: a little lighter above the hinge. */
+  background: linear-gradient(to bottom, #2b2a27 50%, #1f1e1b 50%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.35);
+  color: #f4f1ea;
+  font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.gs-flap::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 1px;
+  background: rgb(0 0 0 / 0.55);
+}
+@keyframes gs-flip {
+  0% { transform: rotateX(95deg); filter: brightness(0.6); }
+  65% { transform: rotateX(-14deg); filter: none; }
+  100% { transform: none; }
+}
+.gs-flip { display: inline-block; transform-origin: 50% 50%; animation: gs-flip 420ms cubic-bezier(0.3, 0.7, 0.4, 1) both; }
+/* A scrolling area whose text dissolves at an edge it runs past, with a soft shadow there. The script sets how far:
+   --gs-ft and --gs-fb are the fade lengths at the top and bottom, --gs-st and --gs-sb the shadows' strength. */
+:root { --gs-edge-shadow: rgb(0 0 0 / 0.09); }
+:root.dark { --gs-edge-shadow: rgb(0 0 0 / 0.5); }
+.gs-edges { position: relative; }
+.gs-edges-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--gs-ft, 0px), #000 calc(100% - var(--gs-fb, 0px)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--gs-ft, 0px), #000 calc(100% - var(--gs-fb, 0px)), transparent 100%);
+}
+.gs-edges::before, .gs-edges::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 14px;
+  z-index: 1;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+.gs-edges::before { top: 0; background: linear-gradient(to bottom, var(--gs-edge-shadow), transparent); opacity: var(--gs-st, 0); }
+.gs-edges::after { bottom: 0; background: linear-gradient(to top, var(--gs-edge-shadow), transparent); opacity: var(--gs-sb, 0); }
 /* Side panels (the assistant, comments) slide out from the right edge. In an editor the dock widens so the file
    makes room as the panel arrives; in Drive the panel floats over the page. Either way it lands with a drop shadow
    that starts as an accent glow, a light runs down its edge, and its parts come into focus one after another. */
@@ -210,7 +276,7 @@ button {
 .gs-md th { background: var(--surface-2); font-weight: 600; }
 .gs-md th > p, .gs-md td > p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick, .gs-spark { animation: none; }
+  .gs-pulse, .gs-rise, .gs-md-in, .gs-tick, .gs-spark, .gs-ask, .gs-pop, .gs-flip { animation: none; }
   .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
   :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }

@@ -48,6 +48,11 @@ export interface SheetTab {
   /** How many rows at the top stay in place while the rest scrolls. */
   frozen?: number;
   filter?: SheetFilter;
+  /** Rows and columns hidden by hand (Hide row / Hide column), sorted; rows a filter hides are not listed here. */
+  hiddenRows?: number[];
+  hiddenCols?: number[];
+  /** The tab's colour in the tab strip, as #rrggbb. */
+  color?: string;
 }
 
 /** What may be typed into a range of cells: one of a list (shown as a dropdown) or a number within limits. */
@@ -163,6 +168,8 @@ export interface SlideElement {
   fontSize?: number;
   bold?: boolean;
   italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
   align?: "left" | "center" | "right";
   color?: string;
   fill?: string;

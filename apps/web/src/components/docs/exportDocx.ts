@@ -72,6 +72,12 @@ class Converter {
         case "code":
           options.font = "Courier New";
           break;
+        case "superscript":
+          options.superScript = true;
+          break;
+        case "subscript":
+          options.subScript = true;
+          break;
         case "textStyle": {
           const color = toHex(mark.attrs?.color);
           if (color) options.color = color;
@@ -133,8 +139,10 @@ class Converter {
     } else if (list && marker && list.kind === "task") {
       options.children = [new TextRun({ text: list.checked ? "\u2611 " : "\u2610 " }), ...children];
       options.indent = { left: 720 * (list.level + 1), hanging: 360 };
-    } else if (ctx.indent > 0) {
-      options.indent = { left: ctx.indent };
+    } else {
+      // Half an inch (720 twips) per indent step, on top of any indent from a surrounding quote.
+      const left = ctx.indent + 720 * (Number(node?.attrs?.indent) || 0);
+      if (left > 0) options.indent = { left };
     }
     if (ctx.quote) {
       options.border = { left: { style: BorderStyle.SINGLE, size: 12, color: "BBBBBB", space: 8 } };
@@ -180,7 +188,11 @@ class Converter {
             children: children.length ? children : [this.paragraph([], null, { indent: 0, quote: false }, false)],
             columnSpan: colspan > 1 ? colspan : undefined,
             rowSpan: rowspan > 1 ? rowspan : undefined,
-            shading: cell.type === "tableHeader" ? { type: ShadingType.CLEAR, color: "auto", fill: "EFEFEF" } : undefined,
+            shading: toHex(cell.attrs?.backgroundColor)
+              ? { type: ShadingType.CLEAR, color: "auto", fill: toHex(cell.attrs?.backgroundColor)! }
+              : cell.type === "tableHeader"
+                ? { type: ShadingType.CLEAR, color: "auto", fill: "EFEFEF" }
+                : undefined,
             margins: { top: 60, bottom: 60, left: 100, right: 100 },
           }),
         );

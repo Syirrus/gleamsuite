@@ -102,6 +102,8 @@ function readText(body: Element | null, scale: number) {
     fontSize: size ? Math.max(8, Math.round((size / 100) * EMU_PER_PT * scale)) : undefined,
     bold: run?.getAttribute("b") === "1" || undefined,
     italic: run?.getAttribute("i") === "1" || undefined,
+    underline: (!!run?.getAttribute("u") && run.getAttribute("u") !== "none") || undefined,
+    strike: (!!run?.getAttribute("strike") && run.getAttribute("strike") !== "noStrike") || undefined,
     color: hex(kid(run, "solidFill")),
     align: algn === "ctr" ? ("center" as const) : algn === "r" ? ("right" as const) : algn === "l" ? ("left" as const) : undefined,
   };

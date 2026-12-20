@@ -17,6 +17,8 @@ function inline(nodes: JSONContent[] | undefined): string {
       if (marks.has("bold")) out = `**${out}**`;
       if (marks.has("italic")) out = `*${out}*`;
       if (marks.has("strike")) out = `~~${out}~~`;
+      if (marks.has("superscript")) out = `<sup>${out}</sup>`;
+      if (marks.has("subscript")) out = `<sub>${out}</sub>`;
       const href = marks.get("link")?.attrs?.href;
       if (typeof href === "string" && href) out = `[${out}](${href.replace(/[()\s]/g, encodeURIComponent)})`;
       return `${lead}${out}${trail}`;

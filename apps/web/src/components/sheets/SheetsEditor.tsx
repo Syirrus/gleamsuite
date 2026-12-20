@@ -25,6 +25,7 @@ import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
 import { rangeSize, SheetStore, useTopic } from "./store";
 import "./sheets.css";
+import { useFileActions } from "@/components/editor/fileActions";
 
 const AI_SAMPLE_ROWS = 60;
 const AI_SAMPLE_COLS = 15;
@@ -64,6 +65,7 @@ function SheetBody({ store }: { store: SheetStore }) {
 export default function SheetsEditor({ fileId }: { fileId: string }) {
   const state = useCollab(fileId);
   const pdf = usePdfDownload();
+  const fileActions = useFileActions(state.collab ?? null);
   const toast = useToast();
   const { collab, synced } = state;
   const [store, setStore] = React.useState<SheetStore | null>(null);
@@ -247,6 +249,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       : []),
     { label: "Page setup", icon: <PanelTop size={15} />, separator: true, onSelect: () => setDialog("page") },
     { label: "Print or save as PDF", icon: <Printer size={15} />, onSelect: print },
+    ...fileActions.items,
   ];
   const insertItems: MenuItem[] = [
     { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },
@@ -266,6 +269,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       <Menu trigger={<Button variant="ghost" size="sm">Insert</Button>} items={insertItems} />
       <Menu trigger={<Button variant="ghost" size="sm">Format</Button>} items={formatItems} />
       <DataToolsMenus store={store} />
+      {fileActions.dialogs}
       <input
         ref={fileInput}
         type="file"

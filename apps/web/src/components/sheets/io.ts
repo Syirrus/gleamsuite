@@ -169,6 +169,9 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       if (key.startsWith(prefix)) sheet.getColumn(Number(key.slice(prefix.length)) + 1).width = Math.round((width / 7) * 10) / 10;
     });
     if (tab.frozen) sheet.views = [{ state: "frozen", ySplit: tab.frozen }];
+    for (const r of tab.hiddenRows ?? []) sheet.getRow(r + 1).hidden = true;
+    for (const c of tab.hiddenCols ?? []) sheet.getColumn(c + 1).hidden = true;
+    if (tab.color) sheet.properties.tabColor = { argb: `FF${tab.color.slice(1).toUpperCase()}` };
     if (tab.filter) {
       const f = tab.filter.range;
       sheet.autoFilter = { from: { row: f.r1 + 1, column: f.c1 + 1 }, to: { row: f.r2 + 1, column: f.c2 + 1 } };
@@ -414,6 +417,18 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     const filter = filterRange(sheet.autoFilter);
     if (filter) store.setFilter(filter, id);
     for (const rule of readValidations(sheet)) store.setValidation(rule.range, rule.rule, id);
+    // Rows and columns hidden by hand, and the tab's colour.
+    const hiddenCols: number[] = [];
+    (sheet.columns ?? []).forEach((column, i) => {
+      if (column.hidden && i < MAX_COLS) hiddenCols.push(i);
+    });
+    for (const c of hiddenCols) store.setHidden("col", c, 1, true, id);
+    let hiddenRows = 0;
+    sheet.eachRow({ includeEmpty: true }, (row, n) => {
+      if (row.hidden && hiddenRows++ < 5000) store.setHidden("row", n - 1, 1, true, id);
+    });
+    const argb = (sheet.properties?.tabColor as { argb?: string } | undefined)?.argb;
+    if (argb && /^[0-9a-f]{8}$/i.test(argb)) store.setSheetColor(id, `#${argb.slice(2)}`);
   }
   if (first) store.setActiveSheet(first);
   return { sheets, complete: budget > 0 };

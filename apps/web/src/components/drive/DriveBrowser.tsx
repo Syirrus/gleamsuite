@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, File as FileIcon, FileText, Folder, FolderPlus, History, Image as ImageIcon, MoreVertical,
   Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star, LayoutTemplate,
+  Info, LayoutGrid, List,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -17,8 +18,30 @@ import { useUser } from "@/components/shell/AppShell";
 import { listingPath, type DriveQuery, type Listing } from "./query";
 import { uploadFile } from "./upload";
 import { DRIVE_CHANGED, useAssistant } from "@/components/assistant/AssistantHost";
-import type { TreeItem } from "./agent";
 import { TranslationMark } from "./TranslationMark";
+import { MoveDialog } from "./MoveDialog";
+import { FileDetailsList } from "@/components/editor/fileActions";
+import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
+
+/** Width of a card in the grid view at its smallest, and the space between cards. */
+const CARD_W = 180;
+const CARD_GAP = 12;
+const CARD_ROW = 184;
+
+/** The width of an element, kept up to date. */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [width, setWidth] = React.useState(0);
+  const observer = React.useRef<ResizeObserver | null>(null);
+  const ref = React.useCallback((el: HTMLDivElement | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    observer.current = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.current.observe(el);
+  }, []);
+  return [ref, width];
+}
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
 /** Every id being dragged, as a JSON list; read by the Trash in the sidebar. */
@@ -32,60 +55,6 @@ const WIDE = "hidden @2xl:block";
 const WIDEST = "hidden @4xl:block";
 
 /** Picks the folder to move the ticked items into. Folders being moved, and what is inside them, are left out. */
-function MoveDialog({ ids, onClose, onMove }: { ids: string[]; onClose: () => void; onMove: (target: string | null) => void }) {
-  const [items, setItems] = React.useState<TreeItem[] | null>(null);
-  const [target, setTarget] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    api<{ items: TreeItem[] }>("/drive/tree")
-      .then((r) => setItems(r.items))
-      .catch(() => setItems([]));
-  }, []);
-  const rows = React.useMemo(() => {
-    const out: { id: string; name: string; depth: number }[] = [];
-    const folders = (items ?? []).filter((i) => i.kind === "folder" && !ids.includes(i.id));
-    const walk = (parent: string | null, depth: number) => {
-      for (const f of folders.filter((x) => (x.parentId ?? null) === parent).sort((a, b) => a.name.localeCompare(b.name))) {
-        out.push({ id: f.id, name: f.name, depth });
-        if (depth < 20) walk(f.id, depth + 1);
-      }
-    };
-    walk(null, 1);
-    return out;
-  }, [items, ids]);
-  const row = (id: string | null, name: string, depth: number) => (
-    <li key={id ?? "root"}>
-      <button
-        type="button"
-        onClick={() => setTarget(id)}
-        aria-pressed={target === id}
-        style={{ paddingLeft: 12 + depth * 18 }}
-        className={cn("flex w-full items-center gap-2 rounded-md py-1.5 pr-3 text-left text-sm hover:bg-surface-2", target === id && "bg-accent/15 font-medium text-accent hover:bg-accent/15")}
-      >
-        <Folder size={16} className="shrink-0" fill="currentColor" fillOpacity={0.18} />
-        <span className="truncate">{name}</span>
-      </button>
-    </li>
-  );
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={`Move ${ids.length} ${ids.length === 1 ? "item" : "items"} to`}
-      width="max-w-md"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={() => onMove(target)}>
-            Move here
-          </Button>
-        </>
-      }
-    >
-      {items === null ? <p className="text-sm text-muted">Loading folders…</p> : <ul className="max-h-80 overflow-y-auto">{[row(null, "My Drive", 0), ...rows.map((r) => row(r.id, r.name, r.depth))]}</ul>}
-    </Dialog>
-  );
-}
-
 const KIND_LABEL: Record<FileKind, string> = { folder: "Folder", doc: "Document", sheet: "Spreadsheet", slides: "Presentation", blob: "File" };
 
 function KindIcon({ file, size = 18 }: { file: Pick<FileMeta, "kind" | "mime">; size?: number }) {
@@ -146,6 +115,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const [draggingFiles, setDraggingFiles] = React.useState(false);
   const [sort, setSort] = React.useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
+  const prefs = useDriveViewPrefs();
+  const [gridRef, gridWidth] = useWidth();
 
   const inTrash = query.view === "trash";
   const folderId = query.folderId ?? null;
@@ -311,6 +282,14 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     const editable = owner || file.role === "editor";
     if (inTrash) {
       return [
+        {
+          label: "Details",
+          icon: <Info size={15} />,
+          onSelect: () => {
+            setSelected(file.id);
+            setDriveViewPrefs({ details: true });
+          },
+        },
         { label: "Restore", icon: <RotateCcw size={15} />, onSelect: () => act(() => api(`/files/${file.id}`, { method: "PATCH", body: { trashed: false } }), "Restored") },
         {
           label: "Delete forever",
@@ -341,6 +320,14 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         onSelect: () => act(() => api(`/files/${file.id}/star`, { method: "PUT", body: { starred: !file.starred } })),
       },
       { label: "Share", icon: <Share2 size={15} />, onSelect: () => setSharing(file) },
+      {
+        label: "Details",
+        icon: <Info size={15} />,
+        onSelect: () => {
+          setSelected(file.id);
+          setDriveViewPrefs({ details: true });
+        },
+      },
       { label: "Rename", icon: <Pencil size={15} />, onSelect: () => setRenaming(file), disabled: !editable },
       ...(file.kind !== "folder"
         ? [
@@ -358,6 +345,98 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       },
     ];
   };
+
+  /** What a row in the list and a card in the grid both do: select, open, drag into folders and show the menu. */
+  const itemProps = (file: FileMeta) => ({
+    role: "listitem",
+    tabIndex: 0,
+    draggable: !inTrash && (file.role === "owner" || file.ownerId === me.id),
+    onDragStart: (e: React.DragEvent) => {
+      e.dataTransfer.setData(DRAG_TYPE, file.id);
+      // Dragging one of several ticked items takes them all along (for the Trash).
+      e.dataTransfer.setData(DRAG_MANY, JSON.stringify(checked.has(file.id) ? [...checked] : [file.id]));
+      e.dataTransfer.effectAllowed = "move";
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (file.kind === "folder" && e.dataTransfer.types.includes(DRAG_TYPE)) {
+        e.preventDefault();
+        setDropTarget(file.id);
+      }
+    },
+    onDragLeave: () => setDropTarget((t) => (t === file.id ? null : t)),
+    onDrop: (e: React.DragEvent) => {
+      if (file.kind !== "folder" || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTarget(null);
+      move(e.dataTransfer.getData(DRAG_TYPE), file.id);
+    },
+    onClick: () => setSelected(file.id),
+    onDoubleClick: () => open(file),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key === "Enter") open(file);
+    },
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      setSelected(file.id);
+      setMenu({ file, x: e.clientX, y: e.clientY });
+    },
+  });
+  const tick = (file: FileMeta, className?: string) => (
+    <input
+      type="checkbox"
+      aria-label={`Select ${file.name}`}
+      className={cn("size-4 accent-[var(--accent)]", className)}
+      checked={checked.has(file.id)}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => e.stopPropagation()}
+      onChange={(e) =>
+        setChecked((set) => {
+          const next = new Set(set);
+          if (e.target.checked) next.add(file.id);
+          else next.delete(file.id);
+          return next;
+        })
+      }
+    />
+  );
+  const actionsButton = (file: FileMeta) => (
+    <IconButton
+      label={`Actions for ${file.name}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        setMenu({ file, x: r.right, y: r.bottom + 4 });
+      }}
+    >
+      <MoreVertical size={16} />
+    </IconButton>
+  );
+  const marks = (file: FileMeta) => (
+    <>
+      {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
+      {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
+      <TranslationMark file={file} />
+    </>
+  );
+  const itemClass = (file: FileMeta) =>
+    cn(
+      (selected === file.id || checked.has(file.id)) && "bg-accent/10 hover:bg-accent/10",
+      clip?.mode === "cut" && clip.ids.includes(file.id) && "opacity-50",
+      dropTarget === file.id && "bg-accent/15 ring-2 ring-inset ring-accent",
+    );
+
+  // The grid view: as many cards in a row as fit.
+  const perRow = Math.max(1, Math.floor((gridWidth + CARD_GAP) / (CARD_W + CARD_GAP)));
+  const gridRows = React.useMemo(() => {
+    const rows: FileMeta[][] = [];
+    for (let i = 0; i < files.length; i += perRow) rows.push(files.slice(i, i + perRow));
+    return rows;
+  }, [files, perRow]);
+
+  /** What the details panel describes: the selected item, or else the open folder. */
+  const described = files.find((f) => f.id === selected) ?? (checked.size === 0 ? listing.folder : null) ?? null;
 
   const setFilter = (key: "kind" | "owner" | "modifiedAfter", value: string) => {
     const params = new URLSearchParams();
@@ -525,6 +604,17 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             />
           </>
         )}
+        <div className="flex items-center gap-0.5" role="group" aria-label="View">
+          <IconButton label="List view" active={prefs.layout === "list"} onClick={() => setDriveViewPrefs({ layout: "list" })}>
+            <List size={16} />
+          </IconButton>
+          <IconButton label="Grid view" active={prefs.layout === "grid"} onClick={() => setDriveViewPrefs({ layout: "grid" })}>
+            <LayoutGrid size={16} />
+          </IconButton>
+          <IconButton label={prefs.details ? "Hide details" : "View details"} active={prefs.details} onClick={() => setDriveViewPrefs({ details: !prefs.details })}>
+            <Info size={16} />
+          </IconButton>
+        </div>
       </div>
 
       {!folderId && !inTrash && (
@@ -631,6 +721,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </div>
       )}
 
+      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className={cn("mx-3 grid items-center gap-3 border-b border-border px-3 pb-2 @2xl:mx-6", COLS)}>
         <input
           type="checkbox"
@@ -656,6 +748,54 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           </p>
           {canAdd && <p className="text-sm text-muted">Drop files here to upload them, or use New to create a document, spreadsheet or presentation.</p>}
         </div>
+      ) : prefs.layout === "grid" ? (
+        <div ref={gridRef} className="mx-3 flex min-h-0 flex-1 flex-col pt-3 @2xl:mx-6">
+          <VirtualList
+            role="list"
+            className="min-h-0 flex-1"
+            items={gridRows}
+            rowHeight={CARD_ROW}
+            getKey={(row) => row[0]!.id}
+            renderRow={(row) => (
+              <div className="grid h-full pb-3" style={{ gridTemplateColumns: `repeat(${perRow}, minmax(0, 1fr))`, gap: CARD_GAP }}>
+                {row.map((file) => (
+                  <div
+                    key={file.id}
+                    {...itemProps(file)}
+                    className={cn(
+                      "group relative flex min-w-0 cursor-default flex-col overflow-hidden rounded-lg border border-border bg-surface text-sm outline-none",
+                      "hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent",
+                      itemClass(file),
+                    )}
+                  >
+                    <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden border-b border-border bg-surface-2/60">
+                      {file.kind === "blob" && /^image\/(png|jpeg|gif|webp|avif)$/.test(file.mime ?? "") ? (
+                        <img src={`/api/files/${file.id}/download?inline=1`} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
+                      ) : (
+                        <KindIcon file={file} size={44} />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 py-1.5 pr-1 pl-2.5">
+                      <KindIcon file={file} size={16} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium" title={file.name}>
+                          {file.name}
+                        </span>
+                        <span className="block truncate text-xs text-muted">
+                          {relativeDate(file.updatedAt)}
+                          {file.ownerId === me.id ? "" : ` · ${file.ownerName}`}
+                        </span>
+                      </span>
+                      {marks(file)}
+                      {actionsButton(file)}
+                    </div>
+                    {tick(file, cn("absolute top-2 left-2", !checked.has(file.id) && "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"))}
+                  </div>
+                ))}
+              </div>
+            )}
+          />
+        </div>
       ) : (
         <VirtualList
           role="list"
@@ -665,65 +805,15 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           getKey={(f) => f.id}
           renderRow={(file) => (
             <div
-              role="listitem"
-              tabIndex={0}
-              draggable={!inTrash && (file.role === "owner" || file.ownerId === me.id)}
-              onDragStart={(e) => {
-                e.dataTransfer.setData(DRAG_TYPE, file.id);
-                // Dragging one of several ticked items takes them all along (for the Trash).
-                e.dataTransfer.setData(DRAG_MANY, JSON.stringify(checked.has(file.id) ? [...checked] : [file.id]));
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragOver={(e) => {
-                if (file.kind === "folder" && e.dataTransfer.types.includes(DRAG_TYPE)) {
-                  e.preventDefault();
-                  setDropTarget(file.id);
-                }
-              }}
-              onDragLeave={() => setDropTarget((t) => (t === file.id ? null : t))}
-              onDrop={(e) => {
-                if (file.kind !== "folder" || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
-                e.preventDefault();
-                e.stopPropagation();
-                setDropTarget(null);
-                move(e.dataTransfer.getData(DRAG_TYPE), file.id);
-              }}
-              onClick={() => setSelected(file.id)}
-              onDoubleClick={() => open(file)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") open(file);
-              }}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                setSelected(file.id);
-                setMenu({ file, x: e.clientX, y: e.clientY });
-              }}
+              {...itemProps(file)}
               className={cn(
                 "grid h-full cursor-default items-center gap-3 border-b border-border px-3 text-sm outline-none",
                 COLS,
                 "hover:bg-surface-2 focus-visible:bg-surface-2",
-                (selected === file.id || checked.has(file.id)) && "bg-accent/10 hover:bg-accent/10",
-                clip?.mode === "cut" && clip.ids.includes(file.id) && "opacity-50",
-                dropTarget === file.id && "bg-accent/15 ring-2 ring-inset ring-accent",
+                itemClass(file),
               )}
             >
-              <input
-                type="checkbox"
-                aria-label={`Select ${file.name}`}
-                className="size-4 accent-[var(--accent)]"
-                checked={checked.has(file.id)}
-                onClick={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.stopPropagation()}
-                onChange={(e) =>
-                  setChecked((set) => {
-                    const next = new Set(set);
-                    if (e.target.checked) next.add(file.id);
-                    else next.delete(file.id);
-                    return next;
-                  })
-                }
-              />
+              {tick(file)}
               <span className="flex min-w-0 items-center gap-3">
                 <KindIcon file={file} />
                 <span className="min-w-0">
@@ -736,27 +826,44 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                     {file.ownerId === me.id ? "" : ` · ${file.ownerName}`}
                   </span>
                 </span>
-                {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
-                {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
-                <TranslationMark file={file} />
+                {marks(file)}
               </span>
               <span className={cn("truncate text-muted", WIDEST)}>{file.ownerId === me.id ? "me" : file.ownerName}</span>
               <span className={cn("truncate text-muted", WIDE)}>{relativeDate(file.updatedAt)}</span>
               <span className={cn("text-right tabular-nums text-muted", WIDE)}>{file.kind === "folder" ? "" : formatBytes(file.size)}</span>
-              <IconButton
-                label={`Actions for ${file.name}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setMenu({ file, x: r.right, y: r.bottom + 4 });
-                }}
-              >
-                <MoreVertical size={16} />
-              </IconButton>
+              {actionsButton(file)}
             </div>
           )}
         />
       )}
+      </div>
+
+      {prefs.details && (
+        <aside
+          aria-label="Details"
+          className="absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-border bg-surface shadow-xl @3xl:static @3xl:z-auto @3xl:w-72 @3xl:shadow-none @5xl:w-80"
+        >
+          <header className="flex items-center gap-2 border-b border-border py-2 pr-2 pl-4">
+            {described && <KindIcon file={described} />}
+            <h2 className="min-w-0 flex-1 truncate text-sm font-semibold" title={described?.name}>
+              {described ? described.name : "Details"}
+            </h2>
+            <IconButton label="Close details" onClick={() => setDriveViewPrefs({ details: false })}>
+              <X size={15} />
+            </IconButton>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {described ? (
+              <FileDetailsList fileId={described.id} refresh={listing} />
+            ) : (
+              <p className="text-sm text-muted">
+                {checked.size > 1 ? `${checked.size} items are ticked. Select one to see its details.` : "Select a file or folder to see its details."}
+              </p>
+            )}
+          </div>
+        </aside>
+      )}
+      </div>
 
       {moving && (
         <MoveDialog

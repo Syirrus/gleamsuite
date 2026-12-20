@@ -58,11 +58,37 @@ import {
   type OutlineEntry,
   type SlideData,
   setTransition,
+  setSkip,
+  hasText,
+  arrangeElements,
 } from "./model";
 import { createSlideAgent, type SlideAgentState } from "./agent";
 import "./slides.css";
+import { useFileActions } from "@/components/editor/fileActions";
+import { alt, mod, useShortcuts, type ShortcutRows } from "@/components/editor/Shortcuts";
 
 const CLIP_TYPE = "application/x-gleamsuite-slides";
+const SLIDES_SHORTCUTS: ShortcutRows = [
+  ["Undo / redo", `${mod("Z")} / ${mod("Y")}`],
+  ["Select everything on the slide", mod("A")],
+  ["Copy / cut / paste elements", `${mod("C")} / ${mod("X")} / ${mod("V")}`],
+  ["Duplicate the selection, or the slide", mod("D")],
+  ["Bold / italic / underline", `${mod("B")} / ${mod("I")} / ${mod("U")}`],
+  ["Strikethrough", mod("Shift + X")],
+  ["Skip a slide when presenting", "Right-click it in the slide list"],
+  ["Move the selection", "Arrow keys (Shift for bigger steps)"],
+  ["Rotate freely while dragging the handle", `Hold ${alt}`],
+  ["Delete the selection, or the slide in the list", "Delete or Backspace"],
+  ["Previous / next slide", "Arrow keys with nothing selected, or Page Up / Page Down"],
+  ["Deselect", "Esc"],
+  ["Presenting: next / previous", "Space, Enter or → / Backspace or ←"],
+  ["Presenting: first / last slide", "Home / End"],
+  ["Presenting: laser pointer", "L"],
+  ["Presenting: black or white screen", "B / W"],
+  ["Presenting: end", "Esc"],
+  ["This list", mod("/")],
+];
+
 let clipboardMemory: { text: string; elements: SlideElement[] } | null = null;
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -372,6 +398,17 @@ export default function SlidesEditor({ id }: { id: string }) {
         else copySlide(current.id);
         return;
       }
+      // Bold, italic, underline and strikethrough on the selected boxes, as in Google Slides.
+      const textual = selected.filter(hasText);
+      const style = mod && !e.altKey ? ({ b: "bold", i: "italic", u: "underline" } as const)[key as "b" | "i" | "u"] : undefined;
+      const strike = mod && e.shiftKey && key === "x" ? "strike" : (e.altKey && e.shiftKey && e.code === "Digit5" ? "strike" : undefined);
+      const toggle = (!e.shiftKey && style) || strike;
+      if (toggle && canEdit && textual.length) {
+        e.preventDefault();
+        const on = !textual[0]![toggle];
+        commit(textual.map((el) => ({ ...el, [toggle]: on || undefined })));
+        return;
+      }
       if (mod && key === "a" && canEdit) {
         e.preventDefault();
         setSelection(current.elements.map((el) => el.id));
@@ -540,6 +577,8 @@ export default function SlidesEditor({ id }: { id: string }) {
   });
 
   const pdf = usePdfDownload();
+  const fileActions = useFileActions(collab);
+  const shortcuts = useShortcuts(SLIDES_SHORTCUTS);
   const downloadPdf = async () => {
     if (!collab) return;
     toast("Making the PDF");
@@ -627,8 +666,12 @@ export default function SlidesEditor({ id }: { id: string }) {
           ...(pdf ? [{ label: "Download as PDF", icon: <Download size={14} />, onSelect: () => void downloadPdf() }] : []),
           { label: "Print or save as PDF", icon: <Printer size={14} />, onSelect: exportPdf },
           { label: spellLabel(spell), separator: true, onSelect: toggleSpell },
+          ...fileActions.items,
+          shortcuts.item,
         ]}
       />
+      {fileActions.dialogs}
+      {shortcuts.dialog}
       <Menu
         trigger={
           <Button size="sm" disabled={slides.length === 0}>
@@ -661,6 +704,7 @@ export default function SlidesEditor({ id }: { id: string }) {
       onMediaUrl={(media) => setDialog({ kind: "url", media })}
       onPatch={patchSelected}
       onOrder={(dir) => current && reorderZ(doc, current, liveSelection, dir)}
+      onArrange={(how) => commit(arrangeElements(selected, how))}
       onDelete={deleteSelected}
       onLayout={(layout) => {
         if (current) applyLayout(doc, current.id, layout);
@@ -718,6 +762,7 @@ export default function SlidesEditor({ id }: { id: string }) {
             onSelect={goTo}
             onAdd={addNewSlide}
             onDuplicate={copySlide}
+            onSkip={(slideId, skip) => canEdit && setSkip(doc, slideId, skip)}
             onDelete={removeSlide}
             onMove={(from, to) => canEdit && moveSlide(doc, from, to)}
           />

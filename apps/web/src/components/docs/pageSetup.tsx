@@ -322,7 +322,12 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
         publish([], { paged: false, fill: 0, pages: 1 });
         return;
       }
-      const sheetTop = sheet.getBoundingClientRect().top;
+      const sheetBox = sheet.getBoundingClientRect();
+      const sheetTop = sheetBox.top;
+      // The page is drawn zoomed (Docs' zoom setting): what is measured on screen is that much larger than the
+      // paper's own measurements, which stay in the sheet's own pixels.
+      const z = sheet.offsetWidth ? sheetBox.width / sheet.offsetWidth || 1 : 1;
+      const page = pageHeight * z;
       // The gaps already on screen push the text down; measuring works in the text's own heights, without them.
       const spacers = Array.from(content.querySelectorAll<HTMLElement>(".docs-gap-spacer"))
         .map((el) => el.getBoundingClientRect())
@@ -343,10 +348,10 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
       let lastStart = start;
       for (const stop of [...manual.map((f) => ({ top: own(f.top), next: own(f.bottom) })), { top: own(contentBox.bottom), next: 0 }]) {
         // Automatic breaks until the next break put in by hand (or the end).
-        for (let guard = 0; start + pageHeight < stop.top - 1 && guard < 2000; guard++) {
-          const at = keepWithHeading(content, own, start, own(snap(content, onScreen(start + pageHeight))));
+        for (let guard = 0; start + page < stop.top - 1 && guard < 2000; guard++) {
+          const at = keepWithHeading(content, own, start, own(snap(content, onScreen(start + page))));
           // A block taller than a page cannot be moved whole; break it where the paper ends.
-          start = at > start + 8 ? at : start + pageHeight;
+          start = at > start + 8 ? at : start + page;
           breaks.push(start);
         }
         lastStart = start;
@@ -376,11 +381,11 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
 
       // What to draw comes from the spaces as they are now; placing new ones measures again.
       const out: Boundary[] = [
-        ...spacers.map((r): Boundary => ({ top: r.top - sheetTop, kind: "gap" })),
-        ...manual.map((r): Boundary => ({ top: r.top - sheetTop, kind: "gap", manual: true })),
-        ...guides.map((g): Boundary => ({ top: onScreen(g) - sheetTop, kind: "guide" })),
+        ...spacers.map((r): Boundary => ({ top: (r.top - sheetTop) / z, kind: "gap" })),
+        ...manual.map((r): Boundary => ({ top: (r.top - sheetTop) / z, kind: "gap", manual: true })),
+        ...guides.map((g): Boundary => ({ top: (onScreen(g) - sheetTop) / z, kind: "guide" })),
       ].sort((x, y) => x.top - y.top);
-      const used = own(contentBox.bottom) - lastStart;
+      const used = (own(contentBox.bottom) - lastStart) / z;
       publish(out, { paged: true, fill: Math.max(0, Math.round(pageHeight - used)), pages: out.length + 1 });
     }
     watch.observe(sheet);

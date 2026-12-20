@@ -617,7 +617,7 @@ export class SheetStore {
     return [...seen].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }
 
-  /** Rows of the active tab hidden by its filter, in order. The same array is returned until they change. */
+  /** Rows of the active tab hidden by its filter or by hand, in order. The same array is returned until they change. */
   get hiddenRows(): number[] {
     const { data, layout } = this.versions;
     const cache = this.hiddenCache;
@@ -631,9 +631,59 @@ export class SheetStore {
         if (tests.some((t) => t.values.has(this.filterKey(row, t.col)) || t.values.has(this.display(row, t.col).text))) rows.push(row);
       }
     }
+    // Rows hidden by hand join the filter's.
+    const manual = this.tab()?.hiddenRows;
+    if (manual?.length) {
+      const all = new Set(rows);
+      for (const r of manual) if (Number.isInteger(r) && r >= 0) all.add(r);
+      rows.length = 0;
+      rows.push(...[...all].sort((a, b) => a - b));
+    }
     const same = cache && cache.sheet === this.activeSheet && cache.rows.length === rows.length && cache.rows.every((r, i) => r === rows[i]);
     this.hiddenCache = { data, layout, sheet: this.activeSheet, rows: same ? cache.rows : rows.length ? rows : NO_ROWS };
     return this.hiddenCache.rows;
+  }
+
+  /** Rows hidden by hand on the active tab, not by its filter. */
+  get handHiddenRows(): number[] {
+    return this.tab()?.hiddenRows ?? NO_ROWS;
+  }
+
+  /** Columns hidden by hand on the active tab. The same set is returned until they change. */
+  get hiddenCols(): Set<number> {
+    const list = this.tab()?.hiddenCols;
+    if (!this.hiddenColCache || this.hiddenColCache.list !== list) this.hiddenColCache = { list, set: new Set(list ?? []) };
+    return this.hiddenColCache.set;
+  }
+  private hiddenColCache: { list: number[] | undefined; set: Set<number> } | null = null;
+
+  /** Hides or shows `count` rows or columns from `first`, as Google Sheets' Hide row / Unhide rows. */
+  setHidden(axis: "row" | "col", first: number, count: number, hide: boolean, sheetId = this.activeSheet): void {
+    const tab = this.tab(sheetId);
+    if (!tab || count < 1) return;
+    const key = axis === "row" ? "hiddenRows" : "hiddenCols";
+    const limit = axis === "row" ? MAX_GRID_ROWS : MAX_COLS;
+    const set = new Set(tab[key] ?? []);
+    for (let i = first; i < first + count && i < limit; i++) {
+      if (hide) set.add(i);
+      else set.delete(i);
+    }
+    // At least one column stays visible, or nothing could be selected.
+    if (axis === "col" && set.size >= this.colCount) return;
+    const list = [...set].sort((a, b) => a - b);
+    this.updateTab(sheetId, { [key]: list.length ? list : undefined });
+    // The cursor does not stay on a line that is now hidden.
+    if (hide && sheetId === this.activeSheet) {
+      const at = axis === "row" ? this.anchor.row : this.anchor.col;
+      if (at >= first && at < first + count) {
+        let next = first + count;
+        const hidden = (n: number) => (axis === "row" ? this.isHidden(n) : this.hiddenCols.has(n));
+        while (next < limit && hidden(next)) next++;
+        if (next >= limit) for (next = first - 1; next > 0 && hidden(next); next--);
+        if (axis === "row") this.select(Math.max(0, next), this.anchor.col);
+        else this.select(this.anchor.row, Math.max(0, next));
+      }
+    }
   }
 
   isHidden(row: number): boolean {
@@ -779,7 +829,12 @@ export class SheetStore {
     const step = dRow < 0 ? -1 : 1;
     while (dRow !== 0 && this.isHidden(row) && row + step >= 0) row += step;
     if (this.isHidden(row)) row = from.row;
-    this.select(row, from.col + dCol, extend);
+    // So are hidden columns.
+    let col = Math.max(0, from.col + dCol);
+    const cstep = dCol < 0 ? -1 : 1;
+    while (dCol !== 0 && this.hiddenCols.has(col) && col + cstep >= 0 && col + cstep < MAX_COLS) col += cstep;
+    if (this.hiddenCols.has(col)) col = from.col;
+    this.select(row, col, extend);
   }
 
   /** Ctrl/Cmd+arrow: jump to the edge of the current block of data. */
@@ -1065,6 +1120,56 @@ export class SheetStore {
     return true;
   }
 
+  /**
+   * Replaces text in the cells of the active tab, or in `range` when given. Formulas are left alone unless `formulas`
+   * is set, as in Google Sheets. Returns how many cells changed.
+   */
+  replaceAll(query: string, replacement: string, opts: { matchCase?: boolean; formulas?: boolean; range?: CellRange; dryRun?: boolean } = {}): number {
+    if ((this.readOnly && !opts.dryRun) || !query) return 0;
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), opts.matchCase ? "g" : "gi");
+    const prefix = `${this.activeSheet}!`;
+    const sheetId = this.activeSheet;
+    const r = opts.range;
+    let changed = 0;
+    const visit = () => {
+      for (const [key, data] of [...this.cells]) {
+        if (!key.startsWith(prefix) || !data.v) continue;
+        const pos = parseCellKey(key);
+        if (!pos || (r && (pos.row < r.r1 || pos.row > r.r2 || pos.col < r.c1 || pos.col > r.c2))) continue;
+        if (isFormula(data.v) && !opts.formulas) continue;
+        pattern.lastIndex = 0;
+        if (!pattern.test(data.v)) continue;
+        pattern.lastIndex = 0;
+        const next = data.v.replace(pattern, () => replacement);
+        const v = isFormula(next) ? next : this.typed(next);
+        if (v === data.v) continue;
+        // A dry run only counts the cells that would change.
+        if (opts.dryRun) {
+          changed++;
+          continue;
+        }
+        if (!this.mayEnter(sheetId, pos.row, pos.col, v || undefined)) continue;
+        this.put(sheetId, pos.row, pos.col, { v: v || undefined, s: data.s });
+        changed++;
+      }
+    };
+    if (opts.dryRun) {
+      visit();
+      return changed;
+    }
+    this.transact(visit);
+    this.reportRefused();
+    return changed;
+  }
+
+  /** Puts today's date in the active cell, as Ctrl + ; does in Google Sheets. */
+  insertToday(): void {
+    if (this.readOnly) return;
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    this.setRaw(this.anchor.row, this.anchor.col, `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+  }
+
   toggleStyle(key: "bold" | "italic" | "underline"): boolean {
     return this.applyStyle({ [key]: !this.activeStyle[key] });
   }
@@ -1112,13 +1217,14 @@ export class SheetStore {
     clipboard.setData(CLIPBOARD_MIME, JSON.stringify(payload));
   }
 
-  pasteFrom(clipboard: DataTransfer): void {
+  /** Pastes; with `valuesOnly` only the values as shown, keeping the formatting of the cells pasted into. */
+  pasteFrom(clipboard: DataTransfer, valuesOnly = false): void {
     if (this.readOnly) return;
     const sel = this.range;
     const sheetId = this.activeSheet;
     let payload: ClipboardPayload | null = null;
     try {
-      const json = clipboard.getData(CLIPBOARD_MIME);
+      const json = valuesOnly ? "" : clipboard.getData(CLIPBOARD_MIME);
       if (json) payload = JSON.parse(json) as ClipboardPayload;
     } catch {
       payload = null;
@@ -1311,6 +1417,37 @@ export class SheetStore {
     }
   }
 
+  /** Sets or clears a tab's colour in the tab strip. */
+  setSheetColor(id: string, color: string | null): void {
+    const ok = color && /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : undefined;
+    this.updateTab(id, { color: ok });
+  }
+
+  /**
+   * Copies a tab with everything on it (cells, column widths, charts, conditional formatting, dropdowns, frozen rows,
+   * filter, hidden rows and columns, colour) to a new tab right after it, named "Copy of …". Returns its id.
+   */
+  duplicateSheet(id: string, name?: string, activate = true): string | null {
+    const index = this.sheets.findIndex((t) => t.id === id);
+    if (this.readOnly || index < 0) return null;
+    const source = this.sheets[index]!;
+    const copyId = newId();
+    const from = `${id}!`;
+    const to = `${copyId}!`;
+    const tab: SheetTab = { ...structuredClone(source), id: copyId, name: this.uniqueName((name?.trim() || `Copy of ${source.name}`).slice(0, 60)) };
+    this.doc.transact(() => {
+      const at = this.tabs.toArray().findIndex((t) => t.id === id);
+      this.tabs.insert(at + 1, [tab]);
+      for (const [key, data] of [...this.cells]) if (key.startsWith(from)) this.cells.set(to + key.slice(from.length), structuredClone(data));
+      for (const [key, width] of [...this.cols]) if (key.startsWith(from)) this.cols.set(to + key.slice(from.length), width);
+      for (const chart of this.charts.toArray()) if (chart.sheetId === id) this.charts.push([{ ...structuredClone(chart), id: newId(), sheetId: copyId }]);
+      for (const rule of this.cf.toArray()) if (rule.sheetId === id) this.cf.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
+      for (const rule of this.dv.toArray()) if (rule.sheetId === id) this.dv.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
+    });
+    if (activate) this.setActiveSheet(copyId);
+    return copyId;
+  }
+
   deleteSheet(id: string): void {
     const index = this.sheets.findIndex((t) => t.id === id);
     if (this.readOnly || index < 0 || this.tabs.length <= 1) return;
@@ -1400,6 +1537,13 @@ export class SheetStore {
 
   setFindOpen(open: boolean): void {
     this.findOpen = open;
+    this.emit("layout");
+  }
+
+  /** The Find and replace dialog (Edit menu, or Ctrl + H). */
+  replaceOpen = false;
+  setReplaceOpen(open: boolean): void {
+    this.replaceOpen = open;
     this.emit("layout");
   }
 
@@ -1504,10 +1648,15 @@ export class SheetStore {
       const headerGone = axis === "row" && move(tab.filter.range.r1) === null;
       patch.filter = range && !headerGone ? { range, hide } : undefined;
     }
+    for (const key of ["hiddenRows", "hiddenCols"] as const) {
+      if ((key === "hiddenRows") !== (axis === "row") || !tab[key]?.length) continue;
+      const list = tab[key]!.map(move).filter((n): n is number => n !== null && n < limit);
+      patch[key] = list.length ? list : undefined;
+    }
     if (axis === "row" && tab.frozen && index < tab.frozen) {
       patch.frozen = Math.max(0, count > 0 ? tab.frozen + count : tab.frozen - Math.min(removed, tab.frozen - index)) || undefined;
     }
-    if ("filter" in patch || "frozen" in patch) this.updateTab(sheetId, patch);
+    if (Object.keys(patch).length) this.updateTab(sheetId, patch);
   }
 
   /** Rows or columns covered by the selection, as [first, count]. */

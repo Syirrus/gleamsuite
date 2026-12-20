@@ -22,6 +22,8 @@ export interface SlideData {
   notes: string;
   /** How the slide comes in when presenting. Absent means it simply appears. */
   transition?: SlideTransition;
+  /** Left out when presenting (Skip slide), but kept in the deck, its export and print. */
+  skip?: boolean;
   /** Sorted back to front. */
   elements: SlideElement[];
 }
@@ -70,6 +72,7 @@ export function readSlide(slide: Y.Map<unknown>): SlideData {
     background: typeof background === "string" ? background : "",
     notes: typeof notes === "string" ? notes : "",
     ...(isTransition(slide.get("transition")) ? { transition: slide.get("transition") as SlideTransition } : {}),
+    ...(slide.get("skip") === true ? { skip: true } : {}),
     elements,
   };
 }
@@ -104,6 +107,7 @@ export function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map
   slide.set("background", data.background);
   slide.set("notes", data.notes);
   if (data.transition) slide.set("transition", data.transition);
+  if (data.skip) slide.set("skip", true);
   const elements = new Y.Map<SlideElement>();
   for (const e of data.elements) elements.set(e.id, e);
   slide.set("elements", elements);
@@ -167,6 +171,63 @@ export function setTransition(doc: Y.Doc, id: string | null, transition: SlideTr
       else slide.delete("transition");
     });
   });
+}
+
+/** Skips a slide when presenting, or brings it back. */
+export function setSkip(doc: Y.Doc, id: string, skip: boolean): void {
+  const found = findSlide(doc, id);
+  if (!found || (found.slide.get("skip") === true) === skip) return;
+  tx(doc, () => {
+    if (skip) found.slide.set("skip", true);
+    else found.slide.delete("skip");
+  });
+}
+
+/** The slides a presentation shows, and where a start at `index` of the whole deck lands among them. */
+export function shownSlides(slides: SlideData[], index: number): { slides: SlideData[]; start: number } {
+  const shown = slides.filter((s) => !s.skip);
+  if (!shown.length) return { slides, start: index };
+  const start = slides.slice(0, index).filter((s) => !s.skip).length;
+  return { slides: shown, start: Math.min(start, shown.length - 1) };
+}
+
+export type Arrange = "left" | "center" | "right" | "top" | "middle" | "bottom" | "spread-h" | "spread-v";
+
+/**
+ * Lines elements up, as Google Slides' Arrange > Align and Distribute. One element is aligned to the slide; several
+ * to the box around them. Spreading needs three or more and evens out the gaps between them.
+ */
+export function arrangeElements(els: SlideElement[], how: Arrange): SlideElement[] {
+  if (!els.length) return els;
+  const one = els.length === 1;
+  const left = one ? 0 : Math.min(...els.map((e) => e.x));
+  const top = one ? 0 : Math.min(...els.map((e) => e.y));
+  const right = one ? SLIDE_W : Math.max(...els.map((e) => e.x + e.w));
+  const bottom = one ? SLIDE_H : Math.max(...els.map((e) => e.y + e.h));
+  const r = (n: number) => Math.round(n);
+  switch (how) {
+    case "left": return els.map((e) => ({ ...e, x: left }));
+    case "center": return els.map((e) => ({ ...e, x: r((left + right) / 2 - e.w / 2) }));
+    case "right": return els.map((e) => ({ ...e, x: r(right - e.w) }));
+    case "top": return els.map((e) => ({ ...e, y: top }));
+    case "middle": return els.map((e) => ({ ...e, y: r((top + bottom) / 2 - e.h / 2) }));
+    case "bottom": return els.map((e) => ({ ...e, y: r(bottom - e.h) }));
+    case "spread-h":
+    case "spread-v": {
+      if (els.length < 3) return els;
+      const h = how === "spread-h";
+      const sorted = [...els].sort((a, b) => (h ? a.x - b.x : a.y - b.y));
+      const size = sorted.reduce((sum, e) => sum + (h ? e.w : e.h), 0);
+      const span = h ? sorted[sorted.length - 1]!.x + sorted[sorted.length - 1]!.w - sorted[0]!.x : sorted[sorted.length - 1]!.y + sorted[sorted.length - 1]!.h - sorted[0]!.y;
+      const gap = (span - size) / (sorted.length - 1);
+      let at = h ? sorted[0]!.x : sorted[0]!.y;
+      return sorted.map((e) => {
+        const moved = h ? { ...e, x: r(at) } : { ...e, y: r(at) };
+        at += (h ? e.w : e.h) + gap;
+        return moved;
+      });
+    }
+  }
 }
 
 export function setSlideField(doc: Y.Doc, id: string, key: "notes" | "background", value: string): void {
@@ -310,6 +371,8 @@ export interface ResolvedText {
   align: "left" | "center" | "right";
   bold: boolean;
   italic: boolean;
+  underline: boolean;
+  strike: boolean;
 }
 
 export function resolveText(el: SlideElement, master: MasterSlide): ResolvedText {
@@ -323,6 +386,8 @@ export function resolveText(el: SlideElement, master: MasterSlide): ResolvedText
     align: el.align ?? (shape ? "center" : "left"),
     bold: !!el.bold,
     italic: !!el.italic,
+    underline: !!el.underline,
+    strike: !!el.strike,
   };
 }
 

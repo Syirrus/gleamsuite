@@ -61,6 +61,7 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
 
   for (const [index, data] of slides.entries()) {
     const slide = pptx.addSlide();
+    if (data.skip) slide.hidden = true;
     slide.background = { color: hex(data.background || master.background, "#ffffff") };
 
     for (const el of data.elements) {
@@ -80,6 +81,8 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
           color: hex(text.color),
           bold: text.bold,
           italic: text.italic,
+          underline: text.underline ? { style: "sng" } : undefined,
+          strike: text.strike ? "sngStrike" : undefined,
           align: text.align,
           valign: shape ? "middle" : "top",
           margin: pt(TEXT_PAD_X),

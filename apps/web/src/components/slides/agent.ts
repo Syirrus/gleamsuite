@@ -12,6 +12,9 @@ import {
   clampBox,
   clean,
   duplicateSlide,
+  setSkip,
+  arrangeElements,
+  type Arrange,
   hasText,
   isLayout,
   moveSlide,
@@ -72,6 +75,8 @@ function elementLine(el: SlideElement, index: number, limit: number): string {
     el.fontSize ? `size ${el.fontSize}` : "",
     el.bold ? "bold" : "",
     el.italic ? "italic" : "",
+    el.underline ? "underlined" : "",
+    el.strike ? "struck through" : "",
     el.align ? `align ${el.align}` : "",
     el.color ? `color ${el.color}` : "",
     el.fill ? `fill ${el.fill}` : "",
@@ -87,7 +92,7 @@ function elementLine(el: SlideElement, index: number, limit: number): string {
 function slideBlock(base: Base, index: number, limit: number): string {
   const slide = base.slides[index]!;
   const lines = [
-    `Slide ${index + 1} (layout: ${slide.layout}${slide.transition ? `, ${slide.transition} transition` : ""})${index === base.current ? ", the slide the user is looking at" : ""}`,
+    `Slide ${index + 1} (layout: ${slide.layout}${slide.transition ? `, ${slide.transition} transition` : ""}${slide.skip ? ", skipped when presenting" : ""})${index === base.current ? ", the slide the user is looking at" : ""}`,
     ...slide.elements.map((el, i) => elementLine(el, i, limit)),
   ];
   if (!slide.elements.length) lines.push("  (no elements)");
@@ -150,6 +155,8 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
   }
   if (typeof a.bold === "boolean") patch.bold = a.bold;
   if (typeof a.italic === "boolean") patch.italic = a.italic;
+  if (typeof a.underline === "boolean") patch.underline = a.underline || undefined;
+  if (typeof a.strikethrough === "boolean") patch.strike = a.strikethrough || undefined;
   if (a.align !== undefined && a.align !== null) {
     if (a.align !== "left" && a.align !== "center" && a.align !== "right") fail('align must be "left", "center" or "right".');
     patch.align = a.align as "left" | "center" | "right";
@@ -183,6 +190,8 @@ function describePatch(patch: Partial<SlideElement>): string {
     patch.fontSize !== undefined ? `size ${patch.fontSize}` : "",
     patch.bold !== undefined ? (patch.bold ? "bold" : "not bold") : "",
     patch.italic !== undefined ? (patch.italic ? "italic" : "not italic") : "",
+    "underline" in patch ? (patch.underline ? "underlined" : "not underlined") : "",
+    "strike" in patch ? (patch.strike ? "struck through" : "not struck through") : "",
     patch.align ? `align ${patch.align}` : "",
     patch.color ? `colour ${patch.color}` : "",
     patch.fill ? `fill ${patch.fill}` : "",
@@ -271,7 +280,7 @@ function plan(base: Base, call: AIToolCall): Step {
       const { el, label } = elementAt(slide, n, a.element);
       const patch = stylePatch(a);
       if (!Object.keys(patch).length) fail("Nothing to change: pass at least one field besides slide and element.");
-      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.bold !== undefined)) {
+      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.bold !== undefined || "underline" in patch || "strike" in patch)) {
         fail(`${label} is ${el.type === "image" ? "an image" : `a ${el.type} element`} and has no text; only its position and size can change.`);
       }
       return {
@@ -360,6 +369,40 @@ function plan(base: Base, call: AIToolCall): Step {
           if (!now || !live) return;
           const z = to === "front" ? nextZ(now) : now.elements.reduce((min, e) => Math.min(min, e.z ?? 0), 0) - 1;
           putElements(doc, slide.id, [{ ...live, z }]);
+        },
+      };
+    }
+    case "skip_slide": {
+      const { slide, n } = slideAt(base, a.slide);
+      const skip = a.skip !== false;
+      if (skip && base.slides.filter((s) => !s.skip && s.id !== slide.id).length === 0) fail("Every other slide is already skipped; at least one slide must be shown when presenting.");
+      return {
+        summary: skip ? `Skip slide ${n} when presenting` : `Show slide ${n} when presenting again`,
+        needs: [{ slide: slide.id }],
+        run: (doc) => setSkip(doc, slide.id, skip),
+      };
+    }
+    case "arrange_elements": {
+      const { slide, n } = slideAt(base, a.slide);
+      const names = Array.isArray(a.elements) ? a.elements : fail("elements must be a list of element labels.");
+      if (!names.length) fail("elements is empty.");
+      const picked = names.map((name) => elementAt(slide, n, name));
+      const ids = [...new Set(picked.map((p) => p.el.id))];
+      const how = ({ spread_horizontally: "spread-h", spread_vertically: "spread-v" } as Record<string, Arrange>)[String(a.how)] ??
+        (["left", "center", "right", "top", "middle", "bottom"].includes(String(a.how)) ? (String(a.how) as Arrange) : fail("how must be left, center, right, top, middle, bottom, spread_horizontally or spread_vertically."));
+      if (how.startsWith("spread") && ids.length < 3) fail("Spreading evenly needs three or more elements.");
+      const words: Record<Arrange, string> = {
+        left: "line up left edges", center: "line up centres", right: "line up right edges", top: "line up top edges",
+        middle: "line up middles", bottom: "line up bottom edges", "spread-h": "space evenly across", "spread-v": "space evenly down",
+      };
+      const who = ids.length === 1 ? `${picked[0]!.label} on the slide` : picked.map((p) => p.label).join(", ");
+      return {
+        summary: `Slide ${n}: ${ids.length === 1 ? `${how === "center" ? "centre" : how === "middle" ? "centre vertically" : `move to the ${how} edge`}: ${who}` : `${words[how]}: ${who}`}`,
+        needs: ids.map((id) => ({ slide: slide.id, element: id })),
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id);
+          const live = now?.elements.filter((e) => ids.includes(e.id)) ?? [];
+          if (live.length) putElements(doc, slide.id, arrangeElements(live, how));
         },
       };
     }

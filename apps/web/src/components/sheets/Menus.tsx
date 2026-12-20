@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
-import { rangeToA1 } from "@gleamsuite/core/formula";
-import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
+import { colToName as colName, rangeToA1 } from "@gleamsuite/core/formula";
+import { Button, Dialog, Field, Input, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { useTopic, type SheetStore } from "./store";
 import { ValidationDialog } from "./ValidationDialog";
 
@@ -31,12 +31,12 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
     store.focusGrid();
     document.execCommand(command);
   };
-  const paste = async () => {
+  const paste = async (valuesOnly = false) => {
     try {
       const text = await navigator.clipboard.readText();
       const data = new DataTransfer();
       data.setData("text/plain", text);
-      store.pasteFrom(data);
+      store.pasteFrom(data, valuesOnly);
     } catch {
       toast(`The browser blocked clipboard access. Use ${mod("V")} to paste.`, "error");
     }
@@ -47,12 +47,48 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
     store.focusGrid();
   };
 
+  // Hide and show rows and columns, as Google Sheets does from the row numbers and column letters.
+  const range = store.range;
+  const lines = (axis: "row" | "col", first: number, count: number) =>
+    axis === "row"
+      ? count === 1 ? `row ${first + 1}` : `rows ${first + 1}-${first + count}`
+      : count === 1 ? `column ${colName(first)}` : `columns ${colName(first)}-${colName(first + count - 1)}`;
+  const handRows = store.handHiddenRows;
+  const handCols = [...store.hiddenCols];
+  const rowsInside = handRows.some((r) => r >= range.r1 && r <= range.r2);
+  const colsInside = handCols.some((c) => c >= range.c1 && c <= range.c2);
+  const hideItems: MenuItem[] = [
+    { label: `Hide ${lines("row", row, rows)}`, separator: true, disabled: ro, onSelect: () => store.setHidden("row", row, rows, true) },
+    { label: `Hide ${lines("col", col, cols)}`, disabled: ro, onSelect: () => store.setHidden("col", col, cols, true) },
+    ...(rowsInside || colsInside
+      ? [{
+          label: "Unhide in the selection",
+          disabled: ro,
+          onSelect: () => {
+            if (rowsInside) store.setHidden("row", range.r1, range.r2 - range.r1 + 1, false);
+            if (colsInside) store.setHidden("col", range.c1, range.c2 - range.c1 + 1, false);
+          },
+        }]
+      : []),
+    ...(handRows.length || handCols.length
+      ? [{
+          label: "Unhide all rows and columns",
+          disabled: ro,
+          onSelect: () => {
+            if (handRows.length) store.setHidden("row", 0, handRows[handRows.length - 1]! + 1, false);
+            if (handCols.length) store.setHidden("col", 0, Math.max(...handCols) + 1, false);
+          },
+        }]
+      : []),
+  ];
+
   const edit: MenuItem[] = [
     { label: "Undo", shortcut: mod("Z"), disabled: ro, onSelect: () => store.undo() },
     { label: "Redo", shortcut: mod("Y"), disabled: ro, onSelect: () => store.redo() },
     { label: "Cut", shortcut: mod("X"), separator: true, disabled: ro, onSelect: () => clipboard("cut") },
     { label: "Copy", shortcut: mod("C"), onSelect: () => clipboard("copy") },
     { label: "Paste", shortcut: mod("V"), disabled: ro, onSelect: () => void paste() },
+    { label: "Paste values only", shortcut: mod("Shift+V"), disabled: ro, onSelect: () => void paste(true) },
     {
       label: "Select all",
       shortcut: mod("A"),
@@ -80,7 +116,9 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
       disabled: ro,
       onSelect: () => restructure("col", col, -cols),
     },
+    ...hideItems,
     { label: "Find", separator: true, onSelect: () => store.setFindOpen(true) },
+    { label: "Find and replace", shortcut: mod("H"), disabled: ro, onSelect: () => store.setReplaceOpen(true) },
   ];
 
   const zoom = Math.round(store.zoom * 100);
@@ -116,6 +154,15 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
     <>
       <Menu trigger={trigger("Edit")} items={edit} />
       <Menu trigger={trigger("View")} items={view} />
+      {store.replaceOpen && (
+        <ReplaceDialog
+          store={store}
+          onClose={() => {
+            store.setReplaceOpen(false);
+            store.focusGrid();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -132,6 +179,63 @@ const SHORTCUTS: [string, string][] = [
   ["Clear cells", "Delete or Backspace"],
   ["Pick cells for a formula", "Type =, then click or drag cells"],
 ];
+
+/** Find and replace across the tab or the selected cells, as Google Sheets' Edit > Find and replace. */
+function ReplaceDialog({ store, onClose }: { store: SheetStore; onClose: () => void }) {
+  const toast = useToast();
+  const [find, setFind] = React.useState("");
+  const [replace, setReplace] = React.useState("");
+  const [matchCase, setMatchCase] = React.useState(false);
+  const [formulas, setFormulas] = React.useState(false);
+  const sel = store.range;
+  const many = sel.r1 !== sel.r2 || sel.c1 !== sel.c2;
+  const [inSelection, setInSelection] = React.useState(many);
+  const all = () => {
+    const n = store.replaceAll(find, replace, { matchCase, formulas, range: inSelection && many ? sel : undefined });
+    toast(n ? `Replaced in ${plural(n, "cell")}` : "No matching cells");
+  };
+  const check = (label: string, on: boolean, set: (v: boolean) => void) => (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> {label}
+    </label>
+  );
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Find and replace"
+      width="max-w-md"
+      footer={
+        <>
+          <Button onClick={() => (store.find(find) ? undefined : toast("No matching cells"))} disabled={!find}>
+            Find next
+          </Button>
+          <Button variant="primary" onClick={all} disabled={!find}>
+            Replace all
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (find) all();
+        }}
+      >
+        <Field label="Find">
+          <Input autoFocus value={find} onChange={(e) => setFind(e.target.value)} />
+        </Field>
+        <Field label="Replace with">
+          <Input value={replace} onChange={(e) => setReplace(e.target.value)} />
+        </Field>
+        {check("Match case", matchCase, setMatchCase)}
+        {check("Also search within formulas", formulas, setFormulas)}
+        {many && check(`Only in the selected cells (${rangeToA1(sel)})`, inSelection, setInSelection)}
+      </form>
+    </Dialog>
+  );
+}
 
 /** Data and Tools menus, shown after Format. */
 export function DataToolsMenus({ store }: { store: SheetStore }) {

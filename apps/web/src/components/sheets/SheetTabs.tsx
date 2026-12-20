@@ -4,6 +4,20 @@ import { ChevronDown, Plus } from "lucide-react";
 import { Button, Dialog, IconButton, MenuPopup, cn } from "@gleamsuite/ui";
 import { useTopic, type SheetStore } from "./store";
 
+/** Tab colours offered in the tab menu, as in Google Sheets' Change color; null removes the colour. */
+const TAB_COLORS: [string, string | null][] = [
+  ["No tab color", null],
+  ["Red", "#e06666"],
+  ["Orange", "#f6b26b"],
+  ["Yellow", "#ffd966"],
+  ["Green", "#93c47d"],
+  ["Teal", "#76a5af"],
+  ["Blue", "#6fa8dc"],
+  ["Purple", "#8e7cc3"],
+  ["Pink", "#c27ba0"],
+  ["Gray", "#999999"],
+];
+
 export function SheetTabs({ store }: { store: SheetStore }) {
   useTopic(store, "layout");
   const [renaming, setRenaming] = React.useState<string | null>(null);
@@ -57,6 +71,7 @@ export function SheetTabs({ store }: { store: SheetStore }) {
                 type="button"
                 role="tab"
                 aria-selected={active}
+                style={tab.color ? { boxShadow: `inset 0 -3px 0 ${tab.color}` } : undefined}
                 className={cn("h-full max-w-48 truncate pl-3", active && !store.readOnly ? "pr-1" : "pr-3")}
                 // Keeps the formula being typed open, so a cell on this tab can be picked for it.
                 onMouseDown={(e) => store.editing?.text.startsWith("=") && e.preventDefault()}
@@ -81,7 +96,7 @@ export function SheetTabs({ store }: { store: SheetStore }) {
                   className="mr-1 flex h-5 w-5 items-center justify-center rounded hover:bg-surface-2"
                   onClick={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
-                    setMenu({ id: tab.id, x: rect.left, y: rect.top - 80 });
+                    setMenu({ id: tab.id, x: rect.left, y: rect.top - 8 });
                   }}
                 >
                   <ChevronDown size={13} />
@@ -98,7 +113,15 @@ export function SheetTabs({ store }: { store: SheetStore }) {
           onClose={() => setMenu(null)}
           items={[
             { label: "Rename", onSelect: () => setRenaming(menu.id) },
-            { label: "Delete", danger: true, disabled: tabs.length <= 1, onSelect: () => setDeleting(menu.id) },
+            { label: "Duplicate", onSelect: () => store.duplicateSheet(menu.id) },
+            ...TAB_COLORS.map(([name, color], i) => ({
+              label: name,
+              separator: i === 0,
+              checked: (tabs.find((t) => t.id === menu.id)?.color ?? null) === color,
+              icon: <span className="block size-3 rounded-full border border-border" style={{ background: color ?? "transparent" }} />,
+              onSelect: () => store.setSheetColor(menu.id, color),
+            })),
+            { label: "Delete", danger: true, separator: true, disabled: tabs.length <= 1, onSelect: () => setDeleting(menu.id) },
           ]}
         />
       )}

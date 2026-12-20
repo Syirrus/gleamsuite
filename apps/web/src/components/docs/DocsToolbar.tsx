@@ -5,6 +5,7 @@ import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, ChevronDown, Code, Highlighter, ImagePlus, Italic, Link2, List,
   ListChecks, ListOrdered, Minus, PaintRoller, Plus, Printer, UnfoldVertical, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
   Undo2, Video,
+  Superscript as SuperscriptIcon, Subscript as SubscriptIcon, ListIndentIncrease, ListIndentDecrease, PaintBucket,
 } from "lucide-react";
 import { ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
@@ -12,6 +13,8 @@ import type { Mark as PMMark } from "@tiptap/pm/model";
 import type { DocCommands } from "./useDocCommands";
 import { DEFAULT_FONT_PT, DOC_FONTS, fontName, fontPt } from "./fonts";
 import { LINE_SPACINGS, lineSpacingId } from "./extensions";
+import { DOC_ZOOMS, setDocZoom, useDocZoom } from "./zoom";
+import { CellSelection } from "@tiptap/pm/tables";
 
 // Character formatting that paint format copies; comments, suggestions and links stay put.
 const PAINT_MARKS = ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight"];
@@ -114,6 +117,16 @@ function FontSizeTool({ value, onChange }: { value: number; onChange: (pt: numbe
 // Keeps the editor selection when a toolbar control is pressed.
 const keepSelection = (e: React.MouseEvent) => e.preventDefault();
 
+/** Whether the table's first row is a header row. */
+function isHeaderRow(e: Editor): boolean {
+  const { $from } = e.state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    const node = $from.node(d);
+    if (node.type.name === "table") return node.firstChild?.firstChild?.type.name === "tableHeader";
+  }
+  return false;
+}
+
 function Tool({
   label, active, onClick, children,
 }: { label: string; active?: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -157,6 +170,12 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         blockquote: e.isActive("blockquote"),
         codeBlock: e.isActive("codeBlock"),
         inTable: e.isActive("table"),
+        superscript: e.isActive("superscript"),
+        subscript: e.isActive("subscript"),
+        canMerge: e.state.selection instanceof CellSelection,
+        canSplit: e.can().splitCell(),
+        headerRow: !!e.isActive("table") && isHeaderRow(e),
+        cellColor: (e.getAttributes("tableCell").backgroundColor ?? e.getAttributes("tableHeader").backgroundColor ?? null) as string | null,
         picture: e.isActive("image"),
         pictureWidth: (e.getAttributes("image").width as number | null | undefined) ?? null,
         pictureAlign: (e.getAttributes("image").align as string | null | undefined) ?? null,
@@ -167,6 +186,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
   const chain = () => editor.chain().focus();
   const size = 16;
   const paint = usePaintFormat(editor);
+  const zoom = useDocZoom();
 
   return (
     <>
@@ -182,6 +202,13 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label={paint.active ? "Paint format: select text to apply (Esc cancels)" : "Paint format"} active={paint.active} onClick={paint.toggle}>
         <PaintRoller size={size} />
       </Tool>
+      <Select aria-label="Zoom" title="Zoom" className="h-8 w-20" value={String(zoom)} onChange={(e) => setDocZoom(Number(e.target.value))}>
+        {DOC_ZOOMS.map((z) => (
+          <option key={z} value={z}>
+            {z}%
+          </option>
+        ))}
+      </Select>
       <ToolbarDivider />
 
       <Select
@@ -244,6 +271,12 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label="Inline code" active={s.code} onClick={() => chain().toggleCode().run()}>
         <Code size={size} />
       </Tool>
+      <Tool label="Superscript" active={s.superscript} onClick={() => chain().unsetSubscript().toggleSuperscript().run()}>
+        <SuperscriptIcon size={size} />
+      </Tool>
+      <Tool label="Subscript" active={s.subscript} onClick={() => chain().unsetSuperscript().toggleSubscript().run()}>
+        <SubscriptIcon size={size} />
+      </Tool>
       <ColorPicker
         label="Text color"
         value={s.color}
@@ -268,7 +301,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         onClick={() =>
           chain()
             .unsetMark("bold").unsetMark("italic").unsetMark("underline").unsetMark("strike")
-            .unsetMark("code").unsetMark("textStyle").unsetMark("highlight")
+            .unsetMark("code").unsetMark("textStyle").unsetMark("highlight").unsetMark("superscript").unsetMark("subscript")
             .run()
         }
       >
@@ -312,6 +345,12 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       </Tool>
       <Tool label="Code block" active={s.codeBlock} onClick={() => chain().toggleCodeBlock().run()}>
         <SquareCode size={size} />
+      </Tool>
+      <Tool label="Decrease indent" onClick={() => chain().outdent().run()}>
+        <ListIndentDecrease size={size} />
+      </Tool>
+      <Tool label="Increase indent" onClick={() => chain().indent().run()}>
+        <ListIndentIncrease size={size} />
       </Tool>
       <ToolbarDivider />
 
@@ -377,9 +416,24 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
           { label: "Add column right", disabled: !s.inTable, onSelect: () => chain().addColumnAfter().run() },
           { label: "Delete row", separator: true, disabled: !s.inTable, onSelect: () => chain().deleteRow().run() },
           { label: "Delete column", disabled: !s.inTable, onSelect: () => chain().deleteColumn().run() },
-          { label: "Delete table", danger: true, disabled: !s.inTable, onSelect: () => chain().deleteTable().run() },
+          { label: "Merge cells", separator: true, disabled: !s.canMerge, onSelect: () => chain().mergeCells().run() },
+          { label: "Unmerge cells", disabled: !s.canSplit, onSelect: () => chain().splitCell().run() },
+          { label: "Header row", checked: s.headerRow, disabled: !s.inTable, onSelect: () => chain().toggleHeaderRow().run() },
+          { label: "Delete table", danger: true, separator: true, disabled: !s.inTable, onSelect: () => chain().deleteTable().run() },
         ]}
       />
+      {s.inTable && (
+        <ColorPicker
+          label="Cell color"
+          value={s.cellColor}
+          keepFocus
+          onPick={(c) => editor.chain().focus().setCellAttribute("backgroundColor", c).run()}
+          onReset={() => editor.chain().focus().setCellAttribute("backgroundColor", null).run()}
+          resetLabel="No color"
+        >
+          <PaintBucket size={14} />
+        </ColorPicker>
+      )}
     </>
   );
 }

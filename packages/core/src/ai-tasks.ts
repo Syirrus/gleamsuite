@@ -307,6 +307,8 @@ const ELEMENT_STYLE = {
   font_size: { type: "number", description: "Font size in pixels, 8 to 120" },
   bold: { type: "boolean" },
   italic: { type: "boolean" },
+  underline: { type: "boolean" },
+  strikethrough: { type: "boolean" },
   align: { type: "string", enum: ["left", "center", "right"] },
   color: { type: "string", description: "Text colour as hex, for example #1a1a1a" },
   fill: { type: "string", description: 'Background colour of the box as hex, or "none"' },
@@ -765,6 +767,29 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "skip_slide",
+      description: "Leave a slide out when presenting, or bring it back. A skipped slide stays in the deck, its export and print, greyed in the slide list.",
+      parameters: {
+        type: "object",
+        properties: { slide: { type: "integer", description: SLIDE }, skip: { type: "boolean", description: "false brings the slide back. Default true" } },
+        required: ["slide"],
+      },
+    },
+    {
+      name: "arrange_elements",
+      description:
+        "Line elements up on a slide, or space them evenly, as Arrange > Align and Distribute does. One element lines up with the slide itself, for example centred on it; two or more line up with each other. Spreading evenly needs three or more and keeps the outer two where they are. Use this rather than working out x and y yourself.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          elements: { type: "array", items: { type: "string" }, description: "The elements, as labelled by read_slide or the outline" },
+          how: { type: "string", enum: ["left", "center", "right", "top", "middle", "bottom", "spread_horizontally", "spread_vertically"], description: "center lines up the middles left to right; middle lines them up top to bottom" },
+        },
+        required: ["slide", "elements", "how"],
+      },
+    },
+    {
       name: "duplicate_slide",
       description: "Make a copy of a slide, placed right after it. The copy cannot be edited further in the same request.",
       parameters: { type: "object", properties: { slide: { type: "integer", description: "Slide number" } }, required: ["slide"] },
@@ -888,7 +913,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "format_text",
       description:
-        "Change how an exact piece of text looks without changing its words: bold, italic, underline, strikethrough, colour, highlight, font size, font. Only the properties you pass change.",
+        "Change how an exact piece of text looks without changing its words: bold, italic, underline, strikethrough, superscript, subscript, colour, highlight, font size, font. Only the properties you pass change.",
       parameters: {
         type: "object",
         properties: {
@@ -898,6 +923,8 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           italic: { type: "boolean" },
           underline: { type: "boolean" },
           strikethrough: { type: "boolean" },
+          superscript: { type: "boolean", description: "Raised and smaller, as in x² or 1st" },
+          subscript: { type: "boolean", description: "Lowered and smaller, as in H₂O" },
           color: { type: "string", description: "Text colour as hex, such as #b3261e. Use \"none\" to remove the colour." },
           highlight: { type: "string", description: "Highlight colour as hex, such as #fff2a8. Use \"none\" to remove the highlight." },
           font_size: { type: "number", description: "Font size in points, 6 to 96" },
@@ -909,7 +936,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "format_blocks",
       description:
-        "Change the alignment, the line spacing or the style of whole blocks without changing their text: left, center, right or justify; single, 1.15, 1.5 or double spacing; and normal text or a heading level. Works on paragraphs and headings. For the whole document, pass the first and the last block.",
+        "Change the alignment, the line spacing, the indent or the style of whole blocks without changing their text: left, center, right or justify; single, 1.15, 1.5 or double spacing; an indent from the left margin; and normal text or a heading level. Works on paragraphs and headings. For the whole document, pass the first and the last block.",
       parameters: {
         type: "object",
         properties: {
@@ -918,8 +945,28 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           align: { type: "string", enum: ["left", "center", "right", "justify"] },
           style: { type: "string", enum: ["normal", "heading1", "heading2", "heading3", "heading4"] },
           line_spacing: { type: "string", enum: ["single", "1.15", "1.5", "double", "default"], description: "Space between the lines of each block" },
+          indent: { type: "integer", description: "Indent from the left margin in steps of half an inch, 0 to 8; 0 removes it" },
         },
         required: ["first_block"],
+      },
+    },
+    {
+      name: "format_table",
+      description:
+        "Change a table without changing its text: make its first row a header row or a normal row, shade cells with a colour, or merge cells into one and split merged cells again. Rows and columns count from 1. Without first_row, last_row, first_column and last_column the change reaches every cell; header_row always means the first row.",
+      parameters: {
+        type: "object",
+        properties: {
+          block: { type: "integer", description: "The table's block number" },
+          first_row: { type: "integer" },
+          last_row: { type: "integer", description: "Default: first_row when that is given, else the last row" },
+          first_column: { type: "integer" },
+          last_column: { type: "integer", description: "Default: first_column when that is given, else the last column" },
+          header_row: { type: "boolean", description: "true makes the first row a header row (bold and shaded); false makes it a normal row" },
+          cell_color: { type: "string", description: "Background colour of the chosen cells as hex, such as #cfe2f3, or \"none\"" },
+          merge: { type: "boolean", description: "true merges the chosen cells into one cell, keeping all their text; false splits merged cells among them" },
+        },
+        required: ["block"],
       },
     },
     {
@@ -1287,6 +1334,58 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
     },
     {
+      name: "hide_rows",
+      description: "Hide rows of the tab the user is working in, or show hidden rows again. Hidden rows keep their data and formulas still use them; they are not printed.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_row: { type: "integer", description: "Row number, from 1" },
+          count: { type: "integer", description: "How many rows, default 1" },
+          show: { type: "boolean", description: "true shows the rows again instead of hiding them" },
+        },
+        required: ["first_row"],
+      },
+    },
+    {
+      name: "hide_columns",
+      description: "Hide columns of the tab the user is working in, or show hidden columns again. Hidden columns keep their data and formulas still use them; they are not printed.",
+      parameters: {
+        type: "object",
+        properties: {
+          first_column: { type: "string", description: "Column letter, such as C" },
+          count: { type: "integer", description: "How many columns, default 1" },
+          show: { type: "boolean", description: "true shows the columns again instead of hiding them" },
+        },
+        required: ["first_column"],
+      },
+    },
+    {
+      name: "find_and_replace",
+      description:
+        "Replace text in every cell of the tab the user is working in, or of a range, as Edit > Find and replace does. Formulas are left alone unless include_formulas is true. Use this rather than rewriting cells one by one.",
+      parameters: {
+        type: "object",
+        properties: {
+          find: { type: "string" },
+          replace: { type: "string", description: "The new text; empty removes what was found" },
+          match_case: { type: "boolean", description: "Default false" },
+          include_formulas: { type: "boolean", description: "Also replace inside formulas, for example a tab or range name. Default false" },
+          range: { type: "string", description: "Optional range in A1 notation; default the whole tab" },
+        },
+        required: ["find", "replace"],
+      },
+    },
+    {
+      name: "duplicate_sheet",
+      description: "Copy the tab the user is working in, with its cells, formatting, charts, rules and filter, to a new tab right after it. Your other edits still go to the tab the user is working in.",
+      parameters: { type: "object", properties: { name: { type: "string", description: 'Optional name for the copy; default "Copy of …"' } } },
+    },
+    {
+      name: "set_sheet_color",
+      description: "Colour the tab the user is working in, in the row of tabs at the bottom.",
+      parameters: { type: "object", properties: { color: { type: "string", description: 'Hex colour such as #6fa8dc, or "none"' } }, required: ["color"] },
+    },
+    {
       name: "add_sheet",
       description: "Add a new, empty tab to the file. Your other edits still go to the tab the user is working in.",
       parameters: { type: "object", properties: { name: { type: "string", description: "Optional name for the new tab" } } },
@@ -1338,7 +1437,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
       "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. The label also gives the picture's current width and placement when they are set. These markers are not text in the document: never write them into content. To resize a picture, place it left, right or centre, or move it, use set_picture. Pictures cannot be created, cropped or rotated. A block that holds a picture cannot be replaced; delete_blocks removes the picture.",
-      "Choose the smallest tool for the job: replace_text for a word or phrase, insert_text to add a sentence at an exact spot inside a paragraph, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
+      "Choose the smallest tool for the job: replace_text for a word or phrase, insert_text to add a sentence at an exact spot inside a paragraph, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks, format_table for a table's header row, cell colours and merged cells. Superscript and subscript are formats: apply them with format_text, never by typing characters such as ² or ₂. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
       AGENT_RULES,
       filesRule("docs"),
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",
@@ -1356,7 +1455,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
       "Pictures, video and audio already on a slide can be moved, resized, turned, reordered and deleted like any element. A picture already in the deck can be placed again on any slide; new pictures, video or audio cannot be added, and a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
       "When a picture of the current slide is attached, use it to judge the layout: overlapping or cut-off text, alignment, spacing, contrast and balance. When no picture is attached, reason from the positions and sizes in the outline.",
-      "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
+      "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. To line elements up with each other or with the slide, or to space them evenly, use arrange_elements rather than working out x and y. Slides read best with a short title and at most five or six short lines. Text is plain text; put each bullet point on its own line.",
       AGENT_RULES,
       filesRule("slides"),
       "If the request is only a question, answer it in plain text without proposing edits. If the request is unclear or impossible, say so instead of guessing.",

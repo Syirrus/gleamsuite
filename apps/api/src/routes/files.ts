@@ -25,6 +25,7 @@ import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from
 import { config } from "../config";
 import { db } from "../db";
 import { currentState, editDocument, noteEditor, replaceState, saveVersion } from "../rooms";
+import { fileDetails } from "../details";
 import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
@@ -274,6 +275,38 @@ export async function fileRoutes(app: FastifyInstance) {
     const { file, role } = await requireAccess(ctx, fileId, "viewer");
     const owner = await db.query<{ name: string }>("select name from users where id = $1", [file.owner_id]);
     return { file: { ...toMeta(file, role), ownerName: owner[0]?.name } };
+  });
+
+  /**
+   * Details for the Details panel and dialog: what Drive knows about the file, what the file itself records, and
+   * where it is kept. The same facts the Drive assistant reads, shown to the user directly.
+   */
+  app.get("/files/:id/details", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file, role } = await requireAccess(ctx, fileId, "viewer");
+    const text = await fileDetails(file, { inside: true, location: true });
+    const rows: { label: string; value: string }[] = [];
+    const notes: string[] = [];
+    for (const line of text.split("\n")) {
+      const m = /^([^:()]{1,40}): (.+)$/.exec(line);
+      if (m) rows.push({ label: m[1]!, value: m[2]! });
+      else if (line.trim()) notes.push(line.replace(/^\((.*)\)$/, "$1"));
+    }
+    // Where it is kept, as the owner sees it; for anyone else, folders above it are the owner's business.
+    let location = "Shared with you";
+    if (role === "owner") {
+      const names: string[] = [];
+      let parent = file.parent_id;
+      for (let i = 0; parent && i < 30; i++) {
+        const [up] = await db.query<{ name: string; parent_id: string | null }>("select name, parent_id from files where id = $1", [parent]);
+        if (!up) break;
+        names.unshift(up.name);
+        parent = up.parent_id;
+      }
+      location = ["My Drive", ...names].join(" / ");
+    }
+    return { name: file.name, kind: file.kind, location, rows, notes };
   });
 
   /** Rename, move, trash or restore. */

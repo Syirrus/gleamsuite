@@ -2,12 +2,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, ExternalLink, Maximize, Printer, RotateCcw, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Maximize, Printer, RotateCcw, X, MousePointer2 } from "lucide-react";
 import { SLIDE_H, SLIDE_W, type MasterSlide } from "@gleamsuite/core";
 import { Button, IconButton, Spinner } from "@gleamsuite/ui";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { ScaledSlide, SlideView } from "./SlideView";
-import { DEFAULT_MASTER, clamp, metaMap, readMaster, readSlides, slidesArray, type SlideData } from "./model";
+import { DEFAULT_MASTER, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "./model";
 import "./slides.css";
 
 export interface PresentProps {
@@ -116,11 +116,26 @@ const toggleFullscreen = () => {
 
 interface DeckProps {
   id: string;
+  /** The slides shown: skipped ones are left out. */
   slides: SlideData[];
   master: MasterSlide;
+  /** Each slide's number in the whole deck, so slide numbers stay as in the editor. */
+  numbers: Map<string, number>;
 }
 
-function Show({ id, slides, master, start, popup }: DeckProps & { start: number; popup: boolean }) {
+/** A red dot that follows the pointer while presenting (L), as in Google Slides. */
+function LaserDot({ at }: { at: { x: number; y: number } | null }) {
+  if (!at) return null;
+  return (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute z-20 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500"
+      style={{ left: at.x, top: at.y, boxShadow: "0 0 6px 3px rgba(255, 40, 40, 0.75), 0 0 18px 8px rgba(255, 40, 40, 0.35)" }}
+    />
+  );
+}
+
+function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start: number; popup: boolean }) {
   const router = useRouter();
   const [size, setSize] = React.useState({ w: window.innerWidth, h: window.innerHeight });
   const [fullscreen, setFullscreen] = React.useState(!!document.fullscreenElement);
@@ -138,6 +153,28 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
 
   const { index, go } = useDeckPosition(id, start, slides.length, popup ? () => window.close() : undefined);
   useNavigationKeys(index, slides.length, go, exit, toggleFullscreen);
+
+  // L turns the laser pointer on and off; B and W blank the screen to black or white until pressed again.
+  const [laser, setLaser] = React.useState(false);
+  const [pointer, setPointer] = React.useState<{ x: number; y: number } | null>(null);
+  const [blank, setBlank] = React.useState<"black" | "white" | null>(null);
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.target instanceof HTMLElement && ["INPUT", "TEXTAREA"].includes(e.target.tagName))) return;
+      const key = e.key.toLowerCase();
+      if (key === "l") setLaser((on) => !on);
+      else if (key === "b" || key === ".") setBlank((b) => (b === "black" ? null : "black"));
+      else if (key === "w" || key === ",") setBlank((b) => (b === "white" ? null : "white"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  // Moving to another slide brings the screen back.
+  const [blankAt, setBlankAt] = React.useState(index);
+  if (blankAt !== index) {
+    setBlankAt(index);
+    if (blank) setBlank(null);
+  }
 
   React.useEffect(() => {
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
@@ -170,9 +207,13 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
   return (
     <div
       className="slides-present fixed inset-0 overflow-hidden bg-black"
+      style={laser ? { cursor: "none" } : undefined}
+      onPointerMove={laser ? (e) => setPointer({ x: e.clientX, y: e.clientY }) : undefined}
+      onPointerLeave={() => setPointer(null)}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("[data-slide-media], [data-present-controls]")) return;
-        go(index + 1);
+        if (blank) setBlank(null);
+        else go(index + 1);
       }}
     >
       {slide && (
@@ -188,10 +229,12 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
           }}
         >
           <div key={slide.id} className={slide.transition && !back ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
-            <SlideView slide={slide} master={master} number={index + 1} media="playable" />
+            <SlideView slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="playable" />
           </div>
         </div>
       )}
+      {blank && <div aria-label={`${blank === "black" ? "Black" : "White"} screen; press ${blank === "black" ? "B" : "W"} to go back`} className="absolute inset-0 z-10" style={{ background: blank }} />}
+      {laser && <LaserDot at={pointer} />}
       <div
         data-present-controls
         className="slides-present-bar absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-white"
@@ -204,6 +247,9 @@ function Show({ id, slides, master, start, popup }: DeckProps & { start: number;
         </span>
         <IconButton label="Next slide" className="text-white hover:bg-white/15" disabled={index >= slides.length - 1} onClick={() => go(index + 1)}>
           <ChevronRight size={18} />
+        </IconButton>
+        <IconButton label="Laser pointer (L)" active={laser} className="text-white hover:bg-white/15" onClick={() => setLaser((on) => !on)}>
+          <MousePointer2 size={16} />
         </IconButton>
         <IconButton label={fullscreen ? "Leave full screen" : "Full screen"} className="text-white hover:bg-white/15" onClick={toggleFullscreen}>
           <Maximize size={16} />
@@ -239,7 +285,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
   return [ref, width];
 }
 
-function Presenter({ id, slides, master, start }: DeckProps & { start: number }) {
+function Presenter({ id, slides, master, numbers, start }: DeckProps & { start: number }) {
   const router = useRouter();
   const { index, go, end } = useDeckPosition(id, start, slides.length);
   const [startedAt, setStartedAt] = React.useState(() => Date.now());
@@ -259,7 +305,8 @@ function Presenter({ id, slides, master, start }: DeckProps & { start: number })
   }, []);
 
   const openAudience = () => {
-    window.open(`/slides/${id}/present?audience=1&slide=${index + 1}`, `gleamsuite-audience-${id}`, "popup,width=1280,height=720");
+    const number = slides[index] ? (numbers.get(slides[index]!.id) ?? index + 1) : index + 1;
+    window.open(`/slides/${id}/present?audience=1&slide=${number}`, `gleamsuite-audience-${id}`, "popup,width=1280,height=720");
   };
 
   const slide = slides[index];
@@ -304,7 +351,7 @@ function Presenter({ id, slides, master, start }: DeckProps & { start: number })
         <div ref={mainRef} className="min-w-0">
           <p className="mb-1 text-xs font-medium text-muted">Current slide</p>
           {slide && mainWidth > 0 && (
-            <ScaledSlide width={mainWidth} className="rounded-sm ring-1 ring-border" slide={slide} master={master} number={index + 1} media="static" />
+            <ScaledSlide width={mainWidth} className="rounded-sm ring-1 ring-border" slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="static" />
           )}
           <p className="mt-2 text-xs text-muted">
             The audience window follows this view. Arrow keys, Space and Page Up or Down change slides in either window.
@@ -314,7 +361,7 @@ function Presenter({ id, slides, master, start }: DeckProps & { start: number })
           <div className="shrink-0">
             <p className="mb-1 text-xs font-medium text-muted">Next slide</p>
             {next && sideWidth > 0 ? (
-              <ScaledSlide width={Math.min(sideWidth, 360)} className="rounded-sm ring-1 ring-border" slide={next} master={master} number={index + 2} media="static" />
+              <ScaledSlide width={Math.min(sideWidth, 360)} className="rounded-sm ring-1 ring-border" slide={next} master={master} number={numbers.get(next.id) ?? index + 2} media="static" />
             ) : (
               <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-sm text-muted">End of presentation</p>
             )}
@@ -338,7 +385,7 @@ const PRINT_CSS = `
   .slides-print-root { height: auto !important; overflow: visible !important; background: #fff !important; }
 }`;
 
-function PrintView({ id, slides, master, name }: DeckProps & { name: string }) {
+function PrintView({ id, slides, master, name }: Omit<DeckProps, "numbers"> & { name: string }) {
   const printed = React.useRef(false);
 
   React.useEffect(() => {
@@ -413,6 +460,9 @@ export default function Present({ id, mode, startSlide, popup }: PresentProps) {
   }
 
   if (mode === "print") return <PrintView id={id} slides={slides} master={master} name={state.collab.file.name} />;
-  if (mode === "presenter") return <Presenter id={id} slides={slides} master={master} start={startSlide} />;
-  return <Show id={id} slides={slides} master={master} start={startSlide} popup={popup} />;
+  // Skipped slides are left out of the show, but keep their numbers.
+  const numbers = new Map(slides.map((s, i) => [s.id, i + 1]));
+  const shown = shownSlides(slides, startSlide);
+  if (mode === "presenter") return <Presenter id={id} slides={shown.slides} master={master} numbers={numbers} start={shown.start} />;
+  return <Show id={id} slides={shown.slides} master={master} numbers={numbers} start={shown.start} popup={popup} />;
 }

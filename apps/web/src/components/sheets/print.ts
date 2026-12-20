@@ -15,14 +15,16 @@ export function printSheet(store: SheetStore): boolean {
   const rows: string[] = [];
   if (page.headings) {
     let header = "<tr><th></th>";
-    for (let c = used.c1; c <= used.c2; c++) header += `<th>${colToName(c)}</th>`;
+    for (let c = used.c1; c <= used.c2; c++) if (!store.hiddenCols.has(c)) header += `<th>${colToName(c)}</th>`;
     rows.push(`${header}</tr>`);
   }
   for (let r = used.r1; r <= used.r2; r++) {
-    // Rows a filter hides are not printed.
+    // Rows a filter or the user hides are not printed.
     if (store.isHidden(r)) continue;
     let line = page.headings ? `<tr><th>${r + 1}</th>` : "<tr>";
     for (let c = used.c1; c <= used.c2; c++) {
+      // Hidden columns are not printed either.
+      if (store.hiddenCols.has(c)) continue;
       const shown = store.display(r, c);
       const s = store.getCell(r, c)?.s;
       const css = [

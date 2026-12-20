@@ -3,11 +3,13 @@ import * as React from "react";
 import {
   AlignCenter, AlignLeft, AlignRight, Ban, Baseline, Bold, BringToFront, Circle, Film, ImageIcon, Italic,
   LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper, Sparkles,
+  Underline, Strikethrough, AlignHorizontalDistributeCenter, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
 } from "lucide-react";
 import type { MasterSlide, SlideElement, SlideLayout } from "@gleamsuite/core";
 import { Button, ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
-import { LAYOUTS, TRANSITIONS, hasText, resolveFill, resolveText, toHex6, type SlideData, type SlideTransition } from "./model";
+import { LAYOUTS, TRANSITIONS, hasText, resolveFill, resolveText, toHex6, type Arrange, type SlideData, type SlideTransition } from "./model";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -22,6 +24,8 @@ export interface SlidesToolbarProps {
   onMediaUrl: (kind: MediaKind) => void;
   onPatch: (patch: Partial<SlideElement>) => void;
   onOrder: (dir: 1 | -1) => void;
+  /** Lines the selected elements up, or spreads them evenly. */
+  onArrange: (how: Arrange) => void;
   onDelete: () => void;
   onLayout: (layout: SlideLayout) => void;
   onBackground: (color: string) => void;
@@ -33,7 +37,7 @@ const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 
 const ACCEPT: Record<MediaKind, string> = { image: "image/*", video: "video/*", audio: "audio/*" };
 
 export function SlidesToolbar({
-  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onDelete, onLayout, onBackground, onTransition,
+  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onArrange, onDelete, onLayout, onBackground, onTransition,
 }: SlidesToolbarProps) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [accept, setAccept] = React.useState(ACCEPT.image);
@@ -138,6 +142,12 @@ export function SlidesToolbar({
       <IconButton label="Italic" disabled={!text} active={!!text?.italic} onClick={() => onPatch({ italic: !text?.italic })}>
         <Italic size={16} />
       </IconButton>
+      <IconButton label="Underline" disabled={!text} active={!!text?.underline} onClick={() => onPatch({ underline: !text?.underline || undefined })}>
+        <Underline size={16} />
+      </IconButton>
+      <IconButton label="Strikethrough" disabled={!text} active={!!text?.strike} onClick={() => onPatch({ strike: !text?.strike || undefined })}>
+        <Strikethrough size={16} />
+      </IconButton>
       <IconButton label="Align left" disabled={!text} active={text?.align === "left"} onClick={() => onPatch({ align: "left" })}>
         <AlignLeft size={16} />
       </IconButton>
@@ -201,6 +211,23 @@ export function SlidesToolbar({
       <IconButton label="Send backward" disabled={!first} onClick={() => onOrder(-1)}>
         <SendToBack size={16} />
       </IconButton>
+      <Menu
+        trigger={
+          <IconButton label={selected.length > 1 ? "Line up and distribute" : "Line up on the slide"} disabled={!first}>
+            <AlignHorizontalDistributeCenter size={16} />
+          </IconButton>
+        }
+        items={[
+          { label: "Line up left edges", icon: <AlignStartVertical size={14} />, onSelect: () => onArrange("left") },
+          { label: "Line up centers", icon: <AlignCenterVertical size={14} />, onSelect: () => onArrange("center") },
+          { label: "Line up right edges", icon: <AlignEndVertical size={14} />, onSelect: () => onArrange("right") },
+          { label: "Line up top edges", icon: <AlignStartHorizontal size={14} />, separator: true, onSelect: () => onArrange("top") },
+          { label: "Line up middles", icon: <AlignCenterHorizontal size={14} />, onSelect: () => onArrange("middle") },
+          { label: "Line up bottom edges", icon: <AlignEndHorizontal size={14} />, onSelect: () => onArrange("bottom") },
+          { label: "Distribute horizontally", separator: true, disabled: selected.length < 3, onSelect: () => onArrange("spread-h") },
+          { label: "Distribute vertically", disabled: selected.length < 3, onSelect: () => onArrange("spread-v") },
+        ]}
+      />
       <IconButton label="Delete element" disabled={!first} onClick={onDelete}>
         <Trash2 size={16} />
       </IconButton>

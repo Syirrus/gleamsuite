@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Plus } from "lucide-react";
+import { Plus, EyeOff } from "lucide-react";
 import type { MasterSlide, SlideLayout } from "@gleamsuite/core";
 import { Button, Menu, MenuPopup, cn, type MenuItem } from "@gleamsuite/ui";
 import { ScaledSlide } from "./SlideView";
@@ -22,6 +22,8 @@ export interface FilmstripProps {
   onSelect: (id: string) => void;
   onAdd: (layout: SlideLayout, at: number) => void;
   onDuplicate: (id: string) => void;
+  /** Leaves a slide out when presenting, or brings it back. */
+  onSkip: (id: string, skip: boolean) => void;
   onDelete: (id: string) => void;
   onMove: (from: number, to: number) => void;
 }
@@ -30,7 +32,7 @@ const GUTTER = 28;
 const ROW_GAP = 12;
 const OVERSCAN = 4;
 
-export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect, onAdd, onDuplicate, onDelete, onMove }: FilmstripProps) {
+export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect, onAdd, onDuplicate, onSkip, onDelete, onMove }: FilmstripProps) {
   const ref = React.useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = React.useState(0);
   const [box, setBox] = React.useState({ w: 200, h: 600 });
@@ -75,6 +77,7 @@ export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect
     return [
       ...LAYOUTS.map((l) => ({ label: `New slide: ${l.label.toLowerCase()}`, onSelect: () => onAdd(l.id, index + 1) })),
       { label: "Duplicate slide", separator: true, onSelect: () => onDuplicate(slide.id) },
+      { label: slide.skip ? "Unskip slide" : "Skip slide", onSelect: () => onSkip(slide.id, !slide.skip) },
       { label: "Move up", disabled: index === 0, onSelect: () => onMove(index, index - 1) },
       { label: "Move down", disabled: index === slides.length - 1, onSelect: () => onMove(index, index + 1) },
       { label: "Delete slide", danger: true, separator: true, disabled: slides.length <= 1, onSelect: () => onDelete(slide.id) },
@@ -114,7 +117,7 @@ export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect
         <button
           type="button"
           data-slide-thumb={slide.id}
-          aria-label={`Slide ${i + 1}`}
+          aria-label={`Slide ${i + 1}${slide.skip ? ", skipped when presenting" : ""}`}
           aria-current={active}
           onClick={() => onSelect(slide.id)}
           className={cn(
@@ -123,7 +126,14 @@ export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect
           )}
           style={{ width: thumbW, height: thumbH }}
         >
-          <ScaledSlide width={thumbW} slide={slide} master={master} number={i + 1} media="static" />
+          <span className={slide.skip ? "block opacity-40" : "block"}>
+            <ScaledSlide width={thumbW} slide={slide} master={master} number={i + 1} media="static" />
+          </span>
+          {slide.skip && (
+            <span className="absolute left-1 top-1 flex items-center gap-1 rounded bg-black/70 px-1 py-0.5 text-[10px] text-white" title="Skipped when presenting">
+              <EyeOff size={10} /> Skipped
+            </span>
+          )}
           {here.length > 0 && (
             <span className="absolute right-1 bottom-1 flex gap-0.5">
               {here.slice(0, 4).map((p) => (

@@ -17,6 +17,8 @@ const DOC = [
   "[4] (heading 2) Next steps",
   "[5] (bullet list) Hire two engineers\nOpen the Berlin office",
   "[6] (paragraph) Contact: Dana Reyes, dana@example.com",
+  "[7] (paragraph) The formula for water is H2O.",
+  "[8] (table) 3 rows by 2 columns\nrow 1: Name | Role\nrow 2: Dana | Lead\nrow 3: Sam | Design",
 ].join("\n");
 
 const SHEET = ["A1: Item", "B1: Price", "C1: Qty", "A2: Apple", "B2: 1.5", "C2: 10", "A3: Banana", "B3: 0.75", "C3: 24", "A4: Orange", "B4: 2", "C4: 8"].join("\n");
@@ -54,6 +56,11 @@ const CASES: Case[] = [
   { module: "docs", ask: "Make the words 'Revenue grew' bold and dark red.", expect: ["format_text"], full: true },
   { module: "docs", ask: "Centre the main title.", expect: ["format_blocks"], full: true },
   { module: "docs", ask: "Start a new page before Next steps.", expect: ["insert_page_break"], full: true },
+  { module: "docs", ask: "Make the 2 in H2O subscript.", expect: ["format_text"], full: true },
+  { module: "docs", ask: "Indent the contact line.", expect: ["format_blocks"], full: true },
+  { module: "docs", ask: "Make the first row of the table a header row.", expect: ["format_table"], full: true },
+  { module: "docs", ask: "Merge the two cells in the last row of the table.", expect: ["format_table"], full: true },
+  { module: "docs", ask: "Shade the first column of the table light blue.", expect: ["format_table"], full: true },
   { module: "docs", ask: "Crop the picture to a circle.", expect: ["decline"] },
   { module: "docs", ask: "Email this document to Dana.", expect: ["decline"] },
   // Work that belongs in another file, and requests that must stay in this one.
@@ -79,6 +86,10 @@ const CASES: Case[] = [
   { module: "sheets", ask: "Make column A twice as wide.", expect: ["set_column_width"], full: true },
   { module: "sheets", ask: "Highlight quantities below 10 in red.", expect: ["add_highlight_rule"], full: true },
   { module: "sheets", ask: "Rename this tab to Inventory.", expect: ["rename_sheet"], full: true },
+  { module: "sheets", ask: "Hide column C.", expect: ["hide_columns"], full: true },
+  { module: "sheets", ask: "Replace Banana with Plantain everywhere.", expect: ["find_and_replace", "set_cells"], full: true },
+  { module: "sheets", ask: "Duplicate this tab.", expect: ["duplicate_sheet"], full: true },
+  { module: "sheets", ask: "Colour this tab green.", expect: ["set_sheet_color"], full: true },
   { module: "sheets", ask: "Merge cells A1 to C1.", expect: ["decline"] },
   { module: "sheets", ask: "Save a copy of this sheet with a Total column that multiplies price by quantity.", expect: ["create_file"], full: true },
   { module: "sheets", ask: "Write a short report about this table in a new document.", expect: ["create_file"], full: true },
@@ -92,6 +103,9 @@ const CASES: Case[] = [
   { module: "slides", ask: "Add a text box in the bottom right of slide 1 that says Confidential.", expect: ["add_element"] },
   { module: "slides", ask: "How many slides are there?", expect: ["decline"] },
   { module: "slides", ask: "Make slide 2 the first slide.", expect: ["move_slide"], full: true },
+  { module: "slides", ask: "Skip slide 2 when presenting.", expect: ["skip_slide"], full: true },
+  { module: "slides", ask: "Underline the title on slide 1.", expect: ["update_element"], full: true },
+  { module: "slides", ask: "Line up the left edges of the title and the rectangle on slide 2.", expect: ["arrange_elements"], full: true },
   { module: "slides", ask: "Give slide 1 a dark navy background.", expect: ["set_background"], full: true },
   { module: "slides", ask: "Switch the whole deck to a dark theme.", expect: ["set_theme"], full: true },
   { module: "slides", ask: "Add a photo of a rocket to slide 1.", expect: ["decline"] },

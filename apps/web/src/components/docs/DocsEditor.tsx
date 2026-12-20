@@ -5,7 +5,9 @@ import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/r
 import StarterKit from "@tiptap/starter-kit";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
-import { TableKit } from "@tiptap/extension-table";
+import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
+import { Subscript } from "@tiptap/extension-subscript";
+import { Superscript } from "@tiptap/extension-superscript";
 import { TextAlign } from "@tiptap/extension-text-align";
 import { Color, FontFamily, FontSize, TextStyle } from "@tiptap/extension-text-style";
 import { Highlight } from "@tiptap/extension-highlight";
@@ -21,6 +23,10 @@ const isVideoHost = (src: unknown): boolean => {
     return false;
   }
 };
+/** Table cells that keep a background colour. */
+const ColoredCell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttribute }; } });
+const ColoredHeader = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttribute }; } });
+
 /** The video embed, for YouTube's own hosts only. The stock check lets look-alike hosts through, and a document can arrive from anyone. */
 const SafeYoutube = Youtube.extend({
   renderHTML(props) {
@@ -32,7 +38,7 @@ import { Placeholder, Selection } from "@tiptap/extensions";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
   Video,
-  Languages, ListTree, PanelTop, Search,
+  Languages, ListTree, PanelTop, Search, Omega, CalendarDays,
 } from "lucide-react";
 import { DOC_FRAGMENT, DOC_PAGE, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -43,7 +49,7 @@ import { usePdfDownload } from "@/lib/pdf";
 import { useTemplateOnOpen } from "@/lib/templates";
 import {
   CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
-  suggestionAt, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents } from "./extensions";
+  suggestionAt, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
 import { Find } from "./find";
 import { FindBar } from "./FindBar";
 import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup, type PageLayout } from "./pageSetup";
@@ -56,6 +62,11 @@ import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
 import { createDocAgent, insertMatching } from "./agent";
 import { useTranslation, type TranslationUI } from "./Translation";
+import { useFileActions } from "@/components/editor/fileActions";
+import { useDocZoom } from "./zoom";
+import { DocOutline } from "./DocOutline";
+import { SpecialCharactersDialog, todayText } from "./SpecialCharacters";
+import { alt, mod, useShortcuts, type ShortcutRows } from "@/components/editor/Shortcuts";
 import "./docs.css";
 
 const AI_CONTEXT_LIMIT = 12_000;
@@ -73,6 +84,7 @@ function DocSurface({
 }) {
   const toast = useToast();
   const setup = usePageSetup(collab.doc);
+  const zoom = useDocZoom();
   const [layout, setLayout] = React.useState<PageLayout>({ paged: false, fill: 0, pages: 1 });
 
   const editor = useEditor(
@@ -92,7 +104,12 @@ function DocSurface({
         LineSpacing,
         TaskList,
         TaskItem.configure({ nested: true }),
-        TableKit.configure({ table: { resizable: true } }),
+        TableKit.configure({ table: { resizable: true }, tableCell: false, tableHeader: false }),
+        ColoredCell,
+        ColoredHeader,
+        Superscript,
+        Subscript,
+        Indent,
         DocImage.configure({ allowBase64: false }),
         PageBreak,
         PageGaps,
@@ -161,13 +178,14 @@ function DocSurface({
   }, [onPanel, panel]);
 
   return (
-    <div className="relative h-full">
+    <div className="relative flex h-full">
     {panel === "find" && editor && <FindBar editor={editor} onClose={() => onPanel(null)} />}
     {panel === "page" && <PageSetupDialog doc={collab.doc} onClose={() => onPanel(null)} />}
-    <div className="docs-scroll">
+    <DocOutline editor={editor} />
+    <div className="docs-scroll min-w-0 flex-1">
       <div
         className={layout.paged ? "docs-paper docs-paged" : "docs-paper"}
-        style={paperVars(setup.paper)}
+        style={{ ...paperVars(setup.paper), ...(zoom !== 100 ? { zoom: zoom / 100 } : {}) }}
         onMouseDown={(e) => {
           if (e.target === e.currentTarget && editor?.isEditable) {
             e.preventDefault();
@@ -184,6 +202,26 @@ function DocSurface({
     </div>
   );
 }
+
+const DOCS_SHORTCUTS: ShortcutRows = [
+  ["Bold / italic / underline", `${mod("B")} / ${mod("I")} / ${mod("U")}`],
+  ["Strikethrough", mod("Shift + S")],
+  ["Superscript / subscript", `${mod(".")} / ${mod(",")}`],
+  ["Inline code", mod("E")],
+  ["Highlight", mod("Shift + H")],
+  ["Normal text", mod(`${alt} + 0`)],
+  ["Heading 1 to 4", mod(`${alt} + 1 … 4`)],
+  ["Bulleted / numbered list", `${mod("Shift + 8")} / ${mod("Shift + 7")}`],
+  ["Checklist", mod("Shift + 9")],
+  ["Indent / outdent", `${mod("]")} / ${mod("[")}, or Tab / Shift + Tab in a list`],
+  ["Quote / code block", `${mod("Shift + B")} / ${mod(`${alt} + C`)}`],
+  ["Align left / center / right / justify", mod("Shift + L / E / R / J")],
+  ["Line break without a new paragraph", "Shift + Enter"],
+  ["Undo / redo", `${mod("Z")} / ${mod("Y")}`],
+  ["Find and replace", mod("F")],
+  ["Lists and headings as you type", "Type -, 1., # or > and a space"],
+  ["This list", mod("/")],
+];
 
 function DocsActions({
   editor, collab, commands, suggesting, onSuggesting, translation, onPanel,
@@ -204,6 +242,9 @@ function DocsActions({
 
   const canEdit = !collab.readOnly;
   const ready = !!editor;
+  const fileActions = useFileActions(collab);
+  const shortcuts = useShortcuts(DOCS_SHORTCUTS);
+  const [chars, setChars] = React.useState(false);
   const [spell, toggleSpell] = useSpellcheck();
   const pdf = usePdfDownload();
   React.useEffect(() => {
@@ -233,6 +274,8 @@ function DocsActions({
     },
     { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready },
     { label: spellLabel(spell), onSelect: toggleSpell },
+    ...fileActions.items,
+    shortcuts.item,
   ];
 
   const insertItems: MenuItem[] = [
@@ -241,6 +284,8 @@ function DocsActions({
     { label: "Video embed", icon: <Video size={icon} />, onSelect: commands.openEmbed },
     { label: "Link", icon: <Link2 size={icon} />, onSelect: commands.openLink },
     { label: "Horizontal line", icon: <Minus size={icon} />, onSelect: () => editor?.chain().focus().setHorizontalRule().run() },
+    { label: "Special characters", icon: <Omega size={icon} />, onSelect: () => setChars(true) },
+    { label: "Date", icon: <CalendarDays size={icon} />, onSelect: () => editor?.chain().focus().insertContent(todayText()).run() },
     {
       label: "Table of contents",
       icon: <ListTree size={icon} />,
@@ -302,6 +347,9 @@ function DocsActions({
       {translation.chip}
       {translation.dialog}
       {commands.dialogs}
+      {fileActions.dialogs}
+      {shortcuts.dialog}
+      <SpecialCharactersDialog open={chars} onClose={() => setChars(false)} onInsert={(c) => editor?.chain().focus().insertContent(c).run()} />
     </>
   );
 }

@@ -1,6 +1,8 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
 import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "@gleamsuite/core";
-import { LINE_SPACINGS } from "./extensions";
+import { LINE_SPACINGS, MAX_INDENT } from "./extensions";
+import { CellSelection, TableMap, mergeCells, splitCell } from "@tiptap/pm/tables";
+import { EditorState } from "@tiptap/pm/state";
 import * as React from "react";
 import { DOMSerializer, Fragment, Slice, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
@@ -107,11 +109,32 @@ async function pictureData(src: string): Promise<string> {
   return canvas.toDataURL("image/jpeg", 0.85);
 }
 
+/** A table row by row, so the model can name rows and columns: "row 1: Name | Price". Shaded and merged cells say so. */
+function tableText(table: PMNode): string {
+  const map = TableMap.get(table);
+  const head = table.firstChild?.firstChild?.type.name === "tableHeader";
+  const rows: string[] = [`${map.height} rows by ${map.width} columns${head ? ", the first row is a header" : ""}`];
+  table.forEach((row, _offset, r) => {
+    const cells: string[] = [];
+    row.forEach((cell) => {
+      const notes = [
+        cell.attrs.colspan > 1 ? `spans ${cell.attrs.colspan} columns` : "",
+        cell.attrs.rowspan > 1 ? `spans ${cell.attrs.rowspan} rows` : "",
+        typeof cell.attrs.backgroundColor === "string" && cell.attrs.backgroundColor ? `shaded ${cell.attrs.backgroundColor}` : "",
+      ].filter(Boolean);
+      cells.push(`${cell.textBetween(0, cell.content.size, " ", LEAF).trim()}${notes.length ? ` {${notes.join(", ")}}` : ""}`);
+    });
+    rows.push(`row ${r + 1}: ${cells.join(" | ")}`);
+  });
+  return rows.join("\n");
+}
+
 function blocksOf(doc: PMNode): Block[] {
   const out: Block[] = [];
   let pictures = 0;
   doc.forEach((node, offset, index) => {
     let text = node.isTextblock ? node.textContent : node.textBetween(0, node.content.size, "\n", " ");
+    if (node.type.name === "table") text = tableText(node);
     const mark = (n: PMNode) => {
       if (n.type.name !== "image") return;
       pictures++;
@@ -443,6 +466,8 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
         ["italic", "italic", "italic"],
         ["underline", "underline", "underlined"],
         ["strikethrough", "strike", "struck through"],
+        ["superscript", "superscript", "superscript"],
+        ["subscript", "subscript", "subscript"],
       ] as const) {
         if (typeof a[arg] !== "boolean") continue;
         if (!schema.marks[mark]) fail(`${arg} is not available in this document.`);
@@ -471,7 +496,11 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
         highlight = String(a.highlight).toLowerCase() === "none" ? null : hexColor(a.highlight, "highlight");
         parts.push(highlight ? `highlight ${highlight}` : "no highlight");
       }
-      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, color, highlight, font_size, font.");
+      if (a.superscript === true && a.subscript === true) fail("Text cannot be superscript and subscript at once.");
+      // Raising text lowers it no more, and the other way round, as the toolbar does.
+      if (a.superscript === true && schema.marks.subscript && typeof a.subscript !== "boolean") toggles.push({ mark: "subscript", on: false });
+      if (a.subscript === true && schema.marks.superscript && typeof a.superscript !== "boolean") toggles.push({ mark: "superscript", on: false });
+      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, superscript, subscript, color, highlight, font_size, font.");
       return {
         summary: `Format ${quote(find)}: ${parts.join(", ")}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
         run: (tr) => {
@@ -513,12 +542,19 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
       const spacingName = a.line_spacing === undefined || a.line_spacing === null ? null : String(a.line_spacing).toLowerCase().trim();
       const spacing = spacingName ? LINE_SPACINGS.find((l) => l.id === spacingName || (spacingName === "1" && l.id === "single") || (spacingName === "2" && l.id === "double")) : null;
       if (spacingName && !spacing) fail("line_spacing must be single, 1.15, 1.5, double or default.");
-      if (!align && !styleName && !spacing) fail("Nothing to change: pass align, style or line_spacing.");
+      const indent = a.indent === undefined || a.indent === null ? null : Number(a.indent);
+      if (indent !== null && (!Number.isInteger(indent) || indent < 0 || indent > MAX_INDENT)) fail(`indent must be a whole number from 0 to ${MAX_INDENT}.`);
+      if (!align && !styleName && !spacing && indent === null) fail("Nothing to change: pass align, style, line_spacing or indent.");
       const run = base.blocks.slice(first.n - 1, last.n);
       const wrong = run.find((b) => !["paragraph", "heading"].includes(base.doc.nodeAt(b.from)?.type.name ?? ""));
       // Line spacing alone reaches the paragraphs inside lists, quotes and tables too; alignment and style do not.
-      if (wrong && (align || styleName)) fail(`Block ${wrong.n} is a ${wrong.label}; align and style work on paragraphs and headings only.`);
-      const parts = [styleName ? (level ? `heading ${level}` : "normal text") : "", align ? `aligned ${align}` : "", spacing ? `${spacing.name.toLowerCase()} line spacing` : ""].filter(Boolean);
+      if (wrong && (align || styleName || indent !== null)) fail(`Block ${wrong.n} is a ${wrong.label}; align, style and indent work on paragraphs and headings only.`);
+      const parts = [
+        styleName ? (level ? `heading ${level}` : "normal text") : "",
+        align ? `aligned ${align}` : "",
+        spacing ? `${spacing.name.toLowerCase()} line spacing` : "",
+        indent === null ? "" : indent ? `indented ${indent / 2} in` : "no indent",
+      ].filter(Boolean);
       return {
         summary: `Format ${blockName(first, last)} (${quote(first.text, 28)}): ${parts.join(", ")}`,
         run: (tr) => {
@@ -534,6 +570,7 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
               else delete attrs.level;
             }
             if (align) attrs.textAlign = align === "left" ? null : align;
+            if (indent !== null) attrs.indent = indent;
             tr.setNodeMarkup(pos, type, attrs);
           }
           if (spacing) {
@@ -542,6 +579,88 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
             tr.doc.nodesBetween(from, to, (node, pos) => {
               if (["paragraph", "heading"].includes(node.type.name)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineHeight: spacing.value });
             });
+          }
+        },
+      };
+    }
+    case "format_table": {
+      const block = blockAt(base, a.block, "block");
+      const table = base.doc.nodeAt(block.from);
+      if (!table || table.type.name !== "table") return fail(`Block ${block.n} is a ${block.label}, not a table.`);
+      const map = TableMap.get(table);
+      const whole = (v: unknown, name: string, max: number, fallback: number): number => {
+        if (v === undefined || v === null) return fallback;
+        const n = Number(v);
+        return Number.isInteger(n) && n >= 1 && n <= max ? n : fail(`${name} must be from 1 to ${max}: the table has ${map.height} rows and ${map.width} columns.`);
+      };
+      const top = whole(a.first_row, "first_row", map.height, 1) - 1;
+      const bottom = whole(a.last_row, "last_row", map.height, a.first_row ? top + 1 : map.height);
+      const left = whole(a.first_column, "first_column", map.width, 1) - 1;
+      const right = whole(a.last_column, "last_column", map.width, a.first_column ? left + 1 : map.width);
+      if (bottom <= top || right <= left) fail("The last row and column must not come before the first.");
+      const rect = { left, top, right, bottom };
+      const header = typeof a.header_row === "boolean" ? a.header_row : null;
+      const color = a.cell_color === undefined || a.cell_color === null ? undefined : String(a.cell_color).toLowerCase() === "none" ? null : hexColor(a.cell_color, "cell_color");
+      const merge = typeof a.merge === "boolean" ? a.merge : null;
+      if (header === null && color === undefined && merge === null) fail("Nothing to change: pass header_row, cell_color or merge.");
+      const cellAt = (m: TableMap, row: number, col: number) => m.map[row * m.width + col]!;
+      const selectionIn = (doc: PMNode, start: number, m: TableMap) =>
+        CellSelection.create(doc, start + cellAt(m, top, left), start + cellAt(m, bottom - 1, right - 1));
+      if (merge) {
+        if ((bottom - top) * (right - left) < 2) fail("Merging needs two or more cells: give rows or columns that cover more than one cell.");
+        const state = EditorState.create({ doc: base.doc, selection: selectionIn(base.doc, block.from + 1, map) });
+        if (!mergeCells(state)) fail("Those cells cannot be merged: the range cuts through cells that are already merged. Widen it to cover them.");
+      }
+      const where = top === 0 && bottom === map.height && left === 0 && right === map.width
+        ? "every cell"
+        : `rows ${top + 1}-${bottom}, columns ${left + 1}-${right}`.replace(/(\d+)-\1\b/g, "$1").replace(/^rows (\d+),/, "row $1,").replace(/columns (\d+)$/, "column $1");
+      const parts = [
+        header === null ? "" : header ? "first row as a header" : "first row as a normal row",
+        color === undefined ? "" : color ? `${where} shaded ${color}` : `${where} without shading`,
+        merge === null ? "" : merge ? `${where} merged` : `merged cells in ${where} split`,
+      ].filter(Boolean);
+      return {
+        summary: `Table in block ${block.n}: ${parts.join(", ")}`,
+        run: (tr) => {
+          const schema = tr.doc.type.schema;
+          const tablePos = tr.mapping.map(block.from, 1);
+          const current = () => {
+            const node = tr.doc.nodeAt(tablePos);
+            return node?.type.name === "table" ? { node, map: TableMap.get(node), start: tablePos + 1 } : null;
+          };
+          // Runs a table command as if those cells were selected, adding its steps to this change.
+          const command = (selection: (doc: PMNode, start: number, m: TableMap) => CellSelection, cmd: typeof mergeCells) => {
+            const t = current();
+            if (!t) return false;
+            const state = EditorState.create({ doc: tr.doc, selection: selection(tr.doc, t.start, t.map) });
+            return cmd(state, (done) => done.steps.forEach((step) => tr.step(step)));
+          };
+          let t = current();
+          if (t && header !== null) {
+            const type = header ? schema.nodes.tableHeader : schema.nodes.tableCell;
+            for (const rel of t.map.cellsInRect({ left: 0, top: 0, right: t.map.width, bottom: 1 })) {
+              const cell = t.node.nodeAt(rel);
+              if (type && cell && cell.type !== type) tr.setNodeMarkup(t.start + rel, type, cell.attrs);
+            }
+          }
+          t = current();
+          if (t && color !== undefined) {
+            for (const rel of t.map.cellsInRect(rect)) {
+              const cell = t.node.nodeAt(rel);
+              if (cell) tr.setNodeMarkup(t.start + rel, undefined, { ...cell.attrs, backgroundColor: color });
+            }
+          }
+          if (merge) command(selectionIn, mergeCells);
+          else if (merge === false) {
+            // Each split moves the cells after it, so look again after every one.
+            for (let guard = 0; guard < 200; guard++) {
+              const now = current();
+              const rel = now?.map.cellsInRect(rect).find((r) => {
+                const cell = now.node.nodeAt(r);
+                return !!cell && (cell.attrs.colspan > 1 || cell.attrs.rowspan > 1);
+              });
+              if (!now || rel === undefined || !command((doc, start) => CellSelection.create(doc, start + rel), splitCell)) break;
+            }
           }
         },
       };

@@ -395,6 +395,47 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : fail("name is empty.");
       return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name) };
     }
+    case "hide_rows": {
+      const at = rowIndex(a.first_row);
+      const n = a.count === undefined || a.count === null ? 1 : count(a.count);
+      const show = a.show === true;
+      const what = n === 1 ? `row ${at + 1}` : `rows ${at + 1}-${at + n}`;
+      return { summary: `${show ? "Show" : "Hide"} ${what}`, run: (store) => store.setHidden("row", at, n, !show) };
+    }
+    case "hide_columns": {
+      const at = colIndex(a.first_column);
+      const n = a.count === undefined || a.count === null ? 1 : count(a.count);
+      const show = a.show === true;
+      if (!show && n >= store.colCount) fail("At least one column must stay visible.");
+      const what = n === 1 ? `column ${colToName(at)}` : `columns ${colToName(at)}-${colToName(at + n - 1)}`;
+      return { summary: `${show ? "Show" : "Hide"} ${what}`, run: (store) => store.setHidden("col", at, n, !show) };
+    }
+    case "find_and_replace": {
+      const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
+      const replacement = a.replace === undefined || a.replace === null ? fail("replace is missing; use an empty text to remove what is found.") : String(a.replace);
+      const target = a.range === undefined || a.range === null || a.range === "" ? undefined : range(a.range);
+      const opts = { matchCase: a.match_case === true, formulas: a.include_formulas === true, range: target };
+      const n = store.replaceAll(find, replacement, { ...opts, dryRun: true });
+      if (!n) fail(`No cell${target ? ` in ${rangeToA1(target)}` : ""} contains ${quote(find)}${opts.formulas ? "" : " outside formulas"}.`);
+      return {
+        summary: `Replace ${quote(find)} with ${replacement ? quote(replacement) : "nothing"} in ${lines(n, "cell")}${target ? ` of ${rangeToA1(target)}` : ""}`,
+        run: (store) => void store.replaceAll(find, replacement, opts),
+      };
+    }
+    case "duplicate_sheet": {
+      const name = typeof a.name === "string" ? a.name.trim().slice(0, 60) : "";
+      const source = store.sheets.find((t) => t.id === store.activeSheet);
+      return {
+        summary: `Copy the tab ${quote(source?.name ?? "")}${name ? ` as ${quote(name)}` : ""}`,
+        // The user stays on the tab they were working in.
+        run: (store) => void store.duplicateSheet(store.activeSheet, name || undefined, false),
+      };
+    }
+    case "set_sheet_color": {
+      const raw = String(a.color ?? "").trim();
+      const color = raw.toLowerCase() === "none" ? null : hex(raw, "color");
+      return { summary: color ? `Colour this tab ${color}` : "Remove this tab's colour", run: (store) => store.setSheetColor(store.activeSheet, color) };
+    }
     case "add_sheet": {
       const name = typeof a.name === "string" ? a.name.trim().slice(0, 60) : "";
       return {
@@ -406,6 +447,18 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
     default:
       return fail(`Unknown tool "${call.name}".`);
   }
+}
+
+/** Sorted numbers as short runs: 2, 5-9, 12. */
+function spans(list: number[], name: (n: number) => string): string {
+  const out: string[] = [];
+  for (let i = 0; i < list.length; ) {
+    let j = i;
+    while (j + 1 < list.length && list[j + 1] === list[j]! + 1) j++;
+    out.push(j > i ? `${name(list[i]!)}-${name(list[j]!)}` : name(list[i]!));
+    i = j + 1;
+  }
+  return out.slice(0, 20).join(", ") + (out.length > 20 ? ", …" : "");
 }
 
 /** One cell as the model reads it: what was typed, what it shows, and what a broken formula used to say. */
@@ -468,6 +521,9 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
     const bad = errors.filter((e) => e.sheetId === t.id).length;
     const notes = [
       t.frozen ? `top ${lines(t.frozen, "row")} frozen` : "",
+      t.hiddenRows?.length ? `hidden rows ${spans(t.hiddenRows.map((r) => r + 1), String)}` : "",
+      t.hiddenCols?.length ? `hidden columns ${spans(t.hiddenCols, colToName)}` : "",
+      t.color ? `tab colour ${t.color}` : "",
       t.filter ? `filter on ${rangeToA1(t.filter.range)}${Object.keys(t.filter.hide).length ? ` hiding ${Object.entries(t.filter.hide).map(([c, v]) => `${v.map((x) => quote(x || "(blank)")).join(", ")} in ${colToName(Number(c))}`).join("; ")}` : ""}` : "",
     ].filter(Boolean);
     return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;

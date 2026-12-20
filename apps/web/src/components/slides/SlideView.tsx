@@ -38,6 +38,7 @@ export function textCss(el: SlideElement, master: MasterSlide): React.CSSPropert
     fontSize: t.fontSize,
     fontWeight: t.bold ? 700 : 400,
     fontStyle: t.italic ? "italic" : "normal",
+    textDecoration: [t.underline && "underline", t.strike && "line-through"].filter(Boolean).join(" ") || undefined,
     textAlign: t.align,
     lineHeight: LINE_HEIGHT,
     whiteSpace: "pre-wrap",

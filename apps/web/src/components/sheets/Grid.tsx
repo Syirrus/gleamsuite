@@ -112,18 +112,21 @@ export function Grid({ store }: { store: SheetStore }) {
 
   const rowCount = store.rowCount;
   const colCount = store.colCount;
+  const hiddenCols = store.hiddenCols;
   const metrics = React.useMemo<Metrics>(() => {
     const widths = store.widths;
     const offsets = new Array<number>(colCount + 1);
     let x = 0;
     for (let c = 0; c < colCount; c++) {
       offsets[c] = x;
+      // A hidden column takes no room.
+      if (hiddenCols.has(c)) continue;
       x += resizing?.col === c ? resizing.width : (widths.get(c) ?? DEFAULT_COL_W);
     }
     offsets[colCount] = x;
     return { offsets, totalW: x, totalH: (rowCount - hidden.length) * ROW_H, rowCount, colCount, hidden, frozen };
     // layoutV invalidates the widths read from the store.
-  }, [store, layoutV, rowCount, colCount, resizing, hidden, frozen]);
+  }, [store, layoutV, rowCount, colCount, resizing, hidden, hiddenCols, frozen]);
   const metricsRef = React.useRef(metrics);
   metricsRef.current = metrics;
 
@@ -321,6 +324,7 @@ export function Grid({ store }: { store: SheetStore }) {
     window.addEventListener("mouseup", up);
   };
 
+  const pasteValues = React.useRef(false);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget || store.editing) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -365,6 +369,13 @@ export function Grid({ store }: { store: SheetStore }) {
         else if (mod && key === "i") store.toggleStyle("italic");
         else if (mod && key === "u") store.toggleStyle("underline");
         else if (mod && key === "a") selectAll();
+        else if (mod && !shift && key === ";") store.insertToday();
+        else if (mod && key === "h") store.setReplaceOpen(true);
+        else if (mod && shift && key === "v") {
+          // The paste that follows takes values only; the browser still delivers it.
+          pasteValues.current = true;
+          handled = false;
+        }
         else if (!mod && !e.altKey && e.key.length === 1 && !store.readOnly) store.startEdit(e.key);
         else handled = false;
       }
@@ -384,9 +395,11 @@ export function Grid({ store }: { store: SheetStore }) {
     store.clearRange();
   };
   const onPaste = (e: React.ClipboardEvent) => {
+    const valuesOnly = pasteValues.current;
+    pasteValues.current = false;
     if (store.editing || isField(e.target)) return;
     e.preventDefault();
-    store.pasteFrom(e.clipboardData);
+    store.pasteFrom(e.clipboardData, valuesOnly);
   };
 
   const frozenH = rowTop(metrics, frozen);
@@ -471,13 +484,17 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, pinne
   const range = store.range;
   const { offsets } = metrics;
   const cols: React.ReactNode[] = [];
+  const hiddenCols = store.hiddenCols;
   for (let c = view.c0; c <= view.c1 && c < metrics.colCount; c++) {
+    if (hiddenCols.has(c)) continue;
     cols.push(
       <div
         key={c}
         role="columnheader"
         aria-colindex={c + 1}
         className="gs-head"
+        // A column letter that follows hidden columns is marked, so the gap can be seen.
+        data-gap-col={c > 0 && hiddenCols.has(c - 1) ? true : undefined}
         data-on={c >= range.c1 && c <= range.c2}
         style={{ left: HEAD_W + offsets[c]!, width: offsets[c + 1]! - offsets[c]!, height: HEAD_H, top: 0 }}
         onMouseDown={(e) => onColumn(e, c)}
@@ -556,6 +573,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
   const rules = store.rules;
   const filter = store.filter;
   const validations = store.validations;
+  const hiddenCols = store.hiddenCols;
   const extras: React.ReactNode[] = [];
   /** A small button at the right edge of a cell that opens the filter of its column or the choices of its list. */
   const cellButton = (r: number, c: number, kind: PopupTarget["kind"], on: boolean) => (
@@ -589,6 +607,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
     if (store.isHidden(r)) continue;
     let cells: React.ReactNode[] | null = null;
     for (let c = view.c0; c <= c1; c++) {
+      if (hiddenCols.has(c)) continue;
       const data = store.getCell(r, c);
       const value = store.getValue(r, c);
       if (filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
@@ -661,6 +680,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
   const top = rowTop(metrics, view.r0);
   const height = rowTop(metrics, r1 + 1) - top;
   for (let c = view.c0; c <= c1; c++) {
+    if (hiddenCols.has(c)) continue;
     lines.push(<div key={c} className="gs-vline" style={{ left: offsets[c + 1]! - 1, top, height }} />);
   }
 

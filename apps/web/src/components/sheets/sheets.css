@@ -104,8 +104,12 @@
   display: none;
 }
 
-/* A row number that follows rows hidden by the filter. */
+/* A row number that follows rows hidden by the filter or by hand, and a column letter after hidden columns. */
 .gs-head[data-gap] {
   border-top: 2px solid var(--accent);
+  color: var(--accent);
+}
+.gs-head[data-gap-col] {
+  border-left: 2px solid var(--accent);
   color: var(--accent);
 }

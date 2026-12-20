@@ -1,7 +1,10 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ChevronDown, Mic, Paperclip, Sparkles, Square, X } from "lucide-react";
+import {
+  ArrowRight, Ban, Check, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
+  Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+} from "lucide-react";
 import { ASK_USER_TOOL, CANNOT_DO_TOOL, READ_RESULT_TOOL, isReadTool, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Select, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -10,6 +13,7 @@ import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
+import { mod } from "./Shortcuts";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
 
@@ -54,8 +58,8 @@ function Thinking({ text, active }: { text: string; active: boolean }) {
   }, [open]);
   const line = headline(text);
   return (
-    <div className="gs-rise mb-2 rounded-lg border border-border bg-surface-2 text-xs text-muted">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left">
+    <div className="text-xs text-muted">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors hover:text-text">
         <span className={cn("size-1.5 shrink-0 rounded-full bg-accent", active && "gs-pulse")} />
         <span className={cn("shrink-0 font-medium text-text", active && "gs-shimmer")}>{active ? "Thinking" : "Thought"}</span>
         <span className="relative min-w-0 flex-1 overflow-hidden">
@@ -102,6 +106,260 @@ function Thinking({ text, active }: { text: string; active: boolean }) {
 }
 const AUTO_KEY = "gleamsuite.ai.autoApply";
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One digit on a tile, flipping down to the new figure when it changes, like a split-flap clock. */
+function FlipNumber({ value }: { value: number }) {
+  const digits = String(Math.min(9999, Math.max(0, Math.round(value)))).padStart(2, "0").split("");
+  return (
+    <span className="inline-flex gap-px" aria-hidden>
+      {digits.map((d, i) => (
+        <span key={digits.length - i} className="gs-flap">
+          <span key={d} className="gs-flip">
+            {d}
+          </span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** How fast the model writes, in tokens per second, on flip tiles. */
+function SpeedBadge({ rate }: { rate: number }) {
+  return (
+    <span
+      className="gs-rise inline-flex shrink-0 items-center gap-1"
+      title="How fast the model writes, in tokens per second: estimated while it writes, then counted at the end of each step"
+    >
+      <FlipNumber value={rate} />
+      <span className="text-[10px] tracking-wide">tok/s</span>
+      <span className="sr-only">{Math.round(rate)} tokens per second</span>
+    </span>
+  );
+}
+
+/** One thing the assistant did on the way: a step, a note about what was sent, or a step it got wrong and redid. */
+interface StepLine {
+  kind: "step" | "note" | "retry";
+  text: string;
+  detail?: string;
+}
+
+/** Something to read after the reply: a warning, or why the request failed. */
+interface Notice {
+  kind: "warn" | "error";
+  text: string;
+}
+
+/** A hand-off carries material after the request; the bubble names it instead of showing it. */
+function splitRequest(text: string): { request: string; material: boolean } {
+  const cut = text.indexOf("<handoff_material>");
+  return { request: (cut >= 0 ? text.slice(0, cut) : text).trim(), material: cut >= 0 };
+}
+
+/** The request being worked on, as the user sent it; an answer to a question shows the question it answers. */
+function RequestBubble({ text, answering }: { text: string; answering: string | null }) {
+  const { request, material } = splitRequest(text);
+  const long = request.length > 320 || request.split("\n").length > 6;
+  const [open, setOpen] = React.useState(false);
+  return (
+    <div className="gs-rise flex flex-col items-end gap-1">
+      {answering && <p className="line-clamp-2 max-w-[90%] text-right text-xs text-muted">Your answer to “{answering}”</p>}
+      <div className="max-w-[90%] rounded-2xl rounded-br-md bg-accent/10 px-3 py-2 text-sm leading-relaxed text-text">
+        <p className={cn("whitespace-pre-wrap break-words", long && !open && "line-clamp-6")}>{request || "Work handed over from Drive"}</p>
+        {material && <p className="mt-1 text-xs text-muted">With material handed over from Drive</p>}
+        {long && (
+          <button type="button" onClick={() => setOpen((o) => !o)} className="mt-1 text-xs font-medium text-accent hover:underline">
+            {open ? "Show less" : "Show all"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the assistant did, as a timeline. It stays open while the assistant works, ending with what it is doing now;
+ * afterwards it folds to one line, such as "Done in 0:41 · 7 steps", that opens again on a click.
+ */
+function StepList({
+  steps, running, ended, clock, now, edit, rate,
+}: {
+  /** Tokens per second, when known. */
+  rate: number | null;
+  steps: StepLine[];
+  running: boolean;
+  ended: "done" | "stopped" | "failed" | null;
+  clock: string;
+  /** What it is doing at this moment, when the reasoning box above does not already say so. */
+  now: string | null;
+  edit: string | null;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const shown = running || open;
+  const count = steps.filter((s) => s.kind === "step").length;
+  const title = running ? "Working" : ended === "stopped" ? `Stopped after ${clock}` : ended === "failed" ? `Failed after ${clock}` : `Done in ${clock}`;
+  const body = steps.length > 0 || (running && !!now);
+  return (
+    <div className="text-xs text-muted">
+      <button
+        type="button"
+        aria-expanded={body ? shown : undefined}
+        disabled={running || !body}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors enabled:hover:text-text disabled:cursor-default"
+      >
+        {running ? (
+          <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
+        ) : ended === "done" ? (
+          <Check size={13} strokeWidth={2.5} className="gs-pop -mx-px shrink-0 text-accent" />
+        ) : (
+          <span className={cn("size-1.5 shrink-0 rounded-full", ended === "failed" ? "bg-danger" : "bg-muted")} />
+        )}
+        <span className="shrink-0 font-medium text-text">{title}</span>
+        <span className="min-w-0 flex-1 truncate tabular-nums">{running ? clock : count ? `· ${plural(count, "step")}` : ""}</span>
+        {rate !== null && rate > 0 && <SpeedBadge rate={rate} />}
+        {!running && body && <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />}
+      </button>
+      {body && (
+        <div className={cn("gs-collapse", shown && "gs-open")}>
+          <div>
+            <ol className="relative space-y-1.5 px-2.5 pb-2.5 pt-0.5 before:absolute before:top-2 before:bottom-3 before:left-[1.03rem] before:w-px before:bg-border">
+              {steps.map((s, i) => (
+                <li key={i} className="gs-rise relative flex gap-2.5">
+                  <span className="relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center bg-surface-2">
+                    {s.kind === "retry" ? (
+                      <RotateCcw size={10} strokeWidth={2.5} />
+                    ) : s.kind === "note" ? (
+                      <span className="size-1.5 rounded-full border border-muted" />
+                    ) : (
+                      <span className="size-1.5 rounded-full bg-accent/70" />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words leading-[1.125rem]">
+                    {s.text}
+                    {s.detail && <span className="block opacity-75">{s.detail}</span>}
+                  </span>
+                </li>
+              ))}
+              {running && now && (
+                <li key={`now-${now}`} className="gs-rise relative flex gap-2.5">
+                  <span className="relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center bg-surface-2">
+                    <span className="gs-pulse size-2 rounded-full border-[1.5px] border-accent" />
+                  </span>
+                  <span className="min-w-0 flex-1 leading-[1.125rem]">
+                    <span className="gs-shimmer font-medium">{now}</span>
+                    {edit && (
+                      <pre className="gs-fade-top mt-1 max-h-28 overflow-hidden whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-2 font-sans text-[11px] leading-snug">
+                        {readable(edit).slice(-600)}
+                      </pre>
+                    )}
+                  </span>
+                </li>
+              )}
+            </ol>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A question the assistant asked instead of guessing. Each choice is a card that sends itself; any answer can be typed. */
+function QuestionCard({ text, options, onPick }: { text: string; options: string[]; onPick: (answer: string) => void }) {
+  const [picked, setPicked] = React.useState<string | null>(null);
+  return (
+    <section aria-label="Question from the assistant" className="gs-ask rounded-xl border border-accent/50 bg-accent/5 p-3">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-accent">
+        <MessageCircleQuestionMark size={14} /> Question
+      </p>
+      <p className="mt-1.5 break-words text-sm leading-relaxed text-text">{text}</p>
+      {options.length > 0 && (
+        <div className="mt-3 flex flex-col gap-1.5">
+          {options.map((o, i) => (
+            <button
+              key={o}
+              type="button"
+              disabled={picked !== null}
+              onClick={() => {
+                setPicked(o);
+                onPick(o);
+              }}
+              style={{ animationDelay: `${140 + i * 70}ms` }}
+              className={cn(
+                "gs-rise group flex w-full items-start gap-2 rounded-lg border bg-surface px-3 py-2 text-left text-sm leading-snug text-text",
+                "transition-[background-color,border-color,opacity,transform] duration-150 active:scale-[0.99]",
+                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                picked === o ? "border-accent bg-accent/10" : "border-border enabled:hover:border-accent/60 enabled:hover:bg-accent/5",
+                picked !== null && picked !== o && "opacity-50",
+              )}
+            >
+              <span className="min-w-0 flex-1 break-words">{o}</span>
+              <ArrowRight
+                size={14}
+                className="mt-[3px] shrink-0 -translate-x-1 text-accent opacity-0 transition duration-150 group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100"
+              />
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-2.5 text-xs text-muted">{options.length ? "Or write your own answer in the box above." : "Write your answer in the box above."}</p>
+    </section>
+  );
+}
+
+/** A list of changes in a card: proposed and waiting, or already applied. */
+function ChangesCard({ items, applied, note }: { items: string[]; applied: boolean; note: string }) {
+  return (
+    <section className="gs-rise overflow-hidden rounded-xl border border-border bg-surface">
+      <header className="flex items-center gap-1.5 border-b border-border bg-surface-2 px-3 py-2 text-xs">
+        {applied && <CircleCheck size={13} className="gs-pop shrink-0 text-accent" />}
+        <span className="font-medium text-text">{applied ? `Applied ${plural(items.length, "change")}` : "Proposed changes"}</span>
+        <span className="ml-auto text-right text-muted">{note}</span>
+      </header>
+      <ol className="divide-y divide-border">
+        {items.map((item, i) => (
+          <li key={i} className={cn("gs-rise flex gap-2.5 px-3 py-2 text-sm leading-snug", applied && "text-muted")}>
+            <span className="mt-px flex size-[1.125rem] shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] tabular-nums text-muted">
+              {applied ? <Check size={11} strokeWidth={2.5} className="text-accent" /> : i + 1}
+            </span>
+            <span className="min-w-0 break-words">{item}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Earlier requests in this conversation, folded away above the latest one. */
+function EarlierTurns({ turns }: { turns: Turn[] }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <div className="text-xs text-muted">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex items-center gap-1 transition-colors hover:text-text">
+        <ChevronRight size={13} className={cn("transition-transform duration-200", open && "rotate-90")} />
+        Earlier in this conversation · {turns.length}
+      </button>
+      <div className={cn("gs-collapse", open && "gs-open")}>
+        <div>
+          <ol className="mt-1.5 ml-1.5 space-y-1.5 border-l border-border pl-3">
+            {turns.map((t, i) => {
+              const { request } = splitRequest(t.ask);
+              return (
+                <li key={i} className="break-words">
+                  <span className="text-text">{request.length > 140 ? `${request.slice(0, 140)}…` : request}</span>
+                  {t.proposed.length > 0 && ` · ${plural(t.proposed.length, "change")} ${t.outcome === "pending" ? "not applied" : t.outcome}`}
+                  {t.question && " · asked you a question"}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** One finished exchange with the assistant, kept so the next request can build on it. */
 interface Turn {
   ask: string;
@@ -139,6 +397,9 @@ const flat = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
 const readable = (json: string) => json.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "  ");
 
 const MAX_AGENT_ROUNDS = 8;
+
+/** How far, in pixels, text fades out at an edge of the results. */
+const FADE = 40;
 
 const MAX_REFS = 8;
 
@@ -225,7 +486,14 @@ export function AIPanel({
   const [task, setTask] = React.useState<AITaskDef>(tasks[0]!);
   /** "agent" = the assistant that proposes edits; otherwise one of the single-answer tasks. */
   const [mode, setMode] = React.useState<"agent" | "task">(agent ? "agent" : "task");
-  const [activity, setActivity] = React.useState<string[]>([]);
+  /** What the assistant did on the way, shown as a timeline. */
+  const [activity, setActivity] = React.useState<StepLine[]>([]);
+  /** Warnings and failures, shown after the reply. */
+  const [notices, setNotices] = React.useState<Notice[]>([]);
+  /** The request being worked on, and the question it answers when it is an answer. */
+  const [asked, setAsked] = React.useState<{ text: string; answering: string | null } | null>(null);
+  /** Changes applied or thrown away from this run, so the outcome stays in view. */
+  const [settled, setSettled] = React.useState<{ kind: "applied" | "discarded"; items: string[] } | null>(null);
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
   const form = React.useRef<HTMLFormElement>(null);
@@ -249,6 +517,8 @@ export function AIPanel({
   const [running, setRunning] = React.useState(false);
   const [sendImages, setSendImages] = React.useState(true);
   /** What the model is doing right now, so a long step never looks frozen. */
+  /** How fast the model writes, in tokens per second: live while a step streams, then the run's average. */
+  const [rate, setRate] = React.useState<number | null>(null);
   const [live, setLive] = React.useState<{ step: number; thinking: string; edit: { name: string; text: string } | null } | null>(null);
   const [elapsed, setElapsed] = React.useState(0);
   /** Parts of the request the model said it cannot do. */
@@ -326,6 +596,42 @@ export function AIPanel({
   /** Tokens the conversation filled as of the last model turn. */
   const [used, setUsed] = React.useState(0);
   const abort = React.useRef<AbortController | null>(null);
+  /** Counts runs, so each run's parts start fresh: folded, unpicked. */
+  const [runId, setRunId] = React.useState(0);
+  /**
+   * The results scroll along as a run adds to them, and on through the end of the reply to the question or changes
+   * below it. Scrolling up, or clicking anything in them, lets go until the next request.
+   */
+  const feed = React.useRef<HTMLDivElement>(null);
+  /**
+   * Text fades out where it runs past either edge of the results, with a soft shadow there, as in Gemini. Both grow
+   * with how far there is to scroll, up to FADE pixels, so they ease in rather than switching on.
+   */
+  const edges = (el: HTMLElement) => {
+    const box = el.parentElement;
+    if (!box) return;
+    const above = Math.max(0, el.scrollTop);
+    const below = Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
+    box.style.setProperty("--gs-ft", `${Math.min(above, FADE)}px`);
+    box.style.setProperty("--gs-fb", `${Math.min(below, FADE)}px`);
+    box.style.setProperty("--gs-st", String(Math.min(above / FADE, 1)));
+    box.style.setProperty("--gs-sb", String(Math.min(below / FADE, 1)));
+  };
+  const feedInner = React.useRef<HTMLDivElement>(null);
+  const follow = React.useRef(true);
+  React.useEffect(() => {
+    const el = feed.current;
+    const content = feedInner.current;
+    if (!el || !content) return;
+    const watch = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight;
+      edges(el);
+    });
+    // The feed itself shrinks when the bar with Apply appears below it, so both are watched.
+    watch.observe(content);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
 
   React.useEffect(() => {
     api<AIPublicConfig>("/ai/config").then(setStatus).catch(() => setStatus(null));
@@ -339,13 +645,14 @@ export function AIPanel({
     if (agent.getImages && sendImages && !blind) images = await agent.getImages().catch(() => []);
     const earlier = history(turns);
     const messages: AIAgentMessage[] = [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
-    if (images.length) setActivity((a) => [...a, images.length === 1 ? "Sent a picture" : `Sent ${images.length} pictures`]);
+    if (images.length) setActivity((a) => [...a, { kind: "note", text: images.length === 1 ? "Sent a picture of the file" : `Sent ${images.length} pictures` }]);
     const sent = refInfo.filter((r) => r.readable && r.words > 0);
-    if (sent.length) setActivity((a) => [...a, `Sent as reference: ${sent.map((r) => r.name).join(", ")}`]);
+    if (sent.length) setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${sent.map((r) => r.name).join(", ")}` }]);
     const proposed = record.proposed;
     let said = "";
     let verified = false;
     let limit = MAX_AGENT_ROUNDS;
+    const written = { tokens: 0, seconds: 0 };
     for (let round = 0; round < limit; round++) {
       const before = said ? `${said}\n\n` : "";
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
@@ -357,6 +664,7 @@ export function AIPanel({
             onDelta: (t) => setOutput(before + t),
             onThinking: (t) => setLive((l) => (l ? { ...l, thinking: t } : l)),
             onEditing: (name, text) => setLive((l) => (l ? { ...l, edit: { name, text } } : l)),
+            onRate: (r) => setRate(r),
           },
         );
       let step;
@@ -368,10 +676,15 @@ export function AIPanel({
         messages[earlier.length] = { role: "user", content: instruction };
         images = [];
         setOutput("");
-        setActivity((a) => [...a, `The model did not accept the picture (${errorMessage(err)}). Continuing without it.`]);
+        setActivity((a) => [...a, { kind: "note", text: "Continued without the picture", detail: `The model did not accept it: ${errorMessage(err)}` }]);
         step = await ask();
       }
       if (step.usage) setUsed(step.usage.inputTokens + step.usage.outputTokens);
+      if (step.generation) {
+        written.tokens += step.generation.tokens;
+        written.seconds += step.generation.seconds;
+        setRate(written.tokens / written.seconds);
+      }
       if (step.text.trim()) said = before + step.text.trim();
       record.said = said;
       setOutput(said);
@@ -393,7 +706,7 @@ export function AIPanel({
             role: "user",
             content: `${report}\n\nCompare this with the request. If a formula shows an error or a value that cannot be right, propose the corrections now, all in this one turn. Leave alone what is already right. If it is fine, reply with one short sentence and call no tools.`,
           });
-          setActivity((a) => [...a, "Checked what its formulas would show"]);
+          setActivity((a) => [...a, { kind: "step", text: "Checked what its formulas would show" }]);
           continue;
         }
         // One look at the outcome for models that can see: a picture of the file with the edits applied.
@@ -415,7 +728,7 @@ export function AIPanel({
             "This picture shows the result with your proposed changes applied. Compare it with the request. If something is clearly wrong, such as overlapping or cut-off text or an element in the wrong place, propose the corrections now, all in this one turn. Leave alone what already looks right and what the request did not mention. If it is fine, reply with one short sentence and call no tools.",
           images: [picture],
         });
-        setActivity((a) => [...a, "Showed the model a picture of the result to check"]);
+        setActivity((a) => [...a, { kind: "step", text: "Looked at a picture of the result" }]);
         continue;
       }
       messages.push({ role: "assistant", content: step.text, toolCalls: step.toolCalls, providerData: step.providerData });
@@ -439,7 +752,7 @@ export function AIPanel({
           } else if (call.name === READ_RESULT_TOOL) {
             if (!agent.preview) throw new Error("A result preview is not available for this file.");
             result = proposed.length ? agent.preview(proposed.map((p) => p.call)).text : "Nothing is proposed yet, so the file is unchanged.";
-            setActivity((a) => [...a, "Checked the result of its proposed changes"]);
+            setActivity((a) => [...a, { kind: "step", text: "Checked the result of its changes" }]);
           } else if (isReadTool(call.name)) {
             // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
             result = HISTORY_TOOLS.includes(call.name) && config.module !== "drive" ? await readHistory(collab.fileId, call) : await agent.read(call);
@@ -457,7 +770,7 @@ export function AIPanel({
               : call.name === "list_versions" ? "Looked at the version history"
               : call.name === "read_version" ? `Read saved version ${String(call.arguments.version)}`
               : `Read ${String(what)}`;
-            setActivity((a) => [...a, did]);
+            setActivity((a) => [...a, { kind: "step", text: did }]);
           } else {
             const summary = agent.describe(call);
             const key = JSON.stringify([call.name, call.arguments]);
@@ -472,12 +785,13 @@ export function AIPanel({
           }
         } catch (err) {
           result = `Error: ${errorMessage(err)}`;
-          setActivity((a) => [...a, `The model made a mistake in a step (${call.name}) and was asked to correct it: ${errorMessage(err)}`]);
+          setActivity((a) => [...a, { kind: "retry", text: "Adjusted a step and tried again", detail: `“${errorMessage(err).replace(/^Error:\s*/, "")}”` }]);
         }
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
       }
     }
-    setActivity((a) => [...a, verified ? "Finished checking the result." : "Stopped after the step limit."]);
+    if (verified) setActivity((a) => [...a, { kind: "step", text: "Finished checking the result" }]);
+    else setNotices((n) => [...n, { kind: "warn", text: "The assistant stopped after the most steps one request may take. Ask again to carry on." }]);
   };
 
   const run = async (e: React.FormEvent) => {
@@ -489,11 +803,21 @@ export function AIPanel({
     setRunning(true);
     setOutput("");
     setActivity([]);
+    setNotices([]);
+    setSettled(null);
     setStaged([]);
     setLive(null);
     setEnded(null);
     setCannot([]);
+    setRate(null);
+    if (mode === "agent") {
+      setAsked({ text: instruction, answering: question?.text ?? null });
+      // The request moves from the box into the conversation; it comes back if the run fails or is stopped.
+      setInstruction("");
+    }
+    setRunId((n) => n + 1);
     setQuestion(null);
+    follow.current = true;
     abort.current = new AbortController();
     const record: { said: string; proposed: { call: AIToolCall; summary: string }[]; question?: string } = { said: "", proposed: [] };
     const asked = instruction;
@@ -507,7 +831,7 @@ export function AIPanel({
         // A handed-over request quotes the text it is about, not text to write, so there is nothing to check.
         const changed = record.proposed.length && !handed ? quoted(asked).filter((q) => !written.includes(flat(q))) : [];
         if (changed.length) {
-          setActivity((a) => [...a, `Check the wording: the text you put in quotation marks ("${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}") is not in the proposed changes word for word.`]);
+          setNotices((n) => [...n, { kind: "warn", text: `Check the wording: what you put in quotation marks (“${changed[0]!.slice(0, 60)}${changed[0]!.length > 60 ? "…" : ""}”) is not in the proposed changes word for word.` }]);
         }
         outcome = record.proposed.length ? "pending" : "none";
         const review = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call));
@@ -519,23 +843,23 @@ export function AIPanel({
             outcome = "applied";
             setStaged([]);
             setEnded(null);
-            setActivity((a) => [...a, `Applied ${record.proposed.length} ${record.proposed.length === 1 ? "change" : "changes"}: ${record.proposed.map((p) => p.summary).join("; ")}. Undo reverts them together.`]);
+            setSettled({ kind: "applied", items: record.proposed.map((p) => p.summary) });
           } catch (err) {
             toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
           }
         }
-        setInstruction("");
         return;
       }
       const extra = config.getInput(task);
       await runAI(task.id, { instruction, ...extra }, { fileId: collab.fileId, onDelta: setOutput, signal: abort.current.signal });
     } catch (err) {
+      if (mode === "agent") setInstruction((now) => (now.trim() ? now : asked));
       if ((err as Error).name === "AbortError") {
         if (mode === "agent") setEnded("stopped");
       } else {
         if (mode === "agent") {
           setEnded("failed");
-          setActivity((a) => [...a, errorMessage(err)]);
+          setNotices((n) => [...n, { kind: "error", text: errorMessage(err) }]);
         }
         toast(errorMessage(err), "error");
       }
@@ -552,25 +876,10 @@ export function AIPanel({
   };
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const phase = live?.edit
-    ? `Writing an edit (${live.edit.name || "tool"}), ${live.edit.text.length.toLocaleString()} characters`
-    : output && !live?.thinking
-      ? "Answering"
-      : live?.thinking
-        ? "Thinking"
-        : "Waiting for the model";
-  const verdict =
-    mode !== "agent" || running || !ended
-      ? null
-      : `${ended === "stopped" ? "Stopped. " : ended === "failed" ? "The request failed. " : ""}${
-          staged.length
-            ? `${staged.length} ${staged.length === 1 ? "change is" : "changes are"} proposed and ${staged.length === 1 ? "waits" : "wait"} for your approval. ${config.module === "drive" ? "Nothing has been changed yet." : "Nothing in the file has changed yet."}`
-            : config.module === "drive"
-              ? "No changes were proposed, so nothing has been changed."
-              : "No changes were proposed, so nothing in the file has changed."
-        }`;
-
-  const shortPhase = live?.edit ? "Writing changes" : phase;
+  const phase = live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
+  const now = phase === "Writing changes" || phase === "Waiting for the model" ? phase : null;
+  const shortPhase = phase;
   const stagedCount = staged.length;
   const asking = !!question;
   React.useEffect(() => {
@@ -584,6 +893,45 @@ export function AIPanel({
     };
   }, [controls]);
 
+  /** Empties the results: for a new conversation, or another task. */
+  const reset = () => {
+    setQuestion(null);
+    setOutput("");
+    setActivity([]);
+    setNotices([]);
+    setAsked(null);
+    setSettled(null);
+    setStaged([]);
+    setEnded(null);
+    setCannot([]);
+    setLive(null);
+  };
+  const newConversation = () => {
+    reset();
+    setTurns([]);
+    setUsed(0);
+  };
+  const applyStaged = async () => {
+    if (!agent) return;
+    const items = staged.map((s) => s.summary);
+    try {
+      await agent.apply(staged.map((s) => s.call));
+      window.dispatchEvent(new Event("gs:ai-applied"));
+      setStaged([]);
+      setSettled({ kind: "applied", items });
+      settle("applied");
+    } catch (err) {
+      toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
+    }
+  };
+  const discardStaged = () => {
+    setSettled({ kind: "discarded", items: staged.map((s) => s.summary) });
+    setStaged([]);
+    settle("discarded");
+  };
+  const earlier = turns.slice(0, running ? undefined : -1);
+  const nothing = config.module === "drive" ? "Nothing has changed." : "Nothing in the file has changed.";
+
   const unavailable = status && !status.configured;
   const full = status?.contextTokens ? Math.min(100, Math.round((used / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
@@ -595,9 +943,16 @@ export function AIPanel({
         <h2 className="flex items-center gap-2 text-sm font-semibold">
           <Sparkles size={15} className="gs-spark text-accent" /> AI assistant
         </h2>
-        <IconButton label="Close AI assistant" onClick={onClose}>
-          <X size={16} />
-        </IconButton>
+        <div className="flex items-center gap-0.5">
+          {mode === "agent" && (turns.length > 0 || asked) && !running && (
+            <IconButton label="New conversation" onClick={newConversation} className="gs-rise text-muted hover:text-text">
+              <SquarePen size={15} />
+            </IconButton>
+          )}
+          <IconButton label="Close AI assistant" onClick={onClose}>
+            <X size={16} />
+          </IconButton>
+        </div>
       </header>
 
       {!unavailable && (status?.contextTokens || used > 0) && (
@@ -649,9 +1004,7 @@ export function AIPanel({
                   setMode("task");
                   setTask(tasks.find((t) => t.id === e.target.value)!);
                 }
-                setOutput("");
-                setActivity([]);
-                setStaged([]);
+                reset();
               }}
             >
               {agent && <option value="agent">{config.module === "drive" ? "Assistant (works with your files)" : "Assistant (can edit this file)"}</option>}
@@ -670,31 +1023,15 @@ export function AIPanel({
                     : config.module === "docs"
                     ? "Tell the assistant what to change, for example: add a summary at the top"
                     : "Tell the assistant what to change, for example: put a total in D10" : task.placeholder}
-              value={instruction} onChange={(e) => setInstruction(e.target.value)} />
-            {mode === "agent" && status?.caps && !status.caps.tools && (
-              <p className="text-xs text-muted">
-                This model did not pass the tool test in AI settings, so it may not be able to propose edits. Summaries and drafts still work.
-              </p>
-            )}
-            {mode === "agent" && status?.simple && (
-              <p className="text-xs text-muted">Simple mode is on: the assistant has only its basic tools.</p>
-            )}
-            {mode === "agent" && agent?.getImages && blind && (
-              <p className="text-xs text-muted">Pictures are not sent: this model did not recognise the test picture in AI settings.</p>
-            )}
-            {mode === "agent" && agent?.getImages && !blind && (
-              <label className="flex items-center gap-2 text-xs text-muted">
-                <input
-                  type="checkbox"
-                  checked={sendImages}
-                  onChange={(e) => {
-                    setSendImages(e.target.checked);
-                    localStorage.setItem(IMAGES_KEY, e.target.checked ? "on" : "off");
-                  }}
-                />
-                {agent.imagesLabel ?? "Show the model a picture"} (needs a vision model)
-              </label>
-            )}
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              onKeyDown={(e) => {
+                // Cmd+Enter or Ctrl+Enter sends, as the Ask button does.
+                if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                if (!running && instruction.trim()) form.current?.requestSubmit();
+              }}
+            />
             <div className="flex items-center gap-2">
               {running ? (
                 // The key keeps this from being the same element as the Ask button: otherwise the click that
@@ -710,7 +1047,7 @@ export function AIPanel({
                   <Square size={13} /> Stop
                 </Button>
               ) : (
-                <Button key="ask" type="submit" variant="primary" disabled={!instruction.trim()}>
+                <Button key="ask" type="submit" variant="primary" disabled={!instruction.trim()} title={`Send (${mod("Enter")})`}>
                   {mode === "agent" ? "Ask" : "Generate"}
                 </Button>
               )}
@@ -727,7 +1064,7 @@ export function AIPanel({
               )}
               {status?.model && <span className="truncate text-xs text-muted">{status.model}</span>}
             </div>
-            {mode === "agent" && status?.refsAllowed !== false && (
+            {mode === "agent" && status?.refsAllowed !== false && refInfo.length > 0 && (
               <div className="space-y-1 text-xs text-muted">
                 {refInfo.length > 0 && (
                   <>
@@ -757,162 +1094,182 @@ export function AIPanel({
                     </p>
                   </>
                 )}
-                {!running && (
-                  <button type="button" className="inline-flex items-center gap-1 underline hover:text-text" onClick={() => setPicking(true)}>
-                    <Paperclip size={12} /> Attach other files as reference
-                  </button>
-                )}
               </div>
             )}
             {mode === "agent" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                <label className={agent?.alwaysReview ? "hidden" : "flex items-center gap-2"}>
-                  <input
-                    type="checkbox"
-                    checked={autoApply}
-                    onChange={(e) => {
-                      setAutoApply(e.target.checked);
-                      localStorage.setItem(AUTO_KEY, e.target.checked ? "on" : "off");
-                    }}
-                  />
-                  Apply changes without asking me
-                </label>
-                {turns.length > 0 && !running && (
-                  <button
-                    type="button"
-                    className="underline hover:text-text"
-                    onClick={() => {
-                      setTurns([]);
-                      setUsed(0);
-                      setQuestion(null);
-                      setOutput("");
-                      setActivity([]);
-                      setStaged([]);
-                      setEnded(null);
-                      setCannot([]);
-                    }}
-                  >
-                    New conversation
+              // The quiet options, one to a line: what goes along with the request, then how its changes are applied.
+              <div className="flex flex-col items-start gap-1.5 text-xs text-muted">
+                {status?.refsAllowed !== false && (
+                  <button type="button" disabled={running} className="inline-flex items-center gap-1.5 transition-colors hover:text-text disabled:opacity-50" onClick={() => setPicking(true)}>
+                    <Paperclip size={12} className="mx-px" /> Attach reference files
                   </button>
                 )}
+                {agent?.getImages && !blind && (
+                  <label className="flex cursor-pointer items-start gap-1.5 transition-colors hover:text-text">
+                    <input
+                      type="checkbox"
+                      className="mt-px accent-accent"
+                      checked={sendImages}
+                      onChange={(e) => {
+                        setSendImages(e.target.checked);
+                        localStorage.setItem(IMAGES_KEY, e.target.checked ? "on" : "off");
+                      }}
+                    />
+                    <span>{agent.imagesLabel ?? "Show the model a picture"} (needs a vision model)</span>
+                  </label>
+                )}
+                {!agent?.alwaysReview && (
+                  <label className="flex cursor-pointer items-center gap-1.5 transition-colors hover:text-text">
+                    <input
+                      type="checkbox"
+                      className="accent-accent"
+                      checked={autoApply}
+                      onChange={(e) => {
+                        setAutoApply(e.target.checked);
+                        localStorage.setItem(AUTO_KEY, e.target.checked ? "on" : "off");
+                      }}
+                    />
+                    Apply changes without asking
+                  </label>
+                )}
               </div>
             )}
-          </form>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {running && mode === "agent" && (
-              <p className="mb-2 flex items-center gap-2 text-xs text-muted" role="status">
-                <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
-                <span className="min-w-0 break-words">
-                  Step {live?.step ?? 1} of up to {MAX_AGENT_ROUNDS} · <span className="tabular-nums">{clock}</span> · {phase}
-                </span>
+            {mode === "agent" && status?.caps && !status.caps.tools && (
+              <p className="text-xs text-muted">
+                This model did not pass the tool test in AI settings, so it may not be able to propose edits. Summaries and drafts still work.
               </p>
             )}
-            {running && live?.edit && (
-              <pre className="gs-rise mb-2 max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-2 p-2 font-sans text-xs text-muted">
-                {readable(live.edit.text).slice(-700)}
-              </pre>
+            {mode === "agent" && status?.simple && (
+              <p className="text-xs text-muted">Simple mode is on: the assistant has only its basic tools.</p>
             )}
-            {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-            {mode === "agent" && turns.length > (running ? 0 : 1) && (
-              <details className="mb-2 text-xs text-muted">
-                <summary className="cursor-pointer select-none">
-                  Earlier in this conversation ({turns.length - (running ? 0 : 1)})
-                </summary>
-                <ol className="mt-1 list-decimal space-y-1 pl-5">
-                  {turns.slice(0, running ? undefined : -1).map((t, i) => (
-                    <li key={i} className="break-words">
-                      {t.ask.length > 140 ? `${t.ask.slice(0, 140)}…` : t.ask}
-                      {t.proposed.length > 0 && ` (${t.proposed.length} ${t.proposed.length === 1 ? "change" : "changes"}, ${t.outcome === "pending" ? "not applied" : t.outcome})`}
-                    </li>
-                  ))}
-                </ol>
-              </details>
+            {mode === "agent" && agent?.getImages && blind && (
+              <p className="text-xs text-muted">Pictures are not sent: this model did not recognise the test picture in AI settings.</p>
             )}
-            {question && !running && (
-              <div className="gs-rise mb-3 rounded-lg border border-accent bg-accent/5 p-2.5 text-sm">
-                <p className="mb-1 text-xs font-medium text-muted">The assistant needs to know</p>
-                <p className="break-words">{question.text}</p>
-                {question.options.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {question.options.map((o) => (
-                      <Button
-                        key={o}
-                        onClick={() => {
-                          // Picking an answer sends it: the box is filled, then the form is submitted once it holds the text.
-                          setInstruction(o);
-                          setTimeout(() => form.current?.requestSubmit(), 0);
-                        }}
-                      >
-                        {o}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                <p className="mt-2 text-xs text-muted">{question.options.length ? "Pick one to send it, or type your own answer above and press Ask." : "Type your answer above, then press Ask."}</p>
-              </div>
-            )}
-            {verdict && !question && <p className="mb-2 text-sm font-medium">{verdict}</p>}
-            {cannot.length > 0 && (
-              <div className="gs-rise mb-3 rounded-lg border border-border bg-surface-2 p-2.5 text-sm">
-                <p className="mb-1 text-xs font-medium text-muted">The assistant cannot do this yet</p>
-                {cannot.map((reason, i) => (
-                  <p key={i} className="break-words">
-                    {reason}
-                  </p>
-                ))}
-              </div>
-            )}
-            {activity.length > 0 && (
-              <ul className="mb-2 space-y-0.5 text-xs text-muted">
-                {activity.map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-            )}
-            {staged.length > 0 && (
-              <div className="gs-rise mb-3 overflow-hidden rounded-lg border border-border">
-                <p className="border-b border-border bg-surface-2 px-2.5 py-1.5 text-xs font-medium text-muted">
-                  Proposed changes{running ? "" : " (not applied yet)"}
+          </form>
+          <div className="gs-edges flex min-h-0 flex-1 flex-col">
+          <div
+            ref={feed}
+            // Only the reader lets go, never the panel's own scrolling: a scroll event can arrive after more content
+            // has landed and look like a step away from the bottom. Coming back to the bottom picks it up again.
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) follow.current = true;
+              edges(el);
+            }}
+            onWheel={(e) => {
+              if (e.deltaY < 0) follow.current = false;
+            }}
+            onTouchMove={() => {
+              follow.current = false;
+            }}
+            onPointerDown={() => {
+              follow.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (["ArrowUp", "PageUp", "Home"].includes(e.key)) follow.current = false;
+            }}
+            className="gs-edges-scroll min-h-0 flex-1 overflow-y-auto"
+          >
+            <div ref={feedInner} className="space-y-3 p-3">
+              <span className="sr-only" role="status">
+                {running ? phase : ""}
+              </span>
+              {mode === "agent" && earlier.length > 0 && <EarlierTurns turns={earlier} />}
+              {mode === "agent" && asked && <RequestBubble key={`ask-${runId}`} text={asked.text} answering={asked.answering} />}
+              {mode === "agent" && asked && (running || ended) && (
+                <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
+                  {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} rate={rate} />
+                </div>
+              )}
+              {mode === "task" && running && !output && (
+                <p className="gs-rise flex items-center gap-2 text-xs text-muted">
+                  <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
+                  <span className="gs-shimmer font-medium">Writing</span>
                 </p>
-                <ol className="list-decimal space-y-1 py-2 pl-8 pr-2.5 text-sm">
-                  {staged.map((s, i) => (
-                    <li key={i} className="break-words">
-                      {s.summary}
-                    </li>
+              )}
+              {output && (
+                <div className="gs-rise text-sm">
+                  <StreamedMarkdown text={output} streaming={running} />
+                </div>
+              )}
+              {mode === "agent" && cannot.length > 0 && (
+                <section className="gs-rise rounded-xl border border-border bg-surface-2 p-3 text-sm">
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
+                    <Ban size={13} /> Not possible yet
+                  </p>
+                  {cannot.map((reason, i) => (
+                    <p key={i} className="mt-1.5 break-words leading-relaxed">
+                      {reason}
+                    </p>
                   ))}
-                </ol>
-              </div>
-            )}
-            {output ? (
-              <>
-                {verdict && <p className="mb-1 text-xs text-muted">What the model said:</p>}
-                <StreamedMarkdown text={output} streaming={running} />
-              </>
-            ) : staged.length > 0 ? null : (
-              <p className="text-sm text-muted">{running ? (mode === "agent" ? "" : "Thinking...") : verdict ? "" : mode === "agent" ? "The assistant lists the changes it wants to make. Nothing changes until you apply them." : "The answer appears here. You decide whether it goes into the file."}</p>
-            )}
+                </section>
+              )}
+              {mode === "agent" && staged.length > 0 && (
+                <ChangesCard items={staged.map((s) => s.summary)} applied={false} note={running ? "" : "Not applied yet"} />
+              )}
+              {mode === "agent" && settled?.kind === "applied" && <ChangesCard items={settled.items} applied note={settled.items.length === 1 ? "Undo reverts it" : "Undo reverts them together"} />}
+              {mode === "agent" && settled?.kind === "discarded" && (
+                <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
+                  <X size={13} className="shrink-0" /> Discarded {plural(settled.items.length, "proposed change")}. {nothing}
+                </p>
+              )}
+              {mode === "agent" && question && !running && (
+                <QuestionCard
+                  key={`q-${runId}`}
+                  text={question.text}
+                  options={question.options}
+                  onPick={(answer) => {
+                    // Picking an answer sends it: the box is filled, then the form is submitted once it holds the text.
+                    setInstruction(answer);
+                    setTimeout(() => form.current?.requestSubmit(), 0);
+                  }}
+                />
+              )}
+              {mode === "agent" && !running && ended && !staged.length && !settled && !question && !notices.length && !cannot.length && (
+                <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
+                  <CircleCheck size={13} className="shrink-0" /> No changes proposed. {nothing}
+                </p>
+              )}
+              {notices.map((n, i) => (
+                <p
+                  key={i}
+                  role={n.kind === "error" ? "alert" : undefined}
+                  className={cn(
+                    "gs-rise flex gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
+                    n.kind === "error" ? "border-danger/40 bg-danger/5 text-danger" : "border-border bg-surface-2 text-text",
+                  )}
+                >
+                  {n.kind === "error" ? <CircleExclamationPoint size={14} className="mt-px shrink-0" /> : <TriangleExclamationPoint size={14} className="mt-px shrink-0 text-muted" />}
+                  <span className="min-w-0 break-words">{n.text}</span>
+                </p>
+              ))}
+              {!running && !output && !asked && (
+                <div className="gs-rise flex flex-col items-center px-4 pt-8 text-center">
+                  <span className="flex size-10 items-center justify-center rounded-full bg-accent/10 text-accent">
+                    <Sparkles size={18} />
+                  </span>
+                  <p className="mt-3 text-sm font-medium">{mode === "agent" ? (config.module === "drive" ? "Ask for anything in your Drive" : "Ask for a change") : task.label}</p>
+                  <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted">
+                    {mode === "agent"
+                      ? config.module === "drive"
+                        ? "The assistant finds, opens and sorts your files. It asks before it changes anything."
+                        : "The assistant lists the changes it wants to make. Nothing changes until you apply them."
+                      : "The answer appears here. You decide whether it goes into the file."}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
           </div>
           {mode === "agent" && staged.length > 0 && !running && agent && (
-            <div className="gs-rise flex flex-wrap gap-2 border-t border-border p-3">
-              <Button
-                variant="primary"
-                onClick={async () => {
-                  try {
-                    await agent.apply(staged.map((s) => s.call));
-                    window.dispatchEvent(new Event("gs:ai-applied"));
-                    toast(`Applied ${staged.length} ${staged.length === 1 ? "change" : "changes"}. Undo reverts them together.`);
-                    setStaged([]);
-                    setEnded(null);
-                    settle("applied");
-                  } catch (err) {
-                    toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
-                  }
-                }}
-              >
-                Apply {staged.length} {staged.length === 1 ? "change" : "changes"}
+            <div className="gs-rise flex flex-wrap items-center gap-2 border-t border-border p-3">
+              <Button variant="primary" onClick={applyStaged}>
+                <Check size={14} /> Apply {plural(staged.length, "change")}
               </Button>
               {agent.preview && (
                 <Button
+                  className="px-3"
                   onClick={() => {
                     try {
                       setPreview(agent.preview!(staged.map((s) => s.call)).view);
@@ -924,21 +1281,15 @@ export function AIPanel({
                   Preview
                 </Button>
               )}
-              <Button
-                onClick={() => {
-                  setStaged([]);
-                  setEnded(null);
-                  settle("discarded");
-                }}
-              >
+              <Button variant="ghost" className="ml-auto px-2.5 text-muted hover:text-text" onClick={discardStaged}>
                 Discard
               </Button>
             </div>
           )}
           {next && !running && staged.length === 0 && output && (
             <div className="gs-rise border-t border-border p-3">
-              <Button variant="primary" onClick={next.go}>
-                Continue in {next.name}
+              <Button variant="primary" onClick={next.go} className="max-w-full">
+                <span className="truncate">Continue in {next.name}</span> <ArrowRight size={14} />
               </Button>
             </div>
           )}

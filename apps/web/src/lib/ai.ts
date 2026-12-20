@@ -56,6 +56,8 @@ export interface AgentStep {
   providerData?: unknown;
   /** Tokens this turn read and wrote: together, how much of the model's context the conversation now fills. */
   usage?: { inputTokens: number; outputTokens: number };
+  /** What the model wrote in this step and how long the writing took, from its first token to its last. */
+  generation?: { tokens: number; seconds: number };
 }
 
 /**
@@ -70,6 +72,8 @@ export async function runAgentStep(
     onThinking?: (text: string) => void;
     /** The edit the model is writing right now: tool name and its arguments so far, as raw JSON text. */
     onEditing?: (name: string, text: string) => void;
+    /** How fast the model is writing, in tokens per second, estimated from the text as it arrives. */
+    onRate?: (perSecond: number) => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<AgentStep> {
@@ -94,6 +98,23 @@ export async function runAgentStep(
   let editingName = "";
   let editing = "";
   let buffer = "";
+  // The provider counts tokens only at the end, so until then the speed is estimated: each streamed piece is at least
+  // one token, and text runs about four characters to a token, whichever says more.
+  let first = 0;
+  let last = 0;
+  let chars = 0;
+  let pieces = 0;
+  let reported = 0;
+  const wrote = (text: string) => {
+    const now = performance.now();
+    if (!first) first = now;
+    last = now;
+    chars += text.length;
+    pieces++;
+    if (now - reported < 450 || now - first < 300) return;
+    reported = now;
+    opts.onRate?.(Math.max(pieces, chars / 4) / ((now - first) / 1000));
+  };
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -104,6 +125,7 @@ export async function runAgentStep(
       buffer = buffer.slice(i + 2);
       if (!line.startsWith("data:")) continue;
       const event = JSON.parse(line.slice(5)) as AIStreamEvent;
+      if (event.type === "delta" || event.type === "thinking" || event.type === "tool_delta") wrote(event.text);
       if (event.type === "delta") {
         step.text += event.text;
         opts.onDelta?.(step.text);
@@ -125,6 +147,9 @@ export async function runAgentStep(
       else if (event.type === "error") throw new Error(event.message);
     }
   }
+  const seconds = (last - first) / 1000;
+  const tokens = step.usage?.outputTokens || Math.round(Math.max(pieces, chars / 4));
+  if (seconds > 0.2 && tokens > 1) step.generation = { tokens, seconds };
   return step;
 }
 

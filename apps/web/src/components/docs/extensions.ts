@@ -544,3 +544,95 @@ export const LineSpacing = Extension.create({
     };
   },
 });
+
+/* ----------------------------- Indent ----------------------------- */
+
+declare module "@tiptap/core" {
+  interface Commands<ReturnType> {
+    indent: {
+      /** Indents the selected paragraphs and headings by one step, or nests the list item one level deeper. */
+      indent: () => ReturnType;
+      /** The reverse of indent. */
+      outdent: () => ReturnType;
+    };
+  }
+}
+
+/** Indent steps a paragraph can take, each half an inch, as Google Docs does. */
+export const MAX_INDENT = 8;
+const INDENT_STEP_IN = 0.5;
+
+/** Indentation of paragraphs and headings, kept as an `indent` attribute (0 to 8 steps). In lists it nests items. */
+export const Indent = Extension.create({
+  name: "indent",
+  addGlobalAttributes() {
+    return [
+      {
+        types: ["paragraph", "heading"],
+        attributes: {
+          indent: {
+            default: 0,
+            parseHTML: (el) => {
+              const data = Number(el.getAttribute("data-indent"));
+              if (data > 0) return Math.min(MAX_INDENT, Math.round(data));
+              // Word and other editors write indents as a left margin.
+              const margin = /^([\d.]+)(in|pt|px)$/.exec(el.style.marginLeft || "");
+              if (!margin) return 0;
+              const inches = Number(margin[1]) / (margin[2] === "in" ? 1 : margin[2] === "pt" ? 72 : 96);
+              return Math.max(0, Math.min(MAX_INDENT, Math.round(inches / INDENT_STEP_IN)));
+            },
+            renderHTML: (attrs) =>
+              attrs.indent > 0 ? { "data-indent": String(attrs.indent), style: `margin-left: ${attrs.indent * INDENT_STEP_IN}in` } : {},
+          },
+        },
+      },
+    ];
+  },
+  addCommands() {
+    const shift =
+      (by: 1 | -1) =>
+      ({ state, dispatch, editor }: { state: EditorState; dispatch?: (tr: Transaction) => void; editor: Editor }) => {
+        for (const item of ["listItem", "taskItem"]) {
+          if (editor.isActive(item)) return by > 0 ? editor.commands.sinkListItem(item) : editor.commands.liftListItem(item);
+        }
+        const { from, to } = state.selection;
+        const tr = state.tr;
+        let changed = false;
+        state.doc.nodesBetween(from, to, (node, pos) => {
+          if (node.type.name !== "paragraph" && node.type.name !== "heading") return;
+          const now = Number(node.attrs.indent) || 0;
+          const next = Math.max(0, Math.min(MAX_INDENT, now + by));
+          if (next !== now) {
+            tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next });
+            changed = true;
+          }
+        });
+        if (changed && dispatch) dispatch(tr);
+        return changed;
+      };
+    return {
+      indent: () => shift(1),
+      outdent: () => shift(-1),
+    };
+  },
+  addKeyboardShortcuts() {
+    return {
+      "Mod-]": () => this.editor.commands.indent(),
+      "Mod-[": () => this.editor.commands.outdent(),
+    };
+  },
+});
+
+/* ----------------------------- Table cell colour ----------------------------- */
+
+/** A table cell's background colour, kept as `backgroundColor`; added to body and header cells alike. */
+export const cellColorAttribute = {
+  backgroundColor: {
+    default: null as string | null,
+    parseHTML: (el: HTMLElement) => el.getAttribute("data-bg") || el.style.backgroundColor || null,
+    renderHTML: (attrs: Record<string, unknown>) =>
+      typeof attrs.backgroundColor === "string" && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(attrs.backgroundColor)
+        ? { "data-bg": attrs.backgroundColor, style: `background-color: ${attrs.backgroundColor}` }
+        : {},
+  },
+};

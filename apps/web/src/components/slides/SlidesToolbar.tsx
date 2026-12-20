@@ -5,7 +5,7 @@ import {
   LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper, Sparkles,
 } from "lucide-react";
 import type { MasterSlide, SlideElement, SlideLayout } from "@gleamsuite/core";
-import { Button, IconButton, Menu, Select } from "@gleamsuite/ui";
+import { Button, ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import { LAYOUTS, TRANSITIONS, hasText, resolveFill, resolveText, toHex6, type SlideData, type SlideTransition } from "./model";
 
@@ -31,31 +31,6 @@ export interface SlidesToolbarProps {
 
 const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 96];
 const ACCEPT: Record<MediaKind, string> = { image: "image/*", video: "video/*", audio: "audio/*" };
-
-function ColorControl({
-  label, value, disabled, onChange, children,
-}: { label: string; value: string; disabled?: boolean; onChange: (color: string) => void; children: React.ReactNode }) {
-  return (
-    <label
-      title={label}
-      className={
-        "relative inline-flex h-8 w-8 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-md hover:bg-surface-2 focus-within:outline-2 focus-within:outline-accent" +
-        (disabled ? " pointer-events-none opacity-40" : "")
-      }
-    >
-      {children}
-      <span className="h-1 w-4 rounded-sm ring-1 ring-border" style={{ background: value }} />
-      <input
-        type="color"
-        aria-label={label}
-        disabled={disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-      />
-    </label>
-  );
-}
 
 export function SlidesToolbar({
   slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onDelete, onLayout, onBackground, onTransition,
@@ -172,25 +147,36 @@ export function SlidesToolbar({
       <IconButton label="Align right" disabled={!text} active={text?.align === "right"} onClick={() => onPatch({ align: "right" })}>
         <AlignRight size={16} />
       </IconButton>
-      <ColorControl label="Text color" disabled={!text} value={toHex6(text?.color, "#000000")} onChange={(color) => onPatch({ color })}>
+      <ColorPicker
+        label="Text color"
+        disabled={!text}
+        value={toHex6(text?.color, "#000000")}
+        onPick={(color) => onPatch({ color })}
+        onReset={() => onPatch({ color: undefined })}
+        resetLabel="Theme color"
+      >
         <Baseline size={15} />
-      </ColorControl>
-      <ColorControl
+      </ColorPicker>
+      <ColorPicker
         label="Fill color"
         disabled={fillable.length === 0}
         value={toHex6((firstText && resolveFill(firstText, master)) ?? undefined, "#ffffff")}
-        onChange={(fill) => onPatch({ fill })}
+        onPick={(fill) => onPatch({ fill })}
+        onReset={() => onPatch({ fill: "none" })}
+        resetLabel="No fill"
       >
         <PaintBucket size={15} />
-      </ColorControl>
-      <ColorControl
+      </ColorPicker>
+      <ColorPicker
         label="Border color"
         disabled={fillable.length === 0}
         value={toHex6(firstText?.stroke, "#000000")}
-        onChange={(stroke) => onPatch({ stroke })}
+        onPick={(stroke) => onPatch({ stroke })}
+        onReset={() => onPatch({ stroke: undefined })}
+        resetLabel="No border"
       >
         <PenLine size={15} />
-      </ColorControl>
+      </ColorPicker>
       <Menu
         trigger={
           <IconButton label="Remove fill or border" disabled={fillable.length === 0}>
@@ -231,14 +217,16 @@ export function SlidesToolbar({
           onSelect: () => onLayout(l.id),
         }))}
       />
-      <ColorControl
+      <ColorPicker
         label="Slide background"
         disabled={noSlide}
         value={toHex6(slide?.background || master.background, "#ffffff")}
-        onChange={onBackground}
+        onPick={onBackground}
+        onReset={() => onBackground("")}
+        resetLabel="Theme background"
       >
         <Wallpaper size={15} />
-      </ColorControl>
+      </ColorPicker>
       {slide?.background && (
         <Button variant="ghost" size="sm" className="h-8" onClick={() => onBackground("")}>
           Use theme background

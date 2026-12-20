@@ -5,7 +5,7 @@ import {
   RemoveFormatting, Search, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2,
 } from "lucide-react";
 import type { CellStyle } from "@gleamsuite/core";
-import { IconButton, Menu, Select, useToast } from "@gleamsuite/ui";
+import { ColorPicker, IconButton, Menu, Select, useToast } from "@gleamsuite/ui";
 import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { printSheet } from "./print";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
@@ -14,41 +14,6 @@ import { money } from "./format";
 import { useTopic, type SheetStore } from "./store";
 
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
-
-function ColorButton({
-  label, value, fallback, onPick, children,
-}: { label: string; value: string | undefined; fallback: string; onPick: (color: string) => void; children: React.ReactNode }) {
-  const ref = React.useRef<HTMLInputElement>(null);
-  const pick = React.useRef(onPick);
-  pick.current = onPick;
-  const shown = value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
-  // React's onChange fires on every drag inside the picker; the native event fires once when a color is chosen.
-  // The input stays the same element for the life of the button, so this one listener keeps working after a pick.
-  React.useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const onChange = () => pick.current(el.value);
-    el.addEventListener("change", onChange);
-    return () => el.removeEventListener("change", onChange);
-  }, []);
-  // Show the active cell's color when the picker opens, without replacing the input.
-  React.useEffect(() => {
-    if (ref.current) ref.current.value = shown;
-  }, [shown]);
-  return (
-    <label title={label} className="relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-surface-2">
-      {children}
-      <span aria-hidden className="absolute bottom-1 h-[3px] w-4 rounded-full" style={{ background: value ?? "transparent" }} />
-      <input
-        ref={ref}
-        type="color"
-        aria-label={label}
-        defaultValue={shown}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-      />
-    </label>
-  );
-}
 
 const DEFAULT_SIZE_PT = 10;
 const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
@@ -306,12 +271,12 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
       <IconButton label="Strikethrough" active={!!style.strike} onMouseDown={keepFocus} onClick={() => toggle("strike")}>
         <Strikethrough size={16} />
       </IconButton>
-      <ColorButton label="Text color" value={style.color} fallback="#b3261e" onPick={(color) => apply({ color })}>
+      <ColorPicker label="Text color" value={style.color} keepFocus onPick={(color) => apply({ color })} onReset={() => apply({ color: undefined })}>
         <Baseline size={16} />
-      </ColorButton>
-      <ColorButton label="Fill color" value={style.bg} fallback="#ffe08a" onPick={(bg) => apply({ bg })}>
+      </ColorPicker>
+      <ColorPicker label="Fill color" value={style.bg} keepFocus onPick={(bg) => apply({ bg })} onReset={() => apply({ bg: undefined })} resetLabel="No fill">
         <PaintBucket size={16} />
-      </ColorButton>
+      </ColorPicker>
       <ToolbarDivider />
       <IconButton label="Align left" active={style.align === "left"} onMouseDown={keepFocus} onClick={() => align("left")}>
         <TextAlignStart size={16} />

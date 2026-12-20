@@ -6,7 +6,7 @@ import {
   ListChecks, ListOrdered, Minus, PaintRoller, Plus, Printer, UnfoldVertical, Redo2, RemoveFormatting, SquareCode, Strikethrough, Table, TextQuote, Underline,
   Undo2, Video,
 } from "lucide-react";
-import { IconButton, Menu, Select, cn } from "@gleamsuite/ui";
+import { ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import type { Mark as PMMark } from "@tiptap/pm/model";
 import type { DocCommands } from "./useDocCommands";
@@ -121,31 +121,6 @@ function Tool({
     <IconButton label={label} active={active} onMouseDown={keepSelection} onClick={onClick}>
       {children}
     </IconButton>
-  );
-}
-
-function ColorTool({
-  label, value, fallback, onPick, children,
-}: { label: string; value: string | null; fallback: string; onPick: (color: string) => void; children: React.ReactNode }) {
-  const hex = value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
-  return (
-    <label
-      title={label}
-      className={cn(
-        "relative inline-flex h-8 w-8 shrink-0 cursor-pointer flex-col items-center justify-center rounded-md text-text transition-colors",
-        "hover:bg-surface-2 focus-within:outline-2 focus-within:outline-accent",
-      )}
-    >
-      {children}
-      <span aria-hidden className="mt-0.5 h-1 w-4 rounded-sm border border-border" style={{ background: value ?? "transparent" }} />
-      <input
-        type="color"
-        aria-label={label}
-        value={hex}
-        onChange={(e) => onPick(e.target.value)}
-        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-      />
-    </label>
   );
 }
 
@@ -269,17 +244,25 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label="Inline code" active={s.code} onClick={() => chain().toggleCode().run()}>
         <Code size={size} />
       </Tool>
-      <ColorTool label="Text color" value={s.color} fallback="#000000" onPick={(c) => editor.chain().setColor(c).run()}>
+      <ColorPicker
+        label="Text color"
+        value={s.color}
+        keepFocus
+        onPick={(c) => editor.chain().focus().setColor(c).run()}
+        onReset={() => editor.chain().focus().unsetColor().run()}
+      >
         <Baseline size={14} />
-      </ColorTool>
-      <ColorTool
+      </ColorPicker>
+      <ColorPicker
         label="Highlight color"
         value={s.highlight}
-        fallback="#fff2a8"
-        onPick={(c) => editor.chain().setHighlight({ color: c }).run()}
+        keepFocus
+        onPick={(c) => editor.chain().focus().setHighlight({ color: c }).run()}
+        onReset={() => editor.chain().focus().unsetHighlight().run()}
+        resetLabel="None"
       >
         <Highlighter size={14} />
-      </ColorTool>
+      </ColorPicker>
       <Tool
         label="Clear formatting"
         onClick={() =>

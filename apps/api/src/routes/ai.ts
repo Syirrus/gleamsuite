@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { type WebMedia, type WebResult, WEB_RESULTS, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -11,8 +11,8 @@ import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
-import { cleanInstanceUrl, searchWeb, webSearchOn, webSearchSetting } from "../websearch";
-import { readPage } from "../webpage";
+import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting } from "../websearch";
+import { fetchImage, readPage } from "../webpage";
 
 interface StoredAI {
   provider: AIProviderId;
@@ -27,6 +27,8 @@ const allowRequest = rateLimiter(30, 60 * 1000);
 const allowLook = rateLimiter(240, 60 * 1000);
 /** Web searches per person: enough for several requests a minute, too few to use the server as a search proxy. */
 const allowSearch = rateLimiter(20, 60 * 1000);
+/** Pictures per person: a page of thumbnails and their full sizes, many times over. */
+const allowMedia = rateLimiter(300, 60 * 1000);
 /** A description that is really the model saying it could not make the picture out. */
 const NO_LOOK = /\b(cannot|can't|unable to|not able to) (identify|see|view|make out|determine|describe)\b|re-?upload|provide (a|the|more) (image|picture|context)/i;
 
@@ -202,6 +204,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     contextTokens: context.tokens,
     contextSource: context.source,
     webSearch: await webSearchOn(),
+    discover: (await webSearchOn()) && discoverEngines(await webSearchSetting()).length > 0,
     simple: (await getSetting<boolean>("ai_simple")) === true,
     voice: !!config.stt,
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
@@ -351,19 +354,24 @@ export async function aiRoutes(app: FastifyInstance) {
   /** The SearXNG connection, for admins only: the address of an instance on the network is not for everyone. */
   app.get("/settings/ai/web", async (req) => {
     await requireAdmin(req);
-    return (await webSearchSetting()) ?? { url: "", enabled: false };
+    const s = await webSearchSetting();
+    return { url: s?.url ?? "", enabled: !!s?.enabled, discover: discoverEngines(s) };
   });
 
   app.put("/settings/ai/web", async (req) => {
     await requireAdmin(req);
-    const body = z.object({ url: z.string().max(500), enabled: z.boolean() }).parse(req.body);
+    const body = z
+      .object({ url: z.string().max(500), enabled: z.boolean(), discover: z.array(z.enum(DISCOVER_ENGINES as [string, ...string[]])).max(DISCOVER_ENGINES.length).optional() })
+      .parse(req.body);
     if (!body.url.trim()) {
       await deleteSetting("ai_web");
-      return { url: "", enabled: false };
+      return { url: "", enabled: false, discover: discoverEngines(null) };
     }
-    const next = { url: cleanInstanceUrl(body.url), enabled: body.enabled };
+    const before = await webSearchSetting();
+    const discover = body.discover ? [...new Set(body.discover)] : before?.discover;
+    const next = { url: cleanInstanceUrl(body.url), enabled: body.enabled, ...(discover ? { discover } : {}) };
     await setSetting("ai_web", next);
-    return next;
+    return { ...next, discover: discoverEngines(next) };
   });
 
   /** Tries an address before it is saved, with a real query, and says what came back. */
@@ -372,6 +380,14 @@ export async function aiRoutes(app: FastifyInstance) {
     const body = z.object({ url: z.string().min(1).max(500) }).parse(req.body);
     const results = await searchWeb(cleanInstanceUrl(body.url), "open source office suite");
     return { results: results.length, first: results[0]?.title ?? null };
+  });
+
+  /** Which independent engines the saved instance has for Discover, and whether each answers now. */
+  app.post("/settings/ai/web/engines", async (req) => {
+    await requireAdmin(req);
+    const s = await webSearchSetting();
+    if (!s?.url) throw new HttpError(400, "Connect a SearXNG instance first");
+    return { engines: await testDiscoverEngines(s.url) };
   });
 
   /** One web search for the assistant, through the workspace's SearXNG instance. */
@@ -383,15 +399,46 @@ export async function aiRoutes(app: FastifyInstance) {
         // Pages to read from the top results, and how much text of each, for questions snippets cannot answer.
         pages: z.number().int().min(0).max(MAX_WEB_PAGES).default(0),
         chars: z.number().int().min(500).max(PAGE_CHARS).default(PAGE_CHARS),
+        // What to show photos and videos of beside the answer, when the model names it and the page can show them.
+        photos: z.string().trim().max(100).optional(),
+        videos: z.string().trim().max(100).optional(),
+        // Discover: also ask independent engines and keep the sites the big ones missed, or ask only them.
+        discover: z.enum(["also", "only"]).optional(),
       })
       .parse(req.body);
     const setting = await webSearchSetting();
     if (!setting?.enabled) throw new HttpError(403, "Web search is switched off for this workspace.");
     if (!allowSearch(user.id)) throw new HttpError(429, "Too many web searches. Wait a minute and try again.");
-    const results = await searchWeb(setting.url, body.query);
+    const wanted: ["photo" | "video", string][] = [];
+    if (body.photos) wanted.push(["photo", body.photos]);
+    if (body.videos) wanted.push(["video", body.videos]);
+    // Photos and videos are asked for alongside; an instance without them, or one that fails, just shows none.
+    const found = Promise.all(wanted.map(([k, subject]) => searchMedia(setting.url, subject, k).catch((): WebMedia[] => [])));
+    const engines = discoverEngines(setting);
+    let results: WebResult[];
+    let toRead: WebResult[];
+    if (body.discover === "only" && engines.length) {
+      // The usual search runs too, unseen, only to know which sites to leave out: independent engines index big sites as well.
+      const [main, small] = await Promise.all([searchWeb(setting.url, body.query, undefined, 50).catch((): WebResult[] => []), searchWeb(setting.url, body.query, engines, 50)]);
+      results = newSites(small, main, WEB_RESULTS);
+      toRead = results.slice(0, body.pages);
+    } else if (body.discover === "also" && engines.length) {
+      // Both are asked at once; what the independent engines found on the big engines' sites is dropped.
+      // A slow or failing independent engine adds nothing rather than failing the search.
+      // Every site the usual search found counts as known, not just the top few shown.
+      const [all, small] = await Promise.all([searchWeb(setting.url, body.query, undefined, 50), searchWeb(setting.url, body.query, engines, 50).catch((): WebResult[] => [])]);
+      const main = all.slice(0, WEB_RESULTS);
+      const fresh = newSites(small, all, WEB_RESULTS);
+      results = [...main, ...fresh];
+      // Research reads one of the independent pages too, so the answer can weigh it against the rest.
+      toRead = body.pages && fresh.length ? [...main.slice(0, Math.max(1, body.pages - 1)), fresh[0]!] : main.slice(0, body.pages);
+    } else {
+      results = await searchWeb(setting.url, body.query);
+      toRead = results.slice(0, body.pages);
+    }
     // The top pages are read at the same time; one that fails says why and the rest still count.
     await Promise.all(
-      results.slice(0, body.pages).map(async (r) => {
+      toRead.map(async (r) => {
         try {
           r.text = await readPage(r.url, body.chars);
         } catch (err) {
@@ -399,7 +446,27 @@ export async function aiRoutes(app: FastifyInstance) {
         }
       }),
     );
-    return { results };
+    return { results, media: (await found).flat() };
+  });
+
+  // A picture found by a search, fetched by this server so the sites it comes from never see the person's address.
+  app.get("/ai/media", async (req, reply) => {
+    const user = await requireUser(req);
+    const q = z.object({ u: z.string().min(8).max(2000), s: z.string().min(8).max(64) }).parse(req.query);
+    if (!signedMedia(q.u, q.s)) throw new HttpError(404, "Not found");
+    if (!allowMedia(user.id)) throw new HttpError(429, "Too many pictures. Wait a minute.");
+    let picture: { type: string; body: Buffer };
+    try {
+      picture = await fetchImage(q.u);
+    } catch {
+      throw new HttpError(404, "The picture could not be loaded");
+    }
+    return reply
+      .header("content-type", picture.type)
+      .header("cache-control", "private, max-age=86400")
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox")
+      .send(picture.body);
   });
 
   app.delete("/settings/ai", async (req) => {

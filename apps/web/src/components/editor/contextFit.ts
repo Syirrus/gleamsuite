@@ -1,4 +1,4 @@
-import { agentTools, buildAgentSystem, type AIAgentMessage, type AIModule } from "@gleamsuite/core";
+import { agentTools, buildAgentSystem, type AIAgentMessage, type AIModule, type WebMedia } from "@gleamsuite/core";
 
 /*
  * Fitting an assistant request into the model's context: when the model holds little, the file outline, earlier
@@ -13,7 +13,9 @@ export interface Turn {
   outcome: "applied" | "discarded" | "pending" | "none";
   question?: string;
   /** Web pages the answer drew on, so it can go into a file with its sources. */
-  sources?: { title: string; url: string }[];
+  sources?: { title: string; url: string; discovered?: boolean }[];
+  /** Photos and videos shown with the answer on My Search, so a reopened search shows them again. */
+  media?: WebMedia[];
 }
 
 /** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */

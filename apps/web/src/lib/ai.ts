@@ -74,6 +74,8 @@ export async function runAgentStep(
     onEditing?: (name: string, text: string) => void;
     /** How fast the model is writing, in tokens per second, estimated from the text as it arrives. */
     onRate?: (perSecond: number) => void;
+    /** Roughly how many tokens the model has written so far in this step, for a live count. */
+    onTokens?: (tokens: number) => void;
     signal?: AbortSignal;
   } = {},
 ): Promise<AgentStep> {
@@ -105,12 +107,17 @@ export async function runAgentStep(
   let chars = 0;
   let pieces = 0;
   let reported = 0;
+  let counted = 0;
   const wrote = (text: string) => {
     const now = performance.now();
     if (!first) first = now;
     last = now;
     chars += text.length;
     pieces++;
+    if (now - counted >= 120) {
+      counted = now;
+      opts.onTokens?.(Math.round(Math.max(pieces, chars / 4)));
+    }
     if (now - reported < 450 || now - first < 300) return;
     reported = now;
     opts.onRate?.(Math.max(pieces, chars / 4) / ((now - first) / 1000));

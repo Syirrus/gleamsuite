@@ -164,6 +164,11 @@ button {
   color: transparent;
   animation: gs-shimmer 1.8s linear infinite;
 }
+/* Where the answer will go, while the model still works: lines of light sweeping across, so it plainly isn't stuck. */
+.gs-skeleton {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--text) 7%, transparent) 30%, color-mix(in srgb, var(--accent) 28%, transparent) 50%, color-mix(in srgb, var(--text) 7%, transparent) 70%) 0 0 / 250% 100%;
+  animation: gs-shimmer 1.6s linear infinite;
+}
 /* Each new headline in the closed thinking box slides up into place. */
 @keyframes gs-tick {
   from { opacity: 0; transform: translateY(0.6em); }
@@ -347,6 +352,7 @@ button {
   .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
   :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }
+  .gs-skeleton { animation: none; }
   .gs-collapse { transition: none; }
 }
 

@@ -71,10 +71,24 @@ interface Fetched {
   status: number;
   type: string;
   location: string | null;
-  body: string;
+  /** Empty when the answer was a redirect, an error or a type that was not asked for. */
+  body: Buffer;
 }
 
-function request(u: URL, signal: AbortSignal): Promise<Fetched> {
+interface Want {
+  accept: string;
+  /** The content types worth reading; anything else is left unread. */
+  types: RegExp;
+  maxBytes: number;
+  /** Over the cap: keep what came (a page's first part is useful) or give up (half a picture is not). */
+  keepPartial: boolean;
+}
+
+const PAGE: Want = { accept: "text/html,application/xhtml+xml,text/plain;q=0.9", types: /text\/html|application\/xhtml|text\/plain/, maxBytes: MAX_BYTES, keepPartial: true };
+
+class TooLarge extends Error {}
+
+function request(u: URL, signal: AbortSignal, want: Want): Promise<Fetched> {
   return new Promise((resolve, reject) => {
     const lib = u.protocol === "https:" ? https : http;
     const req = lib.request(
@@ -85,7 +99,7 @@ function request(u: URL, signal: AbortSignal): Promise<Fetched> {
         signal,
         headers: {
           "user-agent": "Mozilla/5.0 (compatible; GleamSuite page reader)",
-          accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
+          accept: want.accept,
           "accept-encoding": "gzip, deflate, br",
           "accept-language": "en;q=0.9, *;q=0.5",
         },
@@ -94,9 +108,9 @@ function request(u: URL, signal: AbortSignal): Promise<Fetched> {
         const status = res.statusCode ?? 0;
         const type = String(res.headers["content-type"] ?? "").toLowerCase();
         const location = typeof res.headers.location === "string" ? res.headers.location : null;
-        if ((status >= 300 && status < 400) || status >= 400 || !/text\/html|application\/xhtml|text\/plain/.test(type)) {
+        if ((status >= 300 && status < 400) || status >= 400 || !want.types.test(type)) {
           res.resume();
-          return resolve({ status, type, location, body: "" });
+          return resolve({ status, type, location, body: Buffer.alloc(0) });
         }
         const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase();
         let stream: Readable = res;
@@ -107,10 +121,14 @@ function request(u: URL, signal: AbortSignal): Promise<Fetched> {
         let size = 0;
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > MAX_BYTES) {
-            // Enough of the page: keep what came and stop reading.
-            parts.push(chunk.subarray(0, chunk.length - (size - MAX_BYTES)));
+          if (size > want.maxBytes) {
             req.destroy();
+            if (!want.keepPartial) {
+              done = true;
+              return reject(new TooLarge("too large"));
+            }
+            // Enough of the page: keep what came and stop reading.
+            parts.push(chunk.subarray(0, chunk.length - (size - want.maxBytes)));
             return finish();
           }
           parts.push(chunk);
@@ -119,14 +137,7 @@ function request(u: URL, signal: AbortSignal): Promise<Fetched> {
         const finish = () => {
           if (done) return;
           done = true;
-          const charset = /charset=([\w-]+)/.exec(type)?.[1] ?? "utf-8";
-          let body: string;
-          try {
-            body = new TextDecoder(charset).decode(Buffer.concat(parts));
-          } catch {
-            body = Buffer.concat(parts).toString("utf8");
-          }
-          resolve({ status, type, location, body });
+          resolve({ status, type, location, body: Buffer.concat(parts) });
         };
         stream.on("end", finish);
         stream.on("error", (err) => (parts.length ? finish() : reject(err)));
@@ -189,17 +200,18 @@ export function pageText(html: string, cap: number): string {
   return out.join("\n");
 }
 
-/** Opens a public web page and returns its readable text, or throws with a short reason for the model. */
-export async function readPage(raw: string, cap: number): Promise<string> {
+/** Opens a public address, following up to a few redirects that are each checked again, or throws a short reason. */
+async function open(raw: string, want: Want, timeoutMs: number): Promise<Fetched> {
   let u = allowed(raw);
   if (!u) throw new Error("not a public web address");
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeoutMs);
   for (let hop = 0; ; hop++) {
     let res: Fetched;
     try {
-      res = await request(u, signal);
+      res = await request(u, signal, want);
     } catch (err) {
       if (err instanceof Refused) throw new Error("it points at an address that is not public", { cause: err });
+      if (err instanceof TooLarge) throw new Error("it is too large", { cause: err });
       throw new Error((err as Error).name === "TimeoutError" || (err as Error).name === "AbortError" ? "the page took too long" : "the page could not be reached", { cause: err });
     }
     if (res.status >= 300 && res.status < 400 && res.location) {
@@ -210,9 +222,33 @@ export async function readPage(raw: string, cap: number): Promise<string> {
       continue;
     }
     if (res.status >= 400) throw new Error(`the site answered ${res.status}`);
-    if (!res.body) throw new Error("it is not a web page (a PDF or other file)");
-    const text = /text\/plain/.test(res.type) ? pageText(res.body.replace(/</g, " "), cap) : pageText(res.body, cap);
-    if (text.length < 200) throw new Error("no readable text (the page may need JavaScript)");
-    return text;
+    return res;
   }
+}
+
+/** Opens a public web page and returns its readable text, or throws with a short reason for the model. */
+export async function readPage(raw: string, cap: number): Promise<string> {
+  const res = await open(raw, PAGE, TIMEOUT_MS);
+  if (!res.body.length) throw new Error("it is not a web page (a PDF or other file)");
+  const charset = /charset=([\w-]+)/.exec(res.type)?.[1] ?? "utf-8";
+  let html: string;
+  try {
+    html = new TextDecoder(charset).decode(res.body);
+  } catch {
+    html = res.body.toString("utf8");
+  }
+  const text = /text\/plain/.test(res.type) ? pageText(html.replace(/</g, " "), cap) : pageText(html, cap);
+  if (text.length < 200) throw new Error("no readable text (the page may need JavaScript)");
+  return text;
+}
+
+/** Picture types a browser shows safely as an image. SVG is left out: it can carry scripts. */
+const IMAGE_TYPES = /^image\/(jpeg|png|gif|webp|avif)\b/;
+const IMAGE: Want = { accept: "image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.9", types: IMAGE_TYPES, maxBytes: 6 * 1024 * 1024, keepPartial: false };
+
+/** Fetches a picture from a public address for the user to look at, with the same checks as a page. */
+export async function fetchImage(raw: string): Promise<{ type: string; body: Buffer }> {
+  const res = await open(raw, IMAGE, 8000);
+  if (!res.body.length) throw new Error("it is not a picture");
+  return { type: IMAGE_TYPES.exec(res.type)![0], body: res.body };
 }

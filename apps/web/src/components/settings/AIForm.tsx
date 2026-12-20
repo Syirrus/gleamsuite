@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { AI_THINKING_LEVELS, type AIProviderId, type AIPublicConfig } from "@gleamsuite/core";
-import { Button, Field, Input, Select, useToast } from "@gleamsuite/ui";
+import { Button, Field, Input, Select, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { AdminOnly } from "./SettingsNav";
 
@@ -278,18 +278,32 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
 }
 
 /** The admin's SearXNG connection: people can then let the assistant look things up on the web. */
+interface WebSetting {
+  url: string;
+  enabled: boolean;
+  discover: string[];
+}
+interface EngineCheck {
+  name: string;
+  works?: boolean;
+  results?: number;
+  problem?: string;
+}
+
 function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
   const toast = useToast();
-  const [saved, setSaved] = React.useState<{ url: string; enabled: boolean } | null>(null);
+  const [saved, setSaved] = React.useState<WebSetting | null>(null);
+  /** The independent engines the instance has, once checked; until then, the ones chosen. */
+  const [checked, setChecked] = React.useState<EngineCheck[] | null>(null);
   const [url, setUrl] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   React.useEffect(() => {
-    api<{ url: string; enabled: boolean }>("/settings/ai/web")
+    api<WebSetting>("/settings/ai/web")
       .then((s) => {
         setSaved(s);
         setUrl(s.url);
       })
-      .catch(() => setSaved({ url: "", enabled: false }));
+      .catch(() => setSaved({ url: "", enabled: false, discover: [] }));
   }, []);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -301,12 +315,13 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
       setBusy(false);
     }
   };
-  const store = (next: { url: string; enabled: boolean }) =>
+  const store = (next: { url: string; enabled: boolean; discover?: string[] }, done = next.url.trim() ? "Web search settings saved" : "Web search removed") =>
     run(async () => {
-      setSaved(await api<{ url: string; enabled: boolean }>("/settings/ai/web", { method: "PUT", body: next }));
+      setSaved(await api<WebSetting>("/settings/ai/web", { method: "PUT", body: next }));
       await onChange();
-      toast(next.url.trim() ? "Web search settings saved" : "Web search removed");
+      toast(done);
     });
+  const engines: EngineCheck[] = checked ?? saved?.discover.map((name) => ({ name })) ?? [];
   if (!saved) return null;
   return (
     <form
@@ -357,6 +372,56 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
           </Button>
         )}
       </div>
+      {saved.url && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <div>
+            <div className="font-medium">Discover</div>
+            <p className="mt-1 text-muted">
+              On My Search, people can switch on Discover to also see independent sites that the big search engines tend to miss. It asks
+              these small web engines, which keep their own indexes, and shows only the sites the usual results did not include. They work
+              even if the instance has them switched off for ordinary searches.
+            </p>
+          </div>
+          <ul className="space-y-1.5">
+            {engines.map((e) => (
+              <li key={e.name}>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={saved.discover.includes(e.name)}
+                    disabled={busy}
+                    onChange={(ev) =>
+                      store(
+                        { url: saved.url, enabled: saved.enabled, discover: ev.target.checked ? [...saved.discover, e.name] : saved.discover.filter((n) => n !== e.name) },
+                        "Discover engines saved",
+                      )
+                    }
+                  />
+                  <span className="capitalize">{e.name}</span>
+                  {e.works !== undefined && (
+                    <span className={cn("text-xs", e.works ? "text-accent" : "text-muted")}>
+                      {e.works ? `answers (${e.results} results)` : `not answering${e.problem ? `: ${e.problem}` : ""}`}
+                    </span>
+                  )}
+                </label>
+              </li>
+            ))}
+            {engines.length === 0 && <li className="text-muted">No engines chosen, so Discover is off.</li>}
+          </ul>
+          <Button
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                const r = await api<{ engines: EngineCheck[] }>("/settings/ai/web/engines", { method: "POST" });
+                setChecked(r.engines);
+                if (!r.engines.length) toast("This instance has none of the independent engines Discover can use.", "error");
+              })
+            }
+          >
+            Check which engines answer
+          </Button>
+        </div>
+      )}
     </form>
   );
 }

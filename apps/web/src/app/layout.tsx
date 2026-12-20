@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { ToastProvider } from "@gleamsuite/ui";
 import { themeScript } from "@/lib/theme-script";
 import { themeCss } from "@gleamsuite/core";
@@ -6,11 +7,25 @@ import { getBranding, getUser } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
 import "./globals.css";
 
+const DESCRIPTION = "Documents, spreadsheets, presentations and files with real-time collaboration, and an AI assistant for private research.";
+
+/** This copy's own address, as the visitor reached it, so link previews point at it wherever it is hosted. */
+async function siteUrl(): Promise<URL | null> {
+  const h = await headers();
+  const host = (h.get("x-forwarded-host") ?? h.get("host") ?? "").split(",")[0]!.trim();
+  const proto = (h.get("x-forwarded-proto") ?? "").split(",")[0]!.trim() === "https" ? "https" : "http";
+  // A host is letters, digits, dots, dashes and an optional port; anything else is ignored.
+  return /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host) ? new URL(`${proto}://${host}`) : null;
+}
+
 export async function generateMetadata(): Promise<Metadata> {
-  const branding = await getBranding();
+  const [branding, base] = await Promise.all([getBranding(), siteUrl()]);
   return {
+    metadataBase: base,
     title: { default: branding.workspaceName, template: `%s - ${branding.workspaceName}` },
-    description: "Documents, spreadsheets, presentations and files with real-time collaboration.",
+    description: DESCRIPTION,
+    openGraph: { type: "website", siteName: branding.workspaceName, title: branding.workspaceName, description: DESCRIPTION },
+    twitter: { card: "summary_large_image" },
   };
 }
 

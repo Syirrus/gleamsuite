@@ -1554,7 +1554,7 @@ export function AIPanel({
         ) : fresh ? (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[14vh]">
             <div className="gs-aurora" aria-hidden />
-            <div className="gs-rise relative w-full max-w-2xl">
+            <div className="gs-arrive relative w-full max-w-2xl">
               <div className="mb-7 flex flex-col items-center text-center">
                 <span className="gs-orb flex size-14 items-center justify-center rounded-2xl bg-accent/10 text-accent">
                   <Sparkles size={26} className="gs-spark" />
@@ -1638,13 +1638,28 @@ export function AIPanel({
                 )}
                 {pageForm(false)}
                 <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted">
-                  <span className={cn("tabular-nums", full >= 80 && "text-danger")}>
-                    {used === 0
-                      ? ""
-                      : status?.contextTokens
-                        ? `${compact(used)} of ${compact(status.contextTokens)} tokens${full >= 80 ? ": nearly full, start a new search to make room" : ""}`
-                        : `${compact(used)} tokens used`}
-                  </span>
+                  {used === 0 ? (
+                    <span />
+                  ) : (
+                    <span
+                      className={cn("flex min-w-0 items-center gap-2 tabular-nums", full >= 80 && "text-danger")}
+                      title="How much of what the model can hold this search uses: your requests, the pages it read and its answers. Start a new search to empty it."
+                    >
+                      {status?.contextTokens ? (
+                        <span className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface-2" aria-hidden>
+                          <span
+                            className={cn("block h-full rounded-full transition-[width] duration-500 ease-out", full >= 80 ? "bg-danger" : "bg-accent")}
+                            style={{ width: `${Math.max(2, full)}%` }}
+                          />
+                        </span>
+                      ) : null}
+                      <span className="truncate">
+                        {status?.contextTokens
+                          ? `${compact(used)} of ${compact(status.contextTokens)} tokens${full >= 80 ? ": nearly full, start a new search" : ""}`
+                          : `${compact(used)} tokens used`}
+                      </span>
+                    </span>
+                  )}
                   {!running && (
                     <button type="button" onClick={newConversation} className="inline-flex items-center gap-1 transition-colors hover:text-text">
                       <SquarePen size={12} /> New search

@@ -68,19 +68,51 @@ export function WallpaperLayer({ wall, contained, scale = 1 }: { wall: Wallpaper
         <div
           // Fades in as it arrives, without waiting for the page's scripts; a new picture fades in again.
           key={src ?? fill.colours}
-          className="gs-wall-in absolute inset-0 bg-cover bg-center transition-[filter] duration-500 ease-out"
+          className="gs-wall-in gs-wall-pic absolute inset-0 bg-cover bg-center"
           style={{
             // The built-in ones end in a plain colour, which only the shorthand accepts.
             ...(src ? { backgroundImage: `url("${src}")` } : { background: fill.colours }),
             // A blurred edge fades to nothing; the picture is drawn a little larger so its edges stay off screen.
-            filter: blur > 0 ? `blur(${blur.toFixed(1)}px) saturate(1.3)` : "saturate(1.1)",
+            ["--wall-filter" as string]: blur > 0 ? `blur(${blur.toFixed(1)}px) saturate(1.3)` : "saturate(1.1)",
             transform: `scale(${(1.04 + wall.blur / 300).toFixed(3)})`,
           }}
         />
       </div>
       <div className="absolute inset-0 transition-[background-color] duration-500" style={{ backgroundColor: `color-mix(in srgb, var(--bg) ${wall.shade}%, transparent)` }} />
       <div className="gs-wall-depth absolute inset-0" />
+      <TameFilters />
     </div>
+  );
+}
+
+/**
+ * Keeps every part of a picture readable under the text. In the dark theme the bright parts, such as a sun or a white
+ * sky, are brought down while the darker ones keep their colour; in the light theme the dark parts are lifted. The
+ * curves leave the middle of the range nearly as it was, so a picture keeps its look and only its extremes soften.
+ */
+function TameFilters() {
+  // Each filter blends a darker (or lighter) copy of the picture over it, weighted by how bright each spot is, so
+  // colours keep their hue and strength: a sun becomes a warm glow, not a grey patch.
+  const tame = (id: string, copy: { slope: number; intercept: number }, weight: string) => (
+    <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feColorMatrix in="SourceGraphic" type="luminanceToAlpha" result="lum" />
+      <feComponentTransfer in="lum" result="weight">
+        <feFuncA type="table" tableValues={weight} />
+      </feComponentTransfer>
+      <feComponentTransfer in="SourceGraphic" result="copy">
+        <feFuncR type="linear" slope={copy.slope} intercept={copy.intercept} />
+        <feFuncG type="linear" slope={copy.slope} intercept={copy.intercept} />
+        <feFuncB type="linear" slope={copy.slope} intercept={copy.intercept} />
+      </feComponentTransfer>
+      <feComposite in="copy" in2="weight" operator="in" result="soft" />
+      <feComposite in="soft" in2="SourceGraphic" operator="over" />
+    </filter>
+  );
+  return (
+    <svg width="0" height="0" className="absolute" aria-hidden focusable="false">
+      {tame("gs-tame-dark", { slope: 0.5, intercept: 0 }, "0 0 0.35 0.8 1")}
+      {tame("gs-tame-light", { slope: 0.5, intercept: 0.5 }, "1 0.8 0.35 0 0")}
+    </svg>
   );
 }
 

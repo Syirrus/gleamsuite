@@ -244,14 +244,18 @@ function FlipNumber({ value }: { value: number }) {
 }
 
 /** How fast the model writes, in tokens per second, on flip tiles. */
-function SpeedBadge({ rate }: { rate: number }) {
+function SpeedBadge({ rate, settled }: { rate: number; settled: boolean }) {
   return (
     <span
-      className="gs-rise inline-flex shrink-0 items-center gap-1"
-      title="How fast the model writes, in tokens per second: estimated while it writes, then counted at the end of each step"
+      className={cn("gs-rise inline-flex shrink-0 items-center gap-1 transition-opacity duration-500", settled && "opacity-60")}
+      title={
+        settled
+          ? "How fast the model wrote the last answer, in tokens per second"
+          : "How fast the model writes, in tokens per second: estimated while it writes, then counted at the end of each step"
+      }
     >
       <FlipNumber value={rate} />
-      <span className="text-[10px] tracking-wide">tok/s</span>
+      <span className="text-[10px] tracking-wide @max-[17rem]:sr-only">tok/s</span>
       <span className="sr-only">{Math.round(rate)} tokens per second</span>
     </span>
   );
@@ -293,10 +297,8 @@ function RequestHeading({ text, answering, small }: { text: string; answering: s
  * afterwards it folds to one line, such as "Done in 0:41 · 7 steps", that opens again on a click.
  */
 function StepList({
-  steps, running, ended, clock, now, edit, rate,
+  steps, running, ended, clock, now, edit,
 }: {
-  /** Tokens per second, when known. */
-  rate: number | null;
   steps: StepLine[];
   running: boolean;
   ended: "done" | "stopped" | "failed" | null;
@@ -328,7 +330,6 @@ function StepList({
         )}
         <span className="shrink-0 font-medium text-text">{title}</span>
         <span className="min-w-0 flex-1 truncate tabular-nums">{running ? clock : count ? `· ${plural(count, "step")}` : ""}</span>
-        {rate !== null && rate > 0 && <SpeedBadge rate={rate} />}
         {!running && body && <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />}
       </button>
       {body && (
@@ -1865,7 +1866,7 @@ export function AIPanel({
 
   /** How full the model's context is, under the box; it follows a run live. */
   const meter = (end: React.ReactNode) => (
-    <div className="flex items-center justify-between gap-3 px-2 text-xs text-muted">
+    <div className="@container flex items-center justify-between gap-3 px-2 text-xs text-muted">
       {shownUsed === 0 ? (
         <span />
       ) : (
@@ -1883,10 +1884,24 @@ export function AIPanel({
             </span>
           ) : null}
           <span className="truncate tabular-nums">
-            {status?.contextTokens
-              ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens${full >= 80 ? (page ? ": nearly full, start a new search" : ": nearly full") : ""}`
-              : `${exact(shownUsed)} tokens used`}
+            {/* Where the line is narrow, as in a side panel, the figures shorten so the speed tiles fit beside them. */}
+            <span className="@max-[24rem]:hidden">
+              {status?.contextTokens
+                ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens${full >= 80 ? (page ? ": nearly full, start a new search" : ": nearly full") : ""}`
+                : `${exact(shownUsed)} tokens used`}
+            </span>
+            <span className="@min-[24rem]:hidden">
+              {status?.contextTokens
+                ? `${compact(shownUsed)} of ${compact(status.contextTokens)} tokens${full >= 80 ? ": nearly full" : ""}`
+                : `${compact(shownUsed)} tokens used`}
+            </span>
           </span>
+          {rate !== null && rate > 0 && (
+            <>
+              <span aria-hidden className="opacity-50">·</span>
+              <SpeedBadge rate={rate} settled={!running} />
+            </>
+          )}
         </span>
       )}
       {end}
@@ -1928,7 +1943,7 @@ export function AIPanel({
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} rate={rate} />
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} />
                 </div>
               )}
               {mode === "task" && running && !output && (

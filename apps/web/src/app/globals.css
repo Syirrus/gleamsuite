@@ -85,6 +85,9 @@ button {
   from { opacity: 0; transform: scale(1.12); }
 }
 .gs-wall-in { animation: gs-wall-in 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) both; }
+/* The picture, softened by its blur and then kept within a range the theme's text reads well on. */
+.gs-wall-pic { filter: var(--wall-filter) url(#gs-tame-light); }
+.dark .gs-wall-pic { filter: var(--wall-filter) url(#gs-tame-dark); }
 /* Depth: light falling from above, edges sinking into shadow, and a fine grain so soft colours never band. */
 .gs-wall-depth {
   background:

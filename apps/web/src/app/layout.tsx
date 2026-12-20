@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { ToastProvider } from "@gleamsuite/ui";
 import { themeScript } from "@/lib/theme-script";
-import { themeCss } from "@gleamsuite/core";
+import { themeCss, wallpaperAccentCss } from "@gleamsuite/core";
 import { getBranding, getUser } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
 import "./globals.css";
@@ -34,11 +34,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // Without those, or when an admin has fixed the look for everyone, the workspace's look applies.
   const [user, branding] = await Promise.all([getUser(), getBranding()]);
   const css = themeCss(branding.themeLocked ? branding.theme : (user?.theme ?? branding.theme));
+  // The wallpaper's colour as the accent, when the person chose that and the look is theirs to change.
+  const wallAccent = branding.themeLocked ? "" : wallpaperAccentCss(user?.wallpaper);
   return (
     <html lang="en" suppressHydrationWarning data-mode={branding.themeMode} data-mode-locked={branding.themeLocked ? "" : undefined}>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript(branding.themeMode, branding.themeLocked) }} />
         <style id="user-theme" dangerouslySetInnerHTML={{ __html: css }} />
+        <style id="wall-accent" dangerouslySetInnerHTML={{ __html: wallAccent }} />
       </head>
       <body>
         <ToastProvider>

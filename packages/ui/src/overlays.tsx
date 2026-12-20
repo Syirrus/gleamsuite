@@ -172,7 +172,7 @@ export function MenuPopup({
               <span className="flex w-4 shrink-0 justify-center text-muted">{item.checked ? "✓" : item.icon}</span>
             )}
             <span className="flex-1 whitespace-nowrap" style={item.labelStyle}>{item.label}</span>
-            {item.shortcut && <span className="text-xs text-muted">{item.shortcut}</span>}
+            {item.shortcut && <span className="shrink-0 whitespace-nowrap pl-3 text-xs tabular-nums text-muted">{item.shortcut}</span>}
           </button>
         </React.Fragment>
       ))}

@@ -706,7 +706,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
       <div className="relative flex min-h-0 flex-1">
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className={cn("mx-3 grid items-center gap-3 border-b border-border px-3 pb-2 @2xl:mx-6", COLS)}>
+      <div className={cn("gs-sheet-head mx-3 grid items-center gap-3 border-b border-border px-3 pb-2 @2xl:mx-6", COLS)}>
         <input
           type="checkbox"
           aria-label="Select all"

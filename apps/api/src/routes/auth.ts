@@ -153,6 +153,9 @@ export async function authRoutes(app: FastifyInstance) {
             blur: z.number().optional(),
             shade: z.number().optional(),
             depth: z.boolean().optional(),
+            matchAccent: z.boolean().optional(),
+            /** The picture's colour, for a picture uploaded before colours were picked. */
+            photoAccent: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
           })
           .optional(),
       })
@@ -199,7 +202,9 @@ export async function authRoutes(app: FastifyInstance) {
     const name = `wp-${id(16)}.jpg`;
     await storage.put(`wallpapers/${name}`, body);
     if (before.photo) await storage.delete(`wallpapers/${before.photo}`).catch(() => {});
-    const next = cleanWallpaper({ ...before, kind: "photo", photo: name });
+    // The browser picks the picture's colour while it shrinks it; a new picture never keeps the old one's.
+    const accent = String(req.headers["x-wallpaper-accent"] ?? "");
+    const next = cleanWallpaper({ ...before, kind: "photo", photo: name, photoAccent: /^#[0-9a-f]{6}$/i.test(accent) ? accent : undefined });
     await db.query("update users set wallpaper = $2::jsonb where id = $1", [user.id, JSON.stringify(next)]);
     return { wallpaper: next };
   });

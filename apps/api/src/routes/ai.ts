@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -99,24 +99,29 @@ const READ_FILES = 5;
 const READ_CHARS_EACH = 6_000;
 
 /** Reads the files a user attached as reference material. Folders stand for the files directly inside them. */
-async function readReferences(ctx: Ctx, ids: string[]): Promise<{ info: AIReferenceInfo[]; block: string }> {
-  const files: { row: FileRow; folder?: string }[] = [];
+async function readReferences(
+  ctx: Ctx,
+  ids: string[],
+): Promise<{ info: AIReferenceInfo[]; block: string; texts: { attached: string; name: string; text: string }[] }> {
+  const files: { row: FileRow; folder?: string; attached: string }[] = [];
   for (const fileId of ids) {
     const { file } = await requireAccess(ctx, fileId, "viewer");
-    if (file.kind !== "folder") files.push({ row: file });
+    if (file.kind !== "folder") files.push({ row: file, attached: file.id });
     else {
       const children = await db.query<FileRow>(
         `select ${FILE_COLUMNS} from files f where f.parent_id = $1 and f.trashed_at is null and f.kind <> 'folder' order by f.name limit ${REF_FILES}`,
         [file.id],
       );
-      for (const row of children) files.push({ row, folder: file.name });
+      for (const row of children) files.push({ row, folder: file.name, attached: file.id });
     }
   }
   const info: AIReferenceInfo[] = [];
   const parts: string[] = [];
+  /** Each file's text, by the file or folder that was attached, to check web searches against. */
+  const texts: { attached: string; name: string; text: string }[] = [];
   let budget = REF_CHARS_ALL;
   const seen = new Set<string>();
-  for (const { row, folder } of files.slice(0, REF_FILES)) {
+  for (const { row, folder, attached } of files.slice(0, REF_FILES)) {
     if (seen.has(row.id)) continue;
     seen.add(row.id);
     const read = await fileText(row, REF_CHARS_EACH);
@@ -130,6 +135,7 @@ async function readReferences(ctx: Ctx, ids: string[]): Promise<{ info: AIRefere
     const words = text.match(/\S+/g)?.length ?? 0;
     info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(folder ? { folder } : {}) });
     if (readable && text) {
+      texts.push({ attached, name: row.name, text });
       // The closing tag cannot be forged from inside a file.
       const safe = text.replace(/<\/?reference\b/gi, "<\u200breference");
       parts.push(`<reference name=${JSON.stringify(row.name)} words="${words}" complete="${truncated ? "no, only the first part is included" : "yes"}">\n${safe}\n</reference>`);
@@ -141,7 +147,7 @@ async function readReferences(ctx: Ctx, ids: string[]): Promise<{ info: AIRefere
         ...parts,
       ].join("\n\n")
     : "";
-  return { info, block };
+  return { info, block, texts };
 }
 
 const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
@@ -404,8 +410,22 @@ export async function aiRoutes(app: FastifyInstance) {
         videos: z.string().trim().max(100).optional(),
         // Discover: also ask independent engines and keep the sites the big ones missed, or ask only them.
         discover: z.enum(["also", "only"]).optional(),
+        // Attached files, to check the query against; those the user allowed in searches; and what the user wrote.
+        references: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        said: z.string().max(40_000).optional(),
       })
       .parse(req.body);
+    // A query that would carry details out of an attached file is held back, before anything leaves, until the user
+    // allows it. Files the user already allowed are not checked again.
+    const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
+    if (checked.length) {
+      const ctx = await getCtx(req);
+      for (const t of (await readReferences(ctx, checked)).texts) {
+        const pieces = searchLeaks(body.query, t.text, body.said ?? "");
+        if (pieces.length) return { results: [], held: { id: t.attached, name: t.name, pieces: pieces.slice(0, 6) } };
+      }
+    }
     const setting = await webSearchSetting();
     if (!setting?.enabled) throw new HttpError(403, "Web search is switched off for this workspace.");
     if (!allowSearch(user.id)) throw new HttpError(429, "Too many web searches. Wait a minute and try again.");
@@ -876,6 +896,10 @@ export async function aiRoutes(app: FastifyInstance) {
       }
       const refs = await readReferences(ctx, body.references);
       if (refs.block) system += `\n\n${refs.block}`;
+      // The app checks every search against these files and asks the user first; this keeps that from being needed.
+      if (refs.block && web) {
+        system += `\n\nKeep what is in the attached files off the web: never put names, numbers, amounts or wording from them into a search. Search only for general background that the files do not hold. A search that uses details from them waits for the user's permission first.`;
+      }
     }
 
     const thinking = await thinkingFor();

@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "next/link";
 import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
-  Search, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+  Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
 import { ASK_USER_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
@@ -375,6 +375,71 @@ function StepList({
   );
 }
 
+type HeldChoice = "with" | "without" | "skip";
+/** A search held back because it would send details from an attached file; it goes out only if the user says so. */
+interface HeldSearch {
+  name: string;
+  query: string;
+  pieces: string[];
+  answer: (choice: HeldChoice) => void;
+}
+
+/** Asks before a web search that would carry details out of an attached file, showing exactly what would be sent. */
+function HeldSearchCard({ held }: { held: HeldSearch }) {
+  const [picked, setPicked] = React.useState<HeldChoice | null>(null);
+  const pick = (c: HeldChoice) => {
+    setPicked(c);
+    held.answer(c);
+  };
+  // The details from the file stand out in the query, so it is clear what would leave.
+  const marked = held.pieces.length ? held.query.split(new RegExp(`(${held.pieces.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [held.query];
+  const choices: { id: HeldChoice; label: string; hint: string }[] = [
+    { id: "with", label: "Search with it", hint: `Also allows "${held.name}" in this conversation's other searches` },
+    { id: "without", label: "Search without it", hint: "The assistant searches again with general words only" },
+    { id: "skip", label: "Skip the search", hint: "It answers from your files and what it knows" },
+  ];
+  return (
+    <section aria-label="Search waiting for your permission" className="gs-ask rounded-xl border border-accent/50 bg-accent/5 p-3">
+      <p className="flex items-center gap-1.5 text-xs font-medium text-accent">
+        <ShieldAlert size={14} /> This search uses details from "{held.name}"
+      </p>
+      <p className="mt-2 break-words rounded-lg border border-border bg-surface px-3 py-2 font-mono text-[13px] leading-relaxed text-text">
+        {marked.map((part, i) =>
+          held.pieces.some((p) => p.toLowerCase() === part.toLowerCase()) ? (
+            <mark key={i} className="rounded-[3px] bg-accent/20 px-0.5 text-text">
+              {part}
+            </mark>
+          ) : (
+            <React.Fragment key={i}>{part}</React.Fragment>
+          ),
+        )}
+      </p>
+      <p className="mt-1.5 text-xs text-muted">The highlighted parts come from the file. Searches go to this workspace's search service and on to the search engines it uses.</p>
+      <div className="mt-3 flex flex-col gap-1.5">
+        {choices.map((c, i) => (
+          <button
+            key={c.id}
+            type="button"
+            disabled={picked !== null}
+            onClick={() => pick(c.id)}
+            style={{ animationDelay: `${140 + i * 70}ms` }}
+            className={cn(
+              "gs-rise flex w-full flex-col rounded-lg border bg-surface px-3 py-2 text-left text-sm leading-snug text-text",
+              "transition-[background-color,border-color,opacity,transform] duration-150 active:scale-[0.99]",
+              "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+              picked === c.id ? "border-accent bg-accent/10" : "border-border enabled:hover:border-accent/60 enabled:hover:bg-accent/5",
+              picked !== null && picked !== c.id && "opacity-50",
+            )}
+          >
+            <span className="font-medium">{c.label}</span>
+            <span className="text-xs text-muted">{c.hint}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /** A question the assistant asked instead of guessing. Each choice is a card that sends itself; any answer can be typed. */
 function QuestionCard({ text, options, onPick }: { text: string; options: string[]; onPick: (answer: string) => void }) {
   const [picked, setPicked] = React.useState<string | null>(null);
@@ -503,6 +568,40 @@ const MAX_AGENT_ROUNDS = 8;
 const FADE = 40;
 
 const MAX_REFS = 8;
+/**
+ * The message split into plain text and the files picked with @, each found by its name where it was put, so the
+ * files can be drawn as pills. Names that were edited away are simply not found.
+ */
+function mentionParts(text: string, mentions: { id: string; name: string }[]): { text: string; file?: string }[] {
+  const spans: { start: number; end: number; id: string }[] = [];
+  for (const m of mentions) {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(m.name, from);
+      if (at < 0) break;
+      const end = at + m.name.length;
+      if (!spans.some((x) => at < x.end && end > x.start)) {
+        spans.push({ start: at, end, id: m.id });
+        break;
+      }
+      from = at + 1;
+    }
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const out: { text: string; file?: string }[] = [];
+  let i = 0;
+  for (const x of spans) {
+    if (x.start > i) out.push({ text: text.slice(i, x.start) });
+    out.push({ text: text.slice(x.start, x.end), file: x.id });
+    i = x.end;
+  }
+  if (i < text.length) out.push({ text: text.slice(i) });
+  return out;
+}
+
+/** The text box's own spacing and type, copied onto the layer behind it so the two line up letter for letter. */
+const MIRRORED = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize"] as const;
+
 /** How many files the @ list offers at once. */
 const MENTION_ROWS = 6;
 
@@ -716,6 +815,30 @@ export function AIPanel({
   const [mentionFiles, setMentionFiles] = React.useState<FileMeta[] | null>(null);
   const [mentionRow, setMentionRow] = React.useState(0);
   const box = React.useRef<HTMLTextAreaElement | null>(null);
+  /** A search waiting for the user's permission, and the attached files the user allowed in searches this conversation. */
+  const [held, setHeld] = React.useState<HeldSearch | null>(null);
+  const allowedInSearch = React.useRef(new Set<string>());
+  /** Files picked with @, drawn as pills in the message for as long as their name is in it. */
+  const [mentions, setMentions] = React.useState<{ id: string; name: string }[]>([]);
+  const mirror = React.useRef<HTMLDivElement | null>(null);
+  // A sent message clears the box; its files stay attached for the follow-ups.
+  React.useEffect(() => {
+    if (!instruction) setMentions([]);
+  }, [instruction]);
+  // A file taken off with its chip's ✕ is no longer a pill either.
+  React.useEffect(() => {
+    setMentions((ms) => (ms.some((m) => !refIds.includes(m.id)) ? ms.filter((m) => refIds.includes(m.id)) : ms));
+  }, [refIds]);
+  const pills = mentions.length > 0 && mentionParts(instruction, mentions).some((p) => p.file);
+  React.useLayoutEffect(() => {
+    const [ta, layer] = [box.current, mirror.current];
+    if (!pills || !ta || !layer) return;
+    const cs = getComputedStyle(ta);
+    for (const k of MIRRORED) layer.style[k] = cs[k];
+    // The text box's scroll bar, when it has one, narrows its text.
+    layer.style.width = `${ta.clientWidth}px`;
+    layer.scrollTop = ta.scrollTop;
+  });
   const mentionQuery = mention?.q.trim() ?? null;
   React.useEffect(() => {
     if (mentionQuery === null) return setMentionFiles(null);
@@ -725,7 +848,11 @@ export function AIPanel({
         api<{ files: FileMeta[] }>(mentionQuery ? `/files?q=${encodeURIComponent(mentionQuery)}` : "/files?view=recent")
           .then((r) => {
             if (!live) return;
-            setMentionFiles(r.files.filter((f) => f.id !== collab.fileId).slice(0, MENTION_ROWS));
+            // Files whose name holds what was typed come before those that only mention it inside.
+            const q = mentionQuery.toLowerCase();
+            const named = (f: FileMeta) => (q && f.name.toLowerCase().includes(q) ? 0 : 1);
+            const files = r.files.filter((f) => f.id !== collab.fileId);
+            setMentionFiles(files.map((f, i) => ({ f, i })).sort((a, b) => named(a.f) - named(b.f) || a.i - b.i).map((x) => x.f).slice(0, MENTION_ROWS));
             setMentionRow(0);
           })
           .catch(() => live && setMentionFiles([]));
@@ -751,6 +878,7 @@ export function AIPanel({
     setInstruction(instruction.slice(0, mention.at) + name + rest);
     setMention(null);
     attach(f);
+    setMentions((ms) => (ms.some((m) => m.id === f.id) ? ms : [...ms, { id: f.id, name: f.name }]));
     const caret = mention.at + name.length;
     requestAnimationFrame(() => {
       box.current?.focus();
@@ -927,6 +1055,8 @@ export function AIPanel({
     let limit = MAX_AGENT_ROUNDS;
     const written = { tokens: 0, seconds: 0 };
     let searches = 0;
+    /** What the user decided for a file's details in this request, so searches sent together are not asked twice. */
+    const decided = new Map<string, HeldChoice>();
     // The live count starts from an estimate of what is sent; each step's real count replaces it when the step ends.
     let known = 0;
     let sentAt = messages.length;
@@ -1029,7 +1159,7 @@ export function AIPanel({
       }
       messages.push({ role: "assistant", content: step.text, toolCalls: step.toolCalls, providerData: step.providerData });
       for (const call of step.toolCalls) {
-        let result: string;
+        let result = "";
         try {
           if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
           if (call.name === ASK_USER_TOOL) {
@@ -1068,9 +1198,53 @@ export function AIPanel({
                 setSearching({ deep });
                 // Independent engines only when the person asked for that in words; alongside the rest when Discover is on.
                 const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page || webOn) && discoverOn ? "also" : undefined;
-                const res = await api<{ results: WebResult[]; media?: WebMedia[] }>("/ai/search", {
-                  body: { query, ...(deep ? { pages: allowance.pages, chars: allowance.chars } : {}), ...(asks ?? {}), ...(scope ? { discover: scope } : {}) },
-                }).finally(() => setSearching(null));
+                // With files attached, the query is checked against them first; what the user wrote never counts.
+                const said = messages.flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n");
+                const ask = () =>
+                  api<{ results: WebResult[]; media?: WebMedia[]; held?: { id: string; name: string; pieces: string[] } }>("/ai/search", {
+                    body: {
+                      query,
+                      ...(deep ? { pages: allowance.pages, chars: allowance.chars } : {}),
+                      ...(asks ?? {}),
+                      ...(scope ? { discover: scope } : {}),
+                      ...(refIds.length ? { references: refIds, allowed: [...allowedInSearch.current], said: said.slice(-40_000) } : {}),
+                    },
+                  });
+                let res = await ask().catch((err) => {
+                  setSearching(null);
+                  throw err;
+                });
+                let choice: HeldChoice | null = null;
+                if (res.held) {
+                  const hold = res.held;
+                  setSearching(null);
+                  const signal = abort.current?.signal;
+                  choice =
+                    decided.get(hold.id) ??
+                    (await new Promise<HeldChoice>((resolve) => {
+                      if (signal?.aborted) return resolve("skip");
+                      signal?.addEventListener("abort", () => resolve("skip"), { once: true });
+                      setHeld({ name: hold.name, query, pieces: hold.pieces, answer: resolve });
+                    }));
+                  decided.set(hold.id, choice);
+                  setHeld(null);
+                  if (choice === "with") {
+                    allowedInSearch.current.add(hold.id);
+                    setSearching({ deep });
+                    res = await ask();
+                  } else {
+                    // Nothing left; the search does not count against the allowance.
+                    searches--;
+                    result =
+                      choice === "without"
+                        ? `The user did not allow this search: it holds details from their attached file "${hold.name}" (${hold.pieces.join(", ")}). Keep the files' names, numbers and wording out of searches. Search again with general words only, or answer without searching.`
+                        : "The user chose not to search the web for this. Answer from the attached files and what you know, and do not search again.";
+                    if (choice === "skip") searches = allowance.searches;
+                    setActivity((a) => [...a, { kind: "note", text: choice === "without" ? "Search held back: it used details from a file" : "Search skipped", detail: `"${query}"` }]);
+                  }
+                }
+                setSearching(null);
+                if (choice === null || choice === "with") {
                 const { results } = res;
                 const shown = res.media ?? [];
                 setFound((f) => [...f, ...results]);
@@ -1100,7 +1274,9 @@ export function AIPanel({
                       (usual.length && usual.length < results.length ? `, ${plural(results.length - usual.length, "independent site")}` : ""),
                   },
                 ]);
+                }
               } catch (err) {
+                setHeld(null);
                 result = `Web search is not available right now (${errorMessage(err)}). Answer without it, and say so.`;
                 setActivity((a) => [...a, { kind: "note", text: "Web search did not work", detail: errorMessage(err) }]);
               }
@@ -1276,6 +1452,7 @@ export function AIPanel({
   };
   const newConversation = () => {
     reset();
+    allowedInSearch.current.clear();
     setTurns([]);
     setUsed(0);
     searchId.current = null;
@@ -1416,6 +1593,22 @@ export function AIPanel({
           page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg",
         )}
       >
+        {pills && (
+          <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 max-h-48 overflow-hidden whitespace-pre-wrap break-words text-text">
+            {mentionParts(instruction, mentions).map((p, i) =>
+              p.file ? (
+                // The pill's padding is drawn as a shadow, so the letters stay exactly where the text box has them.
+                <span key={i} className="gs-mention-pill rounded-[5px] text-accent">
+                  {p.text}
+                </span>
+              ) : (
+                <React.Fragment key={i}>{p.text}</React.Fragment>
+              ),
+            )}
+            {/* A last empty line still takes its height, as in the text box. */}
+            {"\u200b"}
+          </div>
+        )}
         <Textarea
           ref={box}
           rows={hero ? 2 : page ? 1 : 2}
@@ -1427,9 +1620,24 @@ export function AIPanel({
           aria-controls={mentionOpen ? "gs-mention-list" : undefined}
           aria-activedescendant={mentionOpen ? `gs-mention-${mentionRow}` : undefined}
           onChange={(e) => {
-            setInstruction(e.target.value);
-            setMention(mentionsOn ? mentionAt(e.target.value, e.target.selectionStart) : null);
+            const text = e.target.value;
+            setInstruction(text);
+            setMention(mentionsOn ? mentionAt(text, e.target.selectionStart) : null);
+            // Deleting a pill's name takes its file out of the request too.
+            if (mentions.length) {
+              const kept = new Set(mentionParts(text, mentions).flatMap((p) => (p.file ? [p.file] : [])));
+              const gone = mentions.filter((m) => !kept.has(m.id));
+              if (gone.length) {
+                setMentions(mentions.filter((m) => kept.has(m.id)));
+                setRefIds((ids) => ids.filter((id) => !gone.some((m) => m.id === id)));
+              }
+            }
           }}
+          onScroll={(e) => {
+            if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+          }}
+          // With pills, the layer behind draws the text and the box keeps only the caret and selection.
+          style={pills ? { color: "transparent", caretColor: "var(--text)" } : undefined}
           onSelect={(e) => {
             // Moving the caret away from an "@…" closes the list.
             const t = e.currentTarget;
@@ -1500,7 +1708,8 @@ export function AIPanel({
             </ul>
           </div>
         )}
-        <div className={cn("flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
+        {/* The row sizes itself: where it is narrow, the chips keep only their icons, so the send button stays inside. */}
+        <div className={cn("@container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
             <IconButton label="Attach reference files (or type @)" disabled={running} onClick={() => setPicking(true)} className="text-muted hover:text-text">
               <Paperclip size={15} />
@@ -1538,12 +1747,12 @@ export function AIPanel({
               title="The assistant may look things up on the web. The search terms it writes go to this workspace's search service and on to the search engines it uses. Changes from a request that searched always wait for your approval."
               className={chip(webOn)}
             >
-              <Globe size={13} /> Web
+              <Globe size={13} className="shrink-0" /> <span className="@max-[18rem]:sr-only">Web</span>
             </button>
           )}
           {status?.discover && (page || (webChoice && webOn)) && (
             <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={chip(discoverOn)}>
-              <Compass size={13} className={cn("transition-transform duration-500", discoverOn && "rotate-45")} /> Discover
+              <Compass size={13} className={cn("shrink-0 transition-transform duration-500", discoverOn && "rotate-45")} /> <span className="@max-[22rem]:sr-only">Discover</span>
             </button>
           )}
           {(page || (webChoice && webOn)) && !status?.simple && (
@@ -1551,7 +1760,7 @@ export function AIPanel({
               items={SEARCH_DEPTHS.map((d) => {
                 const a = searchAllowance(d.id, status?.contextTokens);
                 const reads = a.searches * a.pages;
-                return { label: d.label, checked: d.id === depth, shortcut: `${a.searches} searches · ${reads} page${reads === 1 ? "" : "s"}`, onSelect: () => chooseDepth(d.id) };
+                return { label: d.label, checked: d.id === depth, shortcut: `${reads} page${reads === 1 ? "" : "s"}`, onSelect: () => chooseDepth(d.id) };
               })}
               trigger={
                 <button
@@ -1730,7 +1939,7 @@ export function AIPanel({
               )}
               {media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
               {found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={page ? 6 : 4} maxFound={page ? 6 : 2} />}
-              {mode === "agent" && running && !output && (
+              {mode === "agent" && running && !output && !held && (
                 <AnswerComing key={`coming-${runId}`} label={searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
               )}
               {output && (
@@ -1764,6 +1973,7 @@ export function AIPanel({
                   <X size={13} className="shrink-0" /> Discarded {plural(settled.items.length, "proposed change")}. {nothing}
                 </p>
               )}
+              {held && <HeldSearchCard key={`h-${held.query}`} held={held} />}
               {mode === "agent" && question && !running && (
                 <QuestionCard
                   key={`q-${runId}`}

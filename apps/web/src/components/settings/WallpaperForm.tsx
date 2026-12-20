@@ -1,10 +1,10 @@
 "use client";
 import * as React from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
-import { WALLPAPER_BLUR_MAX, WALLPAPER_PRESETS, WALLPAPER_SHADE_MAX, cleanWallpaper, type Wallpaper } from "@gleamsuite/core";
+import { WALLPAPER_BLUR_MAX, WALLPAPER_PRESETS, WALLPAPER_SHADE_MAX, cleanWallpaper, wallpaperColor, type Wallpaper } from "@gleamsuite/core";
 import { Button, cn, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
-import { PRESET_BACKGROUNDS, WALLPAPER_CHANGED, removeWallpaperPhoto, saveWallpaper, uploadWallpaper } from "@/lib/wallpaper";
+import { PRESET_BACKGROUNDS, WALLPAPER_CHANGED, removeWallpaperPhoto, saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
 import { WallpaperLayer, allowTilt } from "@/components/shell/Wallpaper";
 
 /** The preview is drawn at about a quarter of a laptop screen, so its blur is scaled to match. */
@@ -42,7 +42,7 @@ function Preview({ wall }: { wall: Wallpaper }) {
 }
 
 /** Choosing the wallpaper behind My Drive and My Search, its softness and its depth. */
-export function WallpaperForm({ initial }: { initial: Wallpaper | undefined }) {
+export function WallpaperForm({ initial, locked = false }: { initial: Wallpaper | undefined; /** An admin fixed the look for everyone. */ locked?: boolean }) {
   const toast = useToast();
   const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(initial));
   const [busy, setBusy] = React.useState(false);
@@ -162,6 +162,39 @@ export function WallpaperForm({ initial }: { initial: Wallpaper | undefined }) {
         <span>
           <span className="font-medium">Depth</span>
           <span className="block text-xs text-muted">The picture sits a little behind the page: it drifts gently as you scroll, and on a phone or tablet it moves as you tilt it. Off when your device asks for less motion.</span>
+        </span>
+      </label>
+
+      <label className={cn("flex max-w-xl items-start gap-2.5 text-sm", locked || wall.kind === "none" ? "cursor-default" : "cursor-pointer")}>
+        <input
+          type="checkbox"
+          className="mt-0.5 accent-accent"
+          checked={wall.matchAccent && !locked}
+          disabled={wall.kind === "none" || locked || busy}
+          onChange={async (e) => {
+            const on = e.target.checked;
+            let next: Wallpaper = { ...wall, matchAccent: on };
+            // A picture uploaded before colours were picked gets its colour now, from the copy already stored.
+            if (on && next.kind === "photo" && !next.photoAccent && next.photo) {
+              setBusy(true);
+              const accent = await storedPictureAccent(`/api/wallpapers/${next.photo}`).catch(() => null);
+              setBusy(false);
+              if (!accent) return toast("This picture has too little colour to match", "error");
+              next = { ...next, photoAccent: accent };
+            }
+            store(next);
+          }}
+        />
+        <span>
+          <span className="flex items-center gap-2 font-medium">
+            Match accent to the picture
+            {wallpaperColor(wall) && <span className="size-3 rounded-full ring-1 ring-border" style={{ background: wallpaperColor(wall)! }} aria-hidden />}
+          </span>
+          <span className="block text-xs text-muted">
+            {locked
+              ? "Your workspace's look is set by an admin, so its accent stays."
+              : "Buttons, links and selection take the wallpaper's colour, made darker or lighter so they stay easy to read. Your theme's own accent comes back when this is off."}
+          </span>
         </span>
       </label>
 

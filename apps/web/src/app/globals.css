@@ -96,13 +96,6 @@ button {
 .gs-wall .gs-aurora { display: none; }
 /* Clear: a page background that steps aside for the wallpaper. */
 .gs-wall .gs-clear { background-color: transparent; }
-/* Text that lies on the picture itself gets a soft halo of the background colour, so a bright patch, such as a sun,
-   never washes it out; on glass the halo is too faint to see. */
-.gs-wall main,
-.gs-wall .gs-clear {
-  text-shadow: 0 0 18px color-mix(in srgb, var(--bg) 90%, transparent), 0 0 6px color-mix(in srgb, var(--bg) 70%, transparent), 0 1px 2px color-mix(in srgb, var(--bg) 60%, transparent);
-}
-.gs-wall :is(.gs-glass, .gs-tile, .gs-sheet, input, textarea, select) { text-shadow: none; }
 /* Quieter text needs more weight on a picture than on a plain colour. */
 .gs-wall :is(main, .gs-clear) .text-muted { color: color-mix(in srgb, var(--text) 72%, var(--muted)); }
 .gs-wall :is(.gs-glass, .gs-tile, .gs-sheet) .text-muted { color: color-mix(in srgb, var(--text) 35%, var(--muted)); }
@@ -129,6 +122,14 @@ button {
 .gs-wall main :is(button, select).bg-surface:hover { background-color: color-mix(in srgb, var(--surface) 82%, transparent); }
 .gs-wall header input.bg-surface-2:focus { background-color: color-mix(in srgb, var(--surface) 90%, transparent); }
 /* A sheet: one large glass area for rows of text, such as the list view. */
+/* Light text and icons lying on the picture itself keep a tight dark shadow, so a bright patch, such as a sun, never
+   washes them out. Only in the dark theme: dark text needs no help, and a light glow behind it looks smudged. */
+.dark .gs-wall main { text-shadow: 0 1px 2px rgb(0 0 0 / 0.5); }
+.dark .gs-wall main svg { filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.45)); }
+.dark .gs-wall main :is(.gs-glass, .gs-tile, .gs-sheet, .bg-surface, .bg-accent, input, textarea, select) { text-shadow: none; }
+.dark .gs-wall main :is(.gs-glass, .gs-tile, .gs-sheet, .bg-surface, .bg-accent) svg { filter: none; }
+/* Over a picture the sheet's own edge marks where the rows start, so the header's rule would only poke out past its corners. */
+.gs-wall .gs-sheet-head { border-color: transparent; }
 .gs-wall .gs-sheet {
   background-color: color-mix(in srgb, var(--surface) 70%, transparent);
   border-radius: 0.75rem;
@@ -256,6 +257,13 @@ button {
   0% { opacity: 0; transform: scale(0.4); }
   60% { opacity: 1; transform: scale(1.18); }
   100% { transform: none; }
+}
+/* A file picked with @, drawn as a pill around its name in the message. */
+.gs-mention-pill {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 @keyframes gs-mention { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
 .gs-mention { animation: gs-mention 160ms cubic-bezier(0.2, 0.7, 0.3, 1) both; }

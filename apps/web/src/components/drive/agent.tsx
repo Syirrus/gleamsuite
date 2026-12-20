@@ -4,7 +4,7 @@ import { WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type
 import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/formula";
 import { handoffText, type Handoff } from "@/lib/handoff";
 import { api } from "@/lib/api";
-import { saveWallpaper, uploadWallpaper } from "@/lib/wallpaper";
+import { saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
 import { HISTORY_TOOLS, PICTURE_FILE, describePicture, readHistory } from "@/lib/ai";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
@@ -531,11 +531,28 @@ async function setWallpaperFrom(a: Record<string, unknown>, numbered: TreeItem[]
   const blur = typeof a.blur === "number" ? a.blur : undefined;
   const shade = typeof a.shade === "number" ? a.shade : undefined;
   const depth = typeof a.depth === "boolean" ? a.depth : undefined;
-  wall = await saveWallpaper({ ...wall, ...(blur !== undefined ? { blur } : {}), ...(shade !== undefined ? { shade } : {}), ...(depth !== undefined ? { depth } : {}) });
+  let matchAccent = typeof a.match_accent === "boolean" ? a.match_accent : undefined;
+  let photoAccent = wall.photoAccent;
+  // A picture uploaded before colours were picked gets its colour now.
+  if (matchAccent && wall.kind === "photo" && !photoAccent && wall.photo) {
+    photoAccent = (await storedPictureAccent(`/api/wallpapers/${wall.photo}`).catch(() => null)) ?? undefined;
+    if (!photoAccent) {
+      matchAccent = undefined;
+      said.push("the picture has too little colour to match the accent to it");
+    }
+  }
+  wall = await saveWallpaper({
+    ...wall,
+    ...(blur !== undefined ? { blur } : {}),
+    ...(shade !== undefined ? { shade } : {}),
+    ...(depth !== undefined ? { depth } : {}),
+    ...(matchAccent !== undefined ? { matchAccent, photoAccent } : {}),
+  });
   if (blur !== undefined) said.push(`blur ${wall.blur}`);
   if (shade !== undefined) said.push(`shade ${wall.shade}%`);
   if (depth !== undefined) said.push(`depth ${wall.depth ? "on" : "off"}`);
-  if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade or depth to change.");
+  if (matchAccent !== undefined) said.push(wall.matchAccent ? "the accent now follows the wallpaper's colour" : "the accent is the theme's own again");
+  if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade, depth or match_accent to change.");
   return `${said.join(", ")}. It shows behind My Drive and My Search; the user can fine-tune it in Settings › Appearance.`;
 }
 

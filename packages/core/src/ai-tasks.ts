@@ -789,6 +789,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           blur: { type: "integer", description: `How blurred, 0 (sharp) to ${WALLPAPER_BLUR_MAX}` },
           shade: { type: "integer", description: `How much of the background colour lies over it, 0 to ${WALLPAPER_SHADE_MAX} percent; more keeps text easier to read` },
           depth: { type: "boolean", description: "Whether the picture drifts gently as the user scrolls and tilts a phone" },
+          match_accent: { type: "boolean", description: "true to give buttons, links and selection the wallpaper's colour, false to go back to the theme's own accent" },
         },
       },
     },

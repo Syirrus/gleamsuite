@@ -7,7 +7,7 @@ export default async function AppearancePage() {
   return (
     <div className="space-y-8">
       <ThemeForm initial={user.theme} workspace={branding.theme} locked={branding.themeLocked} />
-      <WallpaperForm initial={user.wallpaper} />
+      <WallpaperForm initial={user.wallpaper} locked={branding.themeLocked} />
     </div>
   );
 }

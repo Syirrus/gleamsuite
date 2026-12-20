@@ -21,7 +21,9 @@ function ColorButton({
   const ref = React.useRef<HTMLInputElement>(null);
   const pick = React.useRef(onPick);
   pick.current = onPick;
+  const shown = value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
   // React's onChange fires on every drag inside the picker; the native event fires once when a color is chosen.
+  // The input stays the same element for the life of the button, so this one listener keeps working after a pick.
   React.useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -29,16 +31,19 @@ function ColorButton({
     el.addEventListener("change", onChange);
     return () => el.removeEventListener("change", onChange);
   }, []);
+  // Show the active cell's color when the picker opens, without replacing the input.
+  React.useEffect(() => {
+    if (ref.current) ref.current.value = shown;
+  }, [shown]);
   return (
     <label title={label} className="relative inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-surface-2">
       {children}
       <span aria-hidden className="absolute bottom-1 h-[3px] w-4 rounded-full" style={{ background: value ?? "transparent" }} />
       <input
-        key={value ?? "none"}
         ref={ref}
         type="color"
         aria-label={label}
-        defaultValue={value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback}
+        defaultValue={shown}
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
       />
     </label>

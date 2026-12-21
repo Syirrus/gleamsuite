@@ -169,7 +169,9 @@ export async function jobRoutes(app: FastifyInstance) {
   app.delete("/ai/jobs/:id", async (req) => {
     const user = await requireUser(req);
     const row = await own(user.id, (req.params as { id: string }).id);
-    if ((row.status === "running" || row.status === "queued") && isHeld(row)) throw new HttpError(409, "Stop the task first");
+    // The tab holding a task may drop it: it knows the task is no longer running there.
+    const from = (req.query as { holder?: string }).holder;
+    if ((row.status === "running" || row.status === "queued") && isHeld(row) && row.holder !== from) throw new HttpError(409, "Stop the task first");
     await db.query("delete from ai_jobs where id = $1", [row.id]);
     return { ok: true };
   });

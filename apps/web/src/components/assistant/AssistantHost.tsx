@@ -192,11 +192,18 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (runner) runner.watched = visible || page;
   }, [runner, visible, page]);
+  // A request asked on My Search is listed as one, by the name it had when it started.
+  React.useEffect(() => {
+    if (runner && session && !status.running) runner.info = { ...runner.info, title: page ? "My Search" : session.tree.name };
+  }, [runner, session, page, status.running]);
   React.useEffect(() => {
     if (!jobs) return;
-    jobs.setDrive(() => {
-      setVisible(true);
-      if (!sessionRef.current) open(null);
+    jobs.setDrive({
+      show: () => {
+        setVisible(true);
+        if (!sessionRef.current) open(null);
+      },
+      hide: () => setVisible(false),
     });
     return () => jobs.setDrive(null);
   }, [jobs, open]);

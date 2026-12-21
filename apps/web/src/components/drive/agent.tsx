@@ -169,6 +169,24 @@ class Sim {
     return node;
   }
 
+  /**
+   * Stops a plan from making a file that is already there: twice in one plan, or again when a request should go on
+   * in the file made before. Two files of one name in one folder are nearly always a mistake, and a confusing one.
+   */
+  unique(name: string, kind: string, parent: string): void {
+    const word = kind === "sheet" ? "spreadsheet" : kind === "slides" ? "presentation" : "document";
+    const same = [...this.nodes.values()].find((n) => n.parent === parent && n.kind === kind && !n.trashed && n.name.toLowerCase() === name.toLowerCase());
+    if (!same) return;
+    if (same.id.startsWith("new:")) {
+      fail(`This plan already makes ${word} "${name}". Put everything for it in that one step, or give this one a different name.`);
+    }
+    const n = this.byNumber.findIndex((i) => i.id === same.id) + 1;
+    const where = n ? `item ${n}` : `"${this.pathOf(same.id)}"`;
+    fail(
+      `A ${word} named "${name}" is already there (${where}). To change or add to it, use continue_in_file with ${n ? `item ${n}` : "that file"} and say what its assistant should do; to make another ${word}, give it a different name.`,
+    );
+  }
+
   /** Finds the folder at a path under the listed folder, making the folders that do not exist yet. */
   folder(path: unknown): string {
     // A folder of the listing can be named by its number, the way items are.
@@ -242,6 +260,7 @@ class Sim {
         if (!markdown) return fail("content is empty; write the whole text of the document.");
         if (markdown.length > 200_000) return fail("content is too long for one document; keep it under 200,000 characters.");
         const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, "doc", to);
         const id = `new:${++this.made}`;
         this.nodes.set(id, { id, name, kind: "doc", parent: to, note: "new document" });
         this.ops.push({ op: "create", id, name, parent: this.real(to), markdown });
@@ -286,6 +305,7 @@ class Sim {
         const errors = formulaErrors(rows);
         if (errors) return fail(errors);
         const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, "sheet", to);
         const id = `new:${++this.made}`;
         this.nodes.set(id, { id, name, kind: "sheet", parent: to, note: "new spreadsheet" });
         this.ops.push({ op: "create_sheet", id, name, parent: this.real(to), rows });
@@ -300,6 +320,7 @@ class Sim {
         const name = String(a.name ?? "").trim().replace(/\.(docx?|md|txt|odt|xlsx?|csv|ods|pptx?|odp|key)$/i, "").trim();
         if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
         const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, kind, to);
         const id = `new:${++this.made}`;
         const where = to === ROOT ? "" : ` in ${this.pathOf(to)}/`;
         // A document is the answer as it is; asking for more is done in the document afterwards.
@@ -330,6 +351,7 @@ class Sim {
         const name = String(a.name ?? "").trim().replace(/\.(pptx?|odp|key)$/i, "").trim();
         if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
         const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, "slides", to);
         const id = `new:${++this.made}`;
         this.nodes.set(id, { id, name, kind: "slides", parent: to, note: "new presentation" });
         this.ops.push({ op: "create_slides", id, name, parent: this.real(to) });
@@ -691,6 +713,7 @@ export function createDriveAgent(opts: {
       return fail("There is nothing to read here.");
     },
     // Each step is checked on its own here; the whole plan is checked together before anything is changed.
+    validate: (calls) => void replay(calls),
     describe: (call) => {
       const sim = new Sim(opts.items, opts.rootId, numbered, opts.rootName);
       sim.alone = true;

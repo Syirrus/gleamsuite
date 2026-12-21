@@ -13,19 +13,21 @@ no outside requests: it can be served from any static host.
 
 ## Publishing it for free
 
-### Cloudflare Pages (works while the repository is private)
+### Cloudflare Pages (how https://gleamsuite.cloud is served)
 
-1. In the Cloudflare dashboard: **Workers & Pages › Create › Pages › Connect to Git**, and pick this repository.
-2. Build settings: framework preset **None**, build command empty, output directory **`site`**.
+1. In the Cloudflare dashboard: **Workers & Pages › Create application**, then **Continue to Pages** at the bottom
+   (the Pages setup, not Workers) › **Import an existing Git repository**, and pick this repository.
+2. Build settings: production branch **`main`**, framework preset **None**, build command
+   `mkdir -p public && cp -r site/index.html site/media public/`, output directory **`public`**.
+   The command publishes only the page and its clips: `record/` (scripts and the original photos) stays out.
 3. Save and deploy. Every push to `main` publishes the page again.
-4. For your own domain: the project's **Custom domains** tab. A domain bought at Cloudflare Registrar connects in one
-   click.
+4. For your own domain: the project's **Custom domains** tab. A domain on Cloudflare connects in one click.
+   If the domain changes, update `og:image`, `og:url` and the canonical link at the top of `index.html`.
 
 ### GitHub Pages (once the repository is public)
 
-**Settings › Pages**, source **GitHub Actions**, then a small workflow that uploads the `site` folder with
-`actions/upload-pages-artifact` and `actions/deploy-pages`. Or move the page to its own small public repository and
-publish that repository's root.
+**Settings › Pages**, source **GitHub Actions**, then a small workflow that copies `index.html` and `media/` (not
+`record/`) and uploads them with `actions/upload-pages-artifact` and `actions/deploy-pages`.
 
 ## Recording the clips again
 

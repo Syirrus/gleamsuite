@@ -264,13 +264,24 @@ function ordered(rows: TaskRow[]): TaskRow[] {
   return [...rows].sort((a, b) => rank(a) - rank(b) || b.createdAt.localeCompare(a.createdAt));
 }
 
+/** How many of these tasks are going, and how many wait on the person. */
+function counts(list: TaskRow[]) {
+  return {
+    needs: list.filter((r) => NEEDS_YOU.includes(r.status)).length,
+    working: list.filter((r) => r.status === "running" || r.status === "queued").length,
+    active: list.filter((r) => ACTIVE.includes(r.status)).length,
+  };
+}
+
+/**
+ * The tasks in order, with counts for all of them and for those away from the screen. A task whose panel is on screen
+ * is in front of the person already, so it calls for no attention: no pill, no badge, no list opening for it.
+ */
 function useSummary() {
-  const { rows } = useTasks();
+  const { rows, inView } = useTasks();
   const sorted = React.useMemo(() => ordered(rows), [rows]);
-  const needs = rows.filter((r) => NEEDS_YOU.includes(r.status)).length;
-  const working = rows.filter((r) => r.status === "running" || r.status === "queued").length;
-  const active = rows.filter((r) => ACTIVE.includes(r.status)).length;
-  return { rows: sorted, needs, working, active };
+  const away = sorted.filter((r) => !inView.has(r.id));
+  return { rows: sorted, all: counts(sorted), away: { ...counts(away), first: away[0] } };
 }
 
 function NotifyToggle() {
@@ -294,7 +305,9 @@ const OPEN_KEY = "gleamsuite.tasks.open";
 
 /** The sidebar's Tasks, under Trash: one line that opens into the list. */
 export function TasksSection() {
-  const { rows, needs, working, active } = useSummary();
+  const { rows, all, away } = useSummary();
+  const { working, active } = all;
+  const { needs } = away;
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => {
     try {
@@ -359,7 +372,10 @@ export function TasksSection() {
  * list as a sheet from the bottom on a phone and as a card above the pill on a wide screen.
  */
 export function TasksPill() {
-  const { rows, needs, working, active } = useSummary();
+  const {
+    rows,
+    away: { first, needs, working, active },
+  } = useSummary();
   const [open, setOpen] = React.useState(false);
   const shown = active > 0 || open;
   React.useEffect(() => {
@@ -373,7 +389,6 @@ export function TasksPill() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
   if (!shown) return null;
-  const first = rows[0];
   const label = needs > 0 ? (needs === 1 ? "A task needs you" : `${needs} tasks need you`) : working > 0 ? (working === 1 ? (first?.title ?? "1 task") : `${working} tasks working`) : active === 1 ? "1 task" : `${active} tasks`;
   return (
     <div className="gs-tasks-pill no-print">

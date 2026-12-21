@@ -320,6 +320,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           if (!s) return;
           s.dock = null;
           s.slot = null;
+          s.runner.watched = false;
           placeNode(s);
           // Mid-request, the work moves to the background copy; otherwise the assistant is put away for now.
           if (s.runner.busy) {
@@ -354,6 +355,8 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         }
         if (!s) return;
         s.slot = el;
+        // Lent a place in the side panel, the assistant is on screen.
+        s.runner.watched = !!el;
         placeNode(s);
         jobsStore.changed();
         bump();
@@ -479,7 +482,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
     <JobsContext.Provider value={host}>
       {children}
       <div ref={park} hidden aria-hidden className="no-print" />
-      {signedIn && <Attention open={host.open} notifyOn={notifyOn} sessions={sessions} />}
+      {signedIn && <Attention open={host.open} notifyOn={notifyOn} />}
       {[...sessions.current.values()].map((s) =>
         createPortal(
           <AIPanel
@@ -508,18 +511,16 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
  * in the tab's title, and, when they allowed it and the tab is in the background, a notification from the system.
  * Apart from the host, so the many small updates of a running task do not redraw every panel.
  */
-function Attention({ open, notifyOn, sessions }: { open: (row: TaskRow) => void; notifyOn: boolean; sessions: React.RefObject<Map<string, Session>> }) {
+function Attention({ open, notifyOn }: { open: (row: TaskRow) => void; notifyOn: boolean }) {
   const toast = useToast();
   const tasks = useTasks();
 
   const seen = React.useRef(new Map<string, AIJobView>());
   React.useEffect(() => {
-    const watched = new Set<string>();
-    sessions.current.forEach((s) => s.slot && s.runner.jobId && !document.hidden && watched.add(s.runner.jobId));
+    // A panel on screen covers every task it ran, so an earlier request finishing there is not news either.
+    const watched = new Set<string>(document.hidden ? [] : tasks.inView);
     // A file whose page is open is in view even before its assistant is opened.
     for (const row of tasks.rows) if (row.fileId && !document.hidden && window.location.pathname.endsWith(`/${row.fileId}`)) watched.add(row.id);
-    // A panel on screen covers every task it ran, so an earlier request finishing there is not news either.
-    jobsStore.runners.forEach((r) => r.watched && !document.hidden && r.ran.forEach((id) => watched.add(id)));
     let waiting = 0;
     for (const row of tasks.rows) {
       const before = seen.current.get(row.id);

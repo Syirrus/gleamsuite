@@ -73,8 +73,17 @@ export class Runner {
   status: PanelStatus = IDLE_STATUS;
   /** Another tab took the task over; this one lets go without reporting. */
   lost = false;
+  private onScreen = false;
   /** Its panel is on screen, so it needs no other call for attention. */
-  watched = false;
+  get watched(): boolean {
+    return this.onScreen;
+  }
+  set watched(on: boolean) {
+    if (on === this.onScreen) return;
+    this.onScreen = on;
+    // The pill and the calls for attention leave out what is on screen, so they follow at once.
+    jobsStore.changed();
+  }
   /** Every task it has run in this tab: an earlier request on the same panel is in view as well. */
   readonly ran = new Set<string>();
   private reported: AIJobStatus | null = null;
@@ -297,10 +306,8 @@ type Listener = () => void;
 class JobsStore {
   list: AIJobList | null = null;
   runners = new Map<string, Runner>();
-  /** Tasks whose panel is on screen right now: they need no other call for attention. */
-  watched = new Set<string>();
   private listeners = new Set<Listener>();
-  private snapshot: { rows: TaskRow[]; list: AIJobList | null } = { rows: [], list: null };
+  private snapshot: { rows: TaskRow[]; list: AIJobList | null; inView: ReadonlySet<string> } = { rows: [], list: null, inView: new Set() };
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -309,8 +316,15 @@ class JobsStore {
   get = () => this.snapshot;
 
   changed() {
-    this.snapshot = { rows: this.rows(), list: this.list };
+    this.snapshot = { rows: this.rows(), list: this.list, inView: this.inView() };
     this.listeners.forEach((fn) => fn());
+  }
+
+  /** Tasks whose panel is on screen: every request such a panel ran in this tab, an earlier one included. */
+  private inView(): Set<string> {
+    const out = new Set<string>();
+    this.runners.forEach((r) => r.watched && r.ran.forEach((id) => out.add(id)));
+    return out;
   }
 
   private rows(): TaskRow[] {

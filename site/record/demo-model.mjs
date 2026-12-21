@@ -10,6 +10,106 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const WIKI = (page) => `https://en.wikipedia.org/wiki/${page}`;
 
+/** The garden plan: written in the doc clip, and the file that is translated and read in others. */
+const PLAN_MD = [
+  "# Community garden plan",
+  "",
+  "Four raised beds behind the library, looked after by volunteers from April to October.",
+  "",
+  "## Goals",
+  "",
+  "- Grow fresh vegetables for the food bank",
+  "- Give neighbours a place to learn and meet",
+  "- Keep it easy: one hour a week each",
+  "",
+  "## Planting calendar",
+  "",
+  "| Month | Sow or plant | Harvest |",
+  "| --- | --- | --- |",
+  "| April | Radishes, lettuce, peas | — |",
+  "| May | Beans, zucchini, tomatoes | Radishes, lettuce |",
+  "| June | Basil, second lettuce | Peas, lettuce |",
+  "| July | Autumn greens | Beans, zucchini, tomatoes |",
+  "",
+  "## Tools checklist",
+  "",
+  "- [ ] Watering cans and a hose",
+  "- [ ] Gloves in three sizes",
+  "- [ ] Trowels and a hand fork",
+  "- [ ] Labels and a marker",
+].join("\n");
+
+/** The garden budget: built in the sheet clip, and the file that is attached and read in others. */
+const BUDGET_ROWS = [
+  ["Item", "Qty", "Unit cost", "Total"],
+  ["Cedar boards", "16", "18", "=B2*C2"],
+  ["Corner brackets", "16", "4.5", "=B3*C3"],
+  ["Soil mix (bags)", "24", "9", "=B4*C4"],
+  ["Seedlings", "40", "3.5", "=B5*C5"],
+  ["Seed packets", "12", "3", "=B6*C6"],
+  ["Hand tools", "2", "25", "=B7*C7"],
+  ["Total", "", "", "=SUM(D2:D7)"],
+];
+
+/** What the council summary says: the plan and the budget, read together. */
+const SUMMARY_MD = [
+  "# Community garden: summary for the town council",
+  "",
+  "Four raised beds behind the library, looked after by volunteers from April to October.",
+  "",
+  "## What it is for",
+  "",
+  "- Fresh vegetables for the food bank",
+  "- A place for neighbours to learn and meet",
+  "",
+  "## What it costs",
+  "",
+  "| Part | Cost |",
+  "| --- | --- |",
+  "| Beds: boards and brackets | $360 |",
+  "| Soil | $216 |",
+  "| Plants and seeds | $176 |",
+  "| Tools | $50 |",
+  "| **Total** | **$802** |",
+  "",
+  "## The season",
+  "",
+  "Sowing starts in April. Radishes and lettuce come in May; beans, zucchini and tomatoes in July.",
+  "",
+  "## What we ask",
+  "",
+  "Use of the space behind the library, and of the outside tap.",
+].join("\n");
+
+/** The plan in Spanish, piece by piece, for the translation clip. */
+const SPANISH = {
+  "Community garden plan": "Plan del huerto comunitario",
+  "Four raised beds behind the library, looked after by volunteers from April to October.": "Cuatro bancales elevados detrás de la biblioteca, cuidados por voluntarios de abril a octubre.",
+  Goals: "Objetivos",
+  "Grow fresh vegetables for the food bank": "Cultivar verduras frescas para el banco de alimentos",
+  "Give neighbours a place to learn and meet": "Dar a los vecinos un lugar para aprender y encontrarse",
+  "Keep it easy: one hour a week each": "Que sea fácil: una hora a la semana cada uno",
+  "Planting calendar": "Calendario de siembra",
+  Month: "Mes",
+  "Sow or plant": "Sembrar o plantar",
+  Harvest: "Cosecha",
+  April: "Abril",
+  May: "Mayo",
+  June: "Junio",
+  July: "Julio",
+  "Radishes, lettuce, peas": "Rábanos, lechuga, guisantes",
+  "Beans, zucchini, tomatoes": "Judías, calabacines, tomates",
+  "Radishes, lettuce": "Rábanos, lechuga",
+  "Basil, second lettuce": "Albahaca, segunda lechuga",
+  "Peas, lettuce": "Guisantes, lechuga",
+  "Autumn greens": "Verduras de otoño",
+  "Tools checklist": "Lista de herramientas",
+  "Watering cans and a hose": "Regaderas y una manguera",
+  "Gloves in three sizes": "Guantes de tres tallas",
+  "Trowels and a hand fork": "Palas y una horquilla de mano",
+  "Labels and a marker": "Etiquetas y un rotulador",
+};
+
 /** Each scripted request: words that pick it, the thinking shown while it works, its tool calls, and its last reply. */
 const SCRIPTS = [
   {
@@ -45,33 +145,7 @@ const SCRIPTS = [
           arguments: {
             position: "start",
             block: 0,
-            markdown: [
-              "# Community garden plan",
-              "",
-              "Four raised beds behind the library, looked after by volunteers from April to October.",
-              "",
-              "## Goals",
-              "",
-              "- Grow fresh vegetables for the food bank",
-              "- Give neighbours a place to learn and meet",
-              "- Keep it easy: one hour a week each",
-              "",
-              "## Planting calendar",
-              "",
-              "| Month | Sow or plant | Harvest |",
-              "| --- | --- | --- |",
-              "| April | Radishes, lettuce, peas | — |",
-              "| May | Beans, zucchini, tomatoes | Radishes, lettuce |",
-              "| June | Basil, second lettuce | Peas, lettuce |",
-              "| July | Autumn greens | Beans, zucchini, tomatoes |",
-              "",
-              "## Tools checklist",
-              "",
-              "- [ ] Watering cans and a hose",
-              "- [ ] Gloves in three sizes",
-              "- [ ] Trowels and a hand fork",
-              "- [ ] Labels and a marker",
-            ].join("\n"),
+            markdown: PLAN_MD,
           },
         },
       ],
@@ -88,16 +162,7 @@ const SCRIPTS = [
           name: "set_range",
           arguments: {
             start: "A1",
-            rows: [
-              ["Item", "Qty", "Unit cost", "Total"],
-              ["Cedar boards", "16", "18", "=B2*C2"],
-              ["Corner brackets", "16", "4.5", "=B3*C3"],
-              ["Soil mix (bags)", "24", "9", "=B4*C4"],
-              ["Seedlings", "40", "3.5", "=B5*C5"],
-              ["Seed packets", "12", "3", "=B6*C6"],
-              ["Hand tools", "2", "25", "=B7*C7"],
-              ["Total", "", "", "=SUM(D2:D7)"],
-            ],
+            rows: BUDGET_ROWS,
           },
         },
         {
@@ -168,6 +233,69 @@ const SCRIPTS = [
     ],
     reply: ["I gave six files clear names and sorted them into two folders: Community garden and Personal."],
   },
+  {
+    // Not recorded: makes the files that the other clips start from.
+    id: "seed",
+    match: /^Set up the demo files/i,
+    think: [],
+    steps: [
+      [
+        { name: "create_document", arguments: { name: "Community garden plan", folder: "Community garden", content: PLAN_MD } },
+        { name: "create_spreadsheet", arguments: { name: "Garden budget", folder: "Community garden", rows: BUDGET_ROWS } },
+      ],
+    ],
+    reply: ["Done."],
+  },
+  {
+    id: "attach",
+    match: /in line with current prices/i,
+    think: [
+      "**Reading the budget**\n",
+      "Six items for four beds, $802 in all. ",
+      "Boards and soil cost the most.\n",
+      "**Checking prices**\n",
+      "I'll search in general words, ",
+      "so nothing from the file goes out.\n",
+    ],
+    steps: [[{ name: "search_web", arguments: { query: "raised bed lumber potting mix prices" } }]],
+    reply: [
+      "Most of **Garden budget** is in line. Two lines are worth a second look.\n\n",
+      "| Item | In the budget | Verdict |\n",
+      "| --- | --- | --- |\n",
+      `| Cedar boards | 16 × $18 = $288 | High. Untreated pine costs less but rots sooner ([Lumber](${WIKI("Lumber")})) |\n`,
+      `| Soil mix | 24 bags × $9 = $216 | In line. Mixing in compost means fewer bags ([Compost](${WIKI("Compost")})) |\n`,
+      `| Seedlings | 40 × $3.50 = $140 | High. Radishes and lettuce grow well from seed ([Sowing](${WIKI("Sowing")})) |\n`,
+      "| Brackets, seeds, tools | $158 | In line |\n\n",
+      "Cedar lasts longer outdoors, so it can be worth keeping if the beds should stand for years.",
+    ],
+  },
+  {
+    id: "translate",
+    match: /translate this into spanish/i,
+    think: ["**Translating**\n", "The whole plan, into Spanish, ", "as a new document linked to this one.\n"],
+    steps: [[{ name: "translate_to_linked_document", arguments: { language: "Spanish" } }]],
+    reply: ["I'll make a Spanish copy of the plan, linked to this one, and translate it there."],
+  },
+  {
+    id: "across",
+    match: /summary for the town council/i,
+    think: ["**Reading both files**\n", "The plan has the goals and the season; ", "the budget has the costs.\n"],
+    more: { 1: ["**Writing**\n", "A one-page summary from both files, ", "and a sheet for volunteers to sign up.\n"] },
+    steps: [
+      (listing) => {
+        const n = (re) => listing.find((l) => re.test(l.name))?.item;
+        return [{ name: "read_items", arguments: { items: [n(/plan/i), n(/budget/i)].filter(Boolean) } }];
+      },
+      [
+        { name: "create_document", arguments: { name: "Council summary", content: SUMMARY_MD } },
+        { name: "create_spreadsheet", arguments: { name: "Volunteer sign-up", rows: [["Name", "Email", "Phone", "Build day, April 4", "Watering day"]] } },
+      ],
+    ],
+    reply: [
+      "I read the plan and the budget and made two files here: **Council summary**, with the goals, the $802 budget and the season, ",
+      "and **Volunteer sign-up**, a sheet for names and watering days.",
+    ],
+  },
 ];
 
 /** The items of a Drive listing, from the request, so moves and renames can use their numbers. */
@@ -184,6 +312,19 @@ const textOf = (m) =>
   typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p) => p.type === "text").map((p) => p.text).join("\n");
 /** The app's own notes come as user messages too, but they are not what the person asked. */
 const isNote = (m) => m.role === "user" && textOf(m).startsWith("[A note from the app");
+
+/** Swaps each piece of text between the tags for its Spanish; a piece with none is kept, and logged. */
+function spanish(html) {
+  return html
+    .split(/(<[^>]+>)/)
+    .map((seg) => {
+      const t = seg.trim();
+      if (!t || seg.startsWith("<") || t === "—") return seg;
+      if (!SPANISH[t]) console.log(`no Spanish for: ${t}`);
+      return seg.replace(t, SPANISH[t] ?? t);
+    })
+    .join("");
+}
 
 http
   .createServer(async (req, res) => {
@@ -209,6 +350,16 @@ http
       res.end();
     };
 
+    // A document's translation, part by part: the editor sends [[n]] markers with each part's HTML.
+    const system = textOf(msgs.find((m) => m.role === "system"));
+    const into = /You translate parts of a document into ([^.]+)\./.exec(system)?.[1];
+    if (into) {
+      const parts = [...textOf(msgs.at(-1)).matchAll(/\[\[(\d+)\]\]\n([\s\S]*?)(?=\n*\[\[\d+\]\]\n|$)/g)];
+      const out = parts.map(([, n, html]) => `[[${n}]]\n${into === "Spanish" ? spanish(html.trim()) : html.trim()}`).join("\n\n");
+      for (const w of out.split(/(?<= )/)) { send({ content: w }); await sleep(6); }
+      return finish(Math.round(out.length / 4));
+    }
+
     // The script follows the newest request the person typed; the tool results after it say how far it has got.
     // A note from the app at the end (next-step ideas, a check of the result) gets no reply, so the clip stays on the result.
     if (isNote(msgs.at(-1) ?? {})) {
@@ -228,7 +379,8 @@ http
       const step = script.steps[done];
       const calls = typeof step === "function" ? step(listingOf(msgs)) : step;
       if (wantsTool(calls)) {
-        if (done === 0) for (const t of script.think) for (const w of t.split(/(?<= )/)) { send({ reasoning_content: w }); await sleep(55); }
+        const thinking = done === 0 ? script.think : (script.more?.[done] ?? []);
+        for (const t of thinking) for (const w of t.split(/(?<= )/)) { send({ reasoning_content: w }); await sleep(55); }
         calls.forEach((c, i) => send({ tool_calls: [{ index: i, id: `call_${script.id}_${done}_${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments) } }] }));
         return finish(120 + calls.length * 40);
       }

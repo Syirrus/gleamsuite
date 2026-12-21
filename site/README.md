@@ -40,4 +40,9 @@ site/record/record-all.sh --only doc      # one clip, both looks
 
 It needs Node 22, ffmpeg and Playwright's Chromium, and ports 3000, 4000, 9921 and 9922 free. Each clip is an MP4
 and a WebP still, named `<clip>-<dark|light>`. The looks are set at the top of [`record/record.mjs`](record/record.mjs):
-Midnight wallpaper with the Plum theme for dark, Aurora with Ocean for light.
+Midnight wallpaper with the Plum theme for dark, Ocean with no wallpaper for light. The look clip puts a photo from
+[`record/photos/`](record/photos) behind Drive: the clouds in dark, the field in light.
+
+The clips that start from existing files (attach, translate, many files) get them the way a person would: the Drive
+assistant makes the garden plan and budget in a tab that is not recorded, and that task is removed before the clip
+starts.

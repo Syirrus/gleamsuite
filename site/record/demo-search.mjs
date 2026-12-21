@@ -1,4 +1,4 @@
-// A stand-in for SearXNG, for recording the website's clips: it answers every search with the same few results.
+// A stand-in for SearXNG, for recording the website's clips: a few fixed results for each kind of search.
 import http from "node:http";
 
 const PORT = Number(process.env.DEMO_SEARCH_PORT || 9922);
@@ -10,6 +10,14 @@ const RESULTS = [
   { title: "Companion planting", url: WIKI("Companion_planting"), content: "Companion planting is the planting of different crops close together, for pest control, pollination and to make the most of space." },
   { title: "Square foot gardening", url: WIKI("Square_foot_gardening"), content: "Square foot gardening divides a small growing area into square sections, typically one foot on a side." },
 ];
+/** For the search about prices: what the materials are, and what lasts. */
+const MATERIALS = [
+  { title: "Lumber", url: WIKI("Lumber"), content: "Lumber is wood processed into beams and planks. Cedar and redwood resist decay outdoors; untreated pine costs less but rots sooner." },
+  { title: "Potting soil", url: WIKI("Potting_soil"), content: "Potting soil is a medium for growing plants in containers and beds, usually a mix of peat or coir, compost and perlite." },
+  { title: "Compost", url: WIKI("Compost"), content: "Compost is decomposed organic matter used to improve soil. It can be made at home from garden and kitchen waste." },
+  { title: "Sowing", url: WIKI("Sowing"), content: "Sowing is the planting of seeds. Many vegetables, such as radishes and lettuce, are sown directly where they will grow." },
+  RESULTS[0],
+];
 
 http
   .createServer((req, res) => {
@@ -17,6 +25,6 @@ http
     res.writeHead(200, { "content-type": "application/json" });
     if (url.pathname === "/config") return res.end(JSON.stringify({ engines: [] }));
     const images = url.searchParams.get("categories") === "images" || url.searchParams.get("categories") === "videos";
-    res.end(JSON.stringify({ query: url.searchParams.get("q"), results: images ? [] : RESULTS.map((r) => ({ ...r, engine: "wikipedia" })) }));
+    res.end(JSON.stringify({ query: url.searchParams.get("q"), results: images ? [] : (/price|lumber/i.test(url.searchParams.get("q") ?? "") ? MATERIALS : RESULTS).map((r) => ({ ...r, engine: "wikipedia" })) }));
   })
   .listen(PORT, "127.0.0.1", () => console.log(`demo search on ${PORT}`));

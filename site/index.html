@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GleamSuite: your office suite, on your own server</title>
-  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short looping clips of research, docs, sheets, slides and file sorting, read six features and copy the install commands. Light and dark looks, like a product landing page.">
+  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short clips of research, docs, sheets, slides, attaching files, translation, work across files, file sorting and theme choices, read six features and copy the install commands. Light and dark looks, like a product landing page.">
   <meta name="description" content="Open-source, self-hosted Docs, Sheets, Slides and Drive, with an AI assistant that works with any model and asks before it changes anything.">
   <meta property="og:title" content="GleamSuite">
   <meta property="og:description" content="Your office suite, on your own server. Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
@@ -82,9 +82,11 @@
 
     /* The demo */
     .demo { position: relative; z-index: 1; margin-top: 56px; }
-    .tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 18px; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+    .tabs { position: relative; display: flex; gap: 6px; margin-bottom: 18px; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+    /* Centred while the tabs fit, and scrollable from the first one when they do not. */
+    .tab:first-child { margin-left: auto; } .tab:last-child { margin-right: auto; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 10px 18px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
+    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 9px 15px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
     .tab:hover { color: var(--text); }
     .tab[aria-selected="true"] { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--surface); }
     .tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
@@ -97,6 +99,7 @@
     .screen video { display: block; width: 100%; height: 100%; object-fit: cover; }
     .caption { margin: 20px auto 0; max-width: 640px; color: var(--muted); font-size: 17px; min-height: 2em; }
     .caption b { color: var(--text); }
+    .note { margin: 10px auto 0; color: var(--muted); font-size: 13px; opacity: .8; }
 
     /* Sections */
     section { padding: 88px 0; }
@@ -150,7 +153,6 @@
       nav .hide-sm { display: none; }
       .hero { padding-top: 56px; }
       .grid { grid-template-columns: 1fr; }
-      .tabs { justify-content: flex-start; }
       section { padding: 64px 0; }
       .chrome span { display: none; }
     }
@@ -200,13 +202,18 @@
             <button class="tab" role="tab" data-clip="doc" data-text="<b>Docs.</b> Make a document and ask for a first draft. You see the changes before they go in.">Docs<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="sheet" data-text="<b>Sheets.</b> A budget with real formulas, totals and a chart, from one sentence.">Sheets<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="slides" data-text="<b>Slides.</b> A themed deck, slide by slide, ready to present.">Slides<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="attach" data-text="<b>Attach.</b> Type @ to bring a file from your Drive into the question. Here a budget is checked against what things cost.">Attach<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="translate" data-text="<b>Translate.</b> A whole document in another language, as a linked copy that keeps its layout and can be brought up to date when the original changes.">Translate<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="across" data-text="<b>Many files at once.</b> One request reads the plan and the budget, then writes a summary for the council and a sign-up sheet.">Many files<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="organize" data-text="<b>Drive.</b> Messy files sorted into folders, with clear names, in one step you can undo.">Organize<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="look" data-text="<b>Your look.</b> Colours, light or dark, and your own photo behind your files, softened so text stays easy to read.">Your look<span class="bar"></span></button>
           </div>
           <div class="window">
             <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>gleamsuite.your-server</span></div>
             <div class="screen"><video id="clip" muted playsinline preload="auto" aria-label="GleamSuite in use"></video></div>
           </div>
           <p class="caption" id="caption" aria-live="polite"></p>
+          <p class="note">Recorded in GleamSuite, with sample files and a scripted stand-in for the AI model.</p>
         </div>
       </div>
     </div>
@@ -224,8 +231,8 @@
           </div>
           <div class="card">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8L4 10l4.9 3.6L7.2 20 12 16.6 16.8 20l-1.7-6.4L20 10l-6.1-1.2Z"/></svg></div>
-            <h3>An assistant that asks first</h3>
-            <p>It lists the changes it wants to make. Preview them, then apply or discard. Nothing changes until you say so.</p>
+            <h3>One assistant, all your files</h3>
+            <p>Say what you want in plain words: it reads several files, writes new ones, translates and sorts. It lists every change first, and nothing happens until you apply it.</p>
           </div>
           <div class="card">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
@@ -339,6 +346,9 @@
         t.querySelector(".bar").style.width = "0";
       });
       caption.innerHTML = tabs[i].dataset.text;
+      // On a narrow screen the row scrolls sideways: the playing tab stays in view, without moving the page.
+      const row = tabs[i].parentElement;
+      row.scrollTo({ left: tabs[i].offsetLeft - (row.clientWidth - tabs[i].offsetWidth) / 2, behavior: still ? "auto" : "smooth" });
       video.poster = `media/${name}-${look}.webp`;
       video.src = `media/${name}-${look}.mp4`;
       if (still) return;

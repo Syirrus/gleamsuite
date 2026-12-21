@@ -26,8 +26,10 @@ const SEARCH_URL = process.env.DEMO_SEARCH_URL || "http://127.0.0.1:9922";
 /** The two looks: each clip is recorded in both, and the website shows the one that matches its own. */
 const LOOKS = {
   dark: { theme: { preset: "plum" }, wallpaper: { kind: "preset", preset: "midnight" } },
-  light: { theme: { preset: "ocean" }, wallpaper: { kind: "preset", preset: "aurora" } },
+  light: { theme: { preset: "ocean" }, wallpaper: { kind: "none" } },
 };
+/** The picture the look clip puts behind the files. */
+const PHOTO = path.join(here, "photos", THEME === "dark" ? "clouds.jpg" : "field.jpg");
 const look = LOOKS[THEME];
 if (!look) throw new Error(`--theme is dark or light, not ${THEME}`);
 
@@ -118,6 +120,18 @@ function actor(page) {
       }
     },
     press: (key) => page.keyboard.press(key),
+    /** Scrolls with the wheel, as a person would, until the target is well in view. */
+    scrollTo: async (target) => {
+      await target.waitFor({ state: "attached", timeout: 60_000 });
+      const height = page.viewportSize().height;
+      for (let i = 0; i < 60; i++) {
+        const b = await target.boundingBox();
+        if (b && b.y > 80 && b.y + b.height < height - 80) break;
+        await page.mouse.wheel(0, b && b.y <= 80 ? -100 : 100);
+        await sleep(30);
+      }
+      await sleep(300);
+    },
     wait: sleep,
   };
 }
@@ -145,8 +159,14 @@ async function person(browser, admin, clip) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: THEME });
   await ctx.addInitScript(CURSOR);
   const req = ctx.request;
-  const email = `sam-${clip}-${THEME}-${run}@demo.local`;
-  await must(admin.request.post(`${BASE}/api/users`, { data: { name: "Sam Rivera", email, password: PASSWORD } }));
+  // The look clip opens the account menu, which shows the address, so that one reads like a person's; recorded again
+  // on the same server, it falls back to one made unique.
+  let email = clip === "look" ? (THEME === "dark" ? "sam@example.org" : "sam.rivera@example.org") : `sam-${clip}-${THEME}-${run}@demo.local`;
+  const made = await admin.request.post(`${BASE}/api/users`, { data: { name: "Sam Rivera", email, password: PASSWORD } });
+  if (!made.ok()) {
+    email = `sam.${THEME}.${run}@example.org`;
+    await must(admin.request.post(`${BASE}/api/users`, { data: { name: "Sam Rivera", email, password: PASSWORD } }));
+  }
   await must(req.post(`${BASE}/api/auth/login`, { data: { email, password: PASSWORD } }));
   await must(req.patch(`${BASE}/api/auth/me`, { data: look }));
   const page = await ctx.newPage();
@@ -231,7 +251,146 @@ const CLIPS = {
       await a.wait(2600);
     });
   },
+
+  async attach({ ctx, page, req }) {
+    await seed(ctx, req);
+    const a = actor(page);
+    await ready(page, "/search", "text=What do you want to know?");
+    await record(page, "attach", async () => {
+      await a.click(page.getByPlaceholder(/Ask anything/));
+      await a.type("Are the costs in @Gar");
+      const offer = page.getByRole("listbox", { name: "Files to attach" }).getByText("Garden budget", { exact: true });
+      await offer.waitFor();
+      await a.wait(700);
+      await a.click(offer);
+      await a.type("in line with current prices?");
+      await a.wait(400);
+      await a.press("Enter");
+      await page.getByText("worth keeping", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await a.wait(1500);
+      // The whole answer, down to its last line.
+      await a.moveTo(page.getByText("Two lines are worth a second look", { exact: false }).last());
+      for (let i = 0; i < 8; i++) {
+        await page.mouse.wheel(0, 90);
+        await a.wait(50);
+      }
+      await a.wait(3500);
+    });
+  },
+
+  async translate({ ctx, page, req }) {
+    const { plan } = await seed(ctx, req);
+    const a = actor(page);
+    await ready(page, `/docs/${plan}`, "text=Planting calendar");
+    await record(page, "translate", async () => {
+      await a.wait(600);
+      await a.click(page.getByRole("button", { name: "AI assistant" }));
+      await a.click(page.getByPlaceholder(/Say what to change/));
+      await a.type("Translate this into Spanish as a new document");
+      await a.press("Enter");
+      await review(page, a);
+      await page.getByText("Calendario de siembra").first().waitFor({ timeout: 60_000 });
+      await a.wait(2500);
+      // Both languages stay linked: the menu lists the original beside the translation.
+      await a.click(page.getByTitle("Other languages of this document"));
+      await a.wait(2800);
+      await a.press("Escape");
+      await a.wait(1200);
+    });
+  },
+
+  async across({ ctx, page, req }) {
+    const { folder } = await seed(ctx, req);
+    const a = actor(page);
+    await ready(page, `/drive/folders/${folder}`, "text=Garden budget");
+    await record(page, "across", async () => {
+      await a.wait(600);
+      await a.click(page.getByRole("button", { name: "Assistant", exact: true }));
+      await a.wait(500);
+      await a.click(page.getByPlaceholder(/Say what|Ask/).last());
+      await a.type("Read the plan and the budget, then write a one-page summary for the town council and a volunteer sign-up sheet");
+      await a.press("Enter");
+      await review(page, a);
+      await a.wait(1500);
+      await a.click(page.getByRole("button", { name: /Close/ }).last());
+      await a.wait(900);
+      const summary = page.getByTitle("Council summary", { exact: true });
+      await a.moveTo(summary);
+      await page.mouse.dblclick(...Object.values(await center(summary)));
+      await page.getByText("What it costs").first().waitFor();
+      await a.wait(3500);
+    });
+  },
+
+  async look({ page, req }) {
+    for (const [name, kind] of [["Community garden", "folder"], ["Personal", "folder"], ["Garden budget", "sheet"], ["Kickoff deck", "slides"], ["Seed list", "doc"]]) {
+      await must(req.post(`${BASE}/api/files`, { data: { name, kind } }));
+    }
+    const a = actor(page);
+    page.on("filechooser", (chooser) => chooser.setFiles(PHOTO));
+    await ready(page, "/settings/appearance", "text=Wallpaper");
+    await record(page, "look", async () => {
+      await a.wait(500);
+      // A few colours, ending on the one the clip started with.
+      for (const name of THEME === "dark" ? ["Slate", "Ocean", "Plum"] : ["Slate", "Plum", "Ocean"]) {
+        await a.click(page.getByRole("button", { name, exact: true }));
+        await a.wait(1100);
+      }
+      // A photo behind the files: sharp first, then softened.
+      await a.scrollTo(page.getByRole("slider", { name: /^Blur/ }));
+      await a.click(page.getByRole("button", { name: "Your picture", exact: true }));
+      await page.getByText("Wallpaper set").first().waitFor({ timeout: 30_000 });
+      await a.wait(1000);
+      const slider = page.getByRole("slider", { name: /^Blur/ });
+      await a.moveTo(slider);
+      const box = await slider.boundingBox();
+      const x = (v) => box.x + 8 + ((box.width - 16) * v) / 40;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x(18), y, { steps: 6 });
+      await page.mouse.down();
+      await page.mouse.move(x(3), y, { steps: 18 });
+      await a.wait(900);
+      await page.mouse.move(x(26), y, { steps: 30 });
+      await page.mouse.up();
+      await a.wait(1200);
+      await a.click(page.getByRole("link", { name: "My Drive" }).first());
+      await page.waitForURL(/\/drive/);
+      await a.wait(2200);
+      // Light or dark, from the menu under the initials, and back.
+      const [other, own] = THEME === "dark" ? ["Light", "Dark"] : ["Dark", "Light"];
+      for (const mode of [other, own]) {
+        await a.click(page.getByRole("button", { name: "Account menu" }));
+        await a.wait(600);
+        await a.click(page.getByRole("menuitem", { name: new RegExp(`^${mode} theme`) }));
+        await a.wait(2600);
+      }
+    });
+  },
 };
+
+/**
+ * Makes the garden plan and budget the way a person would, with the Drive assistant, in a tab that is not recorded.
+ * The finished task is removed afterwards, so the clip's Tasks list starts empty.
+ */
+async function seed(ctx, req) {
+  const page = await ctx.newPage();
+  await ready(page, "/drive", "text=Nothing here yet");
+  await page.getByRole("button", { name: "Assistant", exact: true }).click();
+  await page.getByPlaceholder(/Say what|Ask/).last().fill("Set up the demo files");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /^Apply \d/ }).click({ timeout: 60_000 });
+  const find = async (q, kind) => (await must(req.get(`${BASE}/api/files?q=${encodeURIComponent(q)}&kind=${kind}`))).files.find((f) => f.name === q)?.id;
+  let ids = {};
+  for (let i = 0; i < 60 && !(ids.plan && ids.budget); i++) {
+    await sleep(500);
+    ids = { folder: await find("Community garden", "folder"), plan: await find("Community garden plan", "doc"), budget: await find("Garden budget", "sheet") };
+  }
+  if (!ids.plan || !ids.budget) throw new Error("The demo files were not made");
+  await sleep(800);
+  await page.close();
+  for (const job of (await must(req.get(`${BASE}/api/ai/jobs`))).jobs) await req.delete(`${BASE}/api/ai/jobs/${job.id}`);
+  return ids;
+}
 
 /** From Drive: New, a name, and the file's own assistant fills it. */
 async function newFile(page, clip, kind, name, ask, after) {

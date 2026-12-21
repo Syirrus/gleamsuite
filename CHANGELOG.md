@@ -2,6 +2,17 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.3.0 (unreleased)
+
+Assistant work carries on in the background.
+
+- Ask the assistant for something long, in a file, in Drive or in My Search, and go on with other work: it keeps going while you open, upload or read other files in the same tab.
+- Tasks, under Trash in the sidebar, lists each task with a pulsing light while it works. Tap one for its request, speed in tokens per second, how much of the model's context it fills and what it is thinking. On a phone, and inside files, a pill in the corner opens the same list.
+- When a task has a question or changes to review, a toast says so, the tab's title shows a count, and the list opens on it; questions can be answered from the list. An optional system notification covers a tab in the background.
+- With Auto-apply on, a background task applies its changes as it would in front of you. Changes based on a web search, new files and changes in Drive still wait for a person, and the task says why.
+- Admins set a context pool for the whole server and a bucket for each person under Settings > AI. Tasks that do not fit wait their turn, and everyone sees their own bucket.
+- A task cut off by a reload or a closed tab is paused; Resume carries on from the last step it finished, on this device or another. Stop, answer or take over a task from another device.
+
 ## 0.2.0
 
 My Search, web research and a much more capable assistant.

@@ -13,6 +13,7 @@ import { sharingRoutes } from "./routes/sharing";
 import { commentRoutes } from "./routes/comments";
 import { collabRoutes } from "./routes/collab";
 import { aiRoutes } from "./routes/ai";
+import { jobRoutes } from "./routes/jobs";
 import { settingsRoutes } from "./routes/settings";
 import { mailRoutes } from "./routes/mail";
 import { translationRoutes } from "./routes/translations";
@@ -71,6 +72,7 @@ export async function buildApp() {
       await api.register(sharingRoutes);
       await api.register(commentRoutes);
       await api.register(aiRoutes);
+      await api.register(jobRoutes);
       await api.register(settingsRoutes);
       await api.register(mailRoutes);
       await api.register(translationRoutes);

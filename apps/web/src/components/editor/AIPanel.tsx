@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -606,6 +606,8 @@ interface Run {
   said: string;
   proposed: { call: AIToolCall; summary: string }[];
   question?: string;
+  /** The answers the assistant suggested with its question. */
+  options?: string[];
   offered?: string[];
   /** Asks the model, once the reply is shown, what it could do next; set when the run ended with a plain reply. */
   askNext?: (signal: AbortSignal) => Promise<string[]>;
@@ -745,7 +747,69 @@ export interface PanelStatus {
   ended: "done" | "stopped" | "failed" | null;
   /** A conversation is going: something was asked, or one was reopened. */
   talking: boolean;
+  /** Waiting for room in the server's context pool before the first step. */
+  waiting: boolean;
+  /** Tokens per second: live while a step streams, then the run's average. */
+  rate: number | null;
+  /** Tokens the conversation fills now, and the model's context size when known. */
+  used: number;
+  window: number | null;
+  /** The latest line of the model's reasoning. */
+  thought: string;
+  /** The question the assistant is waiting on, with its suggested answers. */
+  ask: { text: string; options: string[] } | null;
+  /** What was asked in the current or last request. */
+  request: string;
+  /** Why the staged changes wait although auto-apply is on. */
+  held: AIHeldReason | null;
 }
+
+/** Ways to work the panel from outside it: the task list stops a run or answers a question with these. */
+export interface PanelControls {
+  stop: () => void;
+  /** Sends a message as if it was typed: the answer to the assistant's question, or a new request. */
+  send: (text: string) => void;
+}
+
+/** What a background task saves for Resume: before each step, where to pick up from; once ended, how it ended. */
+export interface JobSnapshot {
+  v: 1;
+  phase: "running" | "ended";
+  instruction: string;
+  answering: string | null;
+  input: Pick<AITaskInput, "context" | "meta">;
+  refIds: string[];
+  web: boolean;
+  depth: SearchDepth;
+  messages: AIAgentMessage[];
+  proposed: { call: AIToolCall; summary: string }[];
+  said: string;
+  round: number;
+  limit: number;
+  verified: boolean;
+  searches: number;
+  /** Tokens the conversation filled when this was saved. */
+  context: number;
+  activity: StepLine[];
+  turns: Turn[];
+  handed: "apply" | "review" | null;
+  searched: boolean;
+  found: WebResult[];
+  question?: { text: string; options: string[] } | null;
+  ended?: "done" | "stopped" | "failed" | null;
+  held?: AIHeldReason | null;
+}
+
+/** How the panel takes part in background tasks: it waits for room before it starts, and saves as it goes. */
+export interface PanelJob {
+  /** Before a request's first step. Resolves when the request may run; rejects (as an abort) when it was stopped. */
+  gate: (info: { request: string; reserve: number; signal: AbortSignal; resume: boolean }) => Promise<void>;
+  save: (snapshot: JobSnapshot) => void;
+}
+
+/** Pictures do not go into what is saved: they are large, and the text of the request stands for them. */
+const withoutPictures = (messages: AIAgentMessage[]): AIAgentMessage[] =>
+  messages.map((m) => (m.role === "user" && m.images?.length ? { role: "user", content: m.content } : m));
 
 /** "Sunday, 20 December 2026, 3:52 PM (America/Los_Angeles)": the date and time where the person is. */
 function nowLine(): string {
@@ -758,14 +822,18 @@ function nowLine(): string {
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls, next, layout = "panel",
+  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore,
 }: {
+  /** Takes part in background tasks: waits for room in the pool and saves for Resume. */
+  job?: PanelJob;
+  /** A saved task to show again, and carry on with when it stopped mid-way. `key` changes for each restore. */
+  restore?: { key: number; snapshot: JobSnapshot } | null;
   /** "page" draws the assistant as My Search: a full page with the search box in front, researching on the web. */
   layout?: "panel" | "page";
   /** Told about every change of the run's state. */
   onStatus?: (status: PanelStatus) => void;
   /** Filled with a way to stop the run from outside the panel. */
-  controls?: React.RefObject<{ stop: () => void } | null>;
+  controls?: React.RefObject<PanelControls | null>;
   collab: Pick<Collab, "fileId" | "readOnly">;
   config: AIConfig;
   onClose: () => void;
@@ -810,6 +878,8 @@ export function AIPanel({
   }, [seed, agent]);
   const [output, setOutput] = React.useState("");
   const [running, setRunning] = React.useState(false);
+  /** Waiting for room in the server's context pool. */
+  const [waiting, setWaiting] = React.useState(false);
   const [sendImages, setSendImages] = React.useState(true);
   /** What the model is doing right now, so a long step never looks frozen. */
   /** How fast the model writes, in tokens per second: live while a step streams, then the run's average. */
@@ -828,6 +898,8 @@ export function AIPanel({
   /** The request for next steps after a reply, stopped when anything new starts. */
   const nextAsk = React.useRef<AbortController | null>(null);
   const [autoApply, setAutoApply] = React.useState(false);
+  /** Why the last run's changes wait although auto-apply is on. */
+  const [waitsWhy, setWaitsWhy] = React.useState<AIHeldReason | null>(null);
   /** The person lets the assistant search the web; only offered when an admin connected a search service. */
   const [webOn, setWebOn] = React.useState(false);
   /** Discover on My Search: also ask independent engines, for the sites big search engines tend to miss. Kept in this browser. */
@@ -1066,22 +1138,35 @@ export function AIPanel({
     return () => abort.current?.abort();
   }, []);
 
-  const runAgent = async (signal: AbortSignal, record: Run) => {
+  /** The timeline and the hand-off as of the last render, for what a task saves mid-run. */
+  const activityRef = React.useRef<StepLine[]>([]);
+  activityRef.current = activity;
+  const handedRef = React.useRef<"apply" | "review" | null>(null);
+  /** A saved task waiting for its state to be shown before it carries on. */
+  const pendingResume = React.useRef<JobSnapshot | null>(null);
+  const [resumeTick, setResumeTick] = React.useState(0);
+
+  const runAgent = async (signal: AbortSignal, record: Run, instruction: string, answering: string | null, from?: JobSnapshot) => {
     if (!agent) return;
+    // A task that moved to a background copy of the file waits for that copy to open.
+    await agent.ready?.();
+    // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
     let input = agent.getInput();
+    if (from) input = from.input;
     // The model has no clock: each request says when it is, from this browser's clock and time zone.
-    input = { ...input, meta: { ...input.meta, Now: nowLine() } };
+    else input = { ...input, meta: { ...input.meta, Now: nowLine() } };
     // My Search is a search page: questions about the world are looked up there, not answered from memory.
-    if (page) input = { ...input, meta: { ...input.meta, Page: "My Search, the workspace's web search. Search the web for every question about the world, even one you know the answer to, and answer from what you find with its sources. Show photos or videos (media) for anything that can be seen or watched. Only questions about the user's files or this conversation need no search." } };
+    if (page && !from) input = { ...input, meta: { ...input.meta, Page: "My Search, the workspace's web search. Search the web for every question about the world, even one you know the answer to, and answer from what you find with its sources. Show photos or videos (media) for anything that can be seen or watched. Only questions about the user's files or this conversation need no search." } };
     let images: string[] = [];
-    if (agent.getImages && sendImages && !blind) images = await agent.getImages().catch(() => []);
+    if (agent.getImages && sendImages && !blind && !from) images = await agent.getImages().catch(() => []);
     let earlier = history(turns);
     // My Search is for research, so it always may search; in a side panel it is the person's choice.
-    const web = (page || webOn) && !!status?.webSearch && !status.simple;
+    const web = from ? from.web : (page || webOn) && !!status?.webSearch && !status.simple;
+    const searchDepth = from?.depth ?? depth;
     // What the assistant's own part of the request takes, for the live token count.
     let estimate = 0;
     // With a small context the request is fitted in: a shorter outline, fewer earlier turns, fewer pictures.
-    if (status?.contextTokens) {
+    if (status?.contextTokens && !from) {
       const fit = planRequest({
         contextTokens: status.contextTokens,
         module: config.module,
@@ -1118,16 +1203,16 @@ export function AIPanel({
         setActivity((a) => [...a, { kind: "note", text: fit.pictures ? `Sent ${fit.pictures} of ${pictures} pictures` : "Left out the pictures", detail: "To fit the model's context" }]);
       }
     }
-    const messages: AIAgentMessage[] = [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
+    const messages: AIAgentMessage[] = from ? [...from.messages] : [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, { kind: "note", text: images.length === 1 ? "Sent a picture of the file" : `Sent ${images.length} pictures` }]);
     const sent = refInfo.filter((r) => r.readable && r.words > 0);
-    if (sent.length) setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${sent.map((r) => r.name).join(", ")}` }]);
+    if (sent.length && !from) setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${sent.map((r) => r.name).join(", ")}` }]);
     const proposed = record.proposed;
-    let said = "";
-    let verified = false;
-    let limit = MAX_AGENT_ROUNDS;
+    let said = from?.said ?? "";
+    let verified = from?.verified ?? false;
+    let limit = from?.limit ?? MAX_AGENT_ROUNDS;
     const written = { tokens: 0, seconds: 0 };
-    let searches = 0;
+    let searches = from?.searches ?? 0;
     /** What the user decided for a file's details in this request, so searches sent together are not asked twice. */
     const decided = new Map<string, HeldChoice>();
     // The live count starts from an estimate of what is sent; each step's real count replaces it when the step ends.
@@ -1136,20 +1221,37 @@ export function AIPanel({
     // The estimate already counts this request; before it, only the earlier turns are added.
     const earlierChars = messages.slice(0, -1).reduce((n, m) => n + m.content.length, 0);
     // Earlier answers may be shortened to fit, so the last count is not where this run starts.
-    let guess = estimate ? estimate + Math.round(earlierChars / 4.5) : used + Math.round((messages.at(-1)?.content.length ?? 0) / 4);
-    for (let round = 0; round < limit; round++) {
+    let guess = from ? from.context : estimate ? estimate + Math.round(earlierChars / 4.5) : used + Math.round((messages.at(-1)?.content.length ?? 0) / 4);
+    if (from) known = guess;
+    // In the server's pool, a task waits its turn before the first step.
+    if (job) {
+      setWaiting(true);
+      try {
+        await job.gate({ request: instruction, reserve: guess, signal, resume: !!from });
+      } finally {
+        setWaiting(false);
+      }
+    }
+    const first = from?.round ?? 0;
+    for (let round = first; round < limit; round++) {
       const before = said ? `${said}\n\n` : "";
       // Tool results are mostly links and page text, which pack more characters into a token than plain prose.
-      if (round > 0) guess = known + Math.round(messages.slice(sentAt).reduce((n, m) => n + m.content.length + ("toolCalls" in m ? JSON.stringify(m.toolCalls ?? "").length : 0), 0) / 5.5);
+      if (round > first) guess = known + Math.round(messages.slice(sentAt).reduce((n, m) => n + m.content.length + ("toolCalls" in m ? JSON.stringify(m.toolCalls ?? "").length : 0), 0) / 5.5);
       sentAt = messages.length;
       const startAt = guess;
       // Without the provider's count, the estimate stands in for it.
       known = guess;
+      // Saved before each step: a Resume runs this step again from here.
+      job?.save({
+        v: 1, phase: "running", instruction, answering, input, refIds, web, depth: searchDepth, messages: withoutPictures(messages),
+        proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: activityRef.current, turns, handed: handedRef.current,
+        searched: !!record.searched, found: record.found ?? [],
+      });
       setLiveUsed(startAt);
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth } : {}), messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages },
           {
             signal,
             onDelta: (t) => setOutput(before + t),
@@ -1174,6 +1276,7 @@ export function AIPanel({
         setActivity((a) => [...a, { kind: "note", text: "Continued without the picture", detail: `The model did not accept it: ${errorMessage(err)}` }]);
         step = await ask();
       }
+      await agent.ready?.();
       if (step.usage) {
         known = step.usage.inputTokens + step.usage.outputTokens;
         setUsed(known);
@@ -1192,7 +1295,7 @@ export function AIPanel({
           // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
           // is the same one with a line added, so the model reuses what it has already read.
           const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth } : {}), messages: thread };
+          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages: thread };
           record.askNext = async (s) => cleanSteps((await runAgentStep(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
         }
         if (verified || !proposed.length) return;
@@ -1247,6 +1350,7 @@ export function AIPanel({
             if (!text) throw new Error("question is empty.");
             const options = Array.isArray(call.arguments.options) ? call.arguments.options.map(String).filter(Boolean).slice(0, 4) : [];
             record.question = text;
+            record.options = options;
             setQuestion({ text, options });
             // The run ends here; the user's next message is the answer.
             return;
@@ -1415,29 +1519,41 @@ export function AIPanel({
     else setNotices((n) => [...n, { kind: "warn", text: "The assistant stopped after the most steps one request may take. Ask again to carry on." }]);
   };
 
-  const run = async (e: React.FormEvent) => {
+  const run = (e: React.FormEvent) => {
     e.preventDefault();
-    const handed = handoff.current;
+    void execute(instruction);
+  };
+
+  /** Runs a request: one typed or handed over, or with `from` a saved task carried on from where it stopped. */
+  const execute = async (instruction: string, from?: JobSnapshot) => {
+    const handed = from ? from.handed : handoff.current;
     handoff.current = null;
+    handedRef.current = handed;
     busy.current = true;
     let appliedNow = false;
+    let endedAs: "done" | "stopped" | "failed" = "done";
+    let heldNow: AIHeldReason | null = null;
+    const answering = from ? from.answering : (question?.text ?? null);
     setRunning(true);
-    setOutput("");
-    setActivity([]);
+    if (!from) {
+      setOutput("");
+      setActivity([]);
+      setStaged([]);
+      setFound([]);
+      setSearched(false);
+    }
     setNotices([]);
     setSettled(null);
-    setStaged([]);
+    setWaitsWhy(null);
     setLive(null);
     setEnded(null);
     setCannot([]);
     setRate(null);
-    setFound([]);
     setMedia([]);
-    setSearched(false);
-    if (mode === "agent") {
-      setAsked({ text: instruction, answering: question?.text ?? null });
+    if (mode === "agent" || from) {
+      setAsked({ text: instruction, answering });
       // The request moves from the box into the conversation; it comes back if the run fails or is stopped.
-      setInstruction("");
+      if (!from) setInstruction("");
     }
     setRunId((n) => n + 1);
     setQuestion(null);
@@ -1445,12 +1561,13 @@ export function AIPanel({
     setNextSteps([]);
     follow.current = true;
     abort.current = new AbortController();
-    const record: Run = { said: "", proposed: [] };
+    const record: Run = { said: from?.said ?? "", proposed: from ? [...from.proposed] : [], searched: from?.searched || undefined, found: from?.found };
     const asked = instruction;
+    const agentMode = mode === "agent" || !!from;
     let outcome: Turn["outcome"] = "none";
     try {
-      if (mode === "agent") {
-        await runAgent(abort.current.signal, record);
+      if (agentMode) {
+        await runAgent(abort.current.signal, record, instruction, answering, from);
         setEnded("done");
         // Wording the user put in quotation marks must arrive unchanged.
         const written = flat(JSON.stringify(record.proposed.map((p) => p.call.arguments)).replace(/\\"/g, '"'));
@@ -1461,9 +1578,16 @@ export function AIPanel({
         }
         outcome = record.proposed.length ? "pending" : "none";
         // What came from the web is checked by a person before it lands in a file, whatever the setting says.
-        const review = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call)) || !!record.searched;
-        if ((autoApply || handed === "apply") && !review && record.proposed.length && !changed.length && agent) {
+        const always = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call));
+        const review = always || !!record.searched;
+        const wanted = autoApply || handed === "apply";
+        if (wanted && review && record.proposed.length) {
+          heldNow = record.searched ? "web" : "always";
+          setWaitsWhy(heldNow);
+        }
+        if (wanted && !review && record.proposed.length && !changed.length && agent) {
           try {
+            await agent.ready?.();
             await agent.apply(record.proposed.map((p) => p.call));
             appliedNow = true;
             window.dispatchEvent(new Event("gs:ai-applied"));
@@ -1478,13 +1602,15 @@ export function AIPanel({
         return;
       }
       const extra = config.getInput(task);
-      await runAI(task.id, { instruction, ...extra }, { fileId: collab.fileId, onDelta: setOutput, signal: abort.current.signal });
+      await runAI(task.id, { instruction: asked, ...extra }, { fileId: collab.fileId, onDelta: setOutput, signal: abort.current.signal });
     } catch (err) {
-      if (mode === "agent") setInstruction((now) => (now.trim() ? now : asked));
+      if (agentMode) setInstruction((now) => (now.trim() ? now : asked));
       if ((err as Error).name === "AbortError") {
-        if (mode === "agent") setEnded("stopped");
+        endedAs = "stopped";
+        if (agentMode) setEnded("stopped");
       } else {
-        if (mode === "agent") {
+        endedAs = "failed";
+        if (agentMode) {
           setEnded("failed");
           setNotices((n) => [...n, { kind: "error", text: errorMessage(err) }]);
         }
@@ -1495,12 +1621,25 @@ export function AIPanel({
       if (handed === "apply") window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
-      if (mode === "agent" && (record.said || record.proposed.length || record.question || record.offered?.length)) {
+      let nextTurns = turns;
+      if (agentMode && (record.said || record.proposed.length || record.question || record.offered?.length)) {
         if (outcome === "none" && record.proposed.length) outcome = "pending";
         const sources = record.found?.length ? sourcesOf(record.said, record.found) : [];
-        setTurns((t) => [...t, { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) }]);
+        const turn: Turn = { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) };
+        nextTurns = [...turns, turn];
+        setTurns((t) => [...t, turn]);
       }
-      if (mode === "agent" && record.askNext && !record.question && !abort.current?.signal.aborted) {
+      // How it ended, for a Resume on another device: the question to answer, or the changes to review.
+      if (agentMode && job) {
+        const pending = !appliedNow && endedAs === "done" ? record.proposed : [];
+        job.save({
+          v: 1, phase: "ended", instruction: asked, answering, input: {}, refIds, web: false, depth, messages: [], proposed: pending, said: record.said,
+          round: 0, limit: 0, verified: false, searches: 0, context: used, activity: activityRef.current, turns: nextTurns, handed,
+          searched: !!record.searched, found: record.found ?? [], question: record.question ? { text: record.question, options: record.options ?? [] } : null, ended: endedAs,
+          held: pending.length ? heldNow : null,
+        });
+      }
+      if (agentMode && record.askNext && !record.question && !abort.current?.signal.aborted) {
         const ctl = new AbortController();
         nextAsk.current = ctl;
         record.askNext(ctl.signal).then(
@@ -1519,26 +1658,70 @@ export function AIPanel({
   };
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const phase = searching ? (searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  const phase = waiting ? "Waiting for room" : searching ? (searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
   const now = phase === "Writing changes" || phase === "Waiting for the model" || searching ? phase : null;
   const shortPhase = phase;
   const stagedCount = staged.length;
   const asking = !!question;
+  const thought = live?.thinking ? headline(live.thinking) : "";
+  const usedNow = running && liveUsed !== null ? liveUsed : used;
   React.useEffect(() => {
-    onStatus?.({ running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked });
-  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked]);
+    onStatus?.({
+      running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked,
+      waiting, rate, used: usedNow, window: status?.contextTokens ?? null, thought, ask: question, request: asked?.text ?? "",
+      held: stagedCount ? waitsWhy : null,
+    });
+  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy]);
   React.useEffect(() => {
     if (!controls) return;
-    controls.current = { stop: () => abort.current?.abort() };
+    controls.current = {
+      stop: () => abort.current?.abort(),
+      send: (text) => {
+        setInstruction(text);
+        // Sent once the box holds the text, as a picked answer is.
+        setTimeout(() => form.current?.requestSubmit(), 0);
+      },
+    };
     return () => {
       controls.current = null;
     };
   }, [controls]);
 
+  // A saved task is shown as it was left. One that stopped mid-way carries on once that is on screen.
+  React.useEffect(() => {
+    if (!restore || busy.current) return;
+    const s = restore.snapshot;
+    reset();
+    setMode("agent");
+    setTurns(s.turns);
+    setRefIds(s.refIds);
+    setAsked({ text: s.instruction, answering: s.answering });
+    setOutput(s.said);
+    setActivity(s.activity);
+    setFound(s.found);
+    setSearched(s.searched);
+    setStaged(s.proposed);
+    if (s.phase === "ended") {
+      setWaitsWhy(s.held ?? null);
+      setQuestion(s.question ?? null);
+      setEnded(s.ended ?? "done");
+      return;
+    }
+    pendingResume.current = s;
+    setResumeTick((t) => t + 1);
+  }, [restore]);
+  React.useEffect(() => {
+    const s = pendingResume.current;
+    if (!s || !resumeTick || busy.current) return;
+    pendingResume.current = null;
+    void execute(s.instruction, s);
+  }, [resumeTick]);
+
   /** Empties the results: for a new conversation, or another task. */
   const reset = () => {
     setReopened(false);
+    setWaitsWhy(null);
     setQuestion(null);
     nextAsk.current?.abort();
     setNextSteps([]);
@@ -1581,6 +1764,7 @@ export function AIPanel({
     if (!agent) return;
     const items = staged.map((s) => s.summary);
     try {
+      await agent.ready?.();
       await agent.apply(staged.map((s) => s.call));
       window.dispatchEvent(new Event("gs:ai-applied"));
       setStaged([]);

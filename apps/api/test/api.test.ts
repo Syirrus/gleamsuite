@@ -435,6 +435,72 @@ describe("api", () => {
     expect((await ada.req("DELETE", "/api/settings/ai")).json.configured).toBe(false);
   });
 
+  it("runs background tasks: admission, reports, stop, answers, take over and limits", async () => {
+    const deck = (await bob.req("POST", "/api/files", { name: "Q3 deck", kind: "slides" })).json.file;
+    const tab = "tab-aaaaaaaa";
+    const other = "tab-bbbbbbbb";
+    // Pool limits are the admin's; nobody else may change them, and a bucket cannot be bigger than the pool.
+    expect((await bob.req("PUT", "/api/settings/ai/jobs", { pool: 50_000, bucket: 20_000 })).status).toBe(403);
+    expect((await ada.req("PUT", "/api/settings/ai/jobs", { pool: 10_000, bucket: 20_000 })).status).toBe(400);
+    expect((await ada.req("PUT", "/api/settings/ai/jobs", { pool: 50_000, bucket: 20_000 })).status).toBe(200);
+    expect((await ada.req("GET", "/api/settings/ai/jobs")).json).toMatchObject({ pool: 50_000, bucket: 20_000 });
+
+    // Someone else's file cannot carry a task.
+    expect((await ada.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "x", request: "y", holder: tab })).status).toBe(404);
+
+    const first = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Make slides from the report\nmore", reserve: 15_000, holder: tab });
+    expect(first.json.admitted).toBe(true);
+    // A second task would overflow the bucket, so it waits; the list says so and shows the bucket.
+    const second = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Another", reserve: 15_000, holder: tab });
+    expect(second.json.admitted).toBe(false);
+    let list = (await bob.req("GET", "/api/ai/jobs")).json;
+    expect(list.pool).toBeUndefined();
+    expect(list.bucket).toMatchObject({ used: 15_000, limit: 20_000, running: 1, queued: 1 });
+    expect(list.jobs.find((j: { id: string }) => j.id === first.json.id)).toMatchObject({ status: "running", request: "Make slides from the report", title: "Q3 deck" });
+    expect((await ada.req("GET", "/api/ai/jobs")).json.pool).toMatchObject({ limit: 50_000, running: 1, queued: 1 });
+
+    // Progress and the saved state come from the tab that holds the task, and from no other.
+    expect((await bob.req("PATCH", `/api/ai/jobs/${first.json.id}`, { holder: other, live: { phase: "Thinking" } })).json).toEqual({ lost: true });
+    expect((await bob.req("PATCH", `/api/ai/jobs/${first.json.id}`, { holder: tab, live: { phase: "Thinking", rate: 42, thought: "Reading slide 2" }, context: 18_000, state: { v: 1 } })).json).toEqual({});
+    // A tab cannot make itself running past admission.
+    expect((await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab, status: "running" })).status).toBe(400);
+
+    // Stop from another device: the holding tab hears it at its next report.
+    await bob.req("POST", `/api/ai/jobs/${first.json.id}/stop`);
+    expect((await bob.req("PATCH", `/api/ai/jobs/${first.json.id}`, { holder: tab })).json.stop).toBe(true);
+    expect((await bob.req("PATCH", `/api/ai/jobs/${first.json.id}`, { holder: tab, status: "stopped" })).json).toEqual({});
+    // Room freed: the waiting task starts on its next ask.
+    expect((await bob.req("POST", `/api/ai/jobs/${second.json.id}/admit`, { holder: tab })).json.admitted).toBe(true);
+
+    // A question, answered on another device, is handed to the tab once.
+    await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab, status: "asking", live: { question: { text: "Which theme?", options: ["Dark", "Light"] } } });
+    expect((await bob.req("POST", `/api/ai/jobs/${first.json.id}/answer`, { text: "Dark" })).status).toBe(409);
+    expect((await bob.req("POST", `/api/ai/jobs/${second.json.id}/answer`, { text: "Dark" })).status).toBe(200);
+    expect((await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab })).json.answer).toBe("Dark");
+    expect((await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab })).json.answer).toBeUndefined();
+    // The answer continues the same task.
+    const cont = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Dark", holder: tab, continue: second.json.id });
+    expect(cont.json).toEqual({ id: second.json.id, admitted: true });
+
+    // Another device takes it over: it gets the saved state, and the first tab is told it lost the task.
+    await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab, state: { v: 1, said: "half way" } });
+    const claimed = await bob.req("POST", `/api/ai/jobs/${second.json.id}/claim`, { holder: other });
+    expect(claimed.json.state).toEqual({ v: 1, said: "half way" });
+    expect(claimed.json.job).toMatchObject({ status: "stopped", resumable: true, holder: other });
+    expect((await bob.req("PATCH", `/api/ai/jobs/${second.json.id}`, { holder: tab })).json).toEqual({ lost: true });
+    expect((await ada.req("POST", `/api/ai/jobs/${second.json.id}/claim`, { holder: tab })).status).toBe(404);
+
+    // Finished tasks can be dismissed; one still running elsewhere cannot.
+    const third = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Third", holder: tab });
+    expect((await bob.req("DELETE", `/api/ai/jobs/${third.json.id}`)).status).toBe(409);
+    expect((await bob.req("DELETE", `/api/ai/jobs/${first.json.id}`)).status).toBe(200);
+    list = (await bob.req("GET", "/api/ai/jobs")).json;
+    expect(list.jobs.map((j: { id: string }) => j.id)).not.toContain(first.json.id);
+    await bob.req("POST", `/api/ai/jobs/${third.json.id}/stop`);
+    await bob.req("PATCH", `/api/ai/jobs/${third.json.id}`, { holder: tab, status: "stopped" });
+    expect((await ada.req("PUT", "/api/settings/ai/jobs", { pool: null, bucket: null })).status).toBe(200);
+  });
+
   // One pass through what a release must not break: accounts, each kind of file, sharing, comments, trash, export.
   it("smoke: a workspace from sign-up switch to shared files", async () => {
     // The admin can open sign-up, and close it again.

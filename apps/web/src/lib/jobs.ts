@@ -1,0 +1,323 @@
+"use client";
+import * as React from "react";
+import { JOB_HEARTBEAT_MS, fileHref, type AIJob, type AIJobList, type AIJobPulse, type AIJobStatus, type AIJobView, type AIModule, type FileKind } from "@gleamsuite/core";
+import type { JobSnapshot, PanelControls, PanelJob, PanelStatus } from "@/components/editor/AIPanel";
+import { api } from "./api";
+
+/*
+ * Background AI tasks in the browser. A Runner follows one assistant (a file's, or the Drive assistant): it registers
+ * each request as a task on the server, waits for room in the pool, reports progress, saves what Resume needs and
+ * hears back when someone stopped or answered the task elsewhere. The store below keeps what the task list shows.
+ */
+
+/** This tab, kept across reloads, and this page load: a task held by an earlier load of this tab was cut off by the reload. */
+const TAB = (() => {
+  if (typeof window === "undefined") return "server";
+  try {
+    const kept = sessionStorage.getItem("gs:tab");
+    if (kept) return kept;
+    const made = Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem("gs:tab", made);
+    return made;
+  } catch {
+    return Math.random().toString(36).slice(2, 10);
+  }
+})();
+export const HOLDER = `${TAB}.${Math.random().toString(36).slice(2, 10)}`;
+/** Held by this tab before it was reloaded: nothing runs it any more. */
+const cutOff = (holder: string | null) => !!holder && holder !== HOLDER && holder.startsWith(`${TAB}.`);
+
+export const KIND_OF: Record<AIModule, FileKind | null> = { docs: "doc", sheets: "sheet", slides: "slides", drive: null };
+export const MODULE_OF: Partial<Record<FileKind, AIModule>> = { doc: "docs", sheet: "sheets", slides: "slides" };
+
+export const IDLE_STATUS: PanelStatus = {
+  running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false,
+  waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "", held: null,
+};
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new DOMException("Stopped", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+const aborted = () => new DOMException("Stopped", "AbortError");
+
+/** The status a panel's state stands for, once a request has been made a task. */
+function viewOf(s: PanelStatus): AIJobView {
+  if (s.waiting) return "queued";
+  if (s.running) return "running";
+  if (s.ask) return "asking";
+  if (s.staged > 0) return "review";
+  if (s.ended === "failed") return "failed";
+  if (s.ended === "stopped") return "stopped";
+  return "done";
+}
+
+export interface RunnerInfo {
+  module: AIModule;
+  /** The file, or the Drive folder (null for the top of My Drive). */
+  fileId: string | null;
+  title: string;
+}
+
+/** Follows one assistant's requests as tasks. */
+export class Runner {
+  jobId: string | null = null;
+  status: PanelStatus = IDLE_STATUS;
+  /** Another tab took the task over; this one lets go without reporting. */
+  lost = false;
+  /** Its panel is on screen, so it needs no other call for attention. */
+  watched = false;
+  private reported: AIJobStatus | null = null;
+  private continueNext = false;
+  private liveAt = 0;
+  private liveTimer: ReturnType<typeof setTimeout> | null = null;
+  private state: JobSnapshot | null = null;
+  private stateTimer: ReturnType<typeof setTimeout> | null = null;
+  private beat: ReturnType<typeof setInterval> | null = null;
+
+  constructor(
+    readonly key: string,
+    public info: RunnerInfo,
+    readonly controls: React.RefObject<PanelControls | null>,
+    private readonly hooks: { changed: () => void; lost: (key: string) => void; started?: () => void },
+  ) {}
+
+  /** The next request carries on this task rather than starting a new one: an answer, or a Resume. */
+  carryOn(jobId: string): void {
+    this.jobId = jobId;
+    this.continueNext = true;
+    this.lost = false;
+    this.startBeat();
+  }
+
+  readonly job: PanelJob = {
+    gate: async ({ request, reserve, signal, resume }) => {
+      const carry = (resume || this.continueNext || this.reported === "asking") && this.jobId;
+      this.continueNext = false;
+      const res = await api<{ id: string; admitted: boolean }>("/ai/jobs", {
+        body: { module: this.info.module, fileId: this.info.fileId, title: this.info.title, request, reserve, holder: HOLDER, ...(carry ? { continue: this.jobId } : {}) },
+      });
+      this.jobId = res.id;
+      this.reported = null;
+      this.lost = false;
+      this.state = null;
+      this.startBeat();
+      this.hooks.changed();
+      // The gauges count this task from now on: fetch them rather than wait for the next quiet poll.
+      this.hooks.started?.();
+      if (res.admitted) return;
+      for (;;) {
+        await sleep(2000, signal);
+        const r = await api<{ admitted: boolean; stop?: boolean; lost?: boolean }>(`/ai/jobs/${res.id}/admit`, { body: { holder: HOLDER } });
+        if (r.lost) {
+          this.lose();
+          throw aborted();
+        }
+        if (r.stop) throw aborted();
+        if (r.admitted) {
+          this.hooks.started?.();
+          return;
+        }
+      }
+    },
+    save: (snapshot) => {
+      if (!this.jobId || this.lost) return;
+      this.state = snapshot;
+      if (this.stateTimer) clearTimeout(this.stateTimer);
+      // The end of a task is saved straight away; mid-way, a burst of steps is saved once.
+      this.stateTimer = setTimeout(() => void this.flush(), snapshot.phase === "ended" ? 0 : 600);
+    },
+  };
+
+  /** Told about every change of the panel's state. */
+  readonly onStatus = (next: PanelStatus) => {
+    this.status = next;
+    this.hooks.changed();
+    if (!this.jobId || this.lost) return;
+    const view = viewOf(next);
+    const settled: AIJobStatus | null = view === "running" || view === "queued" || view === "paused" ? null : view;
+    if (settled !== this.reported) {
+      this.reported = settled;
+      void this.flush();
+      return;
+    }
+    // Progress goes out every couple of seconds at most.
+    if (this.liveTimer) return;
+    const wait = Math.max(0, 2000 - (Date.now() - this.liveAt));
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      void this.flush();
+    }, wait);
+  };
+
+  /** Whether the assistant is in the middle of something the user has not finished with. */
+  get busy(): boolean {
+    const s = this.status;
+    return s.running || s.waiting || s.staged > 0 || !!s.ask;
+  }
+
+  private live() {
+    const s = this.status;
+    return {
+      phase: s.phase.slice(0, 80),
+      thought: s.thought.slice(0, 300),
+      rate: s.rate === null ? null : Math.round(s.rate * 10) / 10,
+      question: s.ask ? { text: s.ask.text.slice(0, 2000), options: s.ask.options.slice(0, 4).map((o) => o.slice(0, 300)) } : null,
+      staged: s.staged,
+      seconds: clockSeconds(s.clock),
+      window: s.window,
+      held: s.held,
+    };
+  }
+
+  private async flush(): Promise<void> {
+    if (!this.jobId || this.lost) return;
+    this.liveAt = Date.now();
+    const state = this.state;
+    this.state = null;
+    if (this.stateTimer) {
+      clearTimeout(this.stateTimer);
+      this.stateTimer = null;
+    }
+    const body = {
+      holder: HOLDER,
+      live: this.live(),
+      context: Math.round(this.status.used),
+      title: this.info.title,
+      ...(this.reported ? { status: this.reported } : {}),
+      ...(state ? { state } : {}),
+    };
+    try {
+      this.pulse(await api<AIJobPulse>(`/ai/jobs/${this.jobId}`, { method: "PATCH", body }));
+    } catch {
+      // The next report tries again; what was to be saved goes with it.
+      if (state && !this.state) this.state = state;
+    }
+    if (this.reported && this.reported !== "asking" && this.reported !== "review") this.stopBeat();
+  }
+
+  private pulse(p: AIJobPulse) {
+    if (p.lost) return this.lose();
+    if (p.stop && this.status.running) this.controls.current?.stop();
+    if (p.answer && this.status.ask) {
+      this.continueNext = true;
+      this.controls.current?.send(p.answer);
+    }
+  }
+
+  private lose() {
+    this.lost = true;
+    this.stopBeat();
+    this.controls.current?.stop();
+    this.hooks.lost(this.key);
+  }
+
+  private startBeat() {
+    this.stopBeat();
+    this.beat = setInterval(() => void this.flush(), JOB_HEARTBEAT_MS);
+  }
+  private stopBeat() {
+    if (this.beat) clearInterval(this.beat);
+    this.beat = null;
+  }
+
+  dispose() {
+    this.stopBeat();
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    if (this.stateTimer) clearTimeout(this.stateTimer);
+  }
+}
+
+const clockSeconds = (clock: string) => {
+  const [m, s] = clock.split(":").map(Number);
+  return (m ?? 0) * 60 + (s ?? 0);
+};
+
+/** One row of the task list: the server's record, with this tab's own runner's fresher state over it. */
+export interface TaskRow extends AIJob {
+  /** Run by this tab, so it can be worked directly. */
+  local: boolean;
+  href: string | null;
+}
+
+type Listener = () => void;
+
+/** What the task list shows, shared by the sidebar, the pill and the editor's assistant button. */
+class JobsStore {
+  list: AIJobList | null = null;
+  runners = new Map<string, Runner>();
+  /** Tasks whose panel is on screen right now: they need no other call for attention. */
+  watched = new Set<string>();
+  private listeners = new Set<Listener>();
+  private snapshot: { rows: TaskRow[]; list: AIJobList | null } = { rows: [], list: null };
+
+  subscribe = (fn: Listener) => {
+    this.listeners.add(fn);
+    return () => void this.listeners.delete(fn);
+  };
+  get = () => this.snapshot;
+
+  changed() {
+    this.snapshot = { rows: this.rows(), list: this.list };
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private rows(): TaskRow[] {
+    const mine = new Map<string, Runner>();
+    this.runners.forEach((r) => r.jobId && !r.lost && mine.set(r.jobId, r));
+    const rows: TaskRow[] = (this.list?.jobs ?? []).map((job) => {
+      const kind = KIND_OF[job.module];
+      const href = kind && job.fileId ? fileHref({ id: job.fileId, kind }) : null;
+      const runner = mine.get(job.id);
+      mine.delete(job.id);
+      if (!runner) {
+        // A task an earlier load of this tab held was cut off by the reload: nobody holds it any more.
+        if (cutOff(job.holder)) {
+          const status = job.status === "running" || job.status === "queued" ? "paused" : job.status;
+          return { ...job, status, holder: null, local: false, href };
+        }
+        return { ...job, local: false, href };
+      }
+      return { ...job, ...fromRunner(runner), local: true, href };
+    });
+    // Tasks this tab just made, before the list has caught up.
+    mine.forEach((runner, id) => {
+      const kind = KIND_OF[runner.info.module];
+      const now = new Date().toISOString();
+      rows.unshift({
+        id, module: runner.info.module, fileId: runner.info.fileId, request: runner.status.request.split("\n")[0] ?? "",
+        holder: HOLDER, resumable: false, createdAt: now, updatedAt: now, ...fromRunner(runner), local: true,
+        href: kind && runner.info.fileId ? fileHref({ id: runner.info.fileId, kind }) : null,
+      });
+    });
+    return rows;
+  }
+}
+
+function fromRunner(r: Runner): Pick<AIJob, "status" | "context" | "live" | "title"> {
+  const s = r.status;
+  return {
+    status: viewOf(s),
+    context: Math.round(s.used),
+    title: r.info.title,
+    live: { phase: s.phase, thought: s.thought, rate: s.rate, question: s.ask, staged: s.staged, seconds: clockSeconds(s.clock), window: s.window, held: s.held },
+  };
+}
+
+export const jobsStore = new JobsStore();
+
+export function useTasks() {
+  return React.useSyncExternalStore(jobsStore.subscribe, jobsStore.get, jobsStore.get);
+}
+
+/** Statuses that are still going, or wait on the person. */
+export const ACTIVE: AIJobView[] = ["queued", "running", "asking", "review", "paused"];
+export const NEEDS_YOU: AIJobView[] = ["asking", "review"];

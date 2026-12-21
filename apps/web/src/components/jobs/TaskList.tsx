@@ -1,0 +1,407 @@
+"use client";
+import * as React from "react";
+import { Bell, BellOff, Check, ChevronDown, ListChecks, Pause, Square, X } from "lucide-react";
+import type { AIContextGauge, AIHeldReason } from "@gleamsuite/core";
+import { cn, useToast } from "@gleamsuite/ui";
+import { errorMessage } from "@/lib/api";
+import { ACTIVE, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
+import { ago } from "@/components/assistant/recentSearches";
+import { useJobs } from "./JobsHost";
+
+/*
+ * The task list: what the assistant is doing for the person, everywhere. In the sidebar under Trash on a wide
+ * screen; elsewhere a pill in the corner that opens the same list. Each task is one line with a status dot; a tap
+ * opens what it is doing, how fast and how much of the model it takes, and the buttons to act on it.
+ */
+
+const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(Math.round(n)));
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+
+const WORD: Record<TaskRow["status"], string> = {
+  queued: "Waiting for room",
+  running: "Working",
+  asking: "Needs your answer",
+  review: "Ready to review",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
+  paused: "Paused",
+};
+
+/** The status at a glance: a pulsing light while it works, amber when it needs the person. */
+export function StatusDot({ status, className }: { status: TaskRow["status"]; className?: string }) {
+  const base = "relative inline-flex size-2.5 shrink-0 items-center justify-center rounded-full";
+  if (status === "running") return <span aria-hidden className={cn(base, "bg-accent gs-pulse", className)} />;
+  if (status === "queued") return <span aria-hidden className={cn(base, "border-[1.5px] border-muted", className)} />;
+  if (status === "asking" || status === "review") return <span aria-hidden className={cn(base, "bg-amber-500 ring-[3px] ring-amber-500/25", className)} />;
+  if (status === "paused") return <span aria-hidden className={cn(base, "border-2 border-amber-500", className)} />;
+  if (status === "done") return <Check aria-hidden size={13} strokeWidth={3} className={cn("shrink-0 text-accent", className)} />;
+  if (status === "failed") return <X aria-hidden size={13} strokeWidth={3} className={cn("shrink-0 text-danger", className)} />;
+  return <span aria-hidden className={cn(base, "bg-muted/50", className)} />;
+}
+
+/** Context in use against what is allowed, as a thin bar with its numbers. */
+function Gauge({ label, gauge, title }: { label: string; gauge: AIContextGauge; title: string }) {
+  const pct = gauge.limit ? Math.min(100, (gauge.used / gauge.limit) * 100) : 0;
+  return (
+    <div title={title}>
+      <div className="flex items-baseline justify-between gap-2 text-[11px] text-muted">
+        <span className="font-medium">{label}</span>
+        <span className="tabular-nums">
+          {gauge.limit ? `${compact(gauge.used)} / ${compact(gauge.limit)}` : `${compact(gauge.used)} in use`}
+          {gauge.queued ? ` · ${gauge.queued} waiting` : ""}
+        </span>
+      </div>
+      {gauge.limit ? (
+        <div className="mt-1 h-1 overflow-hidden rounded-full bg-surface-2">
+          <div className={cn("h-full rounded-full transition-[width] duration-500", pct > 90 ? "bg-amber-500" : "bg-accent")} style={{ width: `${pct}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Why changes wait for review although auto-apply is on. */
+const HELD: Record<AIHeldReason, string> = {
+  web: "Auto-apply is on, but this waits for you: it is based on a web search, so a person checks it first.",
+  always: "Auto-apply is on, but this waits for you: new files and changes in Drive are always checked by a person first.",
+};
+
+function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onToggle: () => void }) {
+  const jobs = useJobs();
+  const toast = useToast();
+  const [answer, setAnswer] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const act = async (fn: () => Promise<void> | void) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const live = row.live;
+  const going = row.status === "running" || row.status === "queued";
+  const room = live.window ?? null;
+  const pct = room ? Math.min(100, (row.context / room) * 100) : 0;
+  const elsewhere = !row.local && !!row.holder;
+  const when = going && live.seconds ? clock(live.seconds) : ago(new Date(row.updatedAt).getTime());
+  const sub = going ? (live.phase || WORD[row.status]) : row.status === "review" && live.staged ? `${live.staged} ${live.staged === 1 ? "change" : "changes"} to review` : WORD[row.status];
+  const canResume = !row.local && row.resumable && row.module !== "drive" && (row.status === "paused" || (elsewhere && row.status !== "done" && row.status !== "failed"));
+  const ask = row.status === "asking" ? live.question : null;
+  const send = (text: string) => act(async () => {
+    if (!jobs || !text.trim()) return;
+    await jobs.answer(row, text.trim());
+    setAnswer("");
+  });
+
+  return (
+    <li className={cn("rounded-lg transition-colors", open ? "bg-surface-2/70" : "hover:bg-surface-2/60")}>
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left">
+        <StatusDot status={row.status} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-medium leading-tight">{row.title}</span>
+          <span className={cn("block truncate text-[11px] leading-tight", NEEDS_YOU.includes(row.status) || row.status === "paused" ? "text-amber-700 dark:text-amber-400" : "text-muted")}>{sub}</span>
+        </span>
+        <span className="shrink-0 text-[11px] tabular-nums text-muted">{when}</span>
+      </button>
+      <div className={cn("gs-collapse", open && "gs-open")}>
+        <div>
+          <div className="space-y-2.5 px-2.5 pb-2.5 pl-7 text-xs">
+            {row.request && <p className="line-clamp-2 text-muted">“{row.request}”</p>}
+            {(going || live.rate || row.context > 0) && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 tabular-nums text-muted">
+                  <span>{live.rate ? `${Math.round(live.rate)} tok/s` : going ? "–" : ""}</span>
+                  <span title="How much of the model's context this task fills">
+                    {compact(row.context)}
+                    {room ? ` / ${compact(room)}` : ""} context
+                  </span>
+                </div>
+                {room ? (
+                  <div className="h-1 overflow-hidden rounded-full bg-border/60">
+                    <div className="h-full rounded-full bg-accent/70 transition-[width] duration-500" style={{ width: `${pct}%` }} />
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {going && live.thought && (
+              <p className="flex gap-1.5 text-muted">
+                <span className="mt-[5px] size-1.5 shrink-0 rounded-full bg-accent gs-pulse" />
+                <span key={live.thought} className="gs-tick line-clamp-2 italic">{live.thought}</span>
+              </p>
+            )}
+            {elsewhere && <p className="text-muted">Running in another tab or on another device.</p>}
+            {row.status === "review" && live.held && <p className="text-muted">{HELD[live.held]}</p>}
+            {row.status === "paused" && <p className="text-muted">The tab that ran this closed. {row.resumable && row.module !== "drive" ? "Resume carries on from the last step it finished." : "Ask the assistant again to carry on."}</p>}
+            {ask && (
+              <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-2">
+                <p className="whitespace-pre-wrap text-[13px] text-text">{ask.text}</p>
+                {ask.options.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {ask.options.map((o) => (
+                      <button key={o} type="button" disabled={busy} onClick={() => void send(o)} className="rounded-full border border-border bg-surface px-2.5 py-1 text-xs hover:border-accent/60 disabled:opacity-50">
+                        {o}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void send(answer);
+                  }}
+                  className="flex gap-1"
+                >
+                  <input
+                    value={answer}
+                    onChange={(e) => setAnswer(e.target.value)}
+                    placeholder="Your answer"
+                    aria-label="Your answer"
+                    className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-xs focus:border-accent focus:outline-none"
+                  />
+                  <button type="submit" disabled={busy || !answer.trim()} className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-fg disabled:opacity-50">
+                    Send
+                  </button>
+                </form>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-1">
+              {(row.href || row.module === "drive") && (
+                <Action onClick={() => jobs?.open(row)}>{row.status === "review" ? "Review" : "Open"}</Action>
+              )}
+              {going && !row.status.startsWith("paused") && (
+                <Action disabled={busy} onClick={() => void act(() => jobs?.stop(row))}>
+                  <Square size={10} /> Stop
+                </Action>
+              )}
+              {canResume && (
+                <Action primary disabled={busy} onClick={() => void act(() => jobs?.resume(row))}>
+                  {elsewhere ? "Take over" : "Resume"}
+                </Action>
+              )}
+              {!going && !(row.local && NEEDS_YOU.includes(row.status)) && (
+                <Action disabled={busy} onClick={() => void act(() => jobs?.dismiss(row))}>
+                  Dismiss
+                </Action>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function Action({ children, onClick, disabled, primary }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; primary?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium disabled:opacity-50",
+        primary ? "bg-accent text-accent-fg hover:opacity-90" : "border border-border bg-surface hover:border-accent/50",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The list itself, the same in the sidebar and in the pill's sheet. */
+function TaskListBody({ rows, limit }: { rows: TaskRow[]; limit?: number }) {
+  const { list } = useTasks();
+  // Until the person opens or folds a task, the first one waiting on them is open, so its question shows at once.
+  const [picked, setPicked] = React.useState<string | null | undefined>(undefined);
+  const waiting = rows.find((r) => NEEDS_YOU.includes(r.status))?.id ?? null;
+  React.useEffect(() => setPicked(undefined), [waiting]);
+  const openId = picked === undefined ? waiting : picked;
+  const [all, setAll] = React.useState(false);
+  // Folding only ever hides finished tasks: everything still going or waiting on the person stays in view.
+  const keep = limit ? Math.max(limit, rows.filter((r) => ACTIVE.includes(r.status)).length) : rows.length;
+  const shown = all ? rows : rows.slice(0, keep);
+  return (
+    <div className="space-y-2">
+      {list && (list.bucket.running > 0 || list.bucket.queued > 0 || list.pool) && (
+        <div className="space-y-1.5 px-2.5">
+          <Gauge label="Your context" gauge={list.bucket} title="How much of the model your running tasks take, out of what you are allowed" />
+          {list.pool && <Gauge label="Server" gauge={list.pool} title="How much of the model everyone's running tasks take, out of the server's pool" />}
+        </div>
+      )}
+      {rows.length === 0 ? (
+        <p className="px-2.5 py-1 text-xs text-muted">Nothing running. Ask the assistant for something long and carry on; it shows up here.</p>
+      ) : (
+        <ul className="space-y-0.5">
+          {shown.map((r) => (
+            <TaskItem key={r.id} row={r} open={openId === r.id} onToggle={() => setPicked(openId === r.id ? null : r.id)} />
+          ))}
+        </ul>
+      )}
+      {rows.length > keep && (
+        <button type="button" onClick={() => setAll(!all)} className="px-2.5 text-xs font-medium text-muted hover:text-text">
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Active first (those that need the person at the very top), then the rest, newest first. */
+function ordered(rows: TaskRow[]): TaskRow[] {
+  const rank = (r: TaskRow) => (NEEDS_YOU.includes(r.status) ? 0 : r.status === "running" || r.status === "queued" ? 1 : r.status === "paused" ? 2 : 3);
+  return [...rows].sort((a, b) => rank(a) - rank(b) || b.createdAt.localeCompare(a.createdAt));
+}
+
+function useSummary() {
+  const { rows } = useTasks();
+  const sorted = React.useMemo(() => ordered(rows), [rows]);
+  const needs = rows.filter((r) => NEEDS_YOU.includes(r.status)).length;
+  const working = rows.filter((r) => r.status === "running" || r.status === "queued").length;
+  const active = rows.filter((r) => ACTIVE.includes(r.status)).length;
+  return { rows: sorted, needs, working, active };
+}
+
+function NotifyToggle() {
+  const jobs = useJobs();
+  if (!jobs || typeof window === "undefined" || !("Notification" in window)) return null;
+  const on = jobs.notify.on;
+  return (
+    <button
+      type="button"
+      onClick={jobs.notify.toggle}
+      aria-pressed={on}
+      title={on ? "Notifications on: you are told when a task needs you" : "Tell me when a task needs me, even when this tab is in the background"}
+      className={cn("flex size-7 items-center justify-center rounded-md hover:bg-surface-2", on ? "text-accent" : "text-muted")}
+    >
+      {on ? <Bell size={14} /> : <BellOff size={14} />}
+    </button>
+  );
+}
+
+const OPEN_KEY = "gleamsuite.tasks.open";
+
+/** The sidebar's Tasks, under Trash: one line that opens into the list. */
+export function TasksSection() {
+  const { rows, needs, working, active } = useSummary();
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    try {
+      setOpen(localStorage.getItem(OPEN_KEY) === "1");
+    } catch {
+      /* starts folded */
+    }
+  }, []);
+  // With the list on screen in the sidebar, the corner pill is not needed there.
+  React.useEffect(() => {
+    document.documentElement.setAttribute("data-tasks-sidebar", "");
+    return () => document.documentElement.removeAttribute("data-tasks-sidebar");
+  }, []);
+  // Something new that needs the person opens the list.
+  const prevNeeds = React.useRef(needs);
+  React.useEffect(() => {
+    if (needs > prevNeeds.current) setOpen(true);
+    prevNeeds.current = needs;
+  }, [needs]);
+  const toggle = () => {
+    setOpen((o) => {
+      try {
+        localStorage.setItem(OPEN_KEY, o ? "0" : "1");
+      } catch {
+        /* not kept */
+      }
+      return !o;
+    });
+  };
+  return (
+    <div className="mt-1 border-t border-border/70 pt-1">
+      <div className="flex items-center">
+        <button type="button" onClick={toggle} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-text hover:bg-surface-2">
+          <ListChecks size={17} />
+          <span className="flex-1 text-left">Tasks</span>
+          {needs > 0 ? (
+            <span className="rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-[18px] text-white">{needs}</span>
+          ) : working > 0 ? (
+            <span className="flex items-center gap-1.5 text-[11px] tabular-nums text-muted">
+              <span className="size-2 rounded-full bg-accent gs-pulse" /> {working}
+            </span>
+          ) : active > 0 ? (
+            <span className="text-[11px] tabular-nums text-muted">{active}</span>
+          ) : null}
+          <ChevronDown size={14} className={cn("shrink-0 text-muted transition-transform duration-200", open && "rotate-180")} />
+        </button>
+        {open && <NotifyToggle />}
+      </div>
+      <div className={cn("gs-collapse", open && "gs-open")}>
+        <div>
+          <div className="max-h-[45vh] overflow-y-auto pb-1 pt-1">
+            <TaskListBody rows={rows} limit={6} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Where there is no sidebar (a file, or a phone): a pill in the corner while tasks are going or waiting, opening the
+ * list as a sheet from the bottom on a phone and as a card above the pill on a wide screen.
+ */
+export function TasksPill() {
+  const { rows, needs, working, active } = useSummary();
+  const [open, setOpen] = React.useState(false);
+  const shown = active > 0 || open;
+  React.useEffect(() => {
+    document.documentElement.toggleAttribute("data-tasks-pill", shown);
+    return () => document.documentElement.removeAttribute("data-tasks-pill");
+  }, [shown]);
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+  if (!shown) return null;
+  const first = rows[0];
+  const label = needs > 0 ? (needs === 1 ? "A task needs you" : `${needs} tasks need you`) : working > 0 ? (working === 1 ? (first?.title ?? "1 task") : `${working} tasks working`) : active === 1 ? "1 task" : `${active} tasks`;
+  return (
+    <div className="gs-tasks-pill no-print">
+      {open && (
+        <>
+          <button type="button" aria-label="Close the task list" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/20 md:bg-transparent" />
+          <div
+            role="dialog"
+            aria-label="Tasks"
+            className="gs-glass gs-rise gs-pill-card fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-2xl border border-border bg-surface p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl md:inset-x-auto md:bottom-16 md:right-4 md:w-[22rem] md:rounded-2xl"
+          >
+            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-border md:hidden" />
+            <div className="flex items-center gap-2 px-2.5 py-1.5">
+              <ListChecks size={16} />
+              <h2 className="flex-1 text-sm font-semibold">Tasks</h2>
+              <NotifyToggle />
+              <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-2">
+                <X size={14} />
+              </button>
+            </div>
+            <TaskListBody rows={rows} />
+          </div>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className={cn(
+          "gs-glass gs-rise gs-pill-spot fixed right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-full border bg-surface py-1.5 pl-3 pr-3.5 text-sm shadow-lg",
+          needs > 0 ? "border-amber-500" : "border-border",
+        )}
+      >
+        {needs > 0 ? <StatusDot status="asking" /> : working > 0 ? <StatusDot status="running" /> : <Pause size={12} className="text-muted" />}
+        <span className="truncate font-medium">{label}</span>
+        {first && working > 0 && !needs && first.live.seconds ? <span className="shrink-0 tabular-nums text-muted">{clock(first.live.seconds)}</span> : null}
+      </button>
+    </div>
+  );
+}

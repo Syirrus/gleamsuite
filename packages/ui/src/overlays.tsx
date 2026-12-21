@@ -187,30 +187,51 @@ interface Toast {
   id: number;
   message: string;
   tone: "info" | "error";
+  action?: ToastAction;
 }
 
-const ToastContext = React.createContext<(message: string, tone?: Toast["tone"]) => void>(() => {});
+/** A button on a toast, such as Open or Answer. A toast with one stays a little longer. */
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+type PushToast = (message: string, tone?: Toast["tone"], action?: ToastAction) => void;
+
+const ToastContext = React.createContext<PushToast>(() => {});
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = React.useState<Toast[]>([]);
-  const push = React.useCallback((message: string, tone: Toast["tone"] = "info") => {
+  const push = React.useCallback<PushToast>((message, tone = "info", action) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, message, tone }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 6000 : 3500);
+    setToasts((t) => [...t, { id, message, tone, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 9000 : tone === "error" ? 6000 : 3500);
   }, []);
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div aria-live="polite" className="no-print pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2">
+      <div aria-live="polite" className="no-print pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2 max-md:bottom-20">
         {toasts.map((t) => (
           <div
             key={t.id}
             className={cn(
-              "pointer-events-auto max-w-md rounded-lg px-4 py-2 text-sm shadow-lg",
+              "pointer-events-auto flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg px-4 py-2 text-sm shadow-lg md:max-w-md",
               t.tone === "error" ? "bg-danger text-white" : "bg-text text-bg",
             )}
           >
-            {t.message}
+            <span className="min-w-0">{t.message}</span>
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  t.action!.onClick();
+                  setToasts((all) => all.filter((x) => x.id !== t.id));
+                }}
+                className="-my-1 -mr-2 shrink-0 rounded-md px-2 py-1 font-semibold underline-offset-2 hover:underline"
+              >
+                {t.action.label}
+              </button>
+            )}
           </div>
         ))}
       </div>
@@ -218,7 +239,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Returns `toast(message, tone?)`. */
+/** Returns `toast(message, tone?, action?)`. */
 export function useToast() {
   return React.useContext(ToastContext);
 }

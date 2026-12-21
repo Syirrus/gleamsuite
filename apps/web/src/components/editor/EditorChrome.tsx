@@ -15,6 +15,7 @@ import { VersionHistory } from "./VersionHistory";
 import { usePanelPresence } from "./usePanelPresence";
 import { withFileTools } from "./fileTools";
 import { AIPanel } from "./AIPanel";
+import { AssistantBadge, useJobs } from "@/components/jobs/JobsHost";
 import { takeHandoff } from "@/lib/handoff";
 
 export interface CommentsConfig {
@@ -70,6 +71,11 @@ export interface AgentConfig {
   getImages?: () => Promise<string[]>;
   /** Label of the switch that turns the pictures on or off. */
   imagesLabel?: string;
+  /**
+   * Waits until the agent can be used. A task that moves to a background copy of the file, because its editor
+   * closed, waits here for that copy to open; the assistant calls it before it reads or changes anything.
+   */
+  ready?: () => Promise<void>;
 }
 
 export interface EditorChromeProps {
@@ -131,13 +137,38 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
   const fileId = state.collab?.fileId;
   /** How many new files the assistant has proposed in the current request; kept here so it outlives a rebuilt agent. */
   const fileSteps = React.useRef(0);
+  const jobs = useJobs();
   const assistant = React.useMemo(
     () =>
       ai?.agent && collab
-        ? { ...ai, agent: withFileTools(ai.agent, { collab, count: fileSteps, go: (href) => router.push(href) }) }
+        ? {
+            ...ai,
+            // A new file the assistant hands work to gets it in the background; the person stays here.
+            agent: withFileTools(ai.agent, { collab, count: fileSteps, go: (href) => (jobs ? jobs.follow(href, true) : router.push(href)) }),
+          }
         : ai,
-    [ai, collab, router],
+    [ai, collab, router, jobs],
   );
+  const nextFile = React.useMemo(() => (next ? { name: next.name, go: () => router.push(next.href) } : null), [next, router]);
+  // The assistant lives at the root of the app, so it keeps working when this file closes. This file lends it the
+  // editor while it is open, and a place in the side panel while that is open.
+  const closePanel = React.useCallback(() => setPanel(null), []);
+  React.useEffect(() => {
+    if (!jobs || !collab || !assistant) return;
+    jobs.dock(collab.fileId, { module: assistant.module, title: collab.file.name, collab, config: assistant, seed, next: nextFile, onClose: closePanel });
+  });
+  React.useEffect(() => {
+    if (!jobs || !fileId) return;
+    return () => jobs.dock(fileId, null);
+  }, [jobs, fileId]);
+  const dockRef = React.useCallback((el: HTMLDivElement | null) => {
+    if (jobs && fileId) jobs.slot(fileId, el);
+  }, [jobs, fileId]);
+  // Open from the task list: the assistant is shown with the file.
+  React.useEffect(() => {
+    if (jobs && fileId && jobs.takeOpen(fileId)) setPanel("ai");
+  }, [jobs, fileId]);
+
   React.useEffect(() => {
     if (!fileId) return;
     const handed = takeHandoff(fileId);
@@ -256,8 +287,10 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
             </div>
           )}
           {ai && (
-            <IconButton label="AI assistant" active={panel === "ai"} onClick={() => setPanel(panel === "ai" ? null : "ai")}>
+            <IconButton label="AI assistant" active={panel === "ai"} onClick={() => setPanel(panel === "ai" ? null : "ai")} className="relative">
               <Sparkles size={17} className={panel === "ai" ? "gs-spark" : undefined} />
+              {/* With the panel closed, the button shows that the assistant is still at work, or waits on the person. */}
+              {panel !== "ai" && <AssistantBadge fileId={fileId} />}
             </IconButton>
           )}
           {besideAssistant}
@@ -292,8 +325,8 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
           </div>
         )}
         {collab && ai && aiDock.present && (
-          <div className="gs-dock" data-state={aiDock.state} style={{ "--gs-dock-w": "22rem" } as React.CSSProperties}>
-            <AIPanel collab={collab} config={assistant!} seed={seed} next={next ? { name: next.name, go: () => router.push(next.href) } : null} onClose={() => setPanel(null)} />
+          <div ref={jobs ? dockRef : undefined} className="gs-dock" data-state={aiDock.state} style={{ "--gs-dock-w": "22rem" } as React.CSSProperties}>
+            {!jobs && <AIPanel collab={collab} config={assistant!} seed={seed} next={nextFile} onClose={closePanel} />}
           </div>
         )}
       </div>

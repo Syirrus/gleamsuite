@@ -203,6 +203,30 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       expires_at timestamptz not null
     )`,
   },
+  {
+    id: "009_ai_jobs",
+    sql: `create table ai_jobs (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      module text not null,
+      file_id text references files(id) on delete cascade,
+      title text not null,
+      request text not null,
+      status text not null,
+      context integer not null default 0,
+      live jsonb not null default '{}'::jsonb,
+      state jsonb,
+      holder text,
+      stop_requested boolean not null default false,
+      answer text,
+      beat_at timestamptz not null default now(),
+      queued_at timestamptz not null default now(),
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index ai_jobs_user on ai_jobs(user_id, created_at desc);
+    create index ai_jobs_active on ai_jobs(status) where status in ('running', 'queued')`,
+  },
 ];
 
 export let db: Db;

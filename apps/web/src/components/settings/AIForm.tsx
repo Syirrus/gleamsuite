@@ -4,6 +4,7 @@ import { AI_THINKING_LEVELS, type AIProviderId, type AIPublicConfig } from "@gle
 import { Button, Field, Input, Select, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { AdminOnly } from "./SettingsNav";
+import { TasksPoolForm } from "./TasksPoolForm";
 
 const PROVIDERS: Record<AIProviderId, { label: string; modelHint: string; urlHint: string; needsKey: boolean; needsUrl: boolean }> = {
   anthropic: { label: "Anthropic", modelHint: "Leave empty for claude-opus-5-5.", urlHint: "Optional. Only for a gateway in front of the Anthropic API.", needsKey: true, needsUrl: false },
@@ -216,6 +217,8 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
       )}
 
       {isAdmin && status.configured && <WebSearchForm onChange={async () => setStatus(await api<AIPublicConfig>("/ai/config"))} />}
+
+      {isAdmin && status.configured && <TasksPoolForm />}
 
       {isAdmin && (
         <form onSubmit={save} className="space-y-4">

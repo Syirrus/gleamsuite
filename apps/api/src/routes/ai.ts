@@ -13,6 +13,7 @@ import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
 import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting } from "../websearch";
 import { fetchImage, readPage } from "../webpage";
+import { stepEnded, stepStarted } from "../jobs";
 
 interface StoredAI {
   provider: AIProviderId;
@@ -197,6 +198,11 @@ async function contextWindow(c: AIProviderConfig | null): Promise<{ tokens: numb
   }
   contextCache.set(key, { at: Date.now(), tokens });
   return { tokens, source: tokens ? "service" : null };
+}
+
+/** The active model's context size in tokens, when it is known: the server's pool of background tasks starts from it. */
+export async function modelContextTokens(): Promise<number | null> {
+  return (await contextWindow((await resolveConfig()).config)).tokens;
 }
 
 async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): Promise<AIPublicConfig> {
@@ -856,6 +862,8 @@ export async function aiRoutes(app: FastifyInstance) {
         web: z.boolean().optional(),
         /** How far it may research, scaled below to the model's context. */
         depth: z.enum(["quick", "standard", "deep"]).optional(),
+        /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
+        jobId: z.string().max(64).optional(),
         messages: z
           .array(
             z.union([
@@ -903,7 +911,9 @@ export async function aiRoutes(app: FastifyInstance) {
     }
 
     const thinking = await thinkingFor();
+    const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;
     const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
+    if (job) stepStarted(job);
 
     try {
       for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal, thinking })) {
@@ -913,6 +923,7 @@ export async function aiRoutes(app: FastifyInstance) {
             "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
             [id(), user.id, body.module, `${body.module}.agent`, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
           );
+          if (job) await db.query("update ai_jobs set context = $2, beat_at = now() where id = $1", [job, chunk.usage.inputTokens + chunk.usage.outputTokens]);
           send(chunk);
         }
       }
@@ -923,6 +934,7 @@ export async function aiRoutes(app: FastifyInstance) {
         send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : "The AI request failed" });
       }
     } finally {
+      if (job) stepEnded(job);
       finish();
     }
   });

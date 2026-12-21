@@ -5,6 +5,8 @@ import { themeScript } from "@/lib/theme-script";
 import { themeCss, wallpaperAccentCss } from "@gleamsuite/core";
 import { getBranding, getUser } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
+import { JobsHost } from "@/components/jobs/JobsHost";
+import { TasksPill } from "@/components/jobs/TaskList";
 import "./globals.css";
 
 const DESCRIPTION = "Documents, spreadsheets, presentations and files with real-time collaboration, and an AI assistant for private research.";
@@ -45,7 +47,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <ToastProvider>
-          <AssistantHost>{children}</AssistantHost>
+          {/* Background tasks wrap the Drive assistant too, so its requests are tasks like any other. */}
+          <JobsHost signedIn={!!user}>
+            <AssistantHost>{children}</AssistantHost>
+            {user && <TasksPill />}
+          </JobsHost>
         </ToastProvider>
       </body>
     </html>

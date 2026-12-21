@@ -1,11 +1,13 @@
 "use client";
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowLeft, Sparkles, Square, X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { fileHref, type FileKind } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
+import { useJobs } from "@/components/jobs/JobsHost";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
-import { AIPanel, type PanelStatus } from "@/components/editor/AIPanel";
+import { AIPanel, type PanelControls, type PanelStatus } from "@/components/editor/AIPanel";
+import { IDLE_STATUS as IDLE } from "@/lib/jobs";
 import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "@/components/drive/agent";
 import { api, errorMessage } from "@/lib/api";
 import { startHandoffs } from "@/lib/handoff";
@@ -32,7 +34,6 @@ interface Host {
 const HostContext = React.createContext<Host>({ open: () => {}, canUndo: false, undo: async () => {}, slot: () => {} });
 export const useAssistant = () => React.useContext(HostContext);
 
-const IDLE: PanelStatus = { running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false };
 
 /** Pages of a file, where there is no sidebar to get back to My Search. */
 const FILE_PAGE = /^\/(docs|sheets|slides|md|page)\//;
@@ -48,23 +49,22 @@ function hrefOf(item: TreeItem): string {
 
 /**
  * Keeps the Drive assistant alive at the root of the app, so it goes on working while the user opens a file or moves
- * to another screen. Out of sight it is a small pill in the corner: working, waiting with changes to review, or done.
+ * to another screen. Out of sight, its requests show in the task list like any other background task.
  */
 export function AssistantHost({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const toast = useToast();
+  const jobs = useJobs();
   /** One conversation: the folder it is about and the listing the assistant works from. `run` changes when a new conversation starts. */
   const [session, setSession] = React.useState<{ run: number; folderId: string | null; tree: Tree } | null>(null);
   const [visible, setVisible] = React.useState(false);
   const shown = usePanelPresence(visible);
   const [status, setStatus] = React.useState<PanelStatus>(IDLE);
-  /** The pill for a finished run is put away once the user has seen the result. */
-  const [seen, setSeen] = React.useState(true);
   const [undoSteps, setUndoSteps] = React.useState<DriveOp[] | null>(null);
   /** The file the last approved plan made, offered to open: a saved answer goes straight on to its document. */
   const [made, setMade] = React.useState<{ name: string; href: string } | null>(null);
-  const controls = React.useRef<{ stop: () => void } | null>(null);
+  const controls = React.useRef<PanelControls | null>(null);
   /** My Search's page area, while that page is open, and where it is on screen. */
   const [slotEl, setSlotEl] = React.useState<HTMLElement | null>(null);
   const [rect, setRect] = React.useState<{ top: number; left: number; width: number; height: number } | null>(null);
@@ -107,7 +107,6 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     (folderId: string | null) => {
       const now = sessionRef.current;
       setVisible(true);
-      setSeen(true);
       // While it works or waits with changes, the listing it started from must stay as it is.
       if (now && busyRef.current) {
         if (now.folderId !== folderId) toast(`The assistant is still busy in "${now.tree.name}". Finish there first.`);
@@ -146,6 +145,8 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         if (tree) setSession((s) => (s && s.run === session.run ? { ...s, tree } : s));
       },
       onHandoff: (list) => {
+        // Each file's own assistant takes over in the background; the person stays where they are.
+        if (jobs) return jobs.startHandoffs(list);
         const href = startHandoffs(list);
         if (!href) return;
         // Out of the way: the file's own assistant takes over there.
@@ -164,7 +165,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         ids.length ? (await api<{ files: { id: string; readable: boolean; text: string; truncated: boolean }[] }>("/ai/read", { body: { ids } })).files : [],
       search: async (text) => (await api<{ files: { id: string }[] }>(`/files?q=${encodeURIComponent(text)}`)).files.map((f) => f.id),
     });
-  }, [session, load, router]);
+  }, [session, load, router, jobs]);
 
   const undo = React.useCallback(async () => {
     if (!undoSteps) return;
@@ -183,45 +184,44 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     }
   }, [undoSteps, load, toast]);
 
+  // The Drive assistant's requests are background tasks too.
+  const runner = React.useMemo(
+    () => (jobs && session ? jobs.runner("drive", { module: "drive", fileId: session.folderId, title: session.tree.name }, controls) : null),
+    [jobs, session],
+  );
+  React.useEffect(() => {
+    if (runner) runner.watched = visible || page;
+  }, [runner, visible, page]);
+  React.useEffect(() => {
+    if (!jobs) return;
+    jobs.setDrive(() => {
+      setVisible(true);
+      if (!sessionRef.current) open(null);
+    });
+    return () => jobs.setDrive(null);
+  }, [jobs, open]);
   const onStatus = React.useCallback((next: PanelStatus) => {
+    runnerRef.current?.onStatus(next);
     setStatus((old) => {
-      // A run that has just ended is news until the user looks at it; on My Search it is in front of them.
-      if (old.running && !next.running && !pageRef.current) setSeen(false);
       // A new request moves on from the file the last one made.
       if (!old.running && next.running) setMade(null);
       return next;
     });
   }, []);
 
+  const runnerRef = React.useRef(runner);
+  runnerRef.current = runner;
+
   const host = React.useMemo<Host>(() => ({ open, canUndo: !!undoSteps, undo, slot: setSlotEl }), [open, undoSteps, undo]);
 
-  const pill = !session || visible || page
-    ? null
-    : status.running
-      ? { tone: "work", text: "Assistant working", detail: status.clock }
-      : status.question
-        ? { tone: "ask", text: "The assistant has a question", detail: "" }
-        : status.staged > 0
-          ? { tone: "ask", text: `${status.staged} ${status.staged === 1 ? "change" : "changes"} ready`, detail: "Review" }
-          : !seen && status.ended
-            ? { tone: "done", text: status.ended === "failed" ? "The request failed" : status.ended === "stopped" ? "Stopped" : "The assistant is done", detail: "Show" }
-            : null;
-
+  // Out of sight, the task list shows what the assistant is doing.
   // In a file opened from My Search: the way back to the research, when nothing more pressing is showing.
-  const backToSearch = !pill && !page && !visible && cameFromSearch && status.talking && FILE_PAGE.test(pathname);
-
-  // A finished run with nothing left to decide says so briefly, then gets out of the way.
-  const fading = !!session && !visible && !seen && !status.running && !status.question && status.staged === 0 && status.ended !== "failed";
-  React.useEffect(() => {
-    if (!fading) return;
-    const timer = setTimeout(() => setSeen(true), 6000);
-    return () => clearTimeout(timer);
-  }, [fading]);
+  const backToSearch = !page && !visible && cameFromSearch && status.talking && FILE_PAGE.test(pathname);
 
   // Lets other corner panels (uploads) sit above the pill instead of under it.
   React.useEffect(() => {
-    document.documentElement.toggleAttribute("data-assistant-pill", !!pill || backToSearch);
-  }, [pill, backToSearch]);
+    document.documentElement.toggleAttribute("data-assistant-pill", backToSearch);
+  }, [backToSearch]);
 
   return (
     <HostContext.Provider value={host}>
@@ -251,17 +251,15 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
             }
             collab={{ fileId: "", readOnly: false }}
             config={{ module: "drive", agent, getInput: () => agent.getInput() }}
-            onClose={() => {
-              setVisible(false);
-              setSeen(true);
-            }}
+            onClose={() => setVisible(false)}
             onStatus={onStatus}
             controls={controls}
+            job={runner?.job}
           />
         </div>
       )}
       {backToSearch && (
-        <div className="gs-glass gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border border-border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20">
+        <div className="gs-glass gs-rise gs-assistant-pill no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border border-border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20">
           <button type="button" onClick={() => router.push("/search")} className="flex min-w-0 items-center gap-2 rounded-full py-1 pl-2.5 pr-2 hover:bg-surface-2">
             <ArrowLeft size={14} className="shrink-0 text-accent" />
             <span className="truncate font-medium">Back to your search</span>
@@ -269,38 +267,6 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
           <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => setCameFromSearch(false)} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
             <X size={13} />
           </button>
-        </div>
-      )}
-      {pill && (
-        <div
-          role="status"
-          className={cn(
-            "gs-glass gs-rise no-print fixed bottom-4 right-4 z-40 flex max-w-[calc(100vw-2rem)] items-center gap-1 rounded-full border bg-surface py-1 pl-1 pr-1 text-sm shadow-lg max-md:bottom-20",
-            pill.tone === "ask" ? "border-accent" : "border-border",
-          )}
-        >
-          <button
-            type="button"
-            title="Show the assistant"
-            onClick={() => {
-              setVisible(true);
-              setSeen(true);
-            }}
-            className="flex min-w-0 items-center gap-2 rounded-full py-1 pl-2.5 pr-2 hover:bg-surface-2"
-          >
-            {pill.tone === "work" ? <span className="gs-pulse size-2 shrink-0 rounded-full bg-accent" /> : <Sparkles size={14} className="shrink-0 text-accent" />}
-            <span className="truncate font-medium">{pill.text}</span>
-            {pill.detail && <span className={cn("shrink-0 tabular-nums", pill.tone === "work" ? "text-muted" : "text-accent")}>{pill.detail}</span>}
-          </button>
-          {pill.tone === "work" ? (
-            <button type="button" aria-label="Stop the assistant" title="Stop" onClick={() => controls.current?.stop()} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
-              <Square size={12} />
-            </button>
-          ) : pill.tone === "done" ? (
-            <button type="button" aria-label="Dismiss" title="Dismiss" onClick={() => setSeen(true)} className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-text">
-              <X size={13} />
-            </button>
-          ) : null}
         </div>
       )}
     </HostContext.Provider>

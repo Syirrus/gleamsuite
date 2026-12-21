@@ -186,8 +186,9 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
 
   // The Drive assistant's requests are background tasks too.
   const runner = React.useMemo(
-    () => (jobs && session ? jobs.runner("drive", { module: "drive", fileId: session.folderId, title: session.tree.name }, controls) : null),
-    [jobs, session],
+    // On My Search it is listed as one, also after Drive reloads when a change is applied.
+    () => (jobs && session ? jobs.runner("drive", { module: "drive", fileId: session.folderId, title: page ? "My Search" : session.tree.name }, controls) : null),
+    [jobs, session, page],
   );
   React.useEffect(() => {
     if (runner) runner.watched = visible || page;

@@ -534,7 +534,9 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             }} />
             {assistant.canUndo && (
               <Button onClick={() => void assistant.undo()} title="Takes back everything the assistant last changed">
-                <Undo2 size={15} /> Undo assistant changes
+                {/* Short where the row is narrow, so the folder's path keeps its room. */}
+                <Undo2 size={15} /> <span className="hidden @6xl:inline">Undo assistant changes</span>
+                <span className="@6xl:hidden">Undo</span>
               </Button>
             )}
             {!query.view && !query.q && (
@@ -563,7 +565,13 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                   }
                 }}
               >
-                <Download size={15} /> {zipping ?? (folderId ? "Download folder" : "Download all")}
+                <Download size={15} />{" "}
+                {zipping ?? (
+                  <>
+                    <span className="hidden @6xl:inline">{folderId ? "Download folder" : "Download all"}</span>
+                    <span className="@6xl:hidden">Download</span>
+                  </>
+                )}
               </Button>
             )}
             <Button onClick={() => fileInput.current?.click()}>

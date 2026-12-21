@@ -1,5 +1,6 @@
 import { SettingsNav } from "@/components/settings/SettingsNav";
 import { requireUser } from "@/lib/server";
+import { SUPPORT_URL } from "@/lib/support";
 import pkg from "../../../../package.json";
 
 export const metadata = { title: "Settings" };
@@ -12,7 +13,17 @@ export default async function SettingsLayout({ children }: { children: React.Rea
         <h1 className="mb-4 text-xl font-semibold">Settings</h1>
         <SettingsNav isAdmin={user.isAdmin} />
         <div className="mt-6">{children}</div>
-        <p className="mt-10 border-t border-border pt-3 text-xs text-muted">GleamSuite {pkg.version}</p>
+        <p className="mt-10 border-t border-border pt-3 text-xs text-muted">
+          GleamSuite {pkg.version}
+          {user.isAdmin && SUPPORT_URL && (
+            <>
+              {" · "}
+              <a href={SUPPORT_URL} target="_blank" rel="noopener noreferrer" className="hover:text-text hover:underline">
+                Support GleamSuite ☕
+              </a>
+            </>
+          )}
+        </p>
       </div>
     </div>
   );

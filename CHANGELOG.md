@@ -2,6 +2,16 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.3.1
+
+Fixes for background tasks, a support link, and a website.
+
+- The Tasks pill, the sidebar badge and the toasts leave out a task whose assistant panel is on screen: no "A task needs you" beside the changes you are already looking at, and no list opening for them. Close the panel and the pill is back.
+- My Search no longer says it is done while you watch it, and a follow-up there is listed as My Search, not My Drive.
+- Drive's toolbar fits a narrow window: "Undo" and "Download" stay short until there is room, so the folder path is not cut off.
+- Admins see a Support GleamSuite link next to the version at the bottom of Settings, once a link is set in `apps/web/src/lib/support.ts`.
+- A one-page website in `site/`, with short clips recorded from the app in light and dark, and the script that records them.
+
 ## 0.3.0
 
 Assistant work carries on in the background.

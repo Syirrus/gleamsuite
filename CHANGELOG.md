@@ -12,6 +12,7 @@ Assistant work carries on in the background.
 - With Auto-apply on, a background task applies its changes as it would in front of you. Changes based on a web search, new files and changes in Drive still wait for a person, and the task says why.
 - Admins set a context pool for the whole server and a bucket for each person under Settings > AI. Tasks that do not fit wait their turn, and everyone sees their own bucket.
 - A task cut off by a reload or a closed tab is paused; Resume carries on from the last step it finished, on this device or another. Stop, answer or take over a task from another device.
+- The Drive and My Search assistant no longer makes a second file of the same name in the same folder: asked again, it goes on in the file it made, and one plan cannot make the same file twice.
 
 ## 0.2.0
 

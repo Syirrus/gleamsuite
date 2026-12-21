@@ -243,6 +243,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           return maybe()?.alwaysReview;
         },
         mustReview: (calls) => maybe()?.mustReview?.(calls) ?? false,
+        validate: (calls) => maybe()?.validate?.(calls),
         get preview() {
           const t = maybe();
           return t?.preview ? (calls: Parameters<NonNullable<AgentConfig["preview"]>>[0]) => t.preview!(calls) : undefined;

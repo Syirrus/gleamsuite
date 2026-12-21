@@ -1483,6 +1483,8 @@ export function AIPanel({
             const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(turns) : undefined;
             const filled = call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
             const summary = agent.describe(filled.call);
+            // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.
+            agent.validate?.([...proposed.map((p) => p.call), filled.call]);
             const again = proposed.findIndex((p) => JSON.stringify([p.call.name, p.call.arguments]) === JSON.stringify([filled.call.name, filled.call.arguments]));
             if (again >= 0) {
               result = `This exact edit is already recorded as step ${again + 1}; it was not added again. If everything the user asked for is proposed, reply with a short summary and call no more tools.`;

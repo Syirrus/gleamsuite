@@ -58,6 +58,11 @@ export interface AgentConfig {
   /** These proposed changes are never applied without the user's review, whatever their own setting says. */
   mustReview?: (calls: AIToolCall[]) => boolean;
   /**
+   * Checks a proposed step together with the steps before it, for rules that one step alone cannot break (such as
+   * one plan making the same file twice). Throws with a message for the model; checked as each step is proposed.
+   */
+  validate?: (calls: AIToolCall[]) => void;
+  /**
    * The file as it would be with the proposed edits applied, without changing it.
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
    */

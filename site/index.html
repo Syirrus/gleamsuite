@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GleamSuite: your office suite, on your own server</title>
+  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short looping clips of research, docs, sheets, slides and file sorting, read six features and copy the install commands. Light and dark looks, like a product landing page.">
+  <meta name="description" content="Open-source, self-hosted Docs, Sheets, Slides and Drive, with an AI assistant that works with any model and asks before it changes anything.">
+  <meta property="og:title" content="GleamSuite">
+  <meta property="og:description" content="Your office suite, on your own server. Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
+  <meta property="og:image" content="media/research-dark.webp">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237a5ce0'/%3E%3Cpath d='M9 10.5h14M9 16h14M9 21.5h8' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='22.5' cy='21.5' r='2' fill='%23fff'/%3E%3C/svg%3E">
+  <script>
+    // The look follows the device unless the visitor picked one here.
+    let picked = null;
+    try { picked = localStorage.getItem("theme"); } catch {}
+    document.documentElement.dataset.theme = picked || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+  <style>
+    :root {
+      --bg: #f5f8fc; --surface: #ffffff; --surface-2: #eef3f9; --border: #dbe3ee;
+      --text: #142033; --muted: #56627a; --accent: #1d5fa8; --accent-2: #13a58a; --on-accent: #ffffff;
+      --glow-1: rgba(43, 181, 148, .30); --glow-2: rgba(29, 95, 168, .26); --glow-3: rgba(122, 199, 239, .30);
+      --shadow: 0 30px 80px -30px rgba(20, 40, 80, .35);
+      --radius: 16px;
+      --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    [data-theme="dark"] {
+      --bg: #0d0a16; --surface: #161222; --surface-2: #1f1930; --border: #2e2645;
+      --text: #efe9fa; --muted: #a99fc2; --accent: #c79be0; --accent-2: #7b6cf0; --on-accent: #1a1026;
+      --glow-1: rgba(109, 92, 232, .40); --glow-2: rgba(199, 155, 224, .26); --glow-3: rgba(43, 140, 216, .22);
+      --shadow: 0 30px 90px -30px rgba(0, 0, 0, .8);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; transition: background .3s, color .3s; }
+    a { color: inherit; }
+    .wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+    [hidden] { display: none !important; }
+
+    /* Header */
+    header { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); background: color-mix(in srgb, var(--bg) 72%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; text-decoration: none; letter-spacing: -.01em; }
+    .brand svg { width: 30px; height: 30px; }
+    nav { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+    nav a { text-decoration: none; color: var(--muted); font-size: 15px; padding: 8px 12px; border-radius: 10px; }
+    nav a:hover { color: var(--text); background: var(--surface-2); }
+    .icon-btn { display: inline-grid; place-items: center; width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
+    .icon-btn:hover { background: var(--surface-2); }
+    .icon-btn svg { width: 18px; height: 18px; }
+    [data-theme="dark"] .sun, [data-theme="light"] .moon { display: none; }
+
+    /* Hero */
+    .hero { position: relative; overflow: hidden; padding: 84px 0 40px; text-align: center; }
+    .glow { position: absolute; inset: -20% -10% auto; height: 760px; pointer-events: none; z-index: 0; filter: blur(70px); }
+    .glow span { position: absolute; border-radius: 50%; animation: drift 18s ease-in-out infinite alternate; }
+    .glow span:nth-child(1) { width: 520px; height: 520px; left: 12%; top: 8%; background: var(--glow-1); }
+    .glow span:nth-child(2) { width: 460px; height: 460px; right: 10%; top: 0; background: var(--glow-2); animation-duration: 22s; animation-delay: -6s; }
+    .glow span:nth-child(3) { width: 380px; height: 380px; left: 42%; top: 34%; background: var(--glow-3); animation-duration: 26s; animation-delay: -12s; }
+    @keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(60px, 40px) scale(1.12); } }
+    .hero > .wrap { position: relative; z-index: 1; }
+    .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 75%, transparent); color: var(--muted); font-size: 14px; }
+    .pill b { color: var(--text); font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-2) 25%, transparent); animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--accent-2) 0%, transparent); } }
+    h1 { font-size: clamp(40px, 7vw, 76px); line-height: 1.04; letter-spacing: -.035em; margin: 22px auto 18px; max-width: 900px; font-weight: 800; }
+    .shine { background: linear-gradient(100deg, var(--accent-2), var(--accent) 55%, var(--accent-2)); background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 8s linear infinite; }
+    @keyframes shine { to { background-position: 200% center; } }
+    .lede { font-size: clamp(17px, 2.2vw, 20px); color: var(--muted); max-width: 680px; margin: 0 auto 30px; }
+    .ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+    .btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 12px; font-weight: 600; font-size: 16px; text-decoration: none; border: 1px solid transparent; transition: transform .15s, box-shadow .2s, background .2s; }
+    .btn svg { width: 20px; height: 20px; }
+    .btn:hover { transform: translateY(-1px); }
+    .btn.primary { background: var(--accent); color: var(--on-accent); box-shadow: 0 10px 30px -10px var(--accent); }
+    .btn.ghost { background: var(--surface); border-color: var(--border); color: var(--text); }
+    .btn.ghost:hover { background: var(--surface-2); }
+
+    /* The demo */
+    .demo { position: relative; z-index: 1; margin-top: 56px; }
+    .tabs { display: flex; gap: 6px; justify-content: center; margin-bottom: 18px; overflow-x: auto; padding: 2px; scrollbar-width: none; }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 10px 18px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
+    .tab:hover { color: var(--text); }
+    .tab[aria-selected="true"] { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--surface); }
+    .tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+    .window { border-radius: 18px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+    .chrome { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+    .chrome i { width: 12px; height: 12px; border-radius: 50%; background: var(--border); }
+    .chrome i:nth-child(1) { background: #ff5f57; } .chrome i:nth-child(2) { background: #febc2e; } .chrome i:nth-child(3) { background: #28c840; }
+    .chrome span { margin: 0 auto; font: 13px var(--mono); color: var(--muted); padding-right: 52px; }
+    .screen { position: relative; aspect-ratio: 16 / 10; background: #000; }
+    .screen video { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .caption { margin: 20px auto 0; max-width: 640px; color: var(--muted); font-size: 17px; min-height: 2em; }
+    .caption b { color: var(--text); }
+
+    /* Sections */
+    section { padding: 88px 0; }
+    .kicker { color: var(--accent); font-weight: 700; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+    h2 { font-size: clamp(30px, 4.4vw, 46px); line-height: 1.1; letter-spacing: -.025em; margin: 10px 0 14px; font-weight: 800; }
+    .sub { color: var(--muted); font-size: 18px; max-width: 620px; margin: 0; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 44px; }
+    .card { padding: 26px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); transition: transform .2s, border-color .2s; }
+    .card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+    .card .ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent-2) 22%, transparent), color-mix(in srgb, var(--accent) 22%, transparent)); color: var(--accent); margin-bottom: 16px; }
+    .card .ic svg { width: 22px; height: 22px; }
+    .card h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -.01em; }
+    .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+    /* Install */
+    .install { display: grid; grid-template-columns: 1fr 1.1fr; gap: 48px; align-items: center; }
+    .code { border-radius: var(--radius); background: #0f0c18; color: #e9e4f5; border: 1px solid var(--border); overflow: hidden; box-shadow: var(--shadow); }
+    .code .top { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-bottom: 1px solid #2a2340; color: #8c84a6; font: 13px var(--mono); }
+    .code .top i { width: 11px; height: 11px; border-radius: 50%; background: #3a3150; }
+    .code .top span { margin-right: auto; margin-left: 6px; }
+    .code pre { margin: 0; padding: 18px 22px 20px; font: 15px/1.9 var(--mono); overflow-x: auto; }
+    .code .c { color: #8c84a6; }
+    .code .p { color: #b9a5ef; user-select: none; }
+    .copy { border: 1px solid #3a3150; background: #1c1729; color: #e9e4f5; border-radius: 8px; padding: 5px 12px; font: 600 13px var(--font); cursor: pointer; }
+    .copy:hover { background: #262036; }
+    .steps { list-style: none; padding: 0; margin: 26px 0 0; display: grid; gap: 12px; }
+    .steps li { display: flex; gap: 12px; color: var(--muted); }
+    .steps li b { color: var(--text); }
+    .num { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); font-size: 13px; font-weight: 700; }
+    .more { display: inline-block; margin-top: 18px; color: var(--accent); font-weight: 600; text-decoration: none; }
+    .more:hover { text-decoration: underline; }
+
+    /* Room for a live counter later, in the flip tiles the app uses. */
+    .flip { display: inline-flex; gap: 6px; font: 800 clamp(34px, 6vw, 64px)/1 var(--mono); }
+    .flip span { display: grid; place-items: center; width: 1.1em; height: 1.4em; border-radius: 10px; background: linear-gradient(#2a2340 50%, #221c35 50%); color: #f4efff; box-shadow: inset 0 -1px 0 rgba(0,0,0,.4), 0 8px 20px -10px rgba(0,0,0,.6); }
+
+    /* Closing */
+    .closing { text-align: center; }
+    .closing .ctas { margin-top: 28px; }
+    footer { border-top: 1px solid var(--border); padding: 28px 0 40px; color: var(--muted); font-size: 14.5px; }
+    footer .wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    footer .brand { font-size: 15px; }
+    footer .brand svg { width: 22px; height: 22px; }
+    footer nav a { font-size: 14.5px; }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: 1fr 1fr; }
+      .install { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 620px) {
+      nav .hide-sm { display: none; }
+      .hero { padding-top: 56px; }
+      .grid { grid-template-columns: 1fr; }
+      .tabs { justify-content: flex-start; }
+      section { padding: 64px 0; }
+      .chrome span { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+      html { scroll-behavior: auto; }
+    }
+  </style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="mark" viewBox="0 0 32 32"><defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--accent-2)"/><stop offset="1" stop-color="var(--accent)"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#mg)"/><path d="M9 10.5h14M9 16h14M9 21.5h8" stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"/><circle cx="22.5" cy="21.5" r="2" fill="#fff"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.34-1.29-1.7-1.29-1.7-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
+    <symbol id="coffee" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v2M10 2v2M14 2v2"/></g></symbol>
+  </svg>
+
+  <header>
+    <div class="wrap">
+      <a class="brand" href="#top" aria-label="GleamSuite, to the top"><svg><use href="#mark"/></svg>GleamSuite</a>
+      <nav aria-label="Main">
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#install">Install</a>
+        <a class="icon-btn" href="https://github.com/Syirrus/gleamsuite" aria-label="GleamSuite on GitHub"><svg><use href="#github"/></svg></a>
+        <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark">
+          <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="hero">
+      <div class="glow" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="wrap">
+        <span class="pill"><span class="dot"></span><b>0.3</b> Open source · self-hosted · MIT</span>
+        <h1>Your office suite, <span class="shine">on your own server.</span></h1>
+        <p class="lede">Docs, Sheets, Slides and Drive, with an AI assistant that works with any model and asks before it changes anything.</p>
+        <div class="ctas">
+          <a class="btn primary" href="https://github.com/Syirrus/gleamsuite"><svg><use href="#github"/></svg>Get it on GitHub</a>
+          <a class="btn ghost support" href="" target="_blank" rel="noopener"><svg><use href="#coffee"/></svg>Buy me a coffee</a>
+        </div>
+
+        <div class="demo">
+          <div class="tabs" role="tablist" aria-label="What it looks like">
+            <button class="tab" role="tab" data-clip="research" data-text="<b>Research.</b> Ask a question, get an answer with its sources, and save it as a document.">Research<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="doc" data-text="<b>Docs.</b> Make a document and ask for a first draft. You see the changes before they go in.">Docs<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="sheet" data-text="<b>Sheets.</b> A budget with real formulas, totals and a chart, from one sentence.">Sheets<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="slides" data-text="<b>Slides.</b> A themed deck, slide by slide, ready to present.">Slides<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="organize" data-text="<b>Drive.</b> Messy files sorted into folders, with clear names, in one step you can undo.">Organize<span class="bar"></span></button>
+          </div>
+          <div class="window">
+            <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>gleamsuite.your-server</span></div>
+            <div class="screen"><video id="clip" muted playsinline preload="auto" aria-label="GleamSuite in use"></video></div>
+          </div>
+          <p class="caption" id="caption" aria-live="polite"></p>
+        </div>
+      </div>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="kicker">What you get</div>
+        <h2>Everything in one place, on your terms.</h2>
+        <p class="sub">The everyday tools a team needs, with an assistant built in, running on hardware you control.</p>
+        <div class="grid">
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></div>
+            <h3>Docs, Sheets and Slides</h3>
+            <p>Edit together live, with comments, versions and sharing. Opens and saves Word, Excel and PowerPoint files.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8L4 10l4.9 3.6L7.2 20 12 16.6 16.8 20l-1.7-6.4L20 10l-6.1-1.2Z"/></svg></div>
+            <h3>An assistant that asks first</h3>
+            <p>It lists the changes it wants to make. Preview them, then apply or discard. Nothing changes until you say so.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg></div>
+            <h3>Any model you like</h3>
+            <p>Anthropic, OpenAI, Ollama or any OpenAI-compatible server: a hosted model, or one on your own machine.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+            <h3>Private research</h3>
+            <p>My Search answers with sources, through your own SearXNG instance. No sign-in, nothing kept anywhere else.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg></div>
+            <h3>Work in the background</h3>
+            <p>Long requests keep going while you do other things. The task list shows what each one is doing, and calls you when it needs you.</p>
+          </div>
+          <div class="card">
+            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div>
+            <h3>Yours to run</h3>
+            <p>Docker Compose, Kubernetes or TrueNAS. Your files stay on your server, and the code is MIT licensed.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="wrap install">
+        <div>
+          <div class="kicker">Install</div>
+          <h2>Running in a few minutes.</h2>
+          <p class="sub">All it needs is Docker. The script writes the settings with fresh secrets and starts everything.</p>
+          <ol class="steps">
+            <li><span class="num">1</span><span>Run the three lines on any machine with <b>Docker Compose</b>.</span></li>
+            <li><span class="num">2</span><span>Open <b>localhost:3000</b>. The first account becomes the admin.</span></li>
+            <li><span class="num">3</span><span>Connect a model under <b>Settings › AI</b>, hosted or local.</span></li>
+          </ol>
+          <a class="more" href="https://github.com/Syirrus/gleamsuite#quick-start-with-docker">Other ways to install, and updates →</a>
+        </div>
+        <div class="code">
+          <div class="top"><i></i><i></i><i></i><span>terminal</span><button class="copy" type="button" id="copy">Copy</button></div>
+          <pre><span class="p">$ </span>git clone https://github.com/Syirrus/gleamsuite.git
+<span class="p">$ </span>cd gleamsuite
+<span class="p">$ </span>./scripts/install.sh
+<span class="c"># Then open http://localhost:3000</span></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- A live counter can go here later: fill .flip with digits and remove hidden. -->
+    <section id="stats" hidden>
+      <div class="wrap closing">
+        <div class="kicker">In use</div>
+        <div class="flip" id="tokens" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="closing">
+      <div class="wrap">
+        <h2>Free, open and yours.</h2>
+        <p class="sub" style="margin-inline:auto">GleamSuite is built and kept going by one person. A star on GitHub or a coffee helps it grow.</p>
+        <div class="ctas">
+          <a class="btn primary" href="https://github.com/Syirrus/gleamsuite"><svg><use href="#github"/></svg>Star it on GitHub</a>
+          <a class="btn ghost support" href="" target="_blank" rel="noopener"><svg><use href="#coffee"/></svg>Buy me a coffee</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><svg><use href="#mark"/></svg>GleamSuite</a>
+      <span>MIT licensed. Early release: keep backups.</span>
+      <nav aria-label="Footer">
+        <a href="https://github.com/Syirrus/gleamsuite">GitHub</a>
+        <a href="https://github.com/Syirrus/gleamsuite/blob/main/CHANGELOG.md">Changelog</a>
+        <a class="support" href="" target="_blank" rel="noopener">Support</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    // Your Buy Me a Coffee page, for example "https://buymeacoffee.com/yourname". Left empty, its buttons are hidden.
+    const SUPPORT_URL = "";
+
+    for (const a of document.querySelectorAll(".support")) {
+      if (SUPPORT_URL) a.href = SUPPORT_URL;
+      else a.hidden = true;
+    }
+
+    // Light or dark: the clips switch with the page.
+    const root = document.documentElement;
+    document.getElementById("theme").addEventListener("click", () => {
+      root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("theme", root.dataset.theme); } catch {}
+      show(current, true);
+    });
+
+    // The clips play one after another; a tab jumps to one.
+    const video = document.getElementById("clip");
+    const caption = document.getElementById("caption");
+    const tabs = [...document.querySelectorAll(".tab")];
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let current = 0;
+    function show(i, keepTime) {
+      const at = keepTime ? video.currentTime : 0;
+      current = i;
+      const name = tabs[i].dataset.clip;
+      const look = root.dataset.theme === "dark" ? "dark" : "light";
+      tabs.forEach((t, n) => {
+        t.setAttribute("aria-selected", String(n === i));
+        t.querySelector(".bar").style.width = "0";
+      });
+      caption.innerHTML = tabs[i].dataset.text;
+      video.poster = `media/${name}-${look}.webp`;
+      video.src = `media/${name}-${look}.mp4`;
+      if (still) return;
+      video.addEventListener("loadedmetadata", () => { if (at) video.currentTime = at; video.play().catch(() => {}); }, { once: true });
+    }
+    tabs.forEach((t, i) => t.addEventListener("click", () => show(i)));
+    video.addEventListener("timeupdate", () => {
+      if (video.duration) tabs[current].querySelector(".bar").style.width = `${(video.currentTime / video.duration) * 100}%`;
+    });
+    video.addEventListener("ended", () => show((current + 1) % tabs.length));
+    // Off screen, the clip waits.
+    new IntersectionObserver(([e]) => { if (still) return; e.isIntersecting ? video.play().catch(() => {}) : video.pause(); }).observe(video);
+    show(0);
+
+    document.getElementById("copy").addEventListener("click", async (e) => {
+      try {
+        await navigator.clipboard.writeText("git clone https://github.com/Syirrus/gleamsuite.git\ncd gleamsuite\n./scripts/install.sh\n");
+        e.target.textContent = "Copied";
+      } catch {
+        e.target.textContent = "Select and copy";
+      }
+      setTimeout(() => (e.target.textContent = "Copy"), 1600);
+    });
+  </script>
+</body>
+</html>

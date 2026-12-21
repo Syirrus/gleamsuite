@@ -28,6 +28,7 @@ Until now the loop lived inside the assistant panel of the open file, so leaving
 - **Auto-apply on:** the task applies its changes when it finishes, in the background, as it does in the panel.
 - **Auto-apply off:** the task ends as **Ready to review · 14 changes**. Open it to review and apply, as before.
 - Changes worked out from a web search, and changes a file type always reviews (such as moving files to the trash in Drive), still wait for review, as they always have.
+- When that happens with Auto-apply on, the task's details in the list say why it waits: *based on a web search*, or *new files and changes in Drive are always checked by a person*.
 
 ## The context pool
 

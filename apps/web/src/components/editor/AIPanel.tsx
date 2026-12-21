@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall } from "@gleamsuite/core";
+import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -760,6 +760,8 @@ export interface PanelStatus {
   ask: { text: string; options: string[] } | null;
   /** What was asked in the current or last request. */
   request: string;
+  /** Why the staged changes wait although auto-apply is on. */
+  held: AIHeldReason | null;
 }
 
 /** Ways to work the panel from outside it: the task list stops a run or answers a question with these. */
@@ -795,6 +797,7 @@ export interface JobSnapshot {
   found: WebResult[];
   question?: { text: string; options: string[] } | null;
   ended?: "done" | "stopped" | "failed" | null;
+  held?: AIHeldReason | null;
 }
 
 /** How the panel takes part in background tasks: it waits for room before it starts, and saves as it goes. */
@@ -895,6 +898,8 @@ export function AIPanel({
   /** The request for next steps after a reply, stopped when anything new starts. */
   const nextAsk = React.useRef<AbortController | null>(null);
   const [autoApply, setAutoApply] = React.useState(false);
+  /** Why the last run's changes wait although auto-apply is on. */
+  const [waitsWhy, setWaitsWhy] = React.useState<AIHeldReason | null>(null);
   /** The person lets the assistant search the web; only offered when an admin connected a search service. */
   const [webOn, setWebOn] = React.useState(false);
   /** Discover on My Search: also ask independent engines, for the sites big search engines tend to miss. Kept in this browser. */
@@ -1527,6 +1532,7 @@ export function AIPanel({
     busy.current = true;
     let appliedNow = false;
     let endedAs: "done" | "stopped" | "failed" = "done";
+    let heldNow: AIHeldReason | null = null;
     const answering = from ? from.answering : (question?.text ?? null);
     setRunning(true);
     if (!from) {
@@ -1538,6 +1544,7 @@ export function AIPanel({
     }
     setNotices([]);
     setSettled(null);
+    setWaitsWhy(null);
     setLive(null);
     setEnded(null);
     setCannot([]);
@@ -1571,8 +1578,14 @@ export function AIPanel({
         }
         outcome = record.proposed.length ? "pending" : "none";
         // What came from the web is checked by a person before it lands in a file, whatever the setting says.
-        const review = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call)) || !!record.searched;
-        if ((autoApply || handed === "apply") && !review && record.proposed.length && !changed.length && agent) {
+        const always = !!agent?.alwaysReview || !!agent?.mustReview?.(record.proposed.map((p) => p.call));
+        const review = always || !!record.searched;
+        const wanted = autoApply || handed === "apply";
+        if (wanted && review && record.proposed.length) {
+          heldNow = record.searched ? "web" : "always";
+          setWaitsWhy(heldNow);
+        }
+        if (wanted && !review && record.proposed.length && !changed.length && agent) {
           try {
             await agent.ready?.();
             await agent.apply(record.proposed.map((p) => p.call));
@@ -1623,6 +1636,7 @@ export function AIPanel({
           v: 1, phase: "ended", instruction: asked, answering, input: {}, refIds, web: false, depth, messages: [], proposed: pending, said: record.said,
           round: 0, limit: 0, verified: false, searches: 0, context: used, activity: activityRef.current, turns: nextTurns, handed,
           searched: !!record.searched, found: record.found ?? [], question: record.question ? { text: record.question, options: record.options ?? [] } : null, ended: endedAs,
+          held: pending.length ? heldNow : null,
         });
       }
       if (agentMode && record.askNext && !record.question && !abort.current?.signal.aborted) {
@@ -1656,8 +1670,9 @@ export function AIPanel({
     onStatus?.({
       running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked,
       waiting, rate, used: usedNow, window: status?.contextTokens ?? null, thought, ask: question, request: asked?.text ?? "",
+      held: stagedCount ? waitsWhy : null,
     });
-  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question]);
+  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy]);
   React.useEffect(() => {
     if (!controls) return;
     controls.current = {
@@ -1688,6 +1703,7 @@ export function AIPanel({
     setSearched(s.searched);
     setStaged(s.proposed);
     if (s.phase === "ended") {
+      setWaitsWhy(s.held ?? null);
       setQuestion(s.question ?? null);
       setEnded(s.ended ?? "done");
       return;
@@ -1705,6 +1721,7 @@ export function AIPanel({
   /** Empties the results: for a new conversation, or another task. */
   const reset = () => {
     setReopened(false);
+    setWaitsWhy(null);
     setQuestion(null);
     nextAsk.current?.abort();
     setNextSteps([]);

@@ -32,7 +32,7 @@ export const MODULE_OF: Partial<Record<FileKind, AIModule>> = { doc: "docs", she
 
 export const IDLE_STATUS: PanelStatus = {
   running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false,
-  waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "",
+  waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "", held: null,
 };
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -174,6 +174,7 @@ export class Runner {
       staged: s.staged,
       seconds: clockSeconds(s.clock),
       window: s.window,
+      held: s.held,
     };
   }
 
@@ -307,7 +308,7 @@ function fromRunner(r: Runner): Pick<AIJob, "status" | "context" | "live" | "tit
     status: viewOf(s),
     context: Math.round(s.used),
     title: r.info.title,
-    live: { phase: s.phase, thought: s.thought, rate: s.rate, question: s.ask, staged: s.staged, seconds: clockSeconds(s.clock), window: s.window },
+    live: { phase: s.phase, thought: s.thought, rate: s.rate, question: s.ask, staged: s.staged, seconds: clockSeconds(s.clock), window: s.window, held: s.held },
   };
 }
 

@@ -24,7 +24,14 @@ export interface AIJobLive {
   seconds?: number;
   /** The model's context size, as the tab knows it. */
   window?: number | null;
+  /**
+   * Why changes wait for review although auto-apply is on: they came from a web search, or they are a kind of
+   * change (making new files, rearranging Drive) that a person always checks.
+   */
+  held?: AIHeldReason | null;
 }
+
+export type AIHeldReason = "web" | "always";
 
 export interface AIJob {
   id: string;

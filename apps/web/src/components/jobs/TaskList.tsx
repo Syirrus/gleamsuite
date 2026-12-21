@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Bell, BellOff, Check, ChevronDown, ListChecks, Pause, Square, X } from "lucide-react";
-import type { AIContextGauge } from "@gleamsuite/core";
+import type { AIContextGauge, AIHeldReason } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { ACTIVE, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
@@ -60,6 +60,12 @@ function Gauge({ label, gauge, title }: { label: string; gauge: AIContextGauge; 
     </div>
   );
 }
+
+/** Why changes wait for review although auto-apply is on. */
+const HELD: Record<AIHeldReason, string> = {
+  web: "Auto-apply is on, but this waits for you: it is based on a web search, so a person checks it first.",
+  always: "Auto-apply is on, but this waits for you: new files and changes in Drive are always checked by a person first.",
+};
 
 function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onToggle: () => void }) {
   const jobs = useJobs();
@@ -128,6 +134,7 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
               </p>
             )}
             {elsewhere && <p className="text-muted">Running in another tab or on another device.</p>}
+            {row.status === "review" && live.held && <p className="text-muted">{HELD[live.held]}</p>}
             {row.status === "paused" && <p className="text-muted">The tab that ran this closed. {row.resumable && row.module !== "drive" ? "Resume carries on from the last step it finished." : "Ask the assistant again to carry on."}</p>}
             {ask && (
               <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-2">

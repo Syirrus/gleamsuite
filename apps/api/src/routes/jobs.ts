@@ -20,6 +20,7 @@ const live = z
     staged: z.number().int().min(0).max(10_000).optional(),
     seconds: z.number().int().min(0).max(10_000_000).optional(),
     window: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    held: z.enum(["web", "always"]).nullable().optional(),
   })
   .strict();
 

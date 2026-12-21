@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## 0.3.0 (unreleased)
+## 0.3.0
 
 Assistant work carries on in the background.
 

@@ -17,6 +17,7 @@ import { PhotoStrip, VideoCards } from "./WebMediaView";
 import { answerText, history, latestAnswer, planRequest, type Turn } from "./contextFit";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
+import { FlipNumber } from "./FlipNumber";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
 
@@ -226,22 +227,6 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-/** One digit on a tile, flipping down to the new figure when it changes, like a split-flap clock. */
-function FlipNumber({ value }: { value: number }) {
-  const digits = String(Math.min(9999, Math.max(0, Math.round(value)))).padStart(2, "0").split("");
-  return (
-    <span className="inline-flex gap-px" aria-hidden>
-      {digits.map((d, i) => (
-        <span key={digits.length - i} className="gs-flap">
-          <span key={d} className="gs-flip">
-            {d}
-          </span>
-        </span>
-      ))}
-    </span>
-  );
-}
 
 /** How fast the model writes, in tokens per second, on flip tiles. */
 function SpeedBadge({ rate, settled }: { rate: number; settled: boolean }) {

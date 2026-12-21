@@ -2,7 +2,7 @@
 import * as React from "react";
 import { JOB_HEARTBEAT_MS, fileHref, type AIJob, type AIJobList, type AIJobPulse, type AIJobStatus, type AIJobView, type AIModule, type FileKind } from "@gleamsuite/core";
 import type { JobSnapshot, PanelControls, PanelJob, PanelStatus } from "@/components/editor/AIPanel";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 
 /*
  * Background AI tasks in the browser. A Runner follows one assistant (a file's, or the Drive assistant): it registers
@@ -82,6 +82,7 @@ export class Runner {
   private state: JobSnapshot | null = null;
   private stateTimer: ReturnType<typeof setTimeout> | null = null;
   private beat: ReturnType<typeof setInterval> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     readonly key: string,
@@ -195,13 +196,38 @@ export class Runner {
       ...(this.reported ? { status: this.reported } : {}),
       ...(state ? { state } : {}),
     };
+    const send = (b: object) => api<AIJobPulse>(`/ai/jobs/${this.jobId}`, { method: "PATCH", body: b });
+    let sent = false;
     try {
-      this.pulse(await api<AIJobPulse>(`/ai/jobs/${this.jobId}`, { method: "PATCH", body }));
-    } catch {
-      // The next report tries again; what was to be saved goes with it.
-      if (state && !this.state) this.state = state;
+      this.pulse(await send(body));
+      sent = true;
+    } catch (err) {
+      // A report the server turns down as it is (too large, or not as it expects) goes again with its status alone,
+      // so the task still ends where everyone can see it.
+      const refused = err instanceof ApiError && err.status >= 400 && err.status < 500;
+      if (refused && this.reported) {
+        try {
+          this.pulse(await send({ holder: HOLDER, status: this.reported, context: body.context }));
+          sent = true;
+        } catch {
+          /* tried again below */
+        }
+      } else if (state && !this.state) {
+        // The next report tries again; what was to be saved goes with it.
+        this.state = state;
+      }
     }
-    if (this.reported && this.reported !== "asking" && this.reported !== "review") this.stopBeat();
+    const final = !!this.reported && this.reported !== "asking" && this.reported !== "review";
+    if (!final) return;
+    // The heartbeat keeps going until the server has heard how the task ended: until then it would still count the
+    // task as running, and it could not be dismissed.
+    if (sent) this.stopBeat();
+    else if (!this.retryTimer) {
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        void this.flush();
+      }, 5000);
+    }
   }
 
   private pulse(p: AIJobPulse) {
@@ -229,8 +255,21 @@ export class Runner {
     this.beat = null;
   }
 
+  /** Lets go of a task that was dismissed: it is no longer reported or listed. */
+  forget(): void {
+    this.stopBeat();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.stateTimer) clearTimeout(this.stateTimer);
+    this.retryTimer = this.stateTimer = null;
+    this.state = null;
+    this.jobId = null;
+    this.reported = null;
+    this.hooks.changed();
+  }
+
   dispose() {
     this.stopBeat();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     if (this.liveTimer) clearTimeout(this.liveTimer);
     if (this.stateTimer) clearTimeout(this.stateTimer);
   }

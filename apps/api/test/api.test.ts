@@ -493,6 +493,10 @@ describe("api", () => {
     // Finished tasks can be dismissed; one still running elsewhere cannot.
     const third = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Third", holder: tab });
     expect((await bob.req("DELETE", `/api/ai/jobs/${third.json.id}`)).status).toBe(409);
+    expect((await bob.req("DELETE", `/api/ai/jobs/${third.json.id}?holder=${other}`)).status).toBe(409);
+    // The tab holding a task may drop it, even when its last report did not get through.
+    const fourth = await bob.req("POST", "/api/ai/jobs", { module: "slides", fileId: deck.id, title: "Q3 deck", request: "Fourth", holder: tab });
+    expect((await bob.req("DELETE", `/api/ai/jobs/${fourth.json.id}?holder=${tab}`)).status).toBe(200);
     expect((await bob.req("DELETE", `/api/ai/jobs/${first.json.id}`)).status).toBe(200);
     list = (await bob.req("GET", "/api/ai/jobs")).json;
     expect(list.jobs.map((j: { id: string }) => j.id)).not.toContain(first.json.id);

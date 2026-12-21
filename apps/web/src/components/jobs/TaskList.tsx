@@ -7,6 +7,7 @@ import { errorMessage } from "@/lib/api";
 import { ACTIVE, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
 import { ago } from "@/components/assistant/recentSearches";
 import { useJobs } from "./JobsHost";
+import { FlipNumber } from "@/components/editor/FlipNumber";
 
 /*
  * The task list: what the assistant is doing for the person, everywhere. In the sidebar under Trash on a wide
@@ -113,9 +114,17 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
             {row.request && <p className="line-clamp-2 text-muted">“{row.request}”</p>}
             {(going || live.rate || row.context > 0) && (
               <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2 tabular-nums text-muted">
-                  <span>{live.rate ? `${Math.round(live.rate)} tok/s` : going ? "–" : ""}</span>
-                  <span title="How much of the model's context this task fills">
+                <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums text-muted">
+                  {live.rate ? (
+                    <span className="inline-flex shrink-0 items-center gap-1" title="How fast the model writes, in tokens per second">
+                      <FlipNumber value={live.rate} />
+                      <span className="text-[10px] tracking-wide">tok/s</span>
+                      <span className="sr-only">{Math.round(live.rate)} tokens per second</span>
+                    </span>
+                  ) : (
+                    <span>{going ? "–" : ""}</span>
+                  )}
+                  <span className="min-w-0 truncate" title="How much of the model's context this task fills">
                     {compact(row.context)}
                     {room ? ` / ${compact(room)}` : ""} context
                   </span>

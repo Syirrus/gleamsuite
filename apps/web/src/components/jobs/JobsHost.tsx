@@ -67,7 +67,8 @@ interface JobsApi {
   resume: (row: TaskRow) => Promise<void>;
   dismiss: (row: TaskRow) => Promise<void>;
   /** The Drive assistant, for Open on its tasks. */
-  setDrive: (show: (() => void) | null) => void;
+  /** How the Drive assistant is shown, and put away so it does not cover a file's own assistant. */
+  setDrive: (drive: { show: () => void; hide: () => void } | null) => void;
   notify: { on: boolean; toggle: () => void };
 }
 
@@ -91,7 +92,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
   const bump = React.useCallback(() => setVersion((v) => v + 1), []);
   const park = React.useRef<HTMLDivElement>(null);
   const wantOpen = React.useRef(new Set<string>());
-  const driveShow = React.useRef<(() => void) | null>(null);
+  const drive = React.useRef<{ show: () => void; hide: () => void } | null>(null);
   const [notifyOn, setNotifyOn] = React.useState(false);
   React.useEffect(() => {
     try {
@@ -384,8 +385,14 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         jobsStore.changed();
       },
       open: (row) => {
-        if (row.module === "drive") return driveShow.current?.();
+        if (row.module === "drive") {
+          // A request asked on My Search goes on there, with its sources; others open in Drive's panel.
+          if (row.title === "My Search") return void router.push("/search");
+          return drive.current?.show();
+        }
         if (!row.href || !row.fileId) return;
+        // The file's own assistant holds the question or the changes: Drive's panel would sit on top of it.
+        drive.current?.hide();
         // A question or changes waiting in another tab, or left by one that is gone, are brought here first, so the
         // file opens on them. The other tab hears that the task moved.
         if (!row.local && row.resumable && (row.status === "asking" || row.status === "review")) void resumeRef.current(row);
@@ -409,7 +416,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         poke.current();
       },
       resume: async (row) => {
-        if (row.module === "drive" || !row.fileId) return void driveShow.current?.();
+        if (row.module === "drive" || !row.fileId) return void drive.current?.show();
         const kind = KIND_OF[row.module] as FileKind;
         const s0 = sessions.current.get(row.fileId);
         if (s0?.runner.busy) {
@@ -432,11 +439,18 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         poke.current();
       },
       dismiss: async (row) => {
-        await request(`/ai/jobs/${row.id}`, { method: "DELETE" });
+        const local = [...jobsStore.runners.values()].find((r) => r.jobId === row.id);
+        if (local?.busy) {
+          toast("Stop the task first", "error");
+          return;
+        }
+        // This tab holds it and is done with it, so the server lets it go at once.
+        await request(`/ai/jobs/${row.id}?holder=${encodeURIComponent(HOLDER)}`, { method: "DELETE" });
+        local?.forget();
         poke.current();
       },
-      setDrive: (show) => {
-        driveShow.current = show;
+      setDrive: (next) => {
+        drive.current = next;
       },
       notify: {
         on: notifyOn,

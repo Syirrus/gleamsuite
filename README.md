@@ -2,7 +2,7 @@
 
 An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and **Slides** with real-time collaboration, sharing, version history, comments and a pluggable AI layer. MIT licensed.
 
-> **Status: early (0.1). Expect bugs.** GleamSuite is built and maintained by one person. The core works end to end and is covered by tests, but it is new, and it will have bugs that have not been found yet.
+> **Status: early (0.3). Expect bugs.** GleamSuite is built and maintained by one person. The core works end to end and is covered by tests, but it is new, and it will have bugs that have not been found yet.
 >
 > - **Keep backups**, and do not make it the only copy of anything you cannot afford to lose. See [Backing up](#backing-up).
 > - **Keep it off the open internet for now.** Run it on your own network or behind a VPN such as Tailscale. See [Security](#security).
@@ -339,6 +339,19 @@ What an installer should know:
 - **Uploads never run as part of the site.** Files open inside a sandbox or download; HTML pages run cut off from the account and the internet.
 - **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.
 - **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
+
+## Supporting GleamSuite
+
+GleamSuite is built and kept going by one person in their spare time. If it's useful to you, you can
+[buy me a coffee](https://buymeacoffee.com/syirrus), once or every month. A star on GitHub helps too.
+
+### Supporters
+
+Monthly supporters who'd like to be listed, in the order they joined. Thank you.
+
+<!-- Add names below, one per line, only with the supporter's OK: - Name (optionally a link) -->
+
+*Be the first.*
 
 ## License
 

@@ -27,7 +27,7 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 Requires Docker with Compose v2.
 
 ```bash
-git clone https://github.com/<you>/gleamsuite.git
+git clone https://github.com/Syirrus/gleamsuite.git
 cd gleamsuite
 ./scripts/install.sh
 ```

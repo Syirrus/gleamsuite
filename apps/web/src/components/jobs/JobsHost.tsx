@@ -518,7 +518,8 @@ function Attention({ open, notifyOn, sessions }: { open: (row: TaskRow) => void;
     sessions.current.forEach((s) => s.slot && s.runner.jobId && !document.hidden && watched.add(s.runner.jobId));
     // A file whose page is open is in view even before its assistant is opened.
     for (const row of tasks.rows) if (row.fileId && !document.hidden && window.location.pathname.endsWith(`/${row.fileId}`)) watched.add(row.id);
-    jobsStore.runners.forEach((r) => r.watched && r.jobId && !document.hidden && watched.add(r.jobId));
+    // A panel on screen covers every task it ran, so an earlier request finishing there is not news either.
+    jobsStore.runners.forEach((r) => r.watched && !document.hidden && r.ran.forEach((id) => watched.add(id)));
     let waiting = 0;
     for (const row of tasks.rows) {
       const before = seen.current.get(row.id);

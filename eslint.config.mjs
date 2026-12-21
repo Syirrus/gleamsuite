@@ -12,4 +12,9 @@ export default tseslint.config(
       "no-empty": ["error", { allowEmptyCatch: true }],
     },
   },
+  {
+    // The website's recording scripts run in Node.
+    files: ["site/**/*.mjs"],
+    languageOptions: { globals: { console: "readonly", process: "readonly", setTimeout: "readonly", Buffer: "readonly", URL: "readonly" } },
+  },
 );

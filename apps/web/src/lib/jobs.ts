@@ -75,6 +75,8 @@ export class Runner {
   lost = false;
   /** Its panel is on screen, so it needs no other call for attention. */
   watched = false;
+  /** Every task it has run in this tab: an earlier request on the same panel is in view as well. */
+  readonly ran = new Set<string>();
   private reported: AIJobStatus | null = null;
   private continueNext = false;
   private liveAt = 0;
@@ -94,6 +96,7 @@ export class Runner {
   /** The next request carries on this task rather than starting a new one: an answer, or a Resume. */
   carryOn(jobId: string): void {
     this.jobId = jobId;
+    this.ran.add(jobId);
     this.continueNext = true;
     this.lost = false;
     this.startBeat();
@@ -107,6 +110,7 @@ export class Runner {
         body: { module: this.info.module, fileId: this.info.fileId, title: this.info.title, request, reserve, holder: HOLDER, ...(carry ? { continue: this.jobId } : {}) },
       });
       this.jobId = res.id;
+      this.ran.add(res.id);
       this.reported = null;
       this.lost = false;
       this.state = null;

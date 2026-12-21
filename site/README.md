@@ -1,7 +1,10 @@
 # The GleamSuite website
 
-One static page: [`index.html`](index.html), with the demo clips in [`media/`](media). No build step, no framework and
-no outside requests: it can be served from any static host.
+One static page: [`index.html`](index.html), with the demo clips in [`media/`](media). No build step and no framework:
+it can be served from any static host. The page itself makes no outside requests. On gleamsuite.cloud, Cloudflare adds
+its Web Analytics script, which counts visits without cookies (turn it off under the Pages project's **Metrics**).
+
+The version in the badge at the top of the page (`0.3.1`) is written by hand: update it with each release.
 
 ## Before you publish
 

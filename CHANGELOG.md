@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.3.2
+
+- The Support GleamSuite link at the bottom of Settings (admins only) now goes to the project's Buy Me a Coffee page. In 0.3.1 the link was not set, so it did not show.
+- The README has a Supporting GleamSuite section, and the website lives at https://gleamsuite.cloud.
+
 ## 0.3.1
 
 Fixes for background tasks, a support link, and a website.

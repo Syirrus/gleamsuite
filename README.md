@@ -43,7 +43,7 @@ docker compose down           # stop (data is kept in volumes)
 
 ### Installing from images (TrueNAS, Portainer, any Docker host)
 
-No source code and no build: [`docker-compose.images.yml`](docker-compose.images.yml) downloads ready-made images. It needs a 64-bit Intel/AMD or ARM machine.
+No source code and no build: [`docker-compose.images.yml`](docker-compose.images.yml) downloads ready-made images. It needs a 64-bit Intel/AMD machine: ARM images are not built for releases at the moment.
 
 1. Open `docker-compose.images.yml` and change the four values at the top: a long random secret, a database password, and the address of the machine twice (once for the web page on port 3000, once for live editing on port 4000). Use the machine's name or IP address, not `localhost`.
 2. Start it:

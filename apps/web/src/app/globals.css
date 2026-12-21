@@ -460,7 +460,36 @@ button {
   display: none;
 }
 
-/* Corner panels move up while the assistant's pill sits in that corner. */
-html[data-assistant-pill] .gs-above-pill {
+/* Corner panels move up while the assistant's or the tasks' pill sits in that corner. */
+html[data-assistant-pill] .gs-above-pill,
+html[data-tasks-pill] .gs-above-pill {
   bottom: 4.25rem;
+}
+
+/* The tasks' pill sits in the bottom corner, above the bar of Drive's pages on a phone. Where the sidebar shows the
+   list, on a wide screen, there is no pill. */
+.gs-pill-spot { bottom: 1rem; }
+@media (max-width: 767.98px) {
+  html[data-tasks-sidebar] .gs-pill-spot { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  html[data-tasks-sidebar][data-tasks-pill] .gs-above-pill { bottom: 8.25rem; }
+}
+@media (min-width: 768px) {
+  html[data-tasks-sidebar] .gs-tasks-pill { display: none; }
+}
+/* In a file with the assistant docked on the right, the pill and its list sit just left of the dock, clear of
+   the box where you type to the assistant. */
+@media (width >= 48rem) {
+  html:has(.gs-dock[data-state="open"]) .gs-pill-spot,
+  html:has(.gs-dock[data-state="open"]) .gs-pill-card { right: 23rem; }
+}
+/* On a phone the assistant fills the screen, and the pill would cover where you type; toasts still say when a task
+   needs you. */
+@media (width < 48rem) {
+  html:has(:is(.gs-dock, .gs-float)[data-state="open"]) .gs-tasks-pill { display: none; }
+}
+
+/* With both pills in the corner, the assistant's sits above the tasks'. */
+html[data-tasks-pill] .gs-assistant-pill { bottom: 4.25rem; }
+@media (max-width: 767.98px) {
+  html[data-tasks-sidebar][data-tasks-pill] .gs-assistant-pill { bottom: 8rem; }
 }

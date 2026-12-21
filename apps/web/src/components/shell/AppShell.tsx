@@ -11,6 +11,7 @@ import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
 import { WallpaperLayer } from "./Wallpaper";
+import { TasksSection } from "@/components/jobs/TaskList";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
@@ -178,6 +179,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
                 );
               })}
             </ul>
+            <TasksSection />
             <div className="mt-auto space-y-2 px-3 pb-2">
               <ProgressBar value={pct} />
               <p className="text-xs text-muted">

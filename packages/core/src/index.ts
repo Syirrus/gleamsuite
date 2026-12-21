@@ -1,6 +1,7 @@
 export * from "./types";
 export * from "./schema";
 export * from "./ai-tasks";
+export * from "./ai-jobs";
 export * from "./search-privacy";
 export * from "./csv";
 export * from "./theme";

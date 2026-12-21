@@ -162,3 +162,52 @@ export function reachable(wsUrl: string, page: Pick<Location, "hostname" | "prot
     return wsUrl;
   }
 }
+
+/**
+ * Opens a file's shared document outside any page, for a background task: the same ticket and connection an editor
+ * uses, resolved once the first sync is done. `close` lets go of it. Rejects when the file cannot be opened.
+ */
+export async function openCollab(fileId: string, timeoutMs = 20_000): Promise<{ collab: Collab; close: () => void }> {
+  const ticket = await api<Ticket>(`/files/${fileId}/ticket`, { method: "POST" });
+  const doc = new Y.Doc();
+  const provider = new WebsocketProvider(reachable(ticket.wsUrl), fileId, doc, { params: { ticket: ticket.ticket } });
+  // Nobody looks at this copy, so it does not show up as one more person in the file.
+  provider.awareness.setLocalState(null);
+  const close = () => {
+    provider.destroy();
+    doc.destroy();
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("The file could not be opened in the background.")), timeoutMs);
+      provider.on("sync", (synced: boolean) => {
+        if (!synced) return;
+        clearTimeout(timer);
+        resolve();
+      });
+      provider.on("connection-close", (event: CloseEvent | null) => {
+        if (event && (event.code === 4001 || event.code === 4003)) {
+          clearTimeout(timer);
+          reject(new Error("The file was replaced while it opened. Try again."));
+        }
+      });
+    });
+  } catch (err) {
+    close();
+    throw err;
+  }
+  return {
+    collab: {
+      fileId,
+      file: ticket.file,
+      doc,
+      provider,
+      awareness: provider.awareness,
+      role: ticket.role,
+      readOnly: !canEdit(ticket.role),
+      canComment: canComment(ticket.role),
+      user: ticket.user,
+    },
+    close,
+  };
+}

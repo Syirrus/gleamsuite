@@ -45,3 +45,10 @@ export function takeHandoff(fileId: string): { text: string; next: { name: strin
   write(rest);
   return { text: first!.text, next: rest[0] ? { name: rest[0].name, href: fileHref({ id: rest[0].id, kind: rest[0].kind }) } : null };
 }
+
+/** Every hand-off waiting, taken off the list: they start in the background instead of one file after another. */
+export function takeAllHandoffs(): Handoff[] {
+  const list = read();
+  write([]);
+  return list;
+}

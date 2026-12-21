@@ -2,45 +2,12 @@
 import * as React from "react";
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import { Collaboration } from "@tiptap/extension-collaboration";
-import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
-import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
-import { Subscript } from "@tiptap/extension-subscript";
-import { Superscript } from "@tiptap/extension-superscript";
-import { TextAlign } from "@tiptap/extension-text-align";
-import { Color, FontFamily, FontSize, TextStyle } from "@tiptap/extension-text-style";
-import { Highlight } from "@tiptap/extension-highlight";
-import { TaskItem, TaskList } from "@tiptap/extension-list";
-import { Youtube } from "@tiptap/extension-youtube";
-
-const VIDEO_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"]);
-const isVideoHost = (src: unknown): boolean => {
-  try {
-    const url = new URL(String(src));
-    return url.protocol === "https:" && VIDEO_HOSTS.has(url.hostname);
-  } catch {
-    return false;
-  }
-};
-/** Table cells that keep a background colour. */
-const ColoredCell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttribute }; } });
-const ColoredHeader = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellColorAttribute }; } });
-
-/** The video embed, for YouTube's own hosts only. The stock check lets look-alike hosts through, and a document can arrive from anyone. */
-const SafeYoutube = Youtube.extend({
-  renderHTML(props) {
-    if (!isVideoHost(props.node.attrs.src)) return ["div", { "data-blocked-embed": "" }, "This embed was removed because it does not come from YouTube."];
-    return this.parent!(props);
-  },
-});
-import { Placeholder, Selection } from "@tiptap/extensions";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
   Video,
   Languages, ListTree, PanelTop, Search, Omega, CalendarDays,
 } from "lucide-react";
-import { DOC_FRAGMENT, DOC_PAGE, newId } from "@gleamsuite/core";
+import { DOC_PAGE, newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { useCollab, type Collab } from "@/lib/collab";
@@ -48,12 +15,9 @@ import { useImportOnOpen } from "@/lib/importOnOpen";
 import { usePdfDownload } from "@/lib/pdf";
 import { useTemplateOnOpen } from "@/lib/templates";
 import {
-  CommentMark, addCommentMark, commentRange, createSuggestions, hasSuggestions, removeCommentMark, resolveSuggestions,
-  suggestionAt, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
-import { Find } from "./find";
+  addCommentMark, commentRange, hasSuggestions, removeCommentMark, resolveSuggestions, suggestionAt, type SuggestionMode } from "./extensions";
 import { FindBar } from "./FindBar";
 import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup, type PageLayout } from "./pageSetup";
-import { PageGaps } from "./pageGaps";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
@@ -61,6 +25,7 @@ import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
 import { createDocAgent, insertMatching } from "./agent";
+import { docExtensions } from "./docExtensions";
 import { useTranslation, type TranslationUI } from "./Translation";
 import { useFileActions } from "@/components/editor/fileActions";
 import { useDocZoom } from "./zoom";
@@ -89,41 +54,7 @@ function DocSurface({
 
   const editor = useEditor(
     {
-      extensions: [
-        StarterKit.configure({
-          // History comes from the shared Yjs document so undo only reverts the user's own changes.
-          undoRedo: false,
-          link: { openOnClick: collab.readOnly, autolink: true, defaultProtocol: "https" },
-        }),
-        TextStyle,
-        Color,
-        FontFamily,
-        FontSize,
-        Highlight.configure({ multicolor: true }),
-        TextAlign.configure({ types: ["heading", "paragraph"] }),
-        LineSpacing,
-        TaskList,
-        TaskItem.configure({ nested: true }),
-        TableKit.configure({ table: { resizable: true }, tableCell: false, tableHeader: false }),
-        ColoredCell,
-        ColoredHeader,
-        Superscript,
-        Subscript,
-        Indent,
-        DocImage.configure({ allowBase64: false }),
-        PageBreak,
-        PageGaps,
-        TableOfContents,
-        Find,
-        SafeYoutube.configure({ nocookie: true, width: 640, height: 360 }),
-        Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),
-        Selection,
-        CommentMark,
-        createSuggestions(mode),
-        Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
-        // The whole user object is published: the header's presence list relies on its id.
-        CollaborationCaret.configure({ provider: collab.provider, user: collab.user }),
-      ],
+      extensions: docExtensions(collab, { mode }),
       editable: !collab.readOnly,
       editorProps: {
         attributes: { class: "docs-content", "aria-label": "Document content", spellcheck: "true" },

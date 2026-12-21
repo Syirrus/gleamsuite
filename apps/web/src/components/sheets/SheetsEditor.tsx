@@ -2,8 +2,8 @@
 import { copyText } from "@/lib/clipboard";
 import * as React from "react";
 import { ChartColumn, ChartLine, ChartPie, Download, Globe, Paintbrush, PanelTop, Printer, Table2, Upload } from "lucide-react";
-import { extractFormula, toCsv, type AITaskDef } from "@gleamsuite/core";
-import { colToName, parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
+import { extractFormula, type AITaskDef } from "@gleamsuite/core";
+import { parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { errorMessage } from "@/lib/api";
@@ -24,30 +24,9 @@ import { SheetTabs } from "./SheetTabs";
 import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
 import { rangeSize, SheetStore, useTopic } from "./store";
+import { sampleForAI } from "./aiSample";
 import "./sheets.css";
 import { useFileActions } from "@/components/editor/fileActions";
-
-const AI_SAMPLE_ROWS = 60;
-const AI_SAMPLE_COLS = 15;
-
-/** The used range as CSV with a header line of column letters and a leading row-number column. */
-function sampleForAI(store: SheetStore): string {
-  const used = store.usedRange();
-  if (!used) return "";
-  const rows = Math.min(used.r2 + 1, AI_SAMPLE_ROWS);
-  const cols = Math.min(used.c2 + 1, AI_SAMPLE_COLS);
-  const lines: string[][] = [["", ...Array.from({ length: cols }, (_, c) => colToName(c))]];
-  for (let r = 0; r < rows; r++) {
-    const line = [String(r + 1)];
-    for (let c = 0; c < cols; c++) line.push(store.display(r, c).text);
-    lines.push(line);
-  }
-  let csv = toCsv(lines).replace(/\r\n/g, "\n");
-  if (used.r2 + 1 > rows || used.c2 + 1 > cols) {
-    csv += `\n(sample of a sheet with ${used.r2 + 1} rows and ${used.c2 + 1} columns)`;
-  }
-  return csv;
-}
 
 function SheetBody({ store }: { store: SheetStore }) {
   useTopic(store, "layout");

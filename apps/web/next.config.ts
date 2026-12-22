@@ -6,6 +6,9 @@ const config: NextConfig = {
   // Trace dependencies from the monorepo root so the standalone build includes workspace packages.
   outputFileTracingRoot: path.join(__dirname, "../../"),
   transpilePackages: ["@gleamsuite/core", "@gleamsuite/ui"],
+  // Excel files are read and written in the browser. Bundled for the server too, the library's Node version would ask
+  // for optional packages that the web image does not install.
+  serverExternalPackages: ["exceljs"],
   poweredByHeader: false,
   // Development only: other names this machine is opened by (a network address, a Tailscale name), comma separated.
   allowedDevOrigins: (process.env.DEV_ALLOWED_ORIGINS ?? "").split(",").filter(Boolean),

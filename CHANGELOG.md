@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.3.3
+
+Fixes for flickering pages and a task notice that would not go away.
+
+- Docs no longer flickers on documents with long code blocks. Where a page ends is now worked out from the text alone, not from what is on screen, so pages stay put; it also ends the empty and overfull pages such documents could show. Typing in long documents is faster too.
+- The slide list in Slides no longer flickers when the slides only just overflow it and scrollbars are always shown.
+- "A task needs you" goes away once you have answered: an answer typed to the assistant carries on the same task, and asking for something else closes a task whose changes were waiting. A question on My Search or in Drive that was cut off by a reload no longer calls for you either.
+
 ## 0.3.2
 
 - The Support GleamSuite link at the bottom of Settings (admins only) now goes to the project's Buy Me a Coffee page. In 0.3.1 the link was not set, so it did not show.

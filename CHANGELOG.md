@@ -20,6 +20,7 @@ The assistant draws clip art, you can add messages while it works, the Tasks lis
 - Right-clicking in Drive opens a short menu, for one item, for all selected ones or for the empty space. The full menu is under "More…" and on the three dots.
 - The list in Drive no longer shifts down when something is ticked: the actions take the place of the column names.
 - Pages no longer redraw themselves right after loading when the task list arrived early.
+- Three libraries behind Excel and PowerPoint files are updated to versions without known security problems.
 
 ## 0.3.3
 

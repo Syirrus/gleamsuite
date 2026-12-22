@@ -1,6 +1,8 @@
 .docs-scroll {
   height: 100%;
   overflow-y: auto;
+  /* Pages show only where the sheet fits, so a scrollbar must not change the width by coming and going. */
+  scrollbar-gutter: stable;
   padding: 24px 16px 96px;
 }
 
@@ -57,11 +59,15 @@
   pointer-events: none;
   user-select: none;
 }
+/* While pages are measured, for a moment that is never painted: the text as it runs without the gaps. */
+.docs-measuring .docs-gap-spacer {
+  display: none;
+}
 /* A page's text ends at its last block and the next starts at its first: their outer spacing would only stretch the margins. */
-.docs-content > :has(+ .docs-gap-spacer) {
+.docs-paper:not(.docs-measuring) .docs-content > :has(+ .docs-gap-spacer) {
   margin-bottom: 0;
 }
-.docs-content > .docs-gap-spacer + * {
+.docs-paper:not(.docs-measuring) .docs-content > .docs-gap-spacer + * {
   margin-top: 0;
 }
 .docs-pagegap {

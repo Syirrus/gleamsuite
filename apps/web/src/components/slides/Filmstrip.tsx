@@ -171,7 +171,9 @@ export function Filmstrip({ slides, master, currentId, readOnly, peers, onSelect
       )}
       <div
         ref={ref}
-        className="relative min-h-0 flex-1 overflow-y-auto"
+        // Room for the scrollbar is always kept: thumbnails are sized by the width, so one coming and going would resize
+        // them, which would make it come and go again without end.
+        className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]"
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         onDragOver={(e) => {
           if (dragFrom.current === null) return;

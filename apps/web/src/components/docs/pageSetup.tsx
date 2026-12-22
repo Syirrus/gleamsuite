@@ -2,6 +2,7 @@
 import * as React from "react";
 import type * as Y from "yjs";
 import type { Editor } from "@tiptap/core";
+import type { EditorView } from "@tiptap/pm/view";
 import { setPageGaps, type PageGap } from "./pageGaps";
 import { DEFAULT_PAPER, DOC_PAGE, PAPER_MARGINS, PAPER_SIZES, cleanPaper, paperBox, paperCss, type Paper } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, Select } from "@gleamsuite/ui";
@@ -204,16 +205,34 @@ export function paperVars(paper: Paper): React.CSSProperties {
 
 const PX_PER_INCH = 96;
 
+/** One of the text's own blocks and where it is, read once per measurement: a long document has many of both blocks and pages. */
+interface Block {
+  el: Element;
+  top: number;
+  bottom: number;
+}
+
+const blocksOf = (content: HTMLElement): Block[] =>
+  Array.from(content.children)
+    .filter((el) => !el.classList.contains("docs-gap-spacer"))
+    .map((el) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return { el, top, bottom };
+    });
+
+/** The first block that reaches past `y`. */
+const blockPast = (blocks: Block[], y: number) => blocks.find((b) => b.bottom > y && b.bottom > b.top);
+
 /** Where a break at `y` (viewport pixels) really falls: at the top of the line, picture or table row it would cut through. */
-function snap(el: Element, y: number, depth = 0): number {
-  for (const child of Array.from(el.children)) {
+function snap(els: Element[], y: number, depth = 0): number {
+  for (const child of els) {
     const box = child.getBoundingClientRect();
     if (box.height === 0 || box.bottom <= y) continue;
     if (box.top >= y) break;
     // This child is cut by the break.
     if (child.tagName === "IMG" || child.tagName === "TR" || child.tagName === "VIDEO") return box.top;
-    if (depth < 6 && child.children.length && !/^(P|H[1-6]|LI)$/.test(child.tagName)) return snap(child, y, depth + 1);
-    if (child.tagName === "LI" && child.children.length && depth < 6) return snap(child, y, depth + 1);
+    if (depth < 6 && child.children.length && !/^(P|H[1-6]|LI|PRE)$/.test(child.tagName)) return snap(Array.from(child.children), y, depth + 1);
+    if (child.tagName === "LI" && child.children.length && depth < 6) return snap(Array.from(child.children), y, depth + 1);
     const range = document.createRange();
     range.selectNodeContents(child);
     let top = y;
@@ -227,22 +246,79 @@ function snap(el: Element, y: number, depth = 0): number {
 
 /**
  * A heading is not left alone at the foot of a page: when a page would start just after one, it starts with the
- * heading instead, as print does. `at` and the result are in the text's own heights (`own`).
+ * heading instead, as print does. `z` is how much larger than its own pixels the page is drawn.
  */
-function keepWithHeading(content: HTMLElement, own: (y: number) => number, start: number, at: number): number {
-  const blocks = Array.from(content.children).filter((el) => !el.classList.contains("docs-gap-spacer"));
-  for (const [i, child] of blocks.entries()) {
-    const box = child.getBoundingClientRect();
-    if (own(box.bottom) <= at + 1) continue;
-    const top = own(box.top);
-    const before = blocks[i - 1];
-    // The break must fall on the block's first line (a line's text sits a little below the top of its line box).
-    if (at - top > 14 || !before || !/^H[1-6]$/.test(before.tagName)) return at;
-    const headingTop = own(before.getBoundingClientRect().top);
-    // Only when the heading would still leave the page with something on it.
-    return headingTop > start + 8 ? headingTop : at;
+function keepWithHeading(blocks: Block[], start: number, at: number, z: number): number {
+  const i = blocks.findIndex((b) => b.bottom > at + 1);
+  const block = blocks[i];
+  const before = blocks[i - 1];
+  if (!block || !before || !/^H[1-6]$/.test(before.el.tagName)) return at;
+  // The break must fall on the block's first line. A line's text sits a little below the top of its line box, and a
+  // code block's below its padding as well.
+  if (at - block.top > (14 + (parseFloat(getComputedStyle(block.el).paddingTop) || 0)) * z) return at;
+  // Only when the heading would still leave the page with something on it.
+  return before.top > start + 8 ? before.top : at;
+}
+
+/** Where a page starts: a gap in the text, or, where none can go (in a table, across a tall picture), a line over it. */
+type Place = { gap: PageGap; top: number } | { over: Element; dy: number };
+
+/**
+ * The place in the text for a break at `y` (viewport pixels). It is worked out from the document's own blocks and
+ * lines. Asking the browser what is at a point only works for what is on screen, and answers differently as the page
+ * scrolls. The page gaps must be out of the way (see `measure`).
+ */
+function placeAt(view: EditorView, blocks: Block[], y: number): Place | null {
+  const top = blockPast(blocks, y)?.el;
+  if (!top) return null;
+  const { doc } = view.state;
+  let pos = view.posAtDOM(view.dom, Array.from(view.dom.childNodes).indexOf(top), 1);
+  let node = doc.nodeAt(pos);
+  let el: Element = top;
+  // Before a block that is the first thing in a list or quote is before that list or quote.
+  const before = (): Place => {
+    let $at = doc.resolve(pos);
+    while ($at.depth > 0 && $at.index() === 0) $at = doc.resolve($at.before());
+    const dom = view.nodeDOM($at.pos);
+    return { gap: { pos: $at.pos, block: true }, top: (dom instanceof Element ? dom : el).getBoundingClientRect().top };
+  };
+  // Below a block's last line, in the space under it, the page starts with whatever comes next.
+  const after = (size: number): Place | null => {
+    let $at = doc.resolve(pos + size);
+    while ($at.depth > 0 && $at.index() === $at.parent.childCount) $at = doc.resolve($at.after());
+    const dom = $at.nodeAfter && view.nodeDOM($at.pos);
+    return dom instanceof Element ? { gap: { pos: $at.pos, block: true }, top: dom.getBoundingClientRect().top } : null;
+  };
+  while (node) {
+    const box = el.getBoundingClientRect();
+    if (box.top >= y - 1) return before();
+    if (node.isTextblock) {
+      // The first character on the line at the break: lines only go down, so it is found by halving.
+      const start = pos + 1;
+      let low = 0;
+      let high = node.content.size;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        const line = view.coordsAtPos(start + mid, 1);
+        if ((line.top + line.bottom) / 2 > y) high = mid;
+        else low = mid + 1;
+      }
+      if (low === 0) return before();
+      return low < node.content.size ? { gap: { pos: start + low, block: false }, top: y } : after(node.nodeSize);
+    }
+    if (node.isAtom || /^table/.test(node.type.name)) break;
+    // Into the list, list item or quote: its first child that reaches past the break.
+    let next: { pos: number; node: typeof node; el: Element } | null = null;
+    const inside = pos + 1;
+    node.forEach((child, offset) => {
+      if (next) return;
+      const dom = view.nodeDOM(inside + offset);
+      if (dom instanceof Element && dom.getBoundingClientRect().bottom > y) next = { pos: inside + offset, node: child, el: dom };
+    });
+    if (!next) return after(node.nodeSize);
+    ({ pos, node, el } = next as { pos: number; node: typeof node; el: Element });
   }
-  return at;
+  return { over: el, dy: y - el.getBoundingClientRect().top };
 }
 
 /** The grey band between two pages on screen, in pixels. */
@@ -289,6 +365,7 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
     let frame = 0;
     let watched: HTMLElement | null = null;
     let placed = "[]";
+    let placedIn: unknown = null;
     let layout = "";
     const queue = () => {
       if (!frame) frame = requestAnimationFrame(measure);
@@ -304,8 +381,10 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
     };
     const place = (gaps: PageGap[]) => {
       const text = JSON.stringify(gaps);
-      if (text === placed || ed.isDestroyed) return;
+      // An edit moves the gaps along with the text, so the same places in a changed document are put there again.
+      if ((text === placed && ed.state.doc === placedIn) || ed.isDestroyed) return;
       placed = text;
+      placedIn = ed.state.doc;
       setPageGaps(ed.view, gaps);
     };
     function measure() {
@@ -323,69 +402,64 @@ export function PageGuides({ setup, editor, onLayout }: { setup: PageSetup; edit
         return;
       }
       const sheetBox = sheet.getBoundingClientRect();
-      const sheetTop = sheetBox.top;
       // The page is drawn zoomed (Docs' zoom setting): what is measured on screen is that much larger than the
       // paper's own measurements, which stay in the sheet's own pixels.
       const z = sheet.offsetWidth ? sheetBox.width / sheet.offsetWidth || 1 : 1;
       const page = pageHeight * z;
-      // The gaps already on screen push the text down; measuring works in the text's own heights, without them.
-      const spacers = Array.from(content.querySelectorAll<HTMLElement>(".docs-gap-spacer"))
-        .map((el) => el.getBoundingClientRect())
-        .sort((x, y) => x.top - y.top);
-      let pushed = 0;
-      const shifts = spacers.map((r) => {
-        const s = { own: r.top - pushed, top: r.top, h: r.height };
-        pushed += r.height;
-        return s;
-      });
-      const onScreen = (y: number) => y + shifts.reduce((sum, s) => (s.own <= y + 0.5 ? sum + s.h : sum), 0);
-      const own = (y: number) => y - shifts.reduce((sum, s) => (s.top + s.h <= y + 0.5 ? sum + s.h : sum), 0);
-
-      const contentBox = content.getBoundingClientRect();
-      const manual = Array.from(content.querySelectorAll<HTMLElement>(":scope > .doc-page-break")).map((el) => el.getBoundingClientRect());
-      const breaks: number[] = [];
-      let start = own(contentBox.top);
-      let lastStart = start;
-      for (const stop of [...manual.map((f) => ({ top: own(f.top), next: own(f.bottom) })), { top: own(contentBox.bottom), next: 0 }]) {
-        // Automatic breaks until the next break put in by hand (or the end).
-        for (let guard = 0; start + page < stop.top - 1 && guard < 2000; guard++) {
-          const at = keepWithHeading(content, own, start, own(snap(content, onScreen(start + page))));
-          // A block taller than a page cannot be moved whole; break it where the paper ends.
-          start = at > start + 8 ? at : start + page;
-          breaks.push(start);
-        }
-        lastStart = start;
-        start = stop.next;
-      }
-
-      // Each break becomes a place in the text: before a block, or at the start of a line.
       const { view } = ed;
+
+      // Pages are worked out with the gaps already on screen out of the way, so the result depends on the text alone.
+      // Worked out around them, a gap could move the very break it was put in for, and the page would flicker between
+      // the two for good. Nothing of this is painted; the sheet keeps its height so the scroll position stays.
+      const scroller = sheet.closest<HTMLElement>(".docs-scroll");
+      const scrolled = scroller?.scrollTop ?? 0;
+      const minHeight = sheet.style.minHeight;
+      sheet.style.minHeight = `${sheet.offsetHeight}px`;
+      sheet.classList.add("docs-measuring");
       const gaps: PageGap[] = [];
-      const guides: number[] = [];
-      for (const b of breaks) {
-        const y = onScreen(b);
-        const hit = view.posAtCoords({ left: contentBox.left + 2, top: y + 2 });
-        const $pos = hit && view.state.doc.resolve(hit.pos);
-        let inTable = false;
-        for (let d = $pos?.depth ?? 0; $pos && d > 0; d--) if (/^table/.test($pos.node(d).type.name)) inTable = true;
-        if (!hit || !$pos || inTable) {
-          guides.push(own(y));
-          continue;
+      const guides: { over: Element; dy: number }[] = [];
+      let used: number;
+      try {
+        const contentBox = content.getBoundingClientRect();
+        const blocks = blocksOf(content);
+        const stops = Array.from(content.querySelectorAll<HTMLElement>(":scope > .doc-page-break")).map((el) => el.getBoundingClientRect());
+        let start = contentBox.top;
+        let lastStart = start;
+        for (const stop of [...stops.map((f) => ({ top: f.top, next: f.bottom })), { top: contentBox.bottom, next: 0 }]) {
+          // Automatic breaks until the next break put in by hand (or the end).
+          for (let guard = 0; start + page < stop.top - 1 && guard < 2000; guard++) {
+            const cut = blockPast(blocks, start + page);
+            const at = keepWithHeading(blocks, start, cut ? snap([cut.el], start + page) : start + page, z);
+            // A block taller than a page cannot be moved whole; break it where the paper ends.
+            const y = at > start + 8 ? at : start + page;
+            const place = placeAt(view, blocks, y);
+            if (place && "gap" in place && place.top > start + 8 && place.gap.pos !== gaps.at(-1)?.pos) {
+              gaps.push(place.gap);
+              start = place.top;
+            } else {
+              if (place && "over" in place) guides.push(place);
+              start = y;
+            }
+          }
+          lastStart = start;
+          start = stop.next;
         }
-        const atom = hit.inside >= 0 ? view.state.doc.nodeAt(hit.inside) : null;
-        if (atom && atom.isAtom && !atom.isText) gaps.push({ pos: hit.inside, block: atom.isBlock });
-        else if ($pos.parent.isTextblock && $pos.parentOffset === 0 && $pos.depth > 0) gaps.push({ pos: $pos.before(), block: true });
-        else gaps.push({ pos: hit.pos, block: !$pos.parent.isTextblock });
+        used = (contentBox.bottom - lastStart) / z;
+      } finally {
+        sheet.classList.remove("docs-measuring");
+        sheet.style.minHeight = minHeight;
       }
       place(gaps);
+      if (scroller && scroller.scrollTop !== scrolled) scroller.scrollTop = scrolled;
 
-      // What to draw comes from the spaces as they are now; placing new ones measures again.
+      // What to draw comes from the gaps now in place.
+      const sheetTop = sheet.getBoundingClientRect().top;
+      const topOf = (el: Element) => (el.getBoundingClientRect().top - sheetTop) / z;
       const out: Boundary[] = [
-        ...spacers.map((r): Boundary => ({ top: (r.top - sheetTop) / z, kind: "gap" })),
-        ...manual.map((r): Boundary => ({ top: (r.top - sheetTop) / z, kind: "gap", manual: true })),
-        ...guides.map((g): Boundary => ({ top: (onScreen(g) - sheetTop) / z, kind: "guide" })),
+        ...Array.from(content.querySelectorAll(".docs-gap-spacer"), (el): Boundary => ({ top: topOf(el), kind: "gap" })),
+        ...Array.from(content.querySelectorAll(":scope > .doc-page-break"), (el): Boundary => ({ top: topOf(el), kind: "gap", manual: true })),
+        ...guides.map((g): Boundary => ({ top: topOf(g.over) + g.dy / z, kind: "guide" })),
       ].sort((x, y) => x.top - y.top);
-      const used = (own(contentBox.bottom) - lastStart) / z;
       publish(out, { paged: true, fill: Math.max(0, Math.round(pageHeight - used)), pages: out.length + 1 });
     }
     watch.observe(sheet);

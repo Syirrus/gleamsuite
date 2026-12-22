@@ -3,7 +3,7 @@ import * as React from "react";
 import { Keyboard } from "lucide-react";
 import { Dialog, type MenuItem } from "@gleamsuite/ui";
 
-const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+export const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 /** A shortcut with the platform's modifier key, for example `mod("B")` is ⌘ + B on a Mac. */
 export const mod = (key: string) => `${mac ? "⌘" : "Ctrl"} + ${key}`;
 export const alt = mac ? "⌥" : "Alt";

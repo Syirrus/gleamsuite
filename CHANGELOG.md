@@ -2,6 +2,25 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Unreleased
+
+The assistant draws clip art, you can add messages while it works, the Tasks list is a record of what it did, and Drive handles several files at once like a file manager.
+
+- Ask the assistant for a drawing in Docs, Sheets or Slides: "draw a cat and a mouse on the left, under the title". You see the picture with the proposed changes before anything is added, and "make the cat orange" changes the drawing that is there. Works with any AI model that can use tools; no image service is needed.
+- Sheets holds pictures: add one with Insert → Picture or let the assistant draw it, then drag, resize or delete it. Pictures are included in XLSX downloads.
+- SVG pictures are no longer left out of Word downloads, and a picture placed left or right in a document keeps the text beside it in Word.
+- Keep typing while the assistant works, in Drive, My Search, Docs, Sheets and Slides: Enter queues a message to run next, and Send now (Ctrl or ⌘ + Enter) hands it over at the next step. The assistant says whether it works it in now or takes it up next. Queued messages can be edited or removed, and they wait while changes need your approval.
+- Files can be attached while the assistant works; they go along with the next message.
+- Each task shows what you asked for, and a finished one says what it changed: "Created document …", "Moved …". Open it for the full list of changes and to open the file it made.
+- Undo sits on the task that made the changes, in place of "Undo assistant changes" in Drive's toolbar, which did not say what it would undo. It still works after a reload and on another device. If a file was edited since, or a folder holds something new, it says so and asks first.
+- Finished tasks fold into one line, "Finished". Those that ended while you were elsewhere stay in view until you open them. They are kept for 7 days, up from one.
+- Clear takes all finished tasks off the list at once, with "Put back" in case it was a slip. Files and searches are not touched.
+- Dragging one of several ticked files to a folder now moves all of them; before, only the one under the pointer went. A label shows how many are coming along, and Undo puts them back.
+- In Drive, Shift + click selects a range and Ctrl or ⌘ + click adds one. A plain click starts a new selection. Select all, cut, copy, paste, rename and move to trash have their usual keys.
+- Right-clicking in Drive opens a short menu, for one item, for all selected ones or for the empty space. The full menu is under "More…" and on the three dots.
+- The list in Drive no longer shifts down when something is ticked: the actions take the place of the column names.
+- Pages no longer redraw themselves right after loading when the task list arrived early.
+
 ## 0.3.3
 
 Fixes for flickering pages and a task notice that would not go away.

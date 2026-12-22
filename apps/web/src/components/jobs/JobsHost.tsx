@@ -9,8 +9,9 @@ import type { AIConfig, AgentConfig } from "@/components/editor/EditorChrome";
 import { api as request, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import { takeAllHandoffs, type Handoff } from "@/lib/handoff";
-import { ACTIVE, HOLDER, MODULE_OF, NEEDS_YOU, Runner, jobsStore, useTasks, type RunnerInfo, type TaskRow } from "@/lib/jobs";
+import { ACTIVE, FINISHED, HOLDER, MODULE_OF, NEEDS_YOU, Runner, jobsStore, useTasks, type RunnerInfo, type TaskRow } from "@/lib/jobs";
 import type { AIJobList, AIJobView } from "@gleamsuite/core";
+import { undoTask } from "./takeBack";
 import { openBackground, type BackgroundAgent } from "./background";
 
 /**
@@ -50,6 +51,13 @@ interface Session {
   dropTimer: ReturnType<typeof setTimeout> | null;
 }
 
+interface DriveControls {
+  show: () => void;
+  hide: () => void;
+  /** Files changed: open lists, and what the assistant knows of the folder, are read again. */
+  refresh: () => void;
+}
+
 interface JobsApi {
   dock: (fileId: string, info: DockInfo | null) => void;
   slot: (fileId: string, el: HTMLElement | null) => void;
@@ -66,9 +74,14 @@ interface JobsApi {
   answer: (row: TaskRow, text: string) => Promise<void>;
   resume: (row: TaskRow) => Promise<void>;
   dismiss: (row: TaskRow) => Promise<void>;
-  /** The Drive assistant, for Open on its tasks. */
+  /** Takes back what a task changed in Drive. Returns why it did not, when that would take later work with it. */
+  undo: (id: string, anyway: boolean) => Promise<string | null>;
+  /** The person has seen how these ended, so the list folds them away. */
+  seen: (ids: string[]) => void;
+  /** Takes finished tasks off the list, with a moment to put them back. */
+  clear: (rows: TaskRow[]) => Promise<void>;
   /** How the Drive assistant is shown, and put away so it does not cover a file's own assistant. */
-  setDrive: (drive: { show: () => void; hide: () => void } | null) => void;
+  setDrive: (drive: DriveControls | null) => void;
   notify: { on: boolean; toggle: () => void };
 }
 
@@ -92,7 +105,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
   const bump = React.useCallback(() => setVersion((v) => v + 1), []);
   const park = React.useRef<HTMLDivElement>(null);
   const wantOpen = React.useRef(new Set<string>());
-  const drive = React.useRef<{ show: () => void; hide: () => void } | null>(null);
+  const drive = React.useRef<DriveControls | null>(null);
   const [notifyOn, setNotifyOn] = React.useState(false);
   React.useEffect(() => {
     try {
@@ -244,6 +257,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         },
         mustReview: (calls) => maybe()?.mustReview?.(calls) ?? false,
         validate: (calls) => maybe()?.validate?.(calls),
+        recorded: (calls) => maybe()?.recorded?.(calls) ?? "",
         get preview() {
           const t = maybe();
           return t?.preview ? (calls: Parameters<NonNullable<AgentConfig["preview"]>>[0]) => t.preview!(calls) : undefined;
@@ -453,6 +467,34 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         local?.forget();
         poke.current();
       },
+      undo: async (id, anyway) => {
+        try {
+          return await undoTask(id, anyway);
+        } finally {
+          drive.current?.refresh();
+          poke.current();
+        }
+      },
+      seen: (ids) => {
+        const list = jobsStore.list;
+        const fresh = ids.filter((id) => list?.jobs.some((j) => j.id === id && !j.seen));
+        if (!list || !fresh.length) return;
+        // Shown at once; should the report get lost, the next look at the list brings it back as new.
+        jobsStore.list = { ...list, jobs: list.jobs.map((j) => (fresh.includes(j.id) ? { ...j, seen: true } : j)) };
+        jobsStore.changed();
+        void request("/ai/jobs/seen", { body: { ids: fresh.slice(0, 200) } }).catch(() => {});
+      },
+      clear: async (rows) => {
+        const ids = rows.map((r) => r.id).slice(0, 200);
+        if (!ids.length) return;
+        await request("/ai/jobs/clear", { body: { ids } });
+        for (const r of jobsStore.runners.values()) if (r.jobId && ids.includes(r.jobId) && !r.busy) r.forget();
+        poke.current();
+        toast(ids.length === 1 ? "1 task cleared" : `${ids.length} tasks cleared`, "info", {
+          label: "Put back",
+          onClick: () => void request("/ai/jobs/clear", { body: { ids, back: true } }).then(() => poke.current(), (err) => toast(errorMessage(err), "error")),
+        });
+      },
       setDrive: (next) => {
         drive.current = next;
       },
@@ -482,7 +524,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
     <JobsContext.Provider value={host}>
       {children}
       <div ref={park} hidden aria-hidden className="no-print" />
-      {signedIn && <Attention open={host.open} notifyOn={notifyOn} />}
+      {signedIn && <Attention open={host.open} seen={host.seen} notifyOn={notifyOn} />}
       {[...sessions.current.values()].map((s) =>
         createPortal(
           <AIPanel
@@ -511,7 +553,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
  * in the tab's title, and, when they allowed it and the tab is in the background, a notification from the system.
  * Apart from the host, so the many small updates of a running task do not redraw every panel.
  */
-function Attention({ open, notifyOn }: { open: (row: TaskRow) => void; notifyOn: boolean }) {
+function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) => void; seen: (ids: string[]) => void; notifyOn: boolean }) {
   const toast = useToast();
   const tasks = useTasks();
 
@@ -521,6 +563,8 @@ function Attention({ open, notifyOn }: { open: (row: TaskRow) => void; notifyOn:
     const watched = new Set<string>(document.hidden ? [] : tasks.inView);
     // A file whose page is open is in view even before its assistant is opened.
     for (const row of tasks.rows) if (row.fileId && !document.hidden && window.location.pathname.endsWith(`/${row.fileId}`)) watched.add(row.id);
+    // Whoever watched a task end needs no reminder of it.
+    markSeen(tasks.rows.filter((r) => !r.seen && FINISHED.includes(r.status) && watched.has(r.id)).map((r) => r.id));
     let waiting = 0;
     for (const row of tasks.rows) {
       const before = seen.current.get(row.id);
@@ -541,7 +585,10 @@ function Attention({ open, notifyOn }: { open: (row: TaskRow) => void; notifyOn:
           };
         }
       } else if (row.status === "done" && (before === "running" || before === "queued")) {
-        toast(`${name} is done`, "info", { label: "Open", onClick: () => open(row) });
+        toast(`${name} is done`, "info", { label: "Open", onClick: () => {
+          markSeen([row.id]);
+          open(row);
+        } });
       } else if (row.status === "failed") {
         toast(`The task for ${name} failed`, "error");
       }
@@ -558,7 +605,7 @@ function Attention({ open, notifyOn }: { open: (row: TaskRow) => void; notifyOn:
     const watch = new MutationObserver(apply);
     watch.observe(titleEl, { childList: true, characterData: true, subtree: true });
     return () => watch.disconnect();
-  }, [tasks, notifyOn]);
+  }, [tasks, notifyOn, markSeen]);
 
   return null;
 }

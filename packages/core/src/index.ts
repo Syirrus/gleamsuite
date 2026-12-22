@@ -7,3 +7,4 @@ export * from "./csv";
 export * from "./theme";
 export * from "./wallpaper";
 export * from "./paper";
+export * from "./drawing";

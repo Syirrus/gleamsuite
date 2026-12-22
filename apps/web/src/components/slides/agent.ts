@@ -1,7 +1,8 @@
 import * as React from "react";
 import * as Y from "yjs";
-import { SLIDE_THEMES, layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
+import { SLIDE_THEMES, cleanDrawing, fitDrawing, layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import {
   LINE_HEIGHT,
   LOCAL_ORIGIN,
@@ -53,7 +54,10 @@ interface Base {
   current: number;
 }
 
-/** Slides added while applying, so several new slides after the same slide keep their order. */
+/**
+ * Slides added while applying, so several new slides after the same slide keep their order. Each is also kept by its
+ * number among the new ones ("new 1"), so a drawing can go on it.
+ */
 type Inserted = Map<string, string>;
 
 interface Step {
@@ -85,7 +89,7 @@ function elementLine(el: SlideElement, index: number, limit: number): string {
   const text = el.text ?? "";
   const shown = text.length > limit ? `${text.slice(0, limit)}… (shortened, ${text.length} characters)` : text;
   return `  e${index + 1} ${kind(el)}, x=${el.x} y=${el.y} w=${el.w} h=${el.h}${style.length ? `, ${style.join(" ")}` : ""}${
-    hasText(el) ? `: ${JSON.stringify(shown)}` : ""
+    hasText(el) ? `: ${JSON.stringify(shown)}` : el.alt ? `, showing ${JSON.stringify(el.alt)}` : ""
   }`;
 }
 
@@ -120,6 +124,9 @@ function outline(base: Base): string {
 
 function slideAt(base: Base, value: unknown, what = "slide"): { slide: SlideData; n: number } {
   const n = Number(value);
+  if (Number.isInteger(n) && n > base.slides.length) {
+    fail(`The deck as given has slides 1 to ${base.slides.length}. On a slide added in this run only add_drawing and add_element work; its text, layout and notes belong in its add_slide call.`);
+  }
   if (!Number.isInteger(n) || n < 1 || n > base.slides.length) fail(`${what} must be a slide number from 1 to ${base.slides.length}.`);
   return { slide: base.slides[n - 1]!, n };
 }
@@ -231,7 +238,38 @@ function liveSlide(doc: Y.Doc, id: string): SlideData | undefined {
   return readSlides(doc).find((s) => s.id === id);
 }
 
-function plan(base: Base, call: AIToolCall): Step {
+/** An empty text placeholder a drawing now covers makes way for it, as it would for a picture in other editors. */
+function clearCovered(doc: Y.Doc, slide: SlideData, box: { x: number; y: number; w: number; h: number }) {
+  const covered = slide.elements.filter((e) => {
+    if (e.role !== "body" || e.text?.trim()) return false;
+    const across = Math.min(e.x + e.w, box.x + box.w) - Math.max(e.x, box.x);
+    const down = Math.min(e.y + e.h, box.y + box.h) - Math.max(e.y, box.y);
+    return across > 0 && down > 0;
+  });
+  removeElements(doc, slide.id, covered.map((e) => e.id));
+}
+
+/** Which slide added in this run a drawing is for, counted from 1, or 0 when it is for a slide the deck has. */
+const newSlide = (base: Base, a: Record<string, unknown>): number => {
+  const n = Number(a.slide) - base.slides.length;
+  return Number.isInteger(n) && n > 0 ? n : 0;
+};
+
+type Place = "left" | "right" | "center";
+const PLACES: Record<Place, string> = { left: "on the left", right: "on the right", center: "in the middle" };
+
+/** The space for a drawing below a slide's title: a half, the whole width, or with nothing named the empty text box. */
+function spaceOn(slide: SlideData, place: Place | null) {
+  const title = slide.elements.find((e) => e.role === "title");
+  const empty = place ? undefined : slide.elements.find((e) => e.role === "body" && !e.text?.trim());
+  if (empty) return { x: empty.x, y: empty.y, w: empty.w, h: empty.h };
+  // A title in the middle of the slide, as on a title slide, leaves more room above or below it.
+  const under = title ? title.y + title.h + 20 : 40;
+  const [y, bottom] = under <= 330 ? [under, 490] : [40, title!.y - 20];
+  return { x: place === "right" ? 495 : 60, y, w: place === "left" || place === "right" ? 405 : 840, h: bottom - y };
+}
+
+function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): Step {
   const a = call.arguments;
   switch (call.name) {
     case "add_slide": {
@@ -271,6 +309,9 @@ function plan(base: Base, call: AIToolCall): Step {
           }
           arr.insert(index, [buildSlide({ id, layout, background: "", notes, elements })]);
           inserted.set(anchor, id);
+          let count = 1;
+          while (inserted.has(`new ${count}`)) count++;
+          inserted.set(`new ${count}`, id);
           return id;
         },
       };
@@ -297,7 +338,9 @@ function plan(base: Base, call: AIToolCall): Step {
       };
     }
     case "add_element": {
-      const { slide, n } = slideAt(base, a.slide);
+      const fresh = newSlide(base, a);
+      const n = fresh ? Number(a.slide) : slideAt(base, a.slide).n;
+      const slideId = (inserted: Inserted) => (fresh ? (inserted.get(`new ${fresh}`) ?? "") : base.slides[n - 1]!.id);
       const type = a.type === "text" || a.type === "rect" || a.type === "ellipse" || a.type === "image" ? a.type : fail('type must be "text", "rect", "ellipse" or "image".');
       const patch = stylePatch(a);
       if (type === "image") {
@@ -314,10 +357,61 @@ function plan(base: Base, call: AIToolCall): Step {
       const box = clampBox({ x: patch.x!, y: patch.y!, w: patch.w!, h: patch.h! });
       return {
         summary: `Slide ${n}: add a ${type === "rect" ? "rectangle" : type === "text" ? "text box" : type === "image" ? `picture (${quote(patch.src ?? "", 60)})` : "ellipse"} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(patch.text)}` : ""}`,
-        needs: [{ slide: slide.id }],
+        needs: fresh ? [] : [{ slide: slideId(new Map()) }],
+        run: (doc, inserted) => {
+          const now = liveSlide(doc, slideId(inserted));
+          if (!now) return;
+          // Text put where a new slide's empty text box is takes its place.
+          if (fresh && type === "text") clearCovered(doc, now, box);
+          putElements(doc, now.id, [clean({ ...patch, ...box, id: newId(), type, z: nextZ(now) })]);
+        },
+      };
+    }
+    case "add_drawing": {
+      const drawing = cleanDrawing(a.svg);
+      const alt = drawingWords(a.description);
+      const given = (key: string) => a[key] !== undefined && a[key] !== null && a[key] !== "";
+      const sides = (["x", "y", "w", "h"] as const).filter(given);
+      const patch = stylePatch({ x: a.x, y: a.y, w: a.w, h: a.h });
+      if ((patch.w ?? 10) < 10 || (patch.h ?? 10) < 10) fail("w and h must be at least 10.");
+      const said = String(a.place ?? "").toLowerCase().replace("centre", "center");
+      if (said && !(said in PLACES)) fail("place must be left, right or center.");
+      const place = said ? (said as Place) : null;
+      const space = (on: SlideData, or?: SlideElement) => {
+        const from = or && !place ? or : spaceOn(on, place);
+        const box = sides.length === 4 || (or && !place) ? { x: patch.x ?? from.x, y: patch.y ?? from.y, w: patch.w ?? from.w, h: patch.h ?? from.h } : from;
+        return fitDrawing(drawing, clampBox(box));
+      };
+      const where = sides.length === 4 ? "" : place ? ` ${PLACES[place]}` : "";
+      const n = newSlide(base, a);
+      if (n) {
+        return {
+          summary: `New slide${n > 1 ? ` ${n}` : ""}: draw ${quote(alt, 60)}${where}`,
+          needs: [],
+          run: (doc, inserted) => {
+            const now = liveSlide(doc, inserted.get(`new ${n}`) ?? "");
+            if (!now) return;
+            const box = space(now);
+            clearCovered(doc, now, box);
+            putElements(doc, now.id, [clean({ ...box, id: newId(), type: "image" as const, src: source(drawing), alt, z: nextZ(now) })]);
+          },
+        };
+      }
+      const at = slideAt(base, a.slide);
+      const { slide } = at;
+      const old = given("replace") ? elementAt(slide, at.n, a.replace) : null;
+      if (old && old.el.type !== "image") fail(`${old.label} is a ${kind(old.el)}, not a picture. Leave replace out to add a new drawing.`);
+      const box = space(slide, old?.el);
+      return {
+        summary: old ? `Slide ${at.n}: redraw the picture as ${quote(alt, 60)}` : `Slide ${at.n}: draw ${quote(alt, 60)}${where || ` at x=${box.x} y=${box.y} (${box.w}×${box.h})`}`,
+        needs: [{ slide: slide.id, element: old?.el.id }],
         run: (doc) => {
           const now = liveSlide(doc, slide.id);
-          if (now) putElements(doc, slide.id, [clean({ ...patch, ...box, id: newId(), type, z: nextZ(now) })]);
+          if (!now) return;
+          const was = old && now.elements.find((e) => e.id === old.el.id);
+          if (old && !was) return;
+          if (!old) clearCovered(doc, now, box);
+          putElements(doc, slide.id, [clean({ ...(was ?? { id: newId(), type: "image" as const, z: nextZ(now) }), ...box, src: source(drawing), alt })]);
         },
       };
     }
@@ -470,7 +564,7 @@ function plan(base: Base, call: AIToolCall): Step {
 }
 
 /** Connects the editing assistant to a deck. `state` returns what the editor shows at the moment it is called. */
-export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApplied: (newSlideId: string | null) => void): AgentConfig {
+export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideAgentState, onApplied: (newSlideId: string | null) => void): AgentConfig {
   const snapshot = (): Base => {
     const s = state();
     return { slides: s.slides, master: s.master, current: Math.max(0, s.slides.findIndex((x) => x.id === s.currentId)) };
@@ -498,7 +592,23 @@ export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApp
       return image ? [image] : [];
     },
     imagesLabel: "Show the model a picture of this slide",
+    validate: (calls) => {
+      const added = calls.filter((c) => c.name === "add_slide").length;
+      const last = calls.at(-1);
+      if ((last?.name !== "add_drawing" && last?.name !== "add_element") || newSlide(base, last.arguments) <= added) return;
+      const count = base.slides.length;
+      fail(`There is no slide ${String(last.arguments.slide)}. The deck has slides 1 to ${count}${added ? `, and the ${added === 1 ? "slide" : "slides"} you added ${added === 1 ? "is" : "are"} ${Array.from({ length: added }, (_, i) => count + i + 1).join(", ")}` : "; call add_slide first to draw on a new one"}.`);
+    },
+    recorded: (calls) => {
+      if (calls.at(-1)?.name !== "add_slide") return "";
+      const n = base.slides.length + calls.filter((c) => c.name === "add_slide").length;
+      return `This new slide is slide ${n} for add_drawing and add_element.`;
+    },
     read: (call) => {
+      if (call.name === "read_drawing") {
+        const { slide, n } = slideAt(base, call.arguments.slide);
+        return readDrawing(elementAt(slide, n, call.arguments.element).el.src);
+      }
       if (call.name !== "read_slide") fail(`Unknown tool "${call.name}".`);
       const { n } = slideAt(base, call.arguments.slide);
       return slideBlock(base, n - 1, Infinity);
@@ -532,8 +642,9 @@ export function createSlideAgent(doc: Y.Doc, state: () => SlideAgentState, onApp
         image: shown ? () => slideImage(shown, base.master) : undefined,
       };
     },
-    apply: (calls) => {
-      const steps = calls.map((call) => plan(base, call));
+    apply: async (calls) => {
+      const source = hasDrawing(calls) ? await saveDrawings(fileId, calls) : unsaved;
+      const steps = calls.map((call) => plan(base, call, source));
       const now = readSlides(doc);
       for (const step of steps) {
         for (const need of step.needs) {

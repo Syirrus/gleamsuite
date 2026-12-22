@@ -336,7 +336,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const ai = React.useMemo<AIConfig>(
     () => ({
       module: "docs",
-      agent: editor && collab && !collab.readOnly ? createDocAgent(editor, () => collab.file.name, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
+      agent: editor && collab && !collab.readOnly ? createDocAgent(collab.fileId, editor, () => collab.file.name, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
       getInput: (task) => {
         const meta = { title: collab?.file.name ?? "" };
         if (!editor) return { context: "", meta };

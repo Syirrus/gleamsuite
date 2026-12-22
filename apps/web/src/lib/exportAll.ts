@@ -1,7 +1,7 @@
 "use client";
 import * as Y from "yjs";
 import type { JSONContent } from "@tiptap/core";
-import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type DataValidation, type SheetTab } from "@gleamsuite/core";
+import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type DataValidation, type SheetPicture, type SheetTab } from "@gleamsuite/core";
 import { parseLiteral } from "@gleamsuite/core/formula";
 import { api } from "./api";
 
@@ -56,6 +56,7 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
         },
         name: file.name,
         dv: doc.getArray<DataValidation>(SHEETS_DV),
+        pictures: doc.getArray<SheetPicture>(SHEETS_PICTURES).toArray(),
         defaults: { currency: settings.get("currency"), dateFormat: settings.get("dateFormat") },
       });
       return { blob: made.blob, ext: "xlsx" };

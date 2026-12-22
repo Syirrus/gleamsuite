@@ -62,6 +62,8 @@ export interface AgentConfig {
    * one plan making the same file twice). Throws with a message for the model; checked as each step is proposed.
    */
   validate?: (calls: AIToolCall[]) => void;
+  /** Something the model needs to know about the step just recorded, the last of these, such as a new slide's number. */
+  recorded?: (calls: AIToolCall[]) => string;
   /**
    * The file as it would be with the proposed edits applied, without changing it.
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.

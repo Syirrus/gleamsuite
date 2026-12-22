@@ -11,6 +11,8 @@ export interface Turn {
   said: string;
   proposed: string[];
   outcome: "applied" | "discarded" | "pending" | "none";
+  /** Messages the person added while the assistant worked, which it took into this request. */
+  added?: string[];
   question?: string;
   /** What the assistant offered to do next, as buttons under its reply. */
   offered?: string[];
@@ -71,7 +73,7 @@ export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
 
 function turnMessages(t: Turn, latest = false): AIAgentMessage[] {
   return [
-    { role: "user", content: t.ask.slice(0, 3000) },
+    { role: "user", content: [t.ask.slice(0, 3000), ...(t.added ?? []).map((a) => `Added while you worked: ${a.slice(0, 1000)}`)].join("\n\n") },
     {
       role: "assistant",
       content: [

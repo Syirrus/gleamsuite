@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { JOB_MIN_RESERVE, JOB_STATE_LIMIT, jobRequestLine, type AIJobList, type AIJobPulse } from "@gleamsuite/core";
+import { JOB_DID_MAX, JOB_MIN_RESERVE, JOB_STATE_LIMIT, jobRequestLine, type AIJobList, type AIJobPulse } from "@gleamsuite/core";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting, deleteSetting } from "../db";
 import { HttpError, id } from "../util";
-import { JOB_COLUMNS, gauges, isHeld, jobLimits, runAdmission, sweepJobs, toJob, type JobRow } from "../jobs";
+import { JOB_COLUMNS, gauges, isHeld, jobLimits, runAdmission, sweepJobs, toJob, type JobRow, type StoredOutcome } from "../jobs";
 import { modelContextTokens } from "./ai";
 
 const holder = z.string().min(8).max(64);
@@ -27,6 +27,19 @@ const live = z
 /** What the tab may say a task became. Running is the server's to give, through admission. */
 const reported = z.enum(["asking", "review", "done", "failed", "stopped"]);
 
+/** The steps that may take a task's changes back: none of them makes a file or deletes one for good. */
+const fileId = z.string().min(1).max(64);
+const undoStep = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("trash"), id: fileId }),
+  z.object({ op: z.literal("restore"), id: fileId }),
+  z.object({ op: z.literal("move"), id: fileId, parent: fileId.nullable() }),
+  z.object({ op: z.literal("rename"), id: fileId, name: z.string().max(300) }),
+  z.object({ op: z.literal("star"), id: fileId, on: z.boolean() }),
+  z.object({ op: z.literal("revert"), id: fileId, version: z.string().max(64) }),
+]);
+
+const jobIds = z.array(z.string().max(64)).min(1).max(200);
+
 const limits = () => jobLimits(modelContextTokens);
 
 async function own(userId: string, jobId: string): Promise<JobRow> {
@@ -39,7 +52,8 @@ export async function jobRoutes(app: FastifyInstance) {
   app.get("/ai/jobs", async (req): Promise<AIJobList> => {
     const user = await requireUser(req);
     await sweepJobs();
-    const rows = await db.query<JobRow>(`select ${JOB_COLUMNS} from ai_jobs where user_id = $1 order by created_at desc limit 50`, [user.id]);
+    const rows = await db.query<JobRow>(`select ${JOB_COLUMNS} from ai_jobs where user_id = $1 and cleared_at is null
+       order by (status in ('done', 'failed', 'stopped')), created_at desc limit 100`, [user.id]);
     const l = await limits();
     const g = await gauges(user.id, l);
     return { jobs: rows.map((r) => toJob(r)), bucket: g.bucket, ...(user.isAdmin ? { pool: g.pool } : {}) };
@@ -65,7 +79,7 @@ export async function jobRoutes(app: FastifyInstance) {
     let jobId: string | null = null;
     if (body.continue) {
       const rows = await db.query<{ id: string }>(
-        `update ai_jobs set status = 'queued', holder = $3, beat_at = now(), queued_at = now(), updated_at = now(), stop_requested = false, answer = null,
+        `update ai_jobs set status = 'queued', holder = $3, beat_at = now(), queued_at = now(), updated_at = now(), stop_requested = false, answer = null, seen_at = null, cleared_at = null,
            context = greatest(context, $4), live = '{}'::jsonb
          where id = $1 and user_id = $2 and status not in ('running', 'queued') returning id`,
         [body.continue, user.id, body.holder, reserve],
@@ -164,6 +178,66 @@ export async function jobRoutes(app: FastifyInstance) {
     if (!isHeld(row)) throw new HttpError(409, "The tab that ran this task is closed. Resume it here to answer.");
     await db.query("update ai_jobs set answer = $2 where id = $1", [row.id, text]);
     return { ok: true };
+  });
+
+  /** What a task changed, told once the changes are made. A second round of changes in the same task adds to the first. */
+  app.put("/ai/jobs/:id/outcome", async (req) => {
+    const user = await requireUser(req);
+    const body = z
+      .object({
+        did: z.array(z.string().max(2000)).max(1000),
+        file: z.object({ id: fileId, kind: z.enum(["doc", "sheet", "slides"]), name: z.string().max(300) }).nullable().optional(),
+        steps: z.array(undoStep).max(5000).nullable(),
+      })
+      .parse(req.body);
+    const row = await own(user.id, (req.params as { id: string }).id);
+    const before = row.outcome?.undo === "done" ? null : row.outcome;
+    const steps = body.steps || before?.steps ? [...(body.steps ?? []), ...(before?.steps ?? [])] : null;
+    const next: StoredOutcome = {
+      did: [...(before?.did ?? []), ...body.did.map((d) => (d.length > 300 ? `${d.slice(0, 299)}…` : d))].slice(0, JOB_DID_MAX),
+      count: (before?.count ?? 0) + body.did.length,
+      file: before ? null : (body.file ?? null),
+      undo: steps?.length ? "ready" : null,
+      steps: steps?.length ? steps : null,
+      at: new Date().toISOString(),
+    };
+    await db.query("update ai_jobs set outcome = $2::jsonb where id = $1", [row.id, JSON.stringify(next)]);
+    return { ok: true };
+  });
+
+  /** The steps that take a task's changes back. The browser runs them, with the person's own access to each file. */
+  app.get("/ai/jobs/:id/undo", async (req) => {
+    const user = await requireUser(req);
+    const row = await own(user.id, (req.params as { id: string }).id);
+    if (row.outcome?.undo !== "ready" || !row.outcome.steps) throw new HttpError(409, "There is nothing to undo any more");
+    return { steps: row.outcome.steps, at: row.outcome.at };
+  });
+
+  app.post("/ai/jobs/:id/undone", async (req) => {
+    const user = await requireUser(req);
+    const row = await own(user.id, (req.params as { id: string }).id);
+    if (row.outcome) await db.query("update ai_jobs set outcome = $2::jsonb where id = $1", [row.id, JSON.stringify({ ...row.outcome, undo: "done", steps: null })]);
+    return { ok: true };
+  });
+
+  /** The person has seen how these ended. */
+  app.post("/ai/jobs/seen", async (req) => {
+    const user = await requireUser(req);
+    const { ids } = z.object({ ids: jobIds }).parse(req.body);
+    await db.query("update ai_jobs set seen_at = now() where user_id = $1 and id = any($2::text[]) and seen_at is null", [user.id, ids]);
+    return { ok: true };
+  });
+
+  /** Takes finished tasks off the list, or puts them back. They are deleted later, so a slip can be taken back. */
+  app.post("/ai/jobs/clear", async (req) => {
+    const user = await requireUser(req);
+    const { ids, back } = z.object({ ids: jobIds, back: z.boolean().optional() }).parse(req.body);
+    const rows = await db.query<{ id: string }>(
+      `update ai_jobs set cleared_at = ${back ? "null" : "now()"}, seen_at = coalesce(seen_at, now())
+       where user_id = $1 and id = any($2::text[]) and status not in ('running', 'queued') returning id`,
+      [user.id, ids],
+    );
+    return { cleared: rows.length };
   });
 
   app.delete("/ai/jobs/:id", async (req) => {

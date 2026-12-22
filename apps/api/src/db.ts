@@ -227,6 +227,15 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     create index ai_jobs_user on ai_jobs(user_id, created_at desc);
     create index ai_jobs_active on ai_jobs(status) where status in ('running', 'queued')`,
   },
+  {
+    // What a task changed (with the steps that take it back), and whether the person has seen or cleared it.
+    // Tasks that had already ended count as seen, so an update does not present them all as new.
+    id: "010_ai_job_outcomes",
+    sql: `alter table ai_jobs add column outcome jsonb;
+    alter table ai_jobs add column seen_at timestamptz;
+    alter table ai_jobs add column cleared_at timestamptz;
+    update ai_jobs set seen_at = now() where status in ('done', 'failed', 'stopped')`,
+  },
 ];
 
 export let db: Db;

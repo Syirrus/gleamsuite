@@ -1,9 +1,10 @@
 import type { Cell, Workbook, Worksheet } from "exceljs";
-import { parseCellKey, parseCsv, toCsv, type CellData, type CellRange, type CellStyle, type DataValidation, type SheetTab } from "@gleamsuite/core";
+import { parseCellKey, parseCsv, toCsv, type CellData, type CellRange, type CellStyle, type DataValidation, type SheetPicture, type SheetTab } from "@gleamsuite/core";
 import { DATE_FORMATS, MAX_COLS, formatDate, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { downloadBlob } from "@/lib/api";
+import { asBitmap } from "@/lib/drawings";
 import { dateKind, valueText } from "./format";
-import type { SheetStore } from "./store";
+import { DEFAULT_COL_W, ROW_H, type SheetStore } from "./store";
 
 /** Imports stop here so a huge file cannot freeze the tab or the sync server. */
 const MAX_IMPORT_CELLS = 300_000;
@@ -131,6 +132,7 @@ export const buildXlsx = (store: SheetStore) =>
     getValue: (r, c, id) => store.getValue(r, c, id),
     name: store.collab.file.name,
     dv: store.dv,
+    pictures: store.pictures.toArray(),
     defaults: store.defaults,
     dateKindAt: (r, c, id) => store.dateKindAt(r, c, id),
   });
@@ -141,6 +143,7 @@ export interface XlsxSource {
   sheets: SheetTab[];
   dv?: { forEach: (fn: (rule: DataValidation) => void) => void };
   cols: { forEach: (fn: (width: number, key: string) => void) => void };
+  pictures?: SheetPicture[];
   /** The cell's value; for a formula, its result when known. */
   getValue: (row: number, col: number, sheetId: string) => unknown;
   /** Whether the cell reads as a date; without it only the cell's own format and text are looked at. */
@@ -148,6 +151,58 @@ export interface XlsxSource {
   /** The spreadsheet's own currency and date format, for cells that name none. */
   defaults?: { currency?: string; dateFormat?: string };
   name: string;
+}
+
+/** A picture as Excel can hold it, or null when it cannot be read. */
+async function excelPicture(src: string): Promise<{ data: string; extension: "png" | "jpeg" | "gif" } | null> {
+  try {
+    const res = await fetch(src);
+    if (!res.ok) return null;
+    const blob = await asBitmap(await res.blob());
+    const extension = /png/.test(blob.type) ? "png" : /jpe?g/.test(blob.type) ? "jpeg" : /gif/.test(blob.type) ? "gif" : null;
+    if (!extension) return null;
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    return { data, extension };
+  } catch {
+    return null;
+  }
+}
+
+/** Excel measures inside a cell in these; a pixel is this many. */
+const EMU = 9525;
+/** Sizes, in pixels, of a column and a row in Excel when the file names none. */
+const EXCEL_COL = 64;
+const EXCEL_ROW = 20;
+
+/** Where a picture starts, as Excel counts it: a column and a row, and how far into that cell. */
+function excelSpot(store: XlsxSource, p: SheetPicture) {
+  const tab = store.sheets.find((t) => t.id === p.sheetId);
+  const widths = new Map<number, number>();
+  store.cols.forEach((width, key) => {
+    if (key.startsWith(`${p.sheetId}!`)) widths.set(Number(key.slice(p.sheetId.length + 1)), width);
+  });
+  const along = (at: number, size: (n: number) => number, hidden: number[] | undefined, limit: number) => {
+    let left = at;
+    for (let n = 0; n < limit; n++) {
+      if (hidden?.includes(n)) continue;
+      if (left < size(n)) return { n, part: left / size(n) };
+      left -= size(n);
+    }
+    return { n: limit, part: 0 };
+  };
+  const col = along(p.x, (c) => widths.get(c) ?? DEFAULT_COL_W, tab?.hiddenCols, MAX_COLS - 1);
+  const row = along(p.y, () => ROW_H, tab?.hiddenRows, 100_000);
+  return {
+    nativeCol: col.n,
+    nativeColOff: Math.round(col.part * (widths.get(col.n) ?? EXCEL_COL) * EMU),
+    nativeRow: row.n,
+    nativeRowOff: Math.round(row.part * EXCEL_ROW * EMU),
+  };
 }
 
 export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; filename: string }> {
@@ -230,6 +285,16 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       const numFmt = s.format === "currency" ? moneyFormat(s.currency ?? store.defaults?.currency ?? "USD") : s.format ? NUM_FORMATS[s.format] : undefined;
       if (numFmt && !kind) cell.numFmt = numFmt;
     }
+  }
+  const sheets = new Map(store.sheets.map((t, i) => [t.id, workbook.worksheets[i]]));
+  for (const p of store.pictures ?? []) {
+    const image = await excelPicture(p.src);
+    const sheet = sheets.get(p.sheetId);
+    if (!image || !sheet) continue;
+    const imageId = workbook.addImage({ base64: image.data, extension: image.extension });
+    const spot = excelSpot(store, p);
+    // The library takes this exact form too, though its types only name the rounded one.
+    sheet.addImage(imageId, { tl: spot as unknown as { col: number; row: number }, ext: { width: p.w, height: p.h }, editAs: "oneCell" });
   }
   const buffer = await workbook.xlsx.writeBuffer();
   return { blob: new Blob([buffer as unknown as ArrayBuffer], { type: XLSX_MIME }), filename: `${safeFileName(store.name)}.xlsx` };

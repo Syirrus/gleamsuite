@@ -1,5 +1,5 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
-import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "@gleamsuite/core";
+import { PAPER_MARGINS, PAPER_SIZES, cleanDrawing, cleanPaper, describePaper } from "@gleamsuite/core";
 import { LINE_SPACINGS, MAX_INDENT } from "./extensions";
 import { CellSelection, TableMap, mergeCells, splitCell } from "@tiptap/pm/tables";
 import { EditorState } from "@tiptap/pm/state";
@@ -8,6 +8,7 @@ import { DOMSerializer, Fragment, Slice, type Mark, type Node as PMNode } from "
 import type { Transaction } from "@tiptap/pm/state";
 import type { AIToolCall } from "@gleamsuite/core";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import type { PageSetup } from "./pageSetup";
@@ -315,18 +316,72 @@ export function insertMatching(editor: Editor, tr: Transaction, from: number, to
 
 const blockName = (a: Block, b: Block) => (a.n === b.n ? `block ${a.n}` : `blocks ${a.n}-${b.n}`);
 
-function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
+/** The spot between blocks that the position and block arguments name. */
+function placeFor(base: Base, a: Record<string, unknown>): { at: number; where: string } {
+  let position = String(a.position ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const folded = /^(before|after)(?:_block)?[_:]*(\d+)$/.exec(position);
+  if (folded) {
+    position = `${folded[1]}_block`;
+    a.block ??= Number(folded[2]);
+  } else if (position === "before" || position === "after") position = `${position}_block`;
+  if (position === "start") return { at: 0, where: "at the start" };
+  if (position === "end") return { at: base.doc.content.size, where: "at the end" };
+  if (position === "before_block" || position === "after_block") {
+    // Models often name this argument differently or fold the number into the position.
+    const given = a.block ?? a.block_number ?? a.block_index ?? a.after_block ?? a.before_block ?? a.index ?? a.number;
+    if (given === undefined || given === null) {
+      fail(`block is missing. You sent ${JSON.stringify({ ...a, svg: undefined }).slice(0, 200)}. Add "block": a number from 1 to ${base.blocks.length}.`);
+    }
+    const b = blockAt(base, given);
+    return { at: position === "before_block" ? b.from : b.to, where: `${position === "before_block" ? "before" : "after"} block ${b.n} (${quote(b.text, 28)})` };
+  }
+  return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
+}
+
+function plan(base: Base, call: AIToolCall, page?: PageSetupAccess, source: DrawingSource = unsaved): Step {
   const a = call.arguments;
   switch (call.name) {
+    case "add_drawing": {
+      const drawing = cleanDrawing(a.svg);
+      const alt = drawingWords(a.description);
+      const size = a.width_percent === undefined || a.width_percent === null ? null : Math.round(Number(a.width_percent));
+      if (size !== null && !(size >= 5 && size <= 100)) fail("width_percent must be a number from 5 to 100.");
+      const side = a.placement === undefined || a.placement === null ? null : String(a.placement).toLowerCase().replace("centre", "center");
+      if (side !== null && !["left", "right", "center", "default"].includes(side)) fail("placement must be left, right, center or default.");
+      const align = side === null ? undefined : side === "default" ? null : side;
+      if (a.replace !== undefined && a.replace !== null && Number(a.replace) !== 0) {
+        const n = Number(a.replace);
+        const at = picturePositions(base.doc)[n - 1];
+        if (at === undefined) fail(`replace must be the number of a picture in the document. You sent ${JSON.stringify(a.replace)}.`);
+        return {
+          summary: `Redraw picture ${n} as ${quote(alt, 60)}`,
+          run: (tr) => {
+            const spot = tr.mapping.mapResult(at!, 1);
+            const node = tr.doc.nodeAt(spot.pos);
+            if (spot.deleted || node?.type.name !== "image") fail(`Picture ${n} is removed by another proposed edit.`);
+            tr.setNodeMarkup(spot.pos, undefined, { ...node!.attrs, src: source(drawing), alt, ...(size !== null ? { width: size } : {}), ...(align !== undefined ? { align } : {}) });
+          },
+        };
+      }
+      let { at, where } = { at: 0, where: "at the cursor" };
+      if (String(a.position ?? "").trim().toLowerCase() === "cursor") {
+        // Between blocks: after the one the cursor is in, or in place of an empty line's spot.
+        const b = base.blocks.find((x) => base.selection.to >= x.from && base.selection.to <= x.to);
+        at = !b ? base.doc.content.size : b.text ? b.to : b.from;
+      } else ({ at, where } = placeFor(base, a));
+      return {
+        summary: `Draw ${quote(alt, 60)} ${where}`,
+        run: (tr) => {
+          const type = tr.doc.type.schema.nodes.image ?? fail("This document cannot hold pictures.");
+          // Text flows beside a picture that comes before it, so one at an edge goes ahead of text added at the same spot.
+          const ahead = at === 0 || align === "left" || align === "right";
+          tr.insert(tr.mapping.map(at, ahead ? -1 : 1), type.create({ src: source(drawing), alt, width: size ?? 40, align: align === undefined ? "center" : align }));
+        },
+      };
+    }
     case "insert_content": {
       const md = markdown(a.markdown);
-      let position = String(a.position ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
-      const folded = /^(before|after)(?:_block)?[_:]*(\d+)$/.exec(position);
-      if (folded) {
-        position = `${folded[1]}_block`;
-        a.block ??= Number(folded[2]);
-      } else if (position === "before" || position === "after") position = `${position}_block`;
-      if (position === "cursor") {
+      if (String(a.position ?? "").trim().toLowerCase() === "cursor") {
         const at = base.selection.to;
         return {
           summary: `Insert at the cursor: ${quote(md)}`,
@@ -336,20 +391,7 @@ function plan(base: Base, call: AIToolCall, page?: PageSetupAccess): Step {
           },
         };
       }
-      let at: number;
-      let where: string;
-      if (position === "start") [at, where] = [0, "at the start"];
-      else if (position === "end") [at, where] = [base.doc.content.size, "at the end"];
-      else if (position === "before_block" || position === "after_block") {
-        // Models often name this argument differently or fold the number into the position.
-        const given = a.block ?? a.block_number ?? a.block_index ?? a.after_block ?? a.before_block ?? a.index ?? a.number;
-        if (given === undefined || given === null) {
-          fail(`block is missing. You sent ${JSON.stringify(a).slice(0, 200)}. Add "block": a number from 1 to ${base.blocks.length}.`);
-        }
-        const b = blockAt(base, given);
-        at = position === "before_block" ? b.from : b.to;
-        where = `${position === "before_block" ? "before" : "after"} block ${b.n} (${quote(b.text, 28)})`;
-      } else return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
+      const { at, where } = placeFor(base, a);
       return {
         summary: `Insert ${where}: ${quote(md)}`,
         run: (tr, editor) => {
@@ -774,7 +816,7 @@ function diffBlocks(before: PMNode, after: PMNode, html: (node: PMNode) => strin
 }
 
 /** Connects the editing assistant to a document. */
-export function createDocAgent(editor: Editor, title: () => string, page?: PageSetupAccess): AgentConfig {
+export function createDocAgent(fileId: string, editor: Editor, title: () => string, page?: PageSetupAccess): AgentConfig {
   const snapshot = (): Base => {
     const { from, to } = editor.state.selection;
     return { doc: editor.state.doc, blocks: blocksOf(editor.state.doc), selection: { from, to } };
@@ -811,6 +853,12 @@ export function createDocAgent(editor: Editor, title: () => string, page?: PageS
     },
     imagesLabel: "Show the model the pictures in this document",
     read: (call) => {
+      if (call.name === "read_drawing") {
+        const sources = picturePositions(base.doc).map((pos) => base.doc.nodeAt(pos)?.attrs.src as string | undefined);
+        const n = Number(call.arguments.picture);
+        if (!Number.isInteger(n) || n < 1 || n > sources.length) fail(sources.length ? `picture must be a number from 1 to ${sources.length}.` : "The document has no pictures.");
+        return readDrawing(sources[n - 1]);
+      }
       if (call.name !== "read_document") fail(`Unknown tool "${call.name}".`);
       if (!base.blocks.length) return "(The document is empty.)";
       const first = call.arguments.first_block === undefined ? base.blocks[0]! : blockAt(base, call.arguments.first_block, "first_block");
@@ -848,12 +896,13 @@ export function createDocAgent(editor: Editor, title: () => string, page?: PageS
         view: React.createElement(DocAgentPreview, { blocks: diffBlocks(base.doc, tr.doc, html) }),
       };
     },
-    apply: (calls) => {
+    apply: async (calls) => {
+      const source = hasDrawing(calls) ? await saveDrawings(fileId, calls) : unsaved;
       // Positions were worked out against the document the assistant read.
       if (!editor.state.doc.eq(base.doc)) {
         fail("The document changed after the assistant read it. Ask again so it works from the current text.");
       }
-      const steps = calls.map((call) => plan(base, call, page));
+      const steps = calls.map((call) => plan(base, call, page, source));
       const tr = editor.state.tr;
       for (const step of steps) step.run(tr, editor);
       if (tr.docChanged) editor.view.dispatch(tr.scrollIntoView());

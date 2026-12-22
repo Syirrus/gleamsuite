@@ -7,6 +7,7 @@ import { matchesRule, type Display } from "./format";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
 import { ChevronDown, ListFilter } from "lucide-react";
 import { ChartLayer } from "./Charts";
+import { PictureLayer } from "./Pictures";
 import { CellPopup, type PopupTarget } from "./CellPopup";
 
 interface View {
@@ -458,6 +459,7 @@ export function Grid({ store }: { store: SheetStore }) {
           <CellLayer store={store} view={view} metrics={metrics} onPopup={openPopup} />
           <Overlay store={store} metrics={metrics} fillPreview={fillPreview} onFillStart={startFill} />
           <ChartLayer store={store} />
+          <PictureLayer store={store} />
         </div>
       </div>
     </div>

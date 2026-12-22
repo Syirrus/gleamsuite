@@ -1,6 +1,7 @@
-import { parseCellKey, type AIToolCall, type CellRange, type CellStyle } from "@gleamsuite/core";
+import { cleanDrawing, parseCellKey, type AIToolCall, type CellRange, type CellStyle, type SheetPicture } from "@gleamsuite/core";
 import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { valueText } from "./format";
@@ -85,9 +86,24 @@ interface Step {
   run: (store: SheetStore) => void;
   /** Raw values the step writes, when it is a plain write; lets the result be shown before it is applied. */
   writes?: { sheetId: string; row: number; col: number; value: string }[];
+  /** A drawing the step adds, to show before it is applied. */
+  drawing?: { src: string; alt: string };
 }
 
-function plan(call: AIToolCall, store: SheetStore, active: string): Step {
+/** A picture on the tab the user is on, by the number it is listed under. */
+function pictureAt(store: SheetStore, sheetId: string, value: unknown, what = "picture"): { picture: SheetPicture; n: number } {
+  const list = store.picturesOn(sheetId);
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > list.length) fail(list.length ? `${what} must be a number from 1 to ${list.length}.` : "This tab has no pictures.");
+  return { picture: list[n - 1]!, n };
+}
+
+const pictureWidth = (value: unknown): number => {
+  const w = Math.round(Number(value));
+  return w >= 24 && w <= 2000 ? w : fail("width must be a number of pixels from 24 to 2000.");
+};
+
+function plan(call: AIToolCall, store: SheetStore, active: string, source: DrawingSource = unsaved): Step {
   const a = call.arguments;
   switch (call.name) {
     case "set_cells": {
@@ -214,6 +230,48 @@ function plan(call: AIToolCall, store: SheetStore, active: string): Step {
       return {
         summary: `Add a ${type} chart of ${rangeToA1(target)}${title ? ` titled ${quote(title)}` : ""}`,
         run: (store) => store.addChartFor(type as "bar" | "line" | "pie", target, title),
+      };
+    }
+    case "add_drawing": {
+      const made = cleanDrawing(a.svg);
+      const alt = drawingWords(a.description);
+      const src = source(made);
+      const given = a.width === undefined || a.width === null ? null : pictureWidth(a.width);
+      const high = (w: number) => Math.max(1, Math.round((w * made.height) / made.width));
+      if (a.replace !== undefined && a.replace !== null && Number(a.replace) !== 0) {
+        const { picture, n } = pictureAt(store, active, a.replace, "replace");
+        const w = given ?? picture.w;
+        return {
+          summary: `Redraw picture ${n} as "${quote(alt)}"`,
+          run: (store) => store.updatePicture(picture.id, { src, alt, w, h: high(w) }),
+          drawing: { src, alt },
+        };
+      }
+      const at = cell(splitTab(a.cell).cells);
+      const w = given ?? 240;
+      return {
+        summary: `Draw "${quote(alt)}" at ${refToA1(at.row, at.col)}`,
+        run: (store) => store.addPicture({ ...store.cornerOf(at.row, at.col), src, alt, w, h: high(w) }),
+        drawing: { src, alt },
+      };
+    }
+    case "change_picture": {
+      const { picture, n } = pictureAt(store, active, a.picture);
+      const name = `picture ${n}${picture.alt ? ` ("${quote(picture.alt)}")` : ""}`;
+      if (a.remove === true) return { summary: `Remove ${name}`, run: (store) => store.removePicture(picture.id) };
+      const at = typeof a.cell === "string" && a.cell.trim() ? cell(splitTab(a.cell).cells) : null;
+      const w = a.width === undefined || a.width === null ? null : pictureWidth(a.width);
+      const alt = typeof a.description === "string" && a.description.trim() ? drawingWords(a.description) : null;
+      const parts = [at && `move to ${refToA1(at.row, at.col)}`, w && `make ${w} pixels wide`, alt && `describe as "${quote(alt)}"`].filter(Boolean);
+      if (!parts.length) fail("Nothing to change: give cell, width, description or remove.");
+      return {
+        summary: `${name[0]!.toUpperCase()}${name.slice(1)}: ${parts.join(", ")}`,
+        run: (store) =>
+          store.updatePicture(picture.id, {
+            ...(at ? store.cornerOf(at.row, at.col) : {}),
+            ...(w ? { w, h: Math.max(1, Math.round((w * picture.h) / picture.w)) } : {}),
+            ...(alt ? { alt } : {}),
+          }),
       };
     }
     case "set_column_width": {
@@ -512,7 +570,12 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
   const tabs = store.sheets.map((t) => {
     const used = store.usedRange(t.id);
     const mark = t.id === active ? " (the tab the user is on)" : "";
-    if (!used) return `- ${t.name}${mark}: empty`;
+    const pictures = store.picturesOn(t.id).map((p, i) => {
+      const at = t.id === store.activeSheet ? store.cellAt(p.x, p.y) : null;
+      return `picture ${i + 1}${p.alt ? ` ${quote(p.alt)}` : ""}${at ? ` at ${refToA1(at.row, at.col)}` : ""}, ${p.w}×${p.h} pixels`;
+    });
+    const shown = pictures.length ? `. Pictures: ${pictures.join("; ")}` : "";
+    if (!used) return `- ${t.name}${mark}: ${pictures.length ? "no cells filled" : "empty"}${shown}`;
     const headers: string[] = [];
     for (let c = used.c1; c <= Math.min(used.c2, used.c1 + 14); c++) {
       const h = store.display(used.r1, c, t.id).text;
@@ -526,7 +589,7 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
       t.color ? `tab colour ${t.color}` : "",
       t.filter ? `filter on ${rangeToA1(t.filter.range)}${Object.keys(t.filter.hide).length ? ` hiding ${Object.entries(t.filter.hide).map(([c, v]) => `${v.map((x) => quote(x || "(blank)")).join(", ")} in ${colToName(Number(c))}`).join("; ")}` : ""}` : "",
     ].filter(Boolean);
-    return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}`;
+    return `- ${t.name}${mark}: cells ${rangeToA1(used)}, ${lines(formulas.get(t.id) ?? 0, "formula")}${bad ? `, ${bad} showing an error` : ""}${notes.length ? `, ${notes.join(", ")}` : ""}. Row ${used.r1 + 1}: ${headers.join(", ") || "(empty)"}${shown}`;
   });
   const out = [`Tabs in this file:\n${tabs.join("\n")}`];
   if (store.defaults.currency || store.defaults.dateFormat || store.defaults.numbers)
@@ -619,6 +682,8 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       switch (call.name) {
         case "read_workbook":
           return workbookMap(store, sheetId);
+        case "read_drawing":
+          return readDrawing(pictureAt(store, sheetId, call.arguments.picture).picture.src);
         case "trace_cell":
           return traceCell(store, sheetId, call);
         case "test_formula":
@@ -703,13 +768,14 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
         .join("\n\n");
       return {
         text,
-        view: React.createElement(SheetAgentPreview, { cells: changed.slice(0, 200), more: Math.max(0, changed.length - 200), other }),
+        view: React.createElement(SheetAgentPreview, { drawings: steps.flatMap((s) => (s.drawing ? [s.drawing] : [])), cells: changed.slice(0, 200), more: Math.max(0, changed.length - 200), other }),
       };
     },
-    apply: (calls) => {
+    apply: async (calls) => {
+      const source = hasDrawing(calls) ? await saveDrawings(store.collab.fileId, calls) : unsaved;
       // Back to the tab the request was made on first: some steps read that tab's rules and filter as they are planned.
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);
-      const steps = calls.map((call) => plan(call, store, sheetId));
+      const steps = calls.map((call) => plan(call, store, sheetId, source));
       store.batch(() => steps.forEach((step) => step.run(store)));
       store.focusGrid();
     },

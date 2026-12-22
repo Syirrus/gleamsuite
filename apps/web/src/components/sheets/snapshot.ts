@@ -149,6 +149,12 @@ export async function sheetImage(store: SheetStore): Promise<string | null> {
   // Charts float above the cells; their place is read from the page.
   const origin = grid.getBoundingClientRect();
   for (const figure of Array.from(grid.querySelectorAll<HTMLElement>("figure"))) {
+    const picture = figure.querySelector<HTMLImageElement>("img");
+    if (picture) {
+      const at = picture.getBoundingClientRect();
+      if (picture.complete && picture.naturalWidth) ctx.drawImage(picture, (at.left - origin.left) / zoom, (at.top - origin.top) / zoom, at.width / zoom, at.height / zoom);
+      continue;
+    }
     const svg = figure.querySelector<SVGSVGElement>("svg[role=img]");
     const box = figure.getBoundingClientRect();
     const fx = (box.left - origin.left) / zoom;

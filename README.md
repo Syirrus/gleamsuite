@@ -15,11 +15,11 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 | --- | --- |
 | **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, starred files, templates, version history, full-text search over names and document contents, filters, per-user storage quotas |
 | **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
-| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, filters, frozen rows, dropdown cells and data validation, charts, conditional formatting, pivot tables, CSV and XLSX import/export |
+| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, filters, frozen rows, dropdown cells and data validation, charts, pictures, conditional formatting, pivot tables, CSV and XLSX import/export |
 | **Slides** | Drag-and-drop canvas with rotation, layouts, themes and a master slide, images/video/audio, slide transitions, presenter view with notes and timer, PPTX export, print to PDF |
 | **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
 | **Sharing** | Owner / Editor / Commenter / Viewer roles, inherited from folders; share links with optional password and expiry |
-| **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; an assistant in Docs, Sheets, Slides and Drive that edits from a plain request and shows its changes before applying them, including finding and fixing broken formulas across tabs; per-user token usage |
+| **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; an assistant in Docs, Sheets, Slides and Drive that edits from a plain request and shows its changes before applying them, including finding and fixing broken formulas across tabs and drawing clip art; per-user token usage |
 | **Branding** | Workspace name and header logo (SVG/PNG/JPG, separate dark-mode logo) from a settings page |
 
 ## Quick start with Docker
@@ -94,7 +94,11 @@ In Docs, **File > Translate into a linked document** makes a copy beside the ori
 
 ## Working with several files in Drive
 
-Tick the box beside files or folders (or the box in the header for all of them) to **Move to** a folder, **Cut** or **Copy** them and **Paste here** in another folder, or **Move to trash**. In the trash, ticked items can be restored or deleted for good. Folders cannot be copied yet.
+Select files and folders as in a file manager: tick the boxes, or click one and Shift + click another for everything in between, or Ctrl + click (⌘ + click on a Mac) to add one at a time. Then drag any of them to a folder, to a folder in the path at the top or to the Trash, and they all go along. After a move to a folder, **Undo** in the message at the bottom puts them back; what went to the Trash can be restored from there.
+
+Right-click a file, a folder, several selected items or the empty space for a short menu: open, cut, copy, paste, select all, rename and move to trash, with the rest under **More…**. The usual keys work too: Ctrl + A, X, C and V (⌘ on a Mac), F2 to rename, Delete (⌘ + ⌫ on a Mac) for the trash and Esc to let go of the selection. Inside documents and text boxes the browser's own menu stays, with its spelling suggestions.
+
+The same actions sit above the list while items are ticked: **Move to** a folder, **Cut** or **Copy** them and **Paste here** in another folder, or **Move to trash**. In the trash, ticked items can be restored or deleted for good. Folders cannot be copied yet.
 
 ## Spell checking
 
@@ -135,12 +139,32 @@ An admin can connect a mail server (SMTP) in **Settings > Mail**, or set `SMTP_U
 
 GleamSuite only sends mail. It has no inbox.
 
+## Adding messages while the assistant works
+
+You can keep typing while the assistant is busy, in Drive, My Search, Docs, Sheets and Slides alike.
+
+- **Enter queues** the message. It waits above the box and starts by itself, as its own request, when the work before it is done. Until then you can edit it, remove it or press **Send now**.
+- **Send now** (or Ctrl + Enter, ⌘ + Enter on a Mac) hands it to the assistant at its next step, without stopping the work. The assistant says how it takes it: worked into what it is doing, or up next as its own request. When it is just finishing an answer, the message starts right after. In simple mode it is always worked in.
+- The queue holds while changes wait for your approval or the assistant has asked you something, because a new request would replace them. After **Stop** or a failure it is paused until you press **Continue**.
+- The queue carries on when you close the panel or move to another screen. In Docs, Sheets and Slides it comes back with the task after a reload; in Drive and My Search a reload ends the task and its queue.
+
+## Drawings and clip art
+
+Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "create a cat and a mouse and place this on the left side of the slide, underneath the title", "put a cheerful cupcake at the top right of the flyer", "draw a fruit basket next to the table". From Drive you can ask for a new file with a drawing in it.
+
+- **You see it first.** The drawing is shown with the other proposed changes and is added when you apply them. Some AI services send a drawing piece by piece, and then you can watch it take shape; others send it whole at the end.
+- **It can be changed.** "Make the cat orange" or "give the mouse some cheese" redraws the picture in place, at the same size. This works for drawings the assistant made and other SVG pictures, not for photos.
+- **After that it is a picture like any other:** move it, resize it, delete it. Downloads to PowerPoint, Word and Excel include it.
+- **No image service is needed.** The AI model writes the drawing itself as an SVG, a picture made of shapes, so it suits clip art, icons and simple scenes, not photos. How good it looks depends on the model.
+- **Give a local model room.** Load it with a context of 32,000 tokens or more; with 8,000 it may run out before the drawing is finished.
+- **Drawings are made safe.** Only shapes, colors and text are kept. Scripts, links and anything loaded from elsewhere are removed before a drawing is shown or saved.
+
 ## The assistant in Drive
 
 **Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "which of these photos have cats? Move them into a folder called Cats").
 
 - **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations and plain text files, with their comments and saved versions. It can look at pictures (JPG, PNG, GIF, WebP and others) and say what each one shows, if the AI model can see images: the connection test in **Settings > AI** shows whether it can. PDFs and Office uploads cannot be read.
-- **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. **Undo assistant changes** takes the last batch back.
+- **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
 - It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
 Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it.
@@ -297,7 +321,7 @@ Honest scope for 0.1, so you know what you are forking:
 - **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
 - **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
 - **Docs headers, footers and page numbers** show once on screen (a document is one long page). In print they repeat on every page in Chrome and Edge; other browsers print them once. Word files always carry them.
-- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts). A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Numbers, currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language unless the spreadsheet sets a number style there; with the decimal-comma style a typed `12,50` is a number, while formulas keep the decimal point and comma separators (`=SUM(A1,1.5)`). Month names are English.
+- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts; adding, moving and deleting pictures can be undone). Printing a sheet leaves out charts and pictures. A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Numbers, currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language unless the spreadsheet sets a number style there; with the decimal-comma style a typed `12,50` is a number, while formulas keep the decimal point and comma separators (`=SUM(A1,1.5)`). Month names are English.
 - **Slides**: transitions (fade, slide in) play when presenting and are not written into PowerPoint files; collaborators see a moved element when the drag ends, not during it.
 - **Comment emails** go to people who are mentioned or who took part in a thread, and only when outgoing mail is set up.
 - **Auth** is email and password. There is no SSO, two-step verification or email verification.

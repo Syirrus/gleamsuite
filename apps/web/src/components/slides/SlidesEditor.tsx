@@ -632,7 +632,7 @@ export default function SlidesEditor({ id }: { id: string }) {
     };
   });
   const agent = React.useMemo(
-    () => (doc && canEdit ? createSlideAgent(doc, () => agentState.current, (id) => agentApplied.current(id)) : undefined),
+    () => (doc && canEdit ? createSlideAgent(id, doc, () => agentState.current, (id) => agentApplied.current(id)) : undefined),
     [doc, canEdit],
   );
 

@@ -223,6 +223,30 @@ button {
 .gs-collapse { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.28s ease; }
 .gs-collapse.gs-open { grid-template-rows: 1fr; }
 .gs-collapse > div { min-height: 0; overflow: hidden; }
+/* Messages waiting behind the assistant's work. The tray slides out from behind the box; a row unfolds as it joins and
+   folds away as it leaves; one that goes into the work rises into the conversation. All run once, on opacity and
+   transform, with only the short fold touching layout. */
+@keyframes gs-queue-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes gs-row-in {
+  from { grid-template-rows: 0fr; opacity: 0; transform: translateY(8px); }
+  to { grid-template-rows: 1fr; opacity: 1; transform: none; }
+}
+@keyframes gs-row-out {
+  from { grid-template-rows: 1fr; opacity: 1; transform: none; }
+  to { grid-template-rows: 0fr; opacity: 0; transform: translateY(-10px); }
+}
+@keyframes gs-added-in {
+  from { opacity: 0; transform: translateY(22px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.gs-queue { animation: gs-queue-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.gs-queue-row { display: grid; grid-template-rows: 1fr; animation: gs-row-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.gs-queue-row > div { min-height: 0; overflow: hidden; }
+.gs-queue-row.gs-leave { animation: gs-row-out 0.2s ease-in both; }
+.gs-added { animation: gs-added-in 0.36s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .gs-fade-top { mask-image: linear-gradient(to bottom, transparent 0, #000 1.25rem); }
 /* Assistant replies: formatted text, with each newly written stretch fading in. */
 @keyframes gs-md-in {
@@ -439,7 +463,8 @@ button {
   .gs-dock, .gs-float, .gs-dock::after, .gs-float::after,
   :is(.gs-dock, .gs-float) > aside, :is(.gs-dock, .gs-float) > aside > * { animation: none !important; }
   .gs-shimmer { animation: none; background: none; color: var(--text); }
-  .gs-skeleton, .gs-wall-in, .gs-mention { animation: none; }
+  .gs-skeleton, .gs-wall-in, .gs-mention, .gs-queue, .gs-queue-row, .gs-queue-row.gs-leave, .gs-added { animation: none; }
+  .gs-queue-row.gs-leave { display: none; }
   .gs-collapse { transition: none; }
 }
 

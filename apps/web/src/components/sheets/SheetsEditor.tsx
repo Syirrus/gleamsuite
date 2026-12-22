@@ -1,12 +1,12 @@
 "use client";
 import { copyText } from "@/lib/clipboard";
 import * as React from "react";
-import { ChartColumn, ChartLine, ChartPie, Download, Globe, Paintbrush, PanelTop, Printer, Table2, Upload } from "lucide-react";
+import { ChartColumn, ChartLine, ChartPie, Download, Globe, ImagePlus, Paintbrush, PanelTop, Printer, Table2, Upload } from "lucide-react";
 import { extractFormula, type AITaskDef } from "@gleamsuite/core";
 import { parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
-import { errorMessage } from "@/lib/api";
+import { errorMessage, uploadMedia } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
@@ -27,6 +27,21 @@ import { rangeSize, SheetStore, useTopic } from "./store";
 import { sampleForAI } from "./aiSample";
 import "./sheets.css";
 import { useFileActions } from "@/components/editor/fileActions";
+
+/** A picture file's own size. */
+async function createImageSize(file: File): Promise<{ w: number; h: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return { w: img.naturalWidth || 240, h: img.naturalHeight || 240 };
+  } catch {
+    throw new Error("This picture cannot be shown.");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 function SheetBody({ store }: { store: SheetStore }) {
   useTopic(store, "layout");
@@ -51,6 +66,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | "page" | null>(null);
   const [pendingCsv, setPendingCsv] = React.useState<{ name: string; text: string } | null>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
+  const pictureInput = React.useRef<HTMLInputElement>(null);
   /** Cell the AI answer goes into: the active cell when the request was sent. */
   const aiTarget = React.useRef<{ sheetId: string; row: number; col: number } | null>(null);
 
@@ -129,6 +145,19 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       return;
     }
     store.addChart(type);
+  };
+
+  /** Puts a picture from this computer on the sheet, its corner on the active cell. */
+  const insertPicture = async (file: File) => {
+    if (!store) return;
+    try {
+      const size = await createImageSize(file);
+      const src = await uploadMedia(fileId, file);
+      const w = Math.min(320, size.w);
+      store.addPicture({ ...store.cornerOf(store.anchor.row, store.anchor.col), src, alt: file.name.replace(/\.[^.]+$/, ""), w, h: Math.max(1, Math.round((w * size.h) / size.w)) });
+    } catch (err) {
+      toast(`Could not add ${file.name}: ${errorMessage(err)}`, "error");
+    }
   };
 
   const comments: CommentsConfig = {
@@ -234,6 +263,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },
     { label: "Line chart", icon: <ChartLine size={15} />, disabled: readOnly, onSelect: () => insertChart("line") },
     { label: "Pie chart", icon: <ChartPie size={15} />, disabled: readOnly, onSelect: () => insertChart("pie") },
+    { label: "Picture", icon: <ImagePlus size={15} />, separator: true, disabled: readOnly, onSelect: () => pictureInput.current?.click() },
     { label: "Pivot table", icon: <Table2 size={15} />, separator: true, onSelect: () => setDialog("pivot") },
   ];
   const formatItems: MenuItem[] = [
@@ -249,6 +279,17 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       <Menu trigger={<Button variant="ghost" size="sm">Format</Button>} items={formatItems} />
       <DataToolsMenus store={store} />
       {fileActions.dialogs}
+      <input
+        ref={pictureInput}
+        type="file"
+        hidden
+        accept="image/*"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void insertPicture(file);
+        }}
+      />
       <input
         ref={fileInput}
         type="file"

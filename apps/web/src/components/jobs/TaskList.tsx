@@ -1,18 +1,23 @@
 "use client";
 import * as React from "react";
 import { Bell, BellOff, Check, ChevronDown, ListChecks, Pause, Square, X } from "lucide-react";
-import type { AIContextGauge, AIHeldReason } from "@gleamsuite/core";
+import { useRouter } from "next/navigation";
+import { fileHref, pastChange, type AIContextGauge, type AIHeldReason } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
-import { ACTIVE, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
+import { ACTIVE, FINISHED, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
 import { ago } from "@/components/assistant/recentSearches";
 import { useJobs } from "./JobsHost";
+import { UndoTask } from "./UndoTask";
 import { FlipNumber } from "@/components/editor/FlipNumber";
 
 /*
  * The task list: what the assistant is doing for the person, everywhere. In the sidebar under Trash on a wide
  * screen; elsewhere a pill in the corner that opens the same list. Each task is one line with a status dot; a tap
  * opens what it is doing, how fast and how much of the model it takes, and the buttons to act on it.
+ *
+ * A finished task is a record: what was asked, what it changed, and Undo for those changes. Finished tasks fold into
+ * one line; only those that ended while the person was elsewhere stay in view, until they were opened.
  */
 
 const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(Math.round(n)));
@@ -68,8 +73,21 @@ const HELD: Record<AIHeldReason, string> = {
   always: "Auto-apply is on, but this waits for you: new files and changes in Drive are always checked by a person first.",
 };
 
+/** How a task ended, in a few words: what it changed, or that it only answered. */
+function ending(row: TaskRow): string {
+  const o = row.outcome;
+  if (o?.undo === "done") return "Undone";
+  if (o?.file && o.count === 1) return `Created “${o.file.name}”`;
+  if (o && row.status === "done") return o.count === 1 && o.did[0] ? pastChange(o.did[0]) : `Made ${o.count} changes`;
+  return WORD[row.status];
+}
+
+/** Changes listed on an opened task before "and 3 more". */
+const DID_SHOWN = 5;
+
 function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onToggle: () => void }) {
   const jobs = useJobs();
+  const router = useRouter();
   const toast = useToast();
   const [answer, setAnswer] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -89,7 +107,12 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
   const pct = room ? Math.min(100, (row.context / room) * 100) : 0;
   const elsewhere = !row.local && !!row.holder;
   const when = going && live.seconds ? clock(live.seconds) : ago(new Date(row.updatedAt).getTime());
-  const sub = going ? (live.phase || WORD[row.status]) : row.status === "review" && live.staged ? `${live.staged} ${live.staged === 1 ? "change" : "changes"} to review` : WORD[row.status];
+  const state = going ? (live.phase || WORD[row.status]) : row.status === "review" && live.staged ? `${live.staged} ${live.staged === 1 ? "change" : "changes"} to review` : ending(row);
+  // Where it was asked, unless the line already says what became of it in Drive: the sidebar has little room.
+  const sub = row.module === "drive" && (row.status === "review" || row.outcome) ? state : `${row.title} · ${state}`;
+  const finished = FINISHED.includes(row.status);
+  const { outcome } = row;
+  const made = outcome?.undo === "done" ? null : outcome?.file;
   const canResume = !row.local && row.resumable && row.module !== "drive" && (row.status === "paused" || (elsewhere && row.status !== "done" && row.status !== "failed"));
   const ask = row.status === "asking" ? live.question : null;
   const send = (text: string) => act(async () => {
@@ -100,19 +123,44 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
 
   return (
     <li className={cn("rounded-lg transition-colors", open ? "bg-surface-2/70" : "hover:bg-surface-2/60")}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left">
-        <StatusDot status={row.status} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium leading-tight">{row.title}</span>
-          <span className={cn("block truncate text-[11px] leading-tight", NEEDS_YOU.includes(row.status) || row.status === "paused" ? "text-amber-700 dark:text-amber-400" : "text-muted")}>{sub}</span>
+      <button
+        type="button"
+        onClick={(e) => {
+          const item = e.currentTarget.parentElement;
+          // Once it has unfolded, all of it is brought into the list's visible part.
+          if (!open) setTimeout(() => item?.scrollIntoView({ block: "nearest" }), 300);
+          onToggle();
+        }}
+        aria-expanded={open}
+        className="flex w-full items-start gap-2.5 px-2.5 py-2 text-left"
+      >
+        <span className="flex h-4 shrink-0 items-center">
+          <StatusDot status={row.status} className={row.status === "done" && row.seen ? "text-muted" : undefined} />
         </span>
-        <span className="shrink-0 text-[11px] tabular-nums text-muted">{when}</span>
+        <span className="min-w-0 flex-1">
+          <span className={cn("break-words text-[13px] font-medium leading-[1.3]", open ? "line-clamp-6" : "line-clamp-2")}>{row.request || row.title}</span>
+          <span className="mt-0.5 flex items-baseline gap-2 text-[11px] leading-tight">
+            <span className={cn("min-w-0 flex-1 truncate", NEEDS_YOU.includes(row.status) || row.status === "paused" ? "text-amber-700 dark:text-amber-400" : "text-muted")}>{sub}</span>
+            <span className="shrink-0 tabular-nums text-muted">{when}</span>
+          </span>
+        </span>
       </button>
       <div className={cn("gs-collapse", open && "gs-open")}>
         <div>
           <div className="space-y-2.5 px-2.5 pb-2.5 pl-7 text-xs">
-            {row.request && <p className="line-clamp-2 text-muted">“{row.request}”</p>}
-            {(going || live.rate || row.context > 0) && (
+            {outcome && (
+              <ul className={cn("space-y-1", outcome.undo === "done" && "text-muted line-through")}>
+                {outcome.did.slice(0, DID_SHOWN).map((d, i) => (
+                  <li key={i} className="flex gap-1.5">
+                    <Check aria-hidden size={11} strokeWidth={2.5} className="mt-[3px] shrink-0 text-muted" />
+                    <span className="line-clamp-3 min-w-0 break-words">{pastChange(d)}</span>
+                  </li>
+                ))}
+                {outcome.count > DID_SHOWN && <li className="pl-[17px] text-muted">and {outcome.count - DID_SHOWN} more</li>}
+              </ul>
+            )}
+            {row.status === "done" && !outcome && <p className="text-muted">It answered and changed nothing.</p>}
+            {!finished && (going || live.rate || row.context > 0) && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2 whitespace-nowrap tabular-nums text-muted">
                   {live.rate ? (
@@ -177,9 +225,11 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
                 </form>
               </div>
             )}
-            <div className="flex flex-wrap gap-1">
-              {(row.href || row.module === "drive") && (
-                <Action onClick={() => jobs?.open(row)}>{row.status === "review" ? "Review" : "Open"}</Action>
+            <UndoTask id={row.id}>
+              {made ? (
+                <Action onClick={() => router.push(fileHref(made))}>Open {made.kind === "doc" ? "document" : made.kind === "sheet" ? "spreadsheet" : "presentation"}</Action>
+              ) : (
+                (row.href || row.module === "drive") && <Action onClick={() => jobs?.open(row)}>{row.status === "review" ? "Review" : "Open"}</Action>
               )}
               {going && !row.status.startsWith("paused") && (
                 <Action disabled={busy} onClick={() => void act(() => jobs?.stop(row))}>
@@ -193,10 +243,10 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
               )}
               {!going && !(row.local && NEEDS_YOU.includes(row.status)) && (
                 <Action disabled={busy} onClick={() => void act(() => jobs?.dismiss(row))}>
-                  Dismiss
+                  {finished ? "Remove" : "Dismiss"}
                 </Action>
               )}
-            </div>
+            </UndoTask>
           </div>
         </div>
       </div>
@@ -221,7 +271,9 @@ function Action({ children, onClick, disabled, primary }: { children: React.Reac
 }
 
 /** The list itself, the same in the sidebar and in the pill's sheet. */
-function TaskListBody({ rows, limit }: { rows: TaskRow[]; limit?: number }) {
+function TaskListBody({ rows }: { rows: TaskRow[] }) {
+  const jobs = useJobs();
+  const toast = useToast();
   const { list } = useTasks();
   // Until the person opens or folds a task, the first one waiting on them is open, so its question shows at once.
   const [picked, setPicked] = React.useState<string | null | undefined>(undefined);
@@ -229,9 +281,21 @@ function TaskListBody({ rows, limit }: { rows: TaskRow[]; limit?: number }) {
   React.useEffect(() => setPicked(undefined), [waiting]);
   const openId = picked === undefined ? waiting : picked;
   const [all, setAll] = React.useState(false);
-  // Folding only ever hides finished tasks: everything still going or waiting on the person stays in view.
-  const keep = limit ? Math.max(limit, rows.filter((r) => ACTIVE.includes(r.status)).length) : rows.length;
-  const shown = all ? rows : rows.slice(0, keep);
+  const active = rows.filter((r) => ACTIVE.includes(r.status));
+  const finished = rows.filter((r) => FINISHED.includes(r.status));
+  // An opened task stays where it is until it is closed again: only then does it count as seen and fold away.
+  const shown = all ? finished : finished.filter((r) => !r.seen || r.id === openId);
+  const pick = (id: string) => {
+    if (openId && finished.some((r) => r.id === openId)) jobs?.seen([openId]);
+    setPicked(openId === id ? null : id);
+  };
+  const items = (of: TaskRow[]) => (
+    <ul className="space-y-0.5">
+      {of.map((r) => (
+        <TaskItem key={r.id} row={r} open={openId === r.id} onToggle={() => pick(r.id)} />
+      ))}
+    </ul>
+  );
   return (
     <div className="space-y-2">
       {list && (list.bucket.running > 0 || list.bucket.queued > 0 || list.pool) && (
@@ -240,19 +304,32 @@ function TaskListBody({ rows, limit }: { rows: TaskRow[]; limit?: number }) {
           {list.pool && <Gauge label="Server" gauge={list.pool} title="How much of the model everyone's running tasks take, out of the server's pool" />}
         </div>
       )}
-      {rows.length === 0 ? (
-        <p className="px-2.5 py-1 text-xs text-muted">Nothing running. Ask the assistant for something long and carry on; it shows up here.</p>
-      ) : (
-        <ul className="space-y-0.5">
-          {shown.map((r) => (
-            <TaskItem key={r.id} row={r} open={openId === r.id} onToggle={() => setPicked(openId === r.id ? null : r.id)} />
-          ))}
-        </ul>
-      )}
-      {rows.length > keep && (
-        <button type="button" onClick={() => setAll(!all)} className="px-2.5 text-xs font-medium text-muted hover:text-text">
-          {all ? "Show fewer" : `Show all ${rows.length}`}
-        </button>
+      {rows.length === 0 && <p className="px-2.5 py-1 text-xs text-muted">Nothing running. Ask the assistant for something long and carry on; it shows up here.</p>}
+      {active.length > 0 && items(active)}
+      {finished.length > 0 && (
+        <section aria-label="Finished tasks">
+          <div className="flex items-center pr-1 text-xs font-medium text-muted">
+            <button
+              type="button"
+              onClick={() => setAll(!all)}
+              aria-expanded={all}
+              title="What the assistant has done in the last 7 days"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left hover:text-text"
+            >
+              <ChevronDown size={13} className={cn("shrink-0 transition-transform duration-200", !all && "-rotate-90")} />
+              Finished <span className="tabular-nums">{finished.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void jobs?.clear(finished).catch((err) => toast(errorMessage(err), "error"))}
+              title="Takes finished tasks off this list. Your files and searches stay as they are."
+              className="rounded-md px-2 py-1.5 hover:bg-surface-2 hover:text-text"
+            >
+              Clear
+            </button>
+          </div>
+          {shown.length > 0 && items(shown)}
+        </section>
       )}
     </div>
   );
@@ -359,7 +436,7 @@ export function TasksSection() {
       <div className={cn("gs-collapse", open && "gs-open")}>
         <div>
           <div className="max-h-[45vh] overflow-y-auto pb-1 pt-1">
-            <TaskListBody rows={rows} limit={6} />
+            <TaskListBody rows={rows} />
           </div>
         </div>
       </div>

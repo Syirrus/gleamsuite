@@ -882,7 +882,8 @@ export async function aiRoutes(app: FastifyInstance) {
             ]),
           )
           .min(1)
-          .max(90),
+          // A request with messages added to it on the way runs for more steps than a plain one.
+          .max(200),
       })
       .parse(req.body);
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");

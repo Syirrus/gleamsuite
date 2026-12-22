@@ -151,7 +151,11 @@ export class OpenAICompatibleProvider implements AIProvider {
             const index = typeof part.index === "number" ? part.index : pending.size;
             const slot = pending.get(index) ?? { id: "", name: "", args: "" };
             if (part.id) slot.id = part.id;
-            if (part.function?.name) slot.name += part.function.name;
+            if (part.function?.name) {
+              slot.name += part.function.name;
+              // Some servers name the tool at once but send its arguments whole at the end, so the name goes out on its own.
+              if (!part.function.arguments) yield { type: "tool_delta", name: slot.name, text: "" };
+            }
             if (typeof part.function?.arguments === "string") {
               slot.args += part.function.arguments;
               if (part.function.arguments) yield { type: "tool_delta", name: slot.name, text: part.function.arguments };

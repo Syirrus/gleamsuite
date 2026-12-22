@@ -1,3 +1,4 @@
+import { asBitmap } from "@/lib/drawings";
 import { SLIDE_H, SLIDE_W, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import {
   LINE_HEIGHT, TEXT_PAD_X, hasText, isNoColor, isShape, resolveFill, resolveText, toHex6, type SlideData,
@@ -25,7 +26,7 @@ async function fetchDataUrl(src: string): Promise<{ data: string; mime: string }
   try {
     const res = await fetch(new URL(src, window.location.href).href, { credentials: "same-origin" });
     if (!res.ok) return null;
-    const blob = await res.blob();
+    const blob = await asBitmap(await res.blob());
     const data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));
@@ -98,7 +99,7 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
       const absolute = new URL(el.src, window.location.href).href;
 
       if (el.type === "image") {
-        if (fetched) slide.addImage({ ...box(el), data: fetched.data, rotate });
+        if (fetched) slide.addImage({ ...box(el), data: fetched.data, rotate, altText: el.alt });
         else skipped++;
         continue;
       }

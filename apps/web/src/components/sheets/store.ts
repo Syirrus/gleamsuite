@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
-  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetTab,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
+  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
 import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
@@ -134,6 +134,7 @@ export class SheetStore {
   readonly cells: Y.Map<CellData>;
   readonly cols: Y.Map<number>;
   readonly charts: Y.Array<ChartDef>;
+  readonly pictures: Y.Array<SheetPicture>;
   readonly dv: Y.Array<DataValidation>;
   /** Told when typed input is refused by a validation rule. Set by the editor, which can show a message. */
   onReject: (message: string) => void = () => {};
@@ -178,11 +179,12 @@ export class SheetStore {
     this.cells = this.doc.getMap<CellData>(SHEETS_CELLS);
     this.cols = this.doc.getMap<number>(SHEETS_COLS);
     this.charts = this.doc.getArray<ChartDef>(SHEETS_CHARTS);
+    this.pictures = this.doc.getArray<SheetPicture>(SHEETS_PICTURES);
     this.cf = this.doc.getArray<ConditionalFormat>(SHEETS_CF);
     this.dv = this.doc.getArray<DataValidation>(SHEETS_DV);
     this.settings = this.doc.getMap<string>(SHEETS_SETTINGS);
     this.readDefaults();
-    this.undoManager = new Y.UndoManager([this.cells, this.cols, this.charts, this.cf, this.dv, this.tabs, this.settings], { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
+    this.undoManager = new Y.UndoManager([this.cells, this.cols, this.charts, this.pictures, this.cf, this.dv, this.tabs, this.settings], { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
 
     if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
     this.activeSheet = this.tabs.length ? this.tabs.get(0).id : "s1";
@@ -225,6 +227,7 @@ export class SheetStore {
     this.cf.observe(onCf);
     this.dv.observe(onCf);
     this.charts.observe(onCharts);
+    this.pictures.observe(onCharts);
     const onSettings = () => {
       this.readDefaults();
       this.emit("data");
@@ -239,6 +242,7 @@ export class SheetStore {
       () => this.cf.unobserve(onCf),
       () => this.dv.unobserve(onCf),
       () => this.charts.unobserve(onCharts),
+      () => this.pictures.unobserve(onCharts),
     );
     this.publishCell();
   }
@@ -1424,7 +1428,7 @@ export class SheetStore {
   }
 
   /**
-   * Copies a tab with everything on it (cells, column widths, charts, conditional formatting, dropdowns, frozen rows,
+   * Copies a tab with everything on it (cells, column widths, charts, pictures, conditional formatting, dropdowns, frozen rows,
    * filter, hidden rows and columns, colour) to a new tab right after it, named "Copy of …". Returns its id.
    */
   duplicateSheet(id: string, name?: string, activate = true): string | null {
@@ -1441,6 +1445,7 @@ export class SheetStore {
       for (const [key, data] of [...this.cells]) if (key.startsWith(from)) this.cells.set(to + key.slice(from.length), structuredClone(data));
       for (const [key, width] of [...this.cols]) if (key.startsWith(from)) this.cols.set(to + key.slice(from.length), width);
       for (const chart of this.charts.toArray()) if (chart.sheetId === id) this.charts.push([{ ...structuredClone(chart), id: newId(), sheetId: copyId }]);
+      for (const picture of this.pictures.toArray()) if (picture.sheetId === id) this.pictures.push([{ ...picture, id: newId(), sheetId: copyId }]);
       for (const rule of this.cf.toArray()) if (rule.sheetId === id) this.cf.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
       for (const rule of this.dv.toArray()) if (rule.sheetId === id) this.dv.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
     });
@@ -1460,6 +1465,7 @@ export class SheetStore {
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
       for (const key of [...this.cols.keys()]) if (key.startsWith(prefix)) this.cols.delete(key);
       for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);
+      for (let i = this.pictures.length - 1; i >= 0; i--) if (this.pictures.get(i).sheetId === id) this.pictures.delete(i, 1);
       for (let i = this.cf.length - 1; i >= 0; i--) if (this.cf.get(i).sheetId === id) this.cf.delete(i, 1);
       for (let i = this.dv.length - 1; i >= 0; i--) if (this.dv.get(i).sheetId === id) this.dv.delete(i, 1);
     });
@@ -1525,6 +1531,56 @@ export class SheetStore {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
     this.transact(() => this.charts.delete(index, 1));
+  }
+
+  /* -------------------------------- pictures -------------------------------- */
+
+  /** The pictures on a tab, in the order the assistant numbers them. */
+  picturesOn(sheetId = this.activeSheet): SheetPicture[] {
+    return this.pictures.toArray().filter((p) => p.sheetId === sheetId);
+  }
+
+  /** Where a cell's top left corner is on the active tab, leaving out what is hidden. */
+  cornerOf(row: number, col: number): { x: number; y: number } {
+    let x = 0;
+    for (let c = 0; c < col; c++) if (!this.hiddenCols.has(c)) x += this.widths.get(c) ?? DEFAULT_COL_W;
+    let hidden = 0;
+    for (const r of this.hiddenRows) if (r < row) hidden++;
+    return { x, y: (row - hidden) * ROW_H };
+  }
+
+  /** The cell of the active tab under a point, for saying where a picture is. */
+  cellAt(x: number, y: number): Pos {
+    let col = 0;
+    for (let left = 0; col < MAX_COLS - 1; col++) {
+      if (this.hiddenCols.has(col)) continue;
+      left += this.widths.get(col) ?? DEFAULT_COL_W;
+      if (left > x) break;
+    }
+    let row = 0;
+    for (let left = Math.floor(y / ROW_H); ; row++) if (!this.isHidden(row) && left-- <= 0) break;
+    return { row, col };
+  }
+
+  addPicture(picture: Omit<SheetPicture, "id" | "sheetId">): void {
+    if (this.readOnly) return;
+    this.transact(() => this.pictures.push([{ ...picture, id: newId(), sheetId: this.activeSheet }]));
+  }
+
+  updatePicture(id: string, patch: Partial<SheetPicture>): void {
+    const index = this.pictures.toArray().findIndex((p) => p.id === id);
+    if (this.readOnly || index < 0) return;
+    const next = { ...this.pictures.get(index), ...patch };
+    this.transact(() => {
+      this.pictures.delete(index, 1);
+      this.pictures.insert(index, [next]);
+    });
+  }
+
+  removePicture(id: string): void {
+    const index = this.pictures.toArray().findIndex((p) => p.id === id);
+    if (this.readOnly || index < 0) return;
+    this.transact(() => this.pictures.delete(index, 1));
   }
 
   /* ------------------------------ view options ------------------------------ */

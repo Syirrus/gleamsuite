@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { JOB_MIN_RESERVE, admit, jobRequestLine } from "../src";
+import { JOB_MIN_RESERVE, admit, jobRequestLine, pastChange } from "../src";
 
 const job = (id: string, userId: string, tokens: number) => ({ id, userId, tokens });
 
@@ -42,5 +42,14 @@ describe("request line", () => {
   it("drops handed-over material and keeps the first line", () => {
     expect(jobRequestLine("Make slides\nfrom this\n<handoff_material>secret</handoff_material>")).toBe("Make slides");
     expect(jobRequestLine("x".repeat(300)).length).toBe(140);
+  });
+});
+
+describe("pastChange", () => {
+  it("tells a planned change as something that happened", () => {
+    expect(pastChange('Create document "Notes" (240 words)')).toBe('Created document "Notes" (240 words)');
+    expect(pastChange('Move to trash: "Old"')).toBe('Moved to trash: "Old"');
+    expect(pastChange('Then open "Q3" and ask its assistant: Fill it in')).toBe('Handed on to "Q3": Fill it in');
+    expect(pastChange("Bold A1:C1")).toBe("Bold A1:C1");
   });
 });

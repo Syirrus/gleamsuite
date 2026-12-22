@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST, agentTools, buildAgentSystem, isReadTool, CREATE_FILE_TOOL, TRANSLATE_LINKED_TOOL, FILE_TOOLS } from "../src";
+import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST, agentTools, buildAgentSystem, isReadTool, CREATE_FILE_TOOL, TRANSLATE_LINKED_TOOL, FILE_TOOLS, TAKE_MESSAGE_TOOL, addedMessage } from "../src";
 import { Room, type SyncConnection } from "../src/sync";
 import { configFromEnv, createProvider, AIError } from "../src/ai";
 
@@ -121,6 +121,14 @@ describe("openai-compatible provider", () => {
 
 describe("assistant tools for other files", () => {
   const names = (module: Parameters<typeof agentTools>[0], simple = false) => (agentTools(module, simple) ?? []).map((t) => t.name);
+
+  it("lets every assistant answer a message added while it works, and simple mode answer in words", () => {
+    for (const m of ["drive", "docs", "sheets", "slides"] as const) expect(names(m)).toContain(TAKE_MESSAGE_TOOL);
+    expect(names("docs", true)).not.toContain(TAKE_MESSAGE_TOOL);
+    expect(addedMessage(" Also add 2025 ")).toMatch(/^Also add 2025\n\n\[I added this message while/);
+    expect(addedMessage("x")).toContain(TAKE_MESSAGE_TOOL);
+    expect(addedMessage("x", true)).not.toContain(TAKE_MESSAGE_TOOL);
+  });
   it("gives every file assistant create_file, and only Docs the linked translation", () => {
     for (const module of ["docs", "sheets", "slides"] as const) expect(names(module)).toContain(CREATE_FILE_TOOL);
     expect(names("docs")).toContain(TRANSLATE_LINKED_TOOL);

@@ -1,3 +1,4 @@
+import { asBitmap } from "@/lib/drawings";
 import { fontName, fontPt } from "./fonts";
 import { PAPER_SIZES, paperBox, type Paper } from "@gleamsuite/core";
 import type { JSONContent } from "@tiptap/core";
@@ -156,7 +157,7 @@ class Converter {
     try {
       const res = await fetch(src);
       if (!res.ok) return [];
-      const blob = await res.blob();
+      const blob = await asBitmap(await res.blob());
       const type = imageType(blob.type, src);
       if (!type) return [];
       const bitmap = await createImageBitmap(blob);
@@ -165,9 +166,29 @@ class Converter {
       const width = Math.round(bitmap.width * scale);
       const height = Math.round(bitmap.height * scale);
       bitmap.close();
-      const run = new this.d.ImageRun({ type, data: await blob.arrayBuffer(), transformation: { width, height } });
-      // Word has no simple equivalent of text flowing beside a picture here, so placement becomes alignment.
       const align = node.attrs?.align;
+      const data = await blob.arrayBuffer();
+      if (align === "left" || align === "right") {
+        const { HorizontalPositionAlign, HorizontalPositionRelativeFrom, LineRuleType, TextWrappingSide, TextWrappingType, VerticalPositionRelativeFrom } = this.d;
+        const gap = 16 * 9525;
+        const run = new this.d.ImageRun({
+          type,
+          data,
+          transformation: { width, height },
+          floating: {
+            horizontalPosition: {
+              relative: HorizontalPositionRelativeFrom.COLUMN,
+              align: align === "left" ? HorizontalPositionAlign.LEFT : HorizontalPositionAlign.RIGHT,
+            },
+            verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+            wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
+            margins: { top: 0, bottom: gap / 2, left: align === "right" ? gap : 0, right: align === "left" ? gap : 0 },
+          },
+        });
+        // The picture hangs from a paragraph of its own, too thin to see, and the text after it flows beside it.
+        return [this.paragraph([run], null, ctx, false, { spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT } })];
+      }
+      const run = new this.d.ImageRun({ type, data, transformation: { width, height } });
       return [this.paragraph([run], align ? { ...node, attrs: { ...node.attrs, textAlign: align } } : node, ctx, false)];
     } catch {
       return [];

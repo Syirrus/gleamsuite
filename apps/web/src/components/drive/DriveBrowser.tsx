@@ -3,8 +3,8 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ChevronRight, ClipboardPaste, Copy, Download, FolderInput, Scissors, FileText, FolderPlus, History, MoreVertical,
-  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Undo2, Upload, Users, X, Star, LayoutTemplate,
+  ChevronRight, ClipboardPaste, Copy, Download, FolderInput, FolderOpen, Scissors, SquareCheck, FileText, FolderPlus, History, MoreVertical,
+  Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Upload, Users, X, Star, LayoutTemplate,
   Info, LayoutGrid, List,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
@@ -23,6 +23,7 @@ import { MoveDialog } from "./MoveDialog";
 import { KIND_LABEL, KindIcon } from "./KindIcon";
 import { FileDetailsList } from "@/components/editor/fileActions";
 import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
+import { mac, mod } from "@/components/editor/Shortcuts";
 
 /** Width of a card in the grid view at its smallest, and the space between cards. */
 const CARD_W = 180;
@@ -45,9 +46,31 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
 }
 
 const DRAG_TYPE = "application/x-gleamsuite-file";
-/** Every id being dragged, as a JSON list; read by the Trash in the sidebar. */
+/** Every id being dragged, as a JSON list; read by folders here and by the Trash in the sidebar. */
 export const DRAG_MANY = "application/x-gleamsuite-files";
 const CLIP_KEY = "gleamsuite.drive.clip";
+/** Mac keyboards have no Delete key of their own; the Finder uses ⌘ + ⌫. */
+const TRASH_KEY = mac ? mod("⌫") : "Del";
+
+/** The ids a drop brings, or none when the data is not ours. */
+function draggedIds(data: DataTransfer): string[] {
+  try {
+    return (JSON.parse(data.getData(DRAG_MANY)) as unknown[]).filter((v): v is string => typeof v === "string");
+  } catch {
+    return [];
+  }
+}
+
+/** Under the pointer while several items are dragged: how many are coming along. */
+function dragCount(e: React.DragEvent, n: number) {
+  const el = document.createElement("div");
+  el.textContent = `${n} items`;
+  el.className = "fixed -top-20 left-0 rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-accent-fg shadow-lg";
+  document.body.append(el);
+  e.dataTransfer.setDragImage(el, -12, -8);
+  // The browser takes its picture of it right after this event.
+  setTimeout(() => el.remove(), 0);
+}
 // Columns follow the width of the list itself, not of the window: with the sidebar open a medium window is still
 // a narrow list. Narrow lists show the name only, with the date and size beneath it.
 const COLS =
@@ -87,7 +110,13 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   /** Items cut or copied, waiting to be pasted; kept for the browser tab so it survives opening another folder. */
   const [clip, setClipState] = React.useState<{ mode: "cut" | "copy"; ids: string[] } | null>(null);
   const [moving, setMoving] = React.useState(false);
-  const [menu, setMenu] = React.useState<{ file: FileMeta; x: number; y: number } | null>(null);
+  /** The menu that is open: an item's own or its full one, one for all ticked items, or the empty space's. */
+  const [menu, setMenu] = React.useState<{ on: FileMeta | "ticked" | "space"; full?: boolean; align?: "end"; x: number; y: number } | null>(null);
+  /** Where a Shift + click counts from. */
+  const anchor = React.useRef<string | null>(null);
+  /** What is being dragged from here, so a folder does not offer to take itself in. */
+  const dragging = React.useRef<string[]>([]);
+  const root = React.useRef<HTMLDivElement>(null);
   const [creating, setCreating] = React.useState<Exclude<FileKind, "blob"> | null>(null);
   const [templates, setTemplates] = React.useState(false);
   const [renaming, setRenaming] = React.useState<FileMeta | null>(null);
@@ -131,7 +160,10 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
   const reload = React.useCallback(async () => {
     try {
-      setListing(await api<Listing>(listingPath(query)));
+      const next = await api<Listing>(listingPath(query));
+      setListing(next);
+      // Items that left the list, for example dropped on the Trash in the sidebar, are no longer selected either.
+      setChecked((set) => (set.size ? new Set(next.files.filter((f) => set.has(f.id)).map((f) => f.id)) : set));
       window.dispatchEvent(new Event("gs:quota"));
     } catch (err) {
       toast(errorMessage(err), "error");
@@ -150,36 +182,58 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
 
   const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
   /** Runs one action on several items, one after another, and says how many worked. */
-  const bulk = async (ids: string[], fn: (id: string) => Promise<unknown>, done: (n: number) => string) => {
-    let ok = 0;
+  const bulk = async (ids: string[], fn: (id: string) => Promise<unknown>, done: (n: number) => string, undo?: (changed: string[]) => void) => {
+    const changed: string[] = [];
     let firstError: unknown;
     for (const id of ids) {
       try {
         await fn(id);
-        ok++;
+        changed.push(id);
       } catch (err) {
         firstError ??= err;
       }
     }
-    if (ok) toast(done(ok));
+    const ok = changed.length;
+    if (ok) toast(done(ok), "info", undo && { label: "Undo", onClick: () => undo(changed) });
     if (firstError) toast(`${count(ids.length - ok)} could not be changed: ${errorMessage(firstError)}`, "error");
     setChecked(new Set());
     await reload();
   };
-  const paste = async () => {
+  const patchParent = (id: string, parentId: string | null) => api(`/files/${id}`, { method: "PATCH", body: { parentId } });
+  /** Moves dropped items into a folder. A drop is easily made one row off, so the message offers to take it back. */
+  const moveInto = (ids: string[], target: { id: string | null; name: string }) => {
+    const going = ids.filter((id) => id !== target.id);
+    if (!going.length) return;
+    const from = new Map(listing.files.map((f) => [f.id, f.parentId ?? null]));
+    void bulk(
+      going,
+      (id) => patchParent(id, target.id),
+      (n) => `Moved ${count(n)} to “${target.name}”`,
+      (moved) => void bulk(moved.filter((id) => from.has(id)), (id) => patchParent(id, from.get(id)!), (n) => `Moved ${count(n)} back`),
+    );
+  };
+  const restore = (ids: string[]) => bulk(ids, (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: false } }), (n) => `Restored ${count(n)}`);
+  const trash = (ids: string[]) =>
+    bulk(ids, (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: true } }), (n) => `Moved ${count(n)} to trash`, (gone) => void restore(gone));
+  const take = (mode: "cut" | "copy", ids: string[]) => {
+    setClip({ mode, ids });
+    setChecked(new Set());
+    toast(`${count(ids.length)} ${mode === "cut" ? "cut" : "copied"}. Open the folder ${mode === "cut" ? "they should go to" : "the copies should go to"}, then choose Paste here.`);
+  };
+  const paste = async (into: string | null = folderId, place = "here") => {
     if (!clip) return;
     const { mode, ids } = clip;
     if (mode === "cut") {
       setClip(null);
-      await bulk(ids, (id) => api(`/files/${id}`, { method: "PATCH", body: { parentId: folderId } }), (n) => `Moved ${count(n)} here`);
+      await bulk(ids, (id) => api(`/files/${id}`, { method: "PATCH", body: { parentId: into } }), (n) => `Moved ${count(n)} ${place}`);
     } else {
       await bulk(
         ids,
         async (id) => {
           const { file: made } = await api<{ file: FileMeta }>(`/files/${id}/copy`, { method: "POST" });
-          if ((made.parentId ?? null) !== folderId) await api(`/files/${made.id}`, { method: "PATCH", body: { parentId: folderId } });
+          if ((made.parentId ?? null) !== into) await api(`/files/${made.id}`, { method: "PATCH", body: { parentId: into } });
         },
-        (n) => `Copied ${count(n)} here`,
+        (n) => `Copied ${count(n)} ${place}`,
       );
     }
   };
@@ -222,11 +276,6 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           else patch({ status: "error", error: errorMessage(err) });
         });
     }
-  };
-
-  const move = (fileId: string, targetId: string | null) => {
-    if (fileId === targetId) return;
-    act(() => api(`/files/${fileId}`, { method: "PATCH", body: { parentId: targetId } }), "Moved");
   };
 
   /** Makes a Document, Spreadsheet or Presentation from an uploaded file and opens it. The upload stays as it is. */
@@ -329,6 +378,100 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     ];
   };
 
+  /** What ticked items, or else the selected one, a shortcut works on. */
+  const targets = () => (checked.size ? [...checked] : selected && files.some((f) => f.id === selected) ? [selected] : []);
+  const owns = (f: FileMeta) => f.role === "owner" || f.ownerId === me.id;
+  const selectAll = () => setChecked(new Set(files.map((f) => f.id)));
+  const pasteItem = (into?: FileMeta): MenuItem[] =>
+    clip && (into || canAdd)
+      ? [{ label: into ? "Paste into folder" : "Paste", icon: <ClipboardPaste size={15} />, shortcut: into ? undefined : mod("V"), onSelect: () => void (into ? paste(into.id, `to “${into.name}”`) : paste()) }]
+      : [];
+
+  /** The right-click menu: the few things done all the time. Everything else is one step away, under More. */
+  const shortMenu = (m: NonNullable<typeof menu>): MenuItem[] => {
+    const all: MenuItem = { label: "Select all", icon: <SquareCheck size={15} />, shortcut: mod("A"), disabled: !files.length, onSelect: selectAll };
+    if (m.on === "space") {
+      return [
+        ...(canAdd ? [{ label: "New folder", icon: <FolderPlus size={15} />, onSelect: () => setCreating("folder") }, { label: "Upload files", icon: <Upload size={15} />, onSelect: () => fileInput.current?.click() }] : []),
+        ...pasteItem(),
+        { ...all, separator: canAdd },
+      ];
+    }
+    if (m.on === "ticked") {
+      const ids = [...checked];
+      if (inTrash) return [{ label: `Restore ${count(ids.length)}`, icon: <RotateCcw size={15} />, onSelect: () => void restore([...checked]) }, { label: "Delete forever", icon: <Trash2 size={15} />, danger: true, separator: true, onSelect: deleteTicked }];
+      const some = files.filter((f) => checked.has(f.id));
+      const mine = some.some(owns);
+      return [
+        { label: "Cut", icon: <Scissors size={15} />, shortcut: mod("X"), disabled: !mine, onSelect: () => take("cut", ids) },
+        { label: "Copy", icon: <Copy size={15} />, shortcut: mod("C"), disabled: some.every((f) => f.kind === "folder"), onSelect: () => take("copy", ids) },
+        { label: "Move to…", icon: <FolderInput size={15} />, disabled: !mine, onSelect: () => setMoving(true) },
+        { ...all, separator: true },
+        { label: `Move ${count(ids.length)} to trash`, icon: <Trash2 size={15} />, shortcut: TRASH_KEY, danger: true, separator: true, disabled: !mine, onSelect: () => void trash(ids) },
+      ];
+    }
+    const file = m.on;
+    if (inTrash) return menuItems(file);
+    return [
+      { label: "Open", icon: <FolderOpen size={15} />, onSelect: () => open(file) },
+      { label: "Cut", icon: <Scissors size={15} />, shortcut: mod("X"), separator: true, disabled: !owns(file), onSelect: () => take("cut", [file.id]) },
+      { label: "Copy", icon: <Copy size={15} />, shortcut: mod("C"), disabled: file.kind === "folder", onSelect: () => take("copy", [file.id]) },
+      ...pasteItem(file.kind === "folder" ? file : undefined),
+      { ...all, separator: true },
+      { label: "Rename", icon: <Pencil size={15} />, shortcut: "F2", disabled: !owns(file) && file.role !== "editor", onSelect: () => setRenaming(file) },
+      { label: "More…", icon: <MoreVertical size={15} />, onSelect: () => setMenu({ ...m, full: true }) },
+      { label: "Move to trash", icon: <Trash2 size={15} />, shortcut: TRASH_KEY, danger: true, separator: true, disabled: !owns(file), onSelect: () => void trash([file.id]) },
+    ];
+  };
+  const deleteTicked = () => {
+    if (window.confirm(`Delete ${count(checked.size)} forever? This cannot be undone.`)) void bulk([...checked], (id) => api(`/files/${id}`, { method: "DELETE" }), (n) => `Deleted ${count(n)}`);
+  };
+
+  /** Keys as in a file manager, while neither a field, a dialog nor a menu has them. */
+  const onKeys = React.useRef<(e: KeyboardEvent) => void>(() => {});
+  onKeys.current = (e) => {
+    const at = e.target as HTMLElement;
+    if (at !== document.body && !root.current?.contains(at)) return;
+    if (at.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true], dialog, [role=menu]") || document.querySelector("dialog[open], [role=menu]")) return;
+    const ids = targets();
+    const one = ids.length === 1 ? files.find((f) => f.id === ids[0]) : undefined;
+    const key = e.key.toLowerCase();
+    const run = (fn: () => void) => {
+      e.preventDefault();
+      fn();
+    };
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      if (key === "a" && files.length) return run(selectAll);
+      // Text the person marked on the page is copied by the browser as usual.
+      if (inTrash || !window.getSelection()?.isCollapsed) return;
+      if (key === "x" && ids.length) return run(() => take("cut", ids));
+      if (key === "c" && ids.length) return run(() => (one?.kind === "folder" ? toast("Folders cannot be copied yet") : take("copy", ids)));
+      if (key === "v" && clip && canAdd) return run(() => void paste());
+      if (mac && e.metaKey && e.key === "Backspace" && ids.length) return run(() => void trash(ids));
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && checked.size) return run(() => setChecked(new Set()));
+    if (inTrash) return;
+    if (e.key === "Delete" && ids.length) return run(() => void trash(ids));
+    if (e.key === "F2" && one && (owns(one) || one.role === "editor")) return run(() => setRenaming(one));
+  };
+  React.useEffect(() => {
+    const on = (e: KeyboardEvent) => onKeys.current(e);
+    // Before an open menu hears the key: the Escape that closes it must not also let go of the ticked items.
+    window.addEventListener("keydown", on, true);
+    return () => window.removeEventListener("keydown", on, true);
+  }, []);
+
+  /** The items from the last one clicked or ticked up to this one. */
+  const rangeTo = (id: string): string[] => {
+    const to = files.findIndex((f) => f.id === id);
+    const from = files.findIndex((f) => f.id === anchor.current);
+    return files.slice(Math.min(from < 0 ? to : from, to), Math.max(from, to) + 1).map((f) => f.id);
+  };
+  /** A folder takes a drop unless it is one of the items being dragged. */
+  const takes = (e: React.DragEvent, id: string | null) => e.dataTransfer.types.includes(DRAG_TYPE) && !(id && dragging.current.includes(id));
+
   /** What a row in the list and a card in the grid both do: select, open, drag into folders and show the menu. */
   const itemProps = (file: FileMeta) => ({
     role: "listitem",
@@ -336,33 +479,59 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     draggable: !inTrash && (file.role === "owner" || file.ownerId === me.id),
     onDragStart: (e: React.DragEvent) => {
       e.dataTransfer.setData(DRAG_TYPE, file.id);
-      // Dragging one of several ticked items takes them all along (for the Trash).
-      e.dataTransfer.setData(DRAG_MANY, JSON.stringify(checked.has(file.id) ? [...checked] : [file.id]));
+      // Dragging one of several ticked items takes them all along.
+      const ids = checked.has(file.id) ? [...checked] : [file.id];
+      dragging.current = ids;
+      e.dataTransfer.setData(DRAG_MANY, JSON.stringify(ids));
       e.dataTransfer.effectAllowed = "move";
+      if (ids.length > 1) dragCount(e, ids.length);
+    },
+    onDragEnd: () => {
+      dragging.current = [];
     },
     onDragOver: (e: React.DragEvent) => {
-      if (file.kind === "folder" && e.dataTransfer.types.includes(DRAG_TYPE)) {
+      if (file.kind === "folder" && takes(e, file.id)) {
         e.preventDefault();
         setDropTarget(file.id);
       }
     },
     onDragLeave: () => setDropTarget((t) => (t === file.id ? null : t)),
     onDrop: (e: React.DragEvent) => {
-      if (file.kind !== "folder" || !e.dataTransfer.types.includes(DRAG_TYPE)) return;
+      if (file.kind !== "folder" || !takes(e, file.id)) return;
       e.preventDefault();
       e.stopPropagation();
       setDropTarget(null);
-      move(e.dataTransfer.getData(DRAG_TYPE), file.id);
+      moveInto(draggedIds(e.dataTransfer), file);
     },
-    onClick: () => setSelected(file.id),
+    // Shift + click would otherwise mark the text in between.
+    onMouseDown: (e: React.MouseEvent) => e.shiftKey && e.preventDefault(),
+    onClick: (e: React.MouseEvent) => {
+      if (e.shiftKey && anchor.current) return setChecked(new Set(rangeTo(file.id)));
+      if (e.ctrlKey || e.metaKey) {
+        // The item selected by a plain click before counts as the first of several.
+        const next = new Set(checked.size || !selected ? checked : [selected]);
+        if (checked.has(file.id)) next.delete(file.id);
+        else next.add(file.id);
+        setChecked(next);
+      } else if (checked.size) {
+        // A plain click starts over, so a key pressed next never reaches items ticked earlier.
+        setChecked(new Set());
+      }
+      anchor.current = file.id;
+      setSelected(file.id);
+    },
     onDoubleClick: () => open(file),
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === "Enter") open(file);
     },
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
+      const at = { x: e.clientX, y: e.clientY };
+      if (checked.has(file.id) && checked.size > 1) return setMenu({ on: "ticked", ...at });
+      // As in a file manager, the menu of an item outside the ticked ones is about that item alone.
+      if (!checked.has(file.id)) setChecked(new Set());
       setSelected(file.id);
-      setMenu({ file, x: e.clientX, y: e.clientY });
+      setMenu({ on: file, ...at });
     },
   });
   const tick = (file: FileMeta, className?: string) => (
@@ -374,14 +543,17 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
-      onChange={(e) =>
+      onChange={(e) => {
+        const on = e.target.checked;
+        const ids = (e.nativeEvent as MouseEvent).shiftKey && anchor.current ? rangeTo(file.id) : [file.id];
+        anchor.current = file.id;
         setChecked((set) => {
           const next = new Set(set);
-          if (e.target.checked) next.add(file.id);
-          else next.delete(file.id);
+          for (const id of ids) if (on) next.add(id);
+          else next.delete(id);
           return next;
-        })
-      }
+        });
+      }}
     />
   );
   const actionsButton = (file: FileMeta) => (
@@ -390,7 +562,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       onClick={(e) => {
         e.stopPropagation();
         const r = e.currentTarget.getBoundingClientRect();
-        setMenu({ file, x: r.right, y: r.bottom + 4 });
+        setMenu({ on: file, full: true, align: "end", x: r.right, y: r.bottom + 4 });
       }}
     >
       <MoreVertical size={16} />
@@ -441,8 +613,12 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
     </button>
   );
 
+  /** The head of the list holds actions instead of column names. */
+  const busyHead = checked.size > 0 || (!!clip && canAdd);
+
   return (
     <div
+      ref={root}
       className="@container relative flex min-h-0 flex-1 flex-col"
       onDragOver={(e) => {
         if (canAdd && e.dataTransfer.types.includes("Files")) {
@@ -480,7 +656,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                 onDrop={(e) => {
                   e.preventDefault();
                   setDropTarget(null);
-                  move(e.dataTransfer.getData(DRAG_TYPE), null);
+                  moveInto(draggedIds(e.dataTransfer), { id: null, name: "My Drive" });
                 }}
               >
                 My Drive
@@ -504,7 +680,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
                       onDrop={(e) => {
                         e.preventDefault();
                         setDropTarget(null);
-                        move(e.dataTransfer.getData(DRAG_TYPE), b.id);
+                        moveInto(draggedIds(e.dataTransfer), b);
                       }}
                     >
                       {b.name}
@@ -532,13 +708,6 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               if (e.target.files?.length) startUploads(e.target.files);
               e.target.value = "";
             }} />
-            {assistant.canUndo && (
-              <Button onClick={() => void assistant.undo()} title="Takes back everything the assistant last changed">
-                {/* Short where the row is narrow, so the folder's path keeps its room. */}
-                <Undo2 size={15} /> <span className="hidden @6xl:inline">Undo assistant changes</span>
-                <span className="@6xl:hidden">Undo</span>
-              </Button>
-            )}
             {!query.view && !query.q && (
               <Button
                 title="Say what you need: open, find, read, check details, look at pictures, move, copy, rename or remove files, write a new document or add to one. Changes wait for your approval."
@@ -637,56 +806,74 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </div>
       )}
 
-      {(checked.size > 0 || (clip && canAdd)) && (
-        <div className="gs-glass mx-3 mb-2 @2xl:mx-6 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-sm">
+      <div className="relative flex min-h-0 flex-1">
+      <div
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        onClick={(e) => {
+          // A click beside the items lets go of them.
+          if ((e.target as HTMLElement).closest("[role=listitem], button, input")) return;
+          setChecked(new Set());
+          setSelected(null);
+        }}
+        onContextMenu={(e) => {
+          if (e.defaultPrevented) return;
+          e.preventDefault();
+          setMenu({ on: "space", x: e.clientX, y: e.clientY });
+        }}
+      >
+      {/* With items ticked or on the clipboard, what can be done with them takes the place of the column names: the list
+          underneath stays where it is, so the next click lands on the row it was meant for. */}
+      <div className={cn("gs-sheet-head mx-3 grid h-9 shrink-0 items-center gap-3 border-b border-border px-3 @2xl:mx-6", busyHead ? "grid-cols-[1.25rem_minmax(0,1fr)]" : COLS)}>
+        <input
+          type="checkbox"
+          aria-label="Select all"
+          className="size-4 accent-[var(--accent)]"
+          checked={files.length > 0 && checked.size === files.length}
+          ref={(el) => {
+            if (el) el.indeterminate = checked.size > 0 && checked.size < files.length;
+          }}
+          onChange={(e) => setChecked(e.target.checked ? new Set(files.map((f) => f.id)) : new Set())}
+        />
+        {busyHead ? (
+          <div className="flex min-w-0 items-center gap-1 text-sm">
           {checked.size > 0 ? (
             <>
-              <span className="mr-2 font-medium">{checked.size} selected</span>
+              <span className="mr-2 shrink-0 font-medium">{checked.size} selected</span>
               {inTrash ? (
                 <>
-                  <Button size="sm" variant="ghost" onClick={() => bulk([...checked], (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: false } }), (n) => `Restored ${count(n)}`)}>
-                    <RotateCcw size={15} /> Restore
+                  <Button size="sm" variant="ghost" title="Restore" onClick={() => void restore([...checked])}>
+                    <RotateCcw size={15} /> <span className="hidden @2xl:inline">Restore</span>
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
+                    variant="ghost" title="Delete forever"
                     className="text-danger"
-                    onClick={() => {
-                      if (window.confirm(`Delete ${count(checked.size)} forever? This cannot be undone.`)) void bulk([...checked], (id) => api(`/files/${id}`, { method: "DELETE" }), (n) => `Deleted ${count(n)}`);
-                    }}
+                    onClick={deleteTicked}
                   >
-                    <Trash2 size={15} /> Delete forever
+                    <Trash2 size={15} /> <span className="hidden @2xl:inline">Delete forever</span>
                   </Button>
                 </>
               ) : (
                 <>
-                  <Button size="sm" variant="ghost" onClick={() => setMoving(true)}>
-                    <FolderInput size={15} /> Move to
+                  <Button size="sm" variant="ghost" title="Move to" onClick={() => setMoving(true)}>
+                    <FolderInput size={15} /> <span className="hidden @2xl:inline">Move to</span>
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setClip({ mode: "cut", ids: [...checked] });
-                      setChecked(new Set());
-                      toast(`${count(checked.size)} cut. Open the folder they should go to, then choose Paste here.`);
-                    }}
+                    variant="ghost" title="Cut"
+                    onClick={() => take("cut", [...checked])}
                   >
-                    <Scissors size={15} /> Cut
+                    <Scissors size={15} /> <span className="hidden @2xl:inline">Cut</span>
                   </Button>
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setClip({ mode: "copy", ids: [...checked] });
-                      setChecked(new Set());
-                      toast(`${count(checked.size)} copied. Open the folder the copies should go to, then choose Paste here.`);
-                    }}
+                    variant="ghost" title="Copy"
+                    onClick={() => take("copy", [...checked])}
                   >
-                    <Copy size={15} /> Copy
+                    <Copy size={15} /> <span className="hidden @2xl:inline">Copy</span>
                   </Button>
-                  <Button size="sm" variant="ghost" className="text-danger" onClick={() => bulk([...checked], (id) => api(`/files/${id}`, { method: "PATCH", body: { trashed: true } }), (n) => `Moved ${count(n)} to trash`)}>
-                    <Trash2 size={15} /> Move to trash
+                  <Button size="sm" variant="ghost" title="Move to trash" className="text-danger" onClick={() => void trash([...checked])}>
+                    <Trash2 size={15} /> <span className="hidden @2xl:inline">Move to trash</span>
                   </Button>
                 </>
               )}
@@ -697,7 +884,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           ) : (
             clip && (
               <>
-                <span className="mr-2">
+                <span className="mr-2 shrink-0">
                   {count(clip.ids.length)} {clip.mode === "cut" ? "cut" : "copied"}
                 </span>
                 <Button size="sm" variant="primary" onClick={() => void paste()}>
@@ -709,27 +896,16 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
               </>
             )
           )}
-        </div>
-      )}
-
-      <div className="relative flex min-h-0 flex-1">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className={cn("gs-sheet-head mx-3 grid items-center gap-3 border-b border-border px-3 pb-2 @2xl:mx-6", COLS)}>
-        <input
-          type="checkbox"
-          aria-label="Select all"
-          className="size-4 accent-[var(--accent)]"
-          checked={files.length > 0 && checked.size === files.length}
-          ref={(el) => {
-            if (el) el.indeterminate = checked.size > 0 && checked.size < files.length;
-          }}
-          onChange={(e) => setChecked(e.target.checked ? new Set(files.map((f) => f.id)) : new Set())}
-        />
+          </div>
+        ) : (
+          <>
         {sortHeader("name", "Name", "")}
         <span className={cn("text-xs font-semibold uppercase tracking-wide text-muted", WIDEST)}>Owner</span>
         {sortHeader("updatedAt", "Modified", WIDE)}
         {sortHeader("size", "Size", cn("text-right", WIDE))}
         <span />
+          </>
+        )}
       </div>
 
       {files.length === 0 ? (
@@ -905,7 +1081,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </section>
       )}
 
-      {menu && <MenuPopup x={menu.x} y={menu.y} align="end" items={menuItems(menu.file)} onClose={() => setMenu(null)} />}
+      {menu && <MenuPopup key={menu.full ? "full" : "short"} x={menu.x} y={menu.y} align={menu.align} items={menu.full && typeof menu.on === "object" ? menuItems(menu.on) : shortMenu(menu)} onClose={() => setMenu(null)} />}
 
       {templates && (
         <Dialog open onClose={() => setTemplates(false)} title="New from a template">

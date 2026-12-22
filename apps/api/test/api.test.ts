@@ -8,6 +8,7 @@ import * as syncProtocol from "y-protocols/sync";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { buildApp } from "../src/app";
+import { db } from "../src/db";
 import { flushAll } from "../src/rooms";
 import { DOC_FRAGMENT, SHEETS_CELLS, SLIDES_LIST, cellKey } from "@gleamsuite/core";
 
@@ -433,6 +434,51 @@ describe("api", () => {
     expect(JSON.stringify(saved.json)).not.toContain("secret");
     expect((await bob.req("GET", "/api/ai/config")).json).toMatchObject({ configured: true, hasApiKey: false, baseUrl: null });
     expect((await ada.req("DELETE", "/api/settings/ai")).json.configured).toBe(false);
+  });
+
+  it("keeps what a task changed, hands out its undo once, and clears finished tasks", async () => {
+    const holder = "tab-cccccccc";
+    const made = (await bob.req("POST", "/api/files", { name: "Notes from the assistant", kind: "doc" })).json.file;
+    const ask = async (request: string) => (await bob.req("POST", "/api/ai/jobs", { module: "drive", fileId: null, title: "My Search", request, holder })).json.id as string;
+    const find = async (id: string) => (await bob.req("GET", "/api/ai/jobs")).json.jobs.find((j: { id: string }) => j.id === id);
+    const task = await ask("Write notes");
+    const file = { id: made.id, kind: "doc", name: made.name };
+    const steps = [{ op: "trash", id: made.id }];
+    // Only steps that take something back are kept, and only for the person's own task.
+    expect((await bob.req("PUT", `/api/ai/jobs/${task}/outcome`, { did: ["x"], file, steps: [{ op: "mkdir", id: "a", name: "b", parent: null }] })).status).toBe(400);
+    expect((await ada.req("PUT", `/api/ai/jobs/${task}/outcome`, { did: ["x"], file, steps })).status).toBe(404);
+    expect((await bob.req("PUT", `/api/ai/jobs/${task}/outcome`, { did: ["Create document \"Notes\""], file, steps })).status).toBe(200);
+    await bob.req("PATCH", `/api/ai/jobs/${task}`, { holder, status: "done" });
+    const row = await find(task);
+    expect(row).toMatchObject({ status: "done", seen: false, outcome: { did: ["Create document \"Notes\""], count: 1, file, undo: "ready" } });
+    expect(row.outcome.steps).toBeUndefined();
+
+    expect((await ada.req("GET", `/api/ai/jobs/${task}/undo`)).status).toBe(404);
+    expect((await bob.req("GET", `/api/ai/jobs/${task}/undo`)).json.steps).toEqual(steps);
+    await bob.req("POST", `/api/ai/jobs/${task}/undone`);
+    expect((await bob.req("GET", `/api/ai/jobs/${task}/undo`)).status).toBe(409);
+    expect((await find(task)).outcome.undo).toBe("done");
+
+    await ada.req("POST", "/api/ai/jobs/seen", { ids: [task] });
+    expect((await find(task)).seen).toBe(false);
+    await bob.req("POST", "/api/ai/jobs/seen", { ids: [task] });
+    expect((await find(task)).seen).toBe(true);
+
+    // Clearing leaves what is still going, and somebody else's tasks, alone; a slip can be taken back.
+    const going = await ask("Still at it");
+    expect((await ada.req("POST", "/api/ai/jobs/clear", { ids: [task] })).json.cleared).toBe(0);
+    expect((await bob.req("POST", "/api/ai/jobs/clear", { ids: [task, going] })).json.cleared).toBe(1);
+    expect(await find(task)).toBeUndefined();
+    expect(await find(going)).toBeTruthy();
+    await bob.req("POST", "/api/ai/jobs/clear", { ids: [task], back: true });
+    expect((await find(task)).outcome.undo).toBe("done");
+
+    // The record outlasts a day; a week is the end of it, and a cleared task goes after an hour.
+    await db.query("update ai_jobs set updated_at = now() - interval '3 days' where id = $1", [task]);
+    expect(await find(task)).toBeTruthy();
+    await db.query("update ai_jobs set updated_at = now() - interval '8 days' where id = $1", [task]);
+    expect(await find(task)).toBeUndefined();
+    expect((await bob.req("DELETE", `/api/ai/jobs/${going}?holder=${holder}`)).status).toBe(200);
   });
 
   it("runs background tasks: admission, reports, stop, answers, take over and limits", async () => {

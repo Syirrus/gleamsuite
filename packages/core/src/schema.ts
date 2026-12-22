@@ -11,6 +11,7 @@
  *   Map    "cols"                    key `${sheetId}!${col}` -> width in px
  *   Array  "charts"                  ChartDef[]
  *   Array  "cf"                      ConditionalFormat[]
+ *   Array  "pictures"                SheetPicture[]
  *
  * Slides
  *   Array  "slides"                  Y.Map per slide: id, layout, background, notes, elements (Y.Map id -> SlideElement)
@@ -27,6 +28,7 @@ export const SHEETS_CELLS = "cells";
 export const SHEETS_COLS = "cols";
 export const SHEETS_CHARTS = "charts";
 export const SHEETS_CF = "cf";
+export const SHEETS_PICTURES = "pictures";
 export const SHEETS_DV = "dv";
 /** Settings for the whole spreadsheet: "currency" and "dateFormat", the defaults for cells that name neither, and "numbers" ("comma" or "point"), how numbers are typed and shown. */
 export const SHEETS_SETTINGS = "settings";
@@ -130,6 +132,19 @@ export interface ChartDef {
   h: number;
 }
 
+/** A picture or drawing floating over the cells of a tab. */
+export interface SheetPicture {
+  id: string;
+  sheetId: string;
+  src: string;
+  /** What it shows, for screen readers and for the assistant. */
+  alt: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface ConditionalFormat {
   id: string;
   sheetId: string;
@@ -163,6 +178,8 @@ export interface SlideElement {
   text?: string;
   /** Media URL for image / video / audio. */
   src?: string;
+  /** What a picture shows, for screen readers and for the assistant. */
+  alt?: string;
   /** Placeholder role filled from the master slide styling. */
   role?: "title" | "subtitle" | "body";
   fontSize?: number;

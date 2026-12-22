@@ -2,10 +2,10 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
+  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, Gauge, SlidersHorizontal, ChevronDown, ChevronRight, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { ASK_USER_TOOL, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, fileHref, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -17,7 +17,10 @@ import { PhotoStrip, VideoCards } from "./WebMediaView";
 import { answerText, history, latestAnswer, planRequest, type Turn } from "./contextFit";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
+import { DrawingThumb, LiveDrawing } from "./DrawingView";
 import { FlipNumber } from "./FlipNumber";
+import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
+import { mod } from "./Shortcuts";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
 
@@ -282,7 +285,7 @@ function RequestHeading({ text, answering, small }: { text: string; answering: s
  * afterwards it folds to one line, such as "Done in 0:41 · 7 steps", that opens again on a click.
  */
 function StepList({
-  steps, running, ended, clock, now, edit,
+  steps, running, ended, clock, now, edit, drawing,
 }: {
   steps: StepLine[];
   running: boolean;
@@ -291,6 +294,8 @@ function StepList({
   /** What it is doing at this moment, when the reasoning box above does not already say so. */
   now: string | null;
   edit: string | null;
+  /** What is being written is a drawing, so it is shown as one. */
+  drawing: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
   const shown = running || open;
@@ -345,7 +350,8 @@ function StepList({
                   </span>
                   <span className="min-w-0 flex-1 leading-[1.125rem]">
                     <span className="gs-shimmer font-medium">{now}</span>
-                    {edit && (
+                    {edit && drawing && <LiveDrawing text={edit} />}
+                    {edit && !drawing && (
                       <pre className="gs-fade-top mt-1 max-h-28 overflow-hidden whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-2 font-sans text-[11px] leading-snug">
                         {readable(edit).slice(-600)}
                       </pre>
@@ -535,7 +541,7 @@ function QuestionCard({ text, options, onPick }: { text: string; options: string
 }
 
 /** A list of changes in a card: proposed and waiting, or already applied. */
-function ChangesCard({ items, applied, note }: { items: string[]; applied: boolean; note: string }) {
+function ChangesCard({ items, applied, note, footer, calls }: { items: string[]; applied: boolean; note: string; footer?: React.ReactNode; calls?: AIToolCall[] }) {
   return (
     <section className="gs-rise overflow-hidden rounded-xl border border-border bg-surface">
       <header className="flex items-center gap-1.5 border-b border-border bg-surface-2 px-3 py-2 text-xs">
@@ -549,10 +555,14 @@ function ChangesCard({ items, applied, note }: { items: string[]; applied: boole
             <span className="mt-px flex size-[1.125rem] shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11px] tabular-nums text-muted">
               {applied ? <Check size={11} strokeWidth={2.5} className="text-accent" /> : i + 1}
             </span>
-            <span className="min-w-0 break-words">{item}</span>
+            <span className="min-w-0 break-words">
+              {item}
+              {calls?.[i]?.name === ADD_DRAWING_TOOL && <DrawingThumb svg={calls[i].arguments.svg} alt={String(calls[i].arguments.description ?? "The drawing")} />}
+            </span>
           </li>
         ))}
       </ol>
+      {footer && <footer className="border-t border-border px-3 py-2 empty:hidden">{footer}</footer>}
     </section>
   );
 }
@@ -619,6 +629,8 @@ const flat = (text: string) => text.replace(/\s+/g, " ").toLowerCase();
 const readable = (json: string) => json.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\t/g, "  ");
 
 const MAX_AGENT_ROUNDS = 8;
+/** Each message added on the way gives a request more steps, up to this many in all. */
+const MAX_ROUNDS_WITH_ADDED = 40;
 
 /** How far, in pixels, text fades out at an edge of the results. */
 const FADE = 40;
@@ -747,6 +759,8 @@ export interface PanelStatus {
   request: string;
   /** Why the staged changes wait although auto-apply is on. */
   held: AIHeldReason | null;
+  /** Messages waiting their turn: the assistant is not finished while there are any. */
+  queued: number;
 }
 
 /** Ways to work the panel from outside it: the task list stops a run or answers a question with these. */
@@ -783,6 +797,9 @@ export interface JobSnapshot {
   question?: { text: string; options: string[] } | null;
   ended?: "done" | "stopped" | "failed" | null;
   held?: AIHeldReason | null;
+  /** Messages waiting their turn, and those that went into this request. */
+  queue?: QueuedMessage[];
+  added?: AddedMessage[];
 }
 
 /** How the panel takes part in background tasks: it waits for room before it starts, and saves as it goes. */
@@ -790,6 +807,8 @@ export interface PanelJob {
   /** Before a request's first step. Resolves when the request may run; rejects (as an abort) when it was stopped. */
   gate: (info: { request: string; reserve: number; signal: AbortSignal; resume: boolean }) => Promise<void>;
   save: (snapshot: JobSnapshot) => void;
+  /** The proposed changes were made, one line for each. */
+  applied: (items: string[]) => void;
 }
 
 /** Pictures do not go into what is saved: they are large, and the text of the request stands for them. */
@@ -807,7 +826,7 @@ function nowLine(): string {
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore,
+  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo,
 }: {
   /** Takes part in background tasks: waits for room in the pool and saves for Resume. */
   job?: PanelJob;
@@ -817,6 +836,8 @@ export function AIPanel({
   layout?: "panel" | "page";
   /** Told about every change of the run's state. */
   onStatus?: (status: PanelStatus) => void;
+  /** Takes back the changes just applied, where the editor has no Undo of its own: Drive. */
+  undo?: React.ReactNode;
   /** Filled with a way to stop the run from outside the panel. */
   controls?: React.RefObject<PanelControls | null>;
   collab: Pick<Collab, "fileId" | "readOnly">;
@@ -882,6 +903,37 @@ export function AIPanel({
   const [nextSteps, setNextSteps] = React.useState<string[]>([]);
   /** The request for next steps after a reply, stopped when anything new starts. */
   const nextAsk = React.useRef<AbortController | null>(null);
+  /**
+   * Messages written while the assistant works. They run one after another as requests of their own; one sent "now"
+   * goes into the running work at its next step. The ref is what a run reads between renders.
+   */
+  const [queue, setQueue] = React.useState<QueuedMessage[]>([]);
+  const queueRef = React.useRef<QueuedMessage[]>([]);
+  const changeQueue = (fn: (q: QueuedMessage[]) => QueuedMessage[]) => {
+    queueRef.current = fn(queueRef.current);
+    setQueue(queueRef.current);
+  };
+  const [added, setAdded] = React.useState<AddedMessage[]>([]);
+  const addedRef = React.useRef<AddedMessage[]>([]);
+  const changeAdded = (fn: (a: AddedMessage[]) => AddedMessage[]) => {
+    addedRef.current = fn(addedRef.current);
+    setAdded(addedRef.current);
+  };
+  /** The last request was stopped or failed: what waits behind it does not start by itself. */
+  const [paused, setPaused] = React.useState(false);
+  /** What the current task last saved, so a change of the queue alone is saved too. */
+  const lastSaved = React.useRef<JobSnapshot | null>(null);
+  const saveJob = (snapshot: JobSnapshot) => {
+    lastSaved.current = snapshot;
+    job?.save(snapshot);
+  };
+  const enqueue = (text: string, now: boolean) => {
+    if (!text.trim()) return;
+    if (queueRef.current.length >= MAX_QUEUED) return toast(`Up to ${MAX_QUEUED} messages can wait`, "error");
+    changeQueue((q) => nowFirst([...q, newMessage(text, now)]));
+    setInstruction("");
+    setMention(null);
+  };
   const [autoApply, setAutoApply] = React.useState(false);
   /** Why the last run's changes wait although auto-apply is on. */
   const [waitsWhy, setWaitsWhy] = React.useState<AIHeldReason | null>(null);
@@ -939,6 +991,10 @@ export function AIPanel({
   /** Other Drive files attached as reference material: the ids the user picked, and what each stands for. */
   const [refIds, setRefIds] = React.useState<string[]>([]);
   const [refInfo, setRefInfo] = React.useState<AIReferenceInfo[]>([]);
+  const refIdsRef = React.useRef(refIds);
+  refIdsRef.current = refIds;
+  const refInfoRef = React.useRef(refInfo);
+  refInfoRef.current = refInfo;
   const [picking, setPicking] = React.useState(false);
   /** Typing @ offers files to attach, narrowed by what follows it. */
   const [mention, setMention] = React.useState<{ at: number; q: string } | null>(null);
@@ -1135,6 +1191,8 @@ export function AIPanel({
     if (!agent) return;
     // A task that moved to a background copy of the file waits for that copy to open.
     await agent.ready?.();
+    // The files attached when it started; one attached later joins only with a message sent into this work.
+    let refs = refIds;
     // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
     let input = agent.getInput();
     if (from) input = from.input;
@@ -1217,6 +1275,33 @@ export function AIPanel({
         setWaiting(false);
       }
     }
+    /**
+     * Puts the next message sent "now" into this request, between two steps. Models and services want turns to
+     * alternate, so a line from the assistant comes before it.
+     */
+    const takeAdded = (bridge: string, round: number): boolean => {
+      const item = queueRef.current.find((q) => q.now);
+      if (!item) return false;
+      changeQueue((q) => q.filter((x) => x.id !== item.id));
+      messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple) });
+      changeAdded((a) => [...a, { id: item.id, text: item.text, when: null, reply: "" }]);
+      const fresh = refIdsRef.current.filter((id) => !refs.includes(id));
+      if (fresh.length) {
+        refs = [...refs, ...fresh];
+        const names = refInfoRef.current.filter((r) => fresh.includes(r.id)).map((r) => r.name);
+        setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${names.join(", ") || plural(fresh.length, "file")}` }]);
+      }
+      // What it adds is checked like the rest, and gets steps of its own.
+      verified = false;
+      limit = Math.max(limit, Math.min(round + 1 + MAX_AGENT_ROUNDS, MAX_ROUNDS_WITH_ADDED));
+      record.offered = undefined;
+      setNextSteps([]);
+      return true;
+    };
+    /** A model that did not say how it takes an added message has read it by the end of its step all the same. */
+    const settleAdded = (words = "") => {
+      if (addedRef.current.some((a) => !a.when)) changeAdded((list) => list.map((a) => (a.when ? a : { ...a, when: "now", reply: words.trim().slice(0, 300) })));
+    };
     const first = from?.round ?? 0;
     for (let round = first; round < limit; round++) {
       const before = said ? `${said}\n\n` : "";
@@ -1227,16 +1312,16 @@ export function AIPanel({
       // Without the provider's count, the estimate stands in for it.
       known = guess;
       // Saved before each step: a Resume runs this step again from here.
-      job?.save({
-        v: 1, phase: "running", instruction, answering, input, refIds, web, depth: searchDepth, messages: withoutPictures(messages),
+      saveJob({
+        v: 1, phase: "running", instruction, answering, input, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
         proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: activityRef.current, turns, handed: handedRef.current,
-        searched: !!record.searched, found: record.found ?? [],
+        searched: !!record.searched, found: record.found ?? [], queue: queueRef.current, added: addedRef.current,
       });
       setLiveUsed(startAt);
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages },
           {
             signal,
             onDelta: (t) => setOutput(before + t),
@@ -1276,11 +1361,19 @@ export function AIPanel({
       record.said = said;
       setOutput(said);
       if (!step.toolCalls.length) {
+        settleAdded();
+        if (queueRef.current.some((q) => q.now)) {
+          // With changes proposed, the message still shapes them. After a plain answer there is nothing left to shape:
+          // it starts right away as the next request, with this answer in the conversation.
+          if (!proposed.length) return;
+          takeAdded(step.text.trim() || "The changes so far are proposed.", round);
+          continue;
+        }
         if (!proposed.length && said && !record.offered && !status?.simple) {
           // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
           // is the same one with a line added, so the model reuses what it has already read.
           const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refIds.length ? { references: refIds } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages: thread };
+          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages: thread };
           record.askNext = async (s) => cleanSteps((await runAgentStep(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
         }
         if (verified || !proposed.length) return;
@@ -1340,7 +1433,20 @@ export function AIPanel({
             // The run ends here; the user's next message is the answer.
             return;
           }
-          if (call.name === SUGGEST_NEXT_TOOL) {
+          if (call.name === TAKE_MESSAGE_TOOL) {
+            const message = addedRef.current.find((a) => !a.when);
+            if (!message) result = "No message is waiting. Carry on with the request.";
+            else {
+              const when = call.arguments.when === "next" ? "next" : "now";
+              const reply = String(call.arguments.reply ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+              changeAdded((list) => list.map((a) => (a.id === message.id ? { ...a, when, reply } : a)));
+              if (when === "next") changeQueue((q) => nowFirst([{ id: message.id, text: message.text }, ...q]));
+              result =
+                when === "next"
+                  ? "The user has been told. The app hands you that message as its own request when this one is done, so do nothing for it now. Carry on with the current request where you left off."
+                  : "The user has been told. Carry on where you left off, following that message as part of this request.";
+            }
+          } else if (call.name === SUGGEST_NEXT_TOOL) {
             const items = cleanSteps(call.arguments.suggestions);
             if (!items.length) throw new Error("suggestions is empty.");
             record.offered = items;
@@ -1382,7 +1488,7 @@ export function AIPanel({
                       ...(deep ? { pages: allowance.pages, chars: allowance.chars } : {}),
                       ...(asks ?? {}),
                       ...(scope ? { discover: scope } : {}),
-                      ...(refIds.length ? { references: refIds, allowed: [...allowedInSearch.current], said: said.slice(-40_000) } : {}),
+                      ...(refs.length ? { references: refs, allowed: [...allowedInSearch.current], said: said.slice(-40_000) } : {}),
                     },
                   });
                 let res = await ask().catch((err) => {
@@ -1473,6 +1579,7 @@ export function AIPanel({
               : call.name === "read_workbook" ? "Looked over every tab"
               : call.name === "read_details" ? `Looked at the details of ${[call.arguments.items].flat().length === 1 ? "1 item" : `${[call.arguments.items].flat().length} items`}`
               : call.name === "look_at_images" ? `Looked at ${[call.arguments.items].flat().length === 1 ? "1 picture" : `${[call.arguments.items].flat().length} pictures`}`
+              : call.name === READ_DRAWING_TOOL ? "Looked at how the drawing is made"
               : call.name === "read_comments" ? "Read the comments"
               : call.name === "list_versions" ? "Looked at the version history"
               : call.name === "read_version" ? `Read saved version ${String(call.arguments.version)}`
@@ -1492,7 +1599,8 @@ export function AIPanel({
               if (filled.used) setActivity((a) => [...a, { kind: "note", text: "Used the previous answer as it was written", detail: "With its sources" }]);
               proposed.push({ call: filled.call, summary });
               setStaged([...proposed]);
-              result = `Recorded as proposed step ${proposed.length}; the user will approve it later. Do not propose this edit again. When everything the user asked for is proposed, reply with a short summary and call no more tools.`;
+              const more = agent.recorded?.(proposed.map((p) => p.call));
+              result = `Recorded as proposed step ${proposed.length}; the user will approve it later. Do not propose this edit again. When everything the user asked for is proposed, reply with a short summary and call no more tools.${more ? ` ${more}` : ""}`;
             }
           }
         } catch (err) {
@@ -1501,6 +1609,8 @@ export function AIPanel({
         }
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
       }
+      settleAdded(step.text);
+      takeAdded("A new message from the user has come in. I will read it before I go on.", round);
     }
     if (verified) setActivity((a) => [...a, { kind: "step", text: "Finished checking the result" }]);
     else setNotices((n) => [...n, { kind: "warn", text: "The assistant stopped after the most steps one request may take. Ask again to carry on." }]);
@@ -1508,11 +1618,15 @@ export function AIPanel({
 
   const run = (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy.current) {
+      if (mode === "agent") enqueue(instruction, false);
+      return;
+    }
     void execute(instruction);
   };
 
-  /** Runs a request: one typed or handed over, or with `from` a saved task carried on from where it stopped. */
-  const execute = async (instruction: string, from?: JobSnapshot) => {
+  /** Runs a request: one from the queue, typed or handed over, or with `from` a saved task carried on from where it stopped. */
+  const execute = async (instruction: string, from?: JobSnapshot, queued?: QueuedMessage) => {
     const handed = from ? from.handed : handoff.current;
     handoff.current = null;
     handedRef.current = handed;
@@ -1529,6 +1643,11 @@ export function AIPanel({
       setFound([]);
       setSearched(false);
     }
+    setPaused(false);
+    // What waits goes along with this request; the task before it must not bring it back a second time.
+    if (!from && lastSaved.current?.queue?.length) job?.save({ ...lastSaved.current, queue: [] });
+    lastSaved.current = null;
+    if (!from) changeAdded(() => []);
     setNotices([]);
     setSettled(null);
     setWaitsWhy(null);
@@ -1540,7 +1659,8 @@ export function AIPanel({
     if (mode === "agent" || from) {
       setAsked({ text: instruction, answering });
       // The request moves from the box into the conversation; it comes back if the run fails or is stopped.
-      if (!from) setInstruction("");
+      // One from the queue leaves the box alone: something else may be half written there.
+      if (!from && !queued) setInstruction("");
     }
     setRunId((n) => n + 1);
     setQuestion(null);
@@ -1577,6 +1697,7 @@ export function AIPanel({
             await agent.ready?.();
             await agent.apply(record.proposed.map((p) => p.call));
             appliedNow = true;
+            job?.applied(record.proposed.map((p) => p.summary));
             window.dispatchEvent(new Event("gs:ai-applied"));
             outcome = "applied";
             setStaged([]);
@@ -1591,7 +1712,9 @@ export function AIPanel({
       const extra = config.getInput(task);
       await runAI(task.id, { instruction: asked, ...extra }, { fileId: collab.fileId, onDelta: setOutput, signal: abort.current.signal });
     } catch (err) {
-      if (agentMode) setInstruction((now) => (now.trim() ? now : asked));
+      if (queued && box.current?.value.trim()) changeQueue((q) => [queued, ...q]);
+      else if (agentMode) setInstruction((now) => (now.trim() ? now : asked));
+      setPaused(true);
       if ((err as Error).name === "AbortError") {
         endedAs = "stopped";
         if (agentMode) setEnded("stopped");
@@ -1608,25 +1731,30 @@ export function AIPanel({
       if (handed === "apply") window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: appliedNow } }));
       setRunning(false);
       setLive((l) => (l ? { ...l, edit: null } : l));
+      // Sent "now" but not read before the end: first in line instead.
+      if (queueRef.current.some((q) => q.now)) changeQueue((q) => q.map((m) => ({ ...m, now: false })));
+      const taken = addedRef.current.filter((a) => a.when !== "next").map((a) => a.text);
       let nextTurns = turns;
       if (agentMode && (record.said || record.proposed.length || record.question || record.offered?.length)) {
         if (outcome === "none" && record.proposed.length) outcome = "pending";
         const sources = record.found?.length ? sourcesOf(record.said, record.found) : [];
-        const turn: Turn = { ask: asked, said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) };
+        const turn: Turn = { ask: asked, ...(taken.length ? { added: taken } : {}), said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) };
         nextTurns = [...turns, turn];
         setTurns((t) => [...t, turn]);
       }
       // How it ended, for a Resume on another device: the question to answer, or the changes to review.
       if (agentMode && job) {
         const pending = !appliedNow && endedAs === "done" ? record.proposed : [];
-        job.save({
+        // Messages that start right after this go on with their own task; only a queue that is held stays with this one.
+        const holds = endedAs !== "done" || !!record.question || pending.length > 0;
+        saveJob({
           v: 1, phase: "ended", instruction: asked, answering, input: {}, refIds, web: false, depth, messages: [], proposed: pending, said: record.said,
           round: 0, limit: 0, verified: false, searches: 0, context: used, activity: activityRef.current, turns: nextTurns, handed,
           searched: !!record.searched, found: record.found ?? [], question: record.question ? { text: record.question, options: record.options ?? [] } : null, ended: endedAs,
-          held: pending.length ? heldNow : null,
+          held: pending.length ? heldNow : null, queue: holds ? queueRef.current : [], added: addedRef.current,
         });
       }
-      if (agentMode && record.askNext && !record.question && !abort.current?.signal.aborted) {
+      if (agentMode && record.askNext && !record.question && !abort.current?.signal.aborted && !queueRef.current.length) {
         const ctl = new AbortController();
         nextAsk.current = ctl;
         record.askNext(ctl.signal).then(
@@ -1644,10 +1772,25 @@ export function AIPanel({
     }
   };
 
+  /** A new request replaces an open question and proposed changes, so what waits holds until those are dealt with. */
+  const hold: QueueHold = question ? "question" : staged.length ? "review" : paused ? "paused" : null;
+  React.useEffect(() => {
+    if (running || busy.current || hold || mode !== "agent" || !agent || !queue.length) return;
+    const first = queue[0]!;
+    changeQueue((q) => q.filter((m) => m.id !== first.id));
+    void execute(first.text, undefined, first);
+  }, [running, hold, mode, agent, queue]);
+  // Adding to the queue or taking from it is saved with the task, so a reload does not lose it.
+  React.useEffect(() => {
+    const s = lastSaved.current;
+    if (!s || s.queue === queue || (s.phase === "ended" && !hold)) return;
+    saveJob({ ...s, queue });
+  }, [queue, hold]);
+
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const phase = waiting ? "Waiting for room" : searching ? (searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  const phase = waiting ? "Waiting for room" : searching ? (searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
-  const now = phase === "Writing changes" || phase === "Waiting for the model" || searching ? phase : null;
+  const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || searching ? phase : null;
   const shortPhase = phase;
   const stagedCount = staged.length;
   const asking = !!question;
@@ -1657,9 +1800,9 @@ export function AIPanel({
     onStatus?.({
       running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked,
       waiting, rate, used: usedNow, window: status?.contextTokens ?? null, thought, ask: question, request: asked?.text ?? "",
-      held: stagedCount ? waitsWhy : null,
+      held: stagedCount ? waitsWhy : null, queued: queue.length,
     });
-  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy]);
+  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy, queue.length]);
   React.useEffect(() => {
     if (!controls) return;
     controls.current = {
@@ -1689,7 +1832,11 @@ export function AIPanel({
     setFound(s.found);
     setSearched(s.searched);
     setStaged(s.proposed);
+    changeQueue(() => (s.queue ?? []).map((m) => ({ ...m, now: false })));
+    changeAdded(() => s.added ?? []);
     if (s.phase === "ended") {
+      // Opening an old task must not set off what was waiting behind it.
+      setPaused(!s.question && !s.proposed.length);
       setWaitsWhy(s.held ?? null);
       setQuestion(s.question ?? null);
       setEnded(s.ended ?? "done");
@@ -1707,6 +1854,10 @@ export function AIPanel({
 
   /** Empties the results: for a new conversation, or another task. */
   const reset = () => {
+    changeQueue(() => []);
+    changeAdded(() => []);
+    setPaused(false);
+    lastSaved.current = null;
     setReopened(false);
     setWaitsWhy(null);
     setQuestion(null);
@@ -1747,21 +1898,28 @@ export function AIPanel({
     setReopened(true);
     setRunId((n) => n + 1);
   };
+  const applying = React.useRef(false);
   const applyStaged = async () => {
-    if (!agent) return;
+    // Saving a drawing takes a moment: a second click meanwhile must not add it twice.
+    if (!agent || applying.current) return;
+    applying.current = true;
     const items = staged.map((s) => s.summary);
     try {
       await agent.ready?.();
       await agent.apply(staged.map((s) => s.call));
       window.dispatchEvent(new Event("gs:ai-applied"));
+      job?.applied(items);
       setStaged([]);
       setSettled({ kind: "applied", items });
       settle("applied");
     } catch (err) {
       toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
+    } finally {
+      applying.current = false;
     }
   };
   const discardStaged = () => {
+    if (applying.current) return;
     setSettled({ kind: "discarded", items: staged.map((s) => s.summary) });
     setStaged([]);
     settle("discarded");
@@ -1776,7 +1934,9 @@ export function AIPanel({
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
 
-  const placeholder = (hero: boolean) => hero
+  const placeholder = (hero: boolean) => running && mode === "agent"
+    ? `Add a message: Enter queues it, ${mod("Enter")} sends it now`
+    : hero
     ? "Ask anything, for example: what is the current state of cancer vaccines?"
     : page
       ? "Ask a follow-up, or say what to make from this: a document, a spreadsheet, a presentation"
@@ -1857,12 +2017,26 @@ export function AIPanel({
    * The box to ask in, the same on My Search and in the side panels: one field where Enter sends, with the few
    * choices it needs along its bottom edge.
    */
-  const mentionsOn = mode === "agent" && status?.refsAllowed !== false && !running;
+  const mentionsOn = mode === "agent" && status?.refsAllowed !== false;
   // Hidden while nothing matches, so a stray @ in a sentence costs nothing.
   const mentionOpen = mentionsOn && mention !== null && !!mentionFiles?.length;
   const composer = (hero: boolean) => (
     // Above what follows it, so the @ list can open over it.
     <form ref={form} onSubmit={run} className="relative z-20 w-full">
+      <QueueTray
+        items={queue}
+        running={running}
+        hold={hold}
+        page={page}
+        onNow={(id) => changeQueue((q) => nowFirst(q.map((m) => (m.id === id ? { ...m, now: true } : m))))}
+        onEdit={(item) => {
+          changeQueue((q) => q.filter((m) => m.id !== item.id));
+          setInstruction((text) => (text.trim() ? `${item.text}\n\n${text}` : item.text));
+          box.current?.focus();
+        }}
+        onRemove={(id) => changeQueue((q) => q.filter((m) => m.id !== id))}
+        onContinue={() => setPaused(false)}
+      />
       <div
         className={cn(
           "gs-searchbox gs-glass border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
@@ -1941,7 +2115,9 @@ export function AIPanel({
             // Enter sends, as in a search box; Shift+Enter starts a new line.
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (!running && instruction.trim()) form.current?.requestSubmit();
+            if (!instruction.trim()) return;
+            if (running && mode === "agent" && (e.metaKey || e.ctrlKey)) enqueue(instruction, true);
+            else form.current?.requestSubmit();
           }}
           className={cn(
             "max-h-48 resize-none border-0 bg-transparent shadow-none focus:ring-0",
@@ -1987,7 +2163,7 @@ export function AIPanel({
         {/* The row sizes itself: where it is narrow, the chips keep only their icons, so the send button stays inside. */}
         <div className={cn("@container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
-            <IconButton label="Attach reference files (or type @)" disabled={running} onClick={() => setPicking(true)} className="text-muted hover:text-text">
+            <IconButton label="Attach reference files (or type @)" onClick={() => setPicking(true)} className="text-muted hover:text-text">
               <Paperclip size={15} />
             </IconButton>
           )}
@@ -2054,6 +2230,17 @@ export function AIPanel({
             />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted">{status.model}</span>}
+          {running && mode === "agent" && instruction.trim() && (
+            <button
+              key="queue"
+              type="submit"
+              aria-label="Queue message"
+              title={`Queue it for after this (Enter), or send it now (${mod("Enter")})`}
+              className="gs-pop order-last flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition-opacity hover:opacity-90"
+            >
+              <ListPlus size={15} strokeWidth={2.25} />
+            </button>
+          )}
           {running ? (
             // The key keeps this from being the same element as the send button: otherwise the click that stops a
             // run can land on it as the buttons swap, and start the request again.
@@ -2218,9 +2405,10 @@ export function AIPanel({
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} />
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
                 </div>
               )}
+              {mode === "agent" && !reopened && <AddedMessages items={added} running={running} />}
               {mode === "task" && running && !output && (
                 <p className="gs-rise flex items-center gap-2 text-xs text-muted">
                   <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
@@ -2253,11 +2441,12 @@ export function AIPanel({
               {mode === "agent" && staged.length > 0 && (
                 <ChangesCard
                   items={staged.map((s) => s.summary)}
+                  calls={staged.map((s) => s.call)}
                   applied={false}
                   note={running ? "" : searched && autoApply && !agent?.alwaysReview ? "Waits for you: it used the web" : "Not applied yet"}
                 />
               )}
-              {mode === "agent" && settled?.kind === "applied" && <ChangesCard items={settled.items} applied note={settled.items.length === 1 ? "Undo reverts it" : "Undo reverts them together"} />}
+              {mode === "agent" && settled?.kind === "applied" && <ChangesCard items={settled.items} applied note={undo ? "" : settled.items.length === 1 ? "Undo reverts it" : "Undo reverts them together"} footer={undo} />}
               {mode === "agent" && settled?.kind === "discarded" && (
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
                   <X size={13} className="shrink-0" /> Discarded {plural(settled.items.length, "proposed change")}. {nothing}

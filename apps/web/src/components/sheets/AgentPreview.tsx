@@ -15,10 +15,17 @@ const Shown = ({ value, error }: { value?: string; error?: boolean }) =>
   value ? <span className={error ? "block text-xs text-danger" : "block text-xs text-muted"}>shows {value}</span> : null;
 
 /** Cell values the proposed edits would write, next to what is there now, plus edits that cannot be shown as values. */
-export function SheetAgentPreview({ cells, more, other }: { cells: CellChange[]; more: number; other: string[] }) {
+export function SheetAgentPreview({ cells, more, other, drawings = [] }: { cells: CellChange[]; more: number; other: string[]; drawings?: { src: string; alt: string }[] }) {
   return (
     <div className="space-y-3 text-sm">
       <p className="text-xs text-muted">Nothing has been applied yet. Formulas are shown as written, with what they show underneath.</p>
+      {drawings.length > 0 && (
+        <div className="flex flex-wrap gap-3">
+          {drawings.map((d, i) => (
+            <img key={i} src={d.src} alt={d.alt} className="max-h-48 max-w-full rounded-md border border-border bg-white p-2" />
+          ))}
+        </div>
+      )}
       {cells.length > 0 && (
         <table className="w-full border-collapse text-left">
           <thead>

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { JOB_HEARTBEAT_MS, fileHref, type AIJob, type AIJobList, type AIJobPulse, type AIJobStatus, type AIJobView, type AIModule, type FileKind } from "@gleamsuite/core";
+import { JOB_HEARTBEAT_MS, fileHref, type AIJob, type AIJobList, type AIJobOutcome, type AIJobPulse, type AIJobStatus, type AIJobView, type AIModule, type FileKind } from "@gleamsuite/core";
 import type { JobSnapshot, PanelControls, PanelJob, PanelStatus } from "@/components/editor/AIPanel";
 import { ApiError, api } from "./api";
 
@@ -32,7 +32,7 @@ export const MODULE_OF: Partial<Record<FileKind, AIModule>> = { doc: "docs", she
 
 export const IDLE_STATUS: PanelStatus = {
   running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false,
-  waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "", held: null,
+  waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "", held: null, queued: 0,
 };
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -90,6 +90,14 @@ export class Runner {
   private continueNext = false;
   /** What the current task last waited on the person for, until it ends or another request takes over. */
   private pending: "asking" | "review" | null = null;
+  /** Set by the Drive assistant as it makes changes: the steps that take them back, and the one file they made. */
+  made: { steps: unknown[] | null; file: AIJobOutcome["file"] } = { steps: null, file: null };
+  /** Where the current task was asked: My Search or a folder. Moving to another page does not rename it. */
+  private askedIn: string | null = null;
+  /** What the current task is listed under. A file's task follows the file's name. */
+  get title(): string {
+    return this.info.module === "drive" ? (this.askedIn ?? this.info.title) : this.info.title;
+  }
   private liveAt = 0;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private state: JobSnapshot | null = null;
@@ -119,6 +127,7 @@ export class Runner {
       const carry = (resume || this.continueNext || this.pending === "asking") && this.jobId;
       const left = this.pending === "review" && !carry ? this.jobId : null;
       this.continueNext = false;
+      this.askedIn = this.info.title;
       const res = await api<{ id: string; admitted: boolean }>("/ai/jobs", {
         body: { module: this.info.module, fileId: this.info.fileId, title: this.info.title, request, reserve, holder: HOLDER, ...(carry ? { continue: this.jobId } : {}) },
       });
@@ -156,6 +165,15 @@ export class Runner {
       // The end of a task is saved straight away; mid-way, a burst of steps is saved once.
       this.stateTimer = setTimeout(() => void this.flush(), snapshot.phase === "ended" ? 0 : 600);
     },
+    applied: (items) => {
+      const { steps, file } = this.made;
+      this.made = { steps: null, file: null };
+      if (!this.jobId || this.lost) return;
+      const path = `/ai/jobs/${this.jobId}/outcome`;
+      const tell = () => api(path, { method: "PUT", body: { did: items.map((d) => d.slice(0, 2000)), file, steps } }).then(() => this.hooks.started?.());
+      // Without this the task would show no Undo, so a dropped connection gets a second try.
+      void tell().catch(() => setTimeout(() => void tell().catch(() => {}), 4000));
+    },
   };
 
   /** Told about every change of the panel's state. */
@@ -183,7 +201,7 @@ export class Runner {
   /** Whether the assistant is in the middle of something the user has not finished with. */
   get busy(): boolean {
     const s = this.status;
-    return s.running || s.waiting || s.staged > 0 || !!s.ask;
+    return s.running || s.waiting || s.staged > 0 || !!s.ask || s.queued > 0;
   }
 
   private live() {
@@ -213,7 +231,7 @@ export class Runner {
       holder: HOLDER,
       live: this.live(),
       context: Math.round(this.status.used),
-      title: this.info.title,
+      title: this.title,
       ...(this.reported ? { status: this.reported } : {}),
       ...(state ? { state } : {}),
     };
@@ -365,7 +383,7 @@ class JobsStore {
       const now = new Date().toISOString();
       rows.unshift({
         id, module: runner.info.module, fileId: runner.info.fileId, request: runner.status.request.split("\n")[0] ?? "",
-        holder: HOLDER, resumable: false, createdAt: now, updatedAt: now, ...fromRunner(runner), local: true,
+        holder: HOLDER, resumable: false, outcome: null, seen: false, createdAt: now, updatedAt: now, ...fromRunner(runner), local: true,
         href: kind && runner.info.fileId ? fileHref({ id: runner.info.fileId, kind }) : null,
       });
     });
@@ -378,17 +396,20 @@ function fromRunner(r: Runner): Pick<AIJob, "status" | "context" | "live" | "tit
   return {
     status: viewOf(s),
     context: Math.round(s.used),
-    title: r.info.title,
+    title: r.title,
     live: { phase: s.phase, thought: s.thought, rate: s.rate, question: s.ask, staged: s.staged, seconds: clockSeconds(s.clock), window: s.window, held: s.held },
   };
 }
 
 export const jobsStore = new JobsStore();
+/** What the server drew: no tasks yet. The first render in the browser must match it, even when the list came sooner. */
+const AT_START = jobsStore.get();
 
 export function useTasks() {
-  return React.useSyncExternalStore(jobsStore.subscribe, jobsStore.get, jobsStore.get);
+  return React.useSyncExternalStore(jobsStore.subscribe, jobsStore.get, () => AT_START);
 }
 
 /** Statuses that are still going, or wait on the person. */
 export const ACTIVE: AIJobView[] = ["queued", "running", "asking", "review", "paused"];
 export const NEEDS_YOU: AIJobView[] = ["asking", "review"];
+export const FINISHED: AIJobView[] = ["done", "failed", "stopped"];

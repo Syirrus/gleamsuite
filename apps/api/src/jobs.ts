@@ -1,10 +1,17 @@
-import { JOB_MIN_RESERVE, JOB_QUIET_MS, admit, type AIContextGauge, type AIJob, type AIJobLive, type AIJobStatus, type AIModule } from "@gleamsuite/core";
+import { JOB_KEEP_MS, JOB_MIN_RESERVE, JOB_QUIET_MS, admit, type AIContextGauge, type AIJob, type AIJobLive, type AIJobOutcome, type AIJobStatus, type AIModule } from "@gleamsuite/core";
 import { db, getSetting } from "./db";
 
 /**
  * Background AI tasks, kept in `ai_jobs`. The work itself runs in a browser tab; the server keeps what the tab
  * reports, so the list is the same on every device, and decides which tasks may start so the model is not swamped.
  */
+
+/** What is stored of an outcome: what the list shows, and the steps that take it back until they are used. */
+export interface StoredOutcome extends AIJobOutcome {
+  steps: unknown[] | null;
+  /** When the changes were made, so a file edited since can be told apart. */
+  at: string;
+}
 
 export interface JobRow {
   id: string;
@@ -24,10 +31,12 @@ export interface JobRow {
   queued_at: Date | string;
   created_at: Date | string;
   updated_at: Date | string;
+  outcome: StoredOutcome | null;
+  seen_at: Date | string | null;
 }
 
 export const JOB_COLUMNS =
-  "id, user_id, module, file_id, title, request, status, context, live, (state is not null) as has_state, holder, stop_requested, answer, beat_at, queued_at, created_at, updated_at";
+  "id, user_id, module, file_id, title, request, status, context, live, (state is not null) as has_state, holder, stop_requested, answer, beat_at, queued_at, created_at, updated_at, outcome, seen_at";
 
 /** Tasks in the middle of a model step, by id: the tab may be quiet for minutes while the model thinks. */
 const stepping = new Map<string, number>();
@@ -64,6 +73,8 @@ export function toJob(row: JobRow, now = Date.now()): AIJob {
     live: row.live ?? {},
     holder: held ? row.holder : null,
     resumable: row.has_state,
+    outcome: row.outcome ? { did: row.outcome.did, count: row.outcome.count, file: row.outcome.file ?? null, undo: row.outcome.undo } : null,
+    seen: !!row.seen_at,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -127,9 +138,16 @@ export function runAdmission(jobId: string, limits: Limits): Promise<boolean> {
   });
 }
 
-/** Finished tasks a day old, and tasks whose tab went away a day ago, are dropped. */
+/**
+ * Finished tasks stay a week as a record of what was done; what they saved for Resume goes after a day, as it is large.
+ * Tasks whose tab went away a day ago are dropped, and so are cleared ones once "Put back" is no longer on offer.
+ */
 export async function sweepJobs(): Promise<void> {
   await db.query(
-    "delete from ai_jobs where updated_at < now() - interval '24 hours' and (status not in ('running', 'queued') or beat_at < now() - interval '24 hours')",
+    `delete from ai_jobs where cleared_at < now() - interval '1 hour'
+       or (status in ('done', 'failed', 'stopped') and updated_at < now() - $1::integer * interval '1 second')
+       or (status not in ('done', 'failed', 'stopped') and updated_at < now() - interval '24 hours' and (status not in ('running', 'queued') or beat_at < now() - interval '24 hours'))`,
+    [JOB_KEEP_MS / 1000],
   );
+  await db.query("update ai_jobs set state = null where state is not null and status in ('done', 'failed', 'stopped') and updated_at < now() - interval '24 hours'");
 }

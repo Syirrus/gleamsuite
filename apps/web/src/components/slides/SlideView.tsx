@@ -103,7 +103,7 @@ function ElementView({
     return (
       <div style={box}>
         {el.src ? (
-          <img src={el.src} alt="" draggable={false} style={{ width: "100%", height: "100%", objectFit: "fill", display: "block" }} />
+          <img src={el.src} alt={el.alt ?? ""} draggable={false} style={{ width: "100%", height: "100%", objectFit: "fill", display: "block" }} />
         ) : (
           <Placeholder icon={<ImageIcon size={20} />} label="Image" />
         )}

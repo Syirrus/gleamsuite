@@ -8,7 +8,8 @@ import { useJobs } from "@/components/jobs/JobsHost";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
 import { AIPanel, type PanelControls, type PanelStatus } from "@/components/editor/AIPanel";
 import { IDLE_STATUS as IDLE } from "@/lib/jobs";
-import { createDriveAgent, runDriveOps, type DriveOp, type TreeItem } from "@/components/drive/agent";
+import { UndoTask } from "@/components/jobs/UndoTask";
+import { createDriveAgent, type TreeItem } from "@/components/drive/agent";
 import { api, errorMessage } from "@/lib/api";
 import { startHandoffs } from "@/lib/handoff";
 
@@ -24,14 +25,11 @@ interface Tree {
 interface Host {
   /** Shows the assistant for a folder (null is the top of My Drive). */
   open: (folderId: string | null) => void;
-  /** Whether what the assistant last changed can be taken back. */
-  canUndo: boolean;
-  undo: () => Promise<void>;
   /** My Search's page area: the assistant draws itself there as a full page while it is on screen. */
   slot: (el: HTMLElement | null) => void;
 }
 
-const HostContext = React.createContext<Host>({ open: () => {}, canUndo: false, undo: async () => {}, slot: () => {} });
+const HostContext = React.createContext<Host>({ open: () => {}, slot: () => {} });
 export const useAssistant = () => React.useContext(HostContext);
 
 
@@ -61,7 +59,6 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   const [visible, setVisible] = React.useState(false);
   const shown = usePanelPresence(visible);
   const [status, setStatus] = React.useState<PanelStatus>(IDLE);
-  const [undoSteps, setUndoSteps] = React.useState<DriveOp[] | null>(null);
   /** The file the last approved plan made, offered to open: a saved answer goes straight on to its document. */
   const [made, setMade] = React.useState<{ name: string; href: string } | null>(null);
   const controls = React.useRef<PanelControls | null>(null);
@@ -138,7 +135,8 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
       items: session.tree.items,
       truncated: session.tree.truncated,
       onApplied: async (steps) => {
-        setUndoSteps(steps);
+        // Kept with the task that made the changes, so its line in the task list can take them back.
+        if (runnerRef.current) runnerRef.current.made = { steps, file: null };
         window.dispatchEvent(new Event(DRIVE_CHANGED));
         // The next request starts from the folder as it is now.
         const tree = await load(session.folderId).catch(() => null);
@@ -153,7 +151,10 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         setVisible(false);
         router.push(href);
       },
-      onMade: (file) => setMade({ name: file.name, href: fileHref({ id: file.id, kind: file.kind }) }),
+      onMade: (file) => {
+        setMade({ name: file.name, href: fileHref({ id: file.id, kind: file.kind }) });
+        if (runnerRef.current) runnerRef.current.made.file = file;
+      },
       onOpen: (item) => {
         const href = hrefOf(item);
         if (href.startsWith("/api/")) window.open(href, "_blank", "noopener");
@@ -167,22 +168,18 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     });
   }, [session, load, router, jobs]);
 
-  const undo = React.useCallback(async () => {
-    if (!undoSteps) return;
-    try {
-      await runDriveOps(undoSteps);
-      setUndoSteps(null);
-      toast("The assistant's changes were undone");
-    } catch (err) {
-      toast(`Could not undo everything: ${errorMessage(err)}`, "error");
-    }
+  /** After a task's changes were taken back: open lists reload, and the next request starts from the folder as it is. */
+  const refresh = React.useCallback(() => {
     window.dispatchEvent(new Event(DRIVE_CHANGED));
+    // What was just made may be in the trash now, so it is no longer offered.
+    setMade(null);
     const now = sessionRef.current;
-    if (now && !busyRef.current) {
-      const tree = await load(now.folderId).catch(() => null);
-      if (tree) setSession((s) => (s && s.run === now.run ? { ...s, tree } : s));
-    }
-  }, [undoSteps, load, toast]);
+    if (!now || busyRef.current) return;
+    load(now.folderId).then(
+      (tree) => setSession((s) => (s && s.run === now.run ? { ...s, tree } : s)),
+      () => {},
+    );
+  }, [load]);
 
   // The Drive assistant's requests are background tasks too.
   const runner = React.useMemo(
@@ -205,9 +202,10 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         if (!sessionRef.current) open(null);
       },
       hide: () => setVisible(false),
+      refresh,
     });
     return () => jobs.setDrive(null);
-  }, [jobs, open]);
+  }, [jobs, open, refresh]);
   const onStatus = React.useCallback((next: PanelStatus) => {
     runnerRef.current?.onStatus(next);
     setStatus((old) => {
@@ -220,7 +218,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   const runnerRef = React.useRef(runner);
   runnerRef.current = runner;
 
-  const host = React.useMemo<Host>(() => ({ open, canUndo: !!undoSteps, undo, slot: setSlotEl }), [open, undoSteps, undo]);
+  const host = React.useMemo<Host>(() => ({ open, slot: setSlotEl }), [open]);
 
   // Out of sight, the task list shows what the assistant is doing.
   // In a file opened from My Search: the way back to the research, when nothing more pressing is showing.
@@ -263,6 +261,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
             onStatus={onStatus}
             controls={controls}
             job={runner?.job}
+            undo={<UndoTask id={runner?.jobId} />}
           />
         </div>
       )}

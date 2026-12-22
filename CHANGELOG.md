@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Unreleased
+## 0.4.0
 
 The assistant draws clip art, you can add messages while it works, the Tasks list is a record of what it did, and Drive handles several files at once like a file manager.
 

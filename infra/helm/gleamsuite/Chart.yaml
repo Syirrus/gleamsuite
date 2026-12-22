@@ -2,5 +2,5 @@ apiVersion: v2
 name: gleamsuite
 description: Self-hosted office suite - Drive, Docs, Sheets and Slides with real-time collaboration.
 type: application
-version: 0.3.3
-appVersion: "0.3.3"
+version: 0.4.0
+appVersion: "0.4.0"

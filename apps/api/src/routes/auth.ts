@@ -5,7 +5,8 @@ import { config } from "../config";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { db, getSetting, setSetting } from "../db";
 import { SESSION_COOKIE, createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
-import { mailReady, sendResetLink } from "../mail";
+import { handOverAccount } from "../handover";
+import { mailReady, sendMail, sendResetLink } from "../mail";
 import { storage } from "../storage";
 import { HttpError, hashPassword, id, rateLimiter, sha256, verifyPassword } from "../util";
 
@@ -281,6 +282,24 @@ export async function authRoutes(app: FastifyInstance) {
     const rows = await db.query("select * from users where id = $1", [userId]);
     if (!rows[0]) throw new HttpError(404, "Not found");
     return { user: await toUser(rows[0]) };
+  });
+
+  /** Admin: gives everything a deactivated person owns to someone else. */
+  app.post("/users/:id/handover", async (req) => {
+    const me = await requireUser(req);
+    if (!me.isAdmin) throw new HttpError(403, "Only workspace admins can do that");
+    const { id: userId } = req.params as { id: string };
+    const { email } = z.object({ email: z.string().trim().toLowerCase().email() }).parse(req.body);
+    const done = await handOverAccount(userId, email);
+    if (done.to.id !== me.id && (await mailReady())) {
+      sendMail({
+        to: done.to.email,
+        subject: `You now own the files of ${done.from}`,
+        text: `Hello ${done.to.name},\n\n${me.name} (${me.email}) gave you the files of ${done.from}.${done.folder ? ` They are in the folder "${done.folder}" in your Drive.` : ""}\n\nOpen your Drive: ${config.publicWebUrl}/drive`,
+        replyTo: me.email,
+      }).catch((err) => req.log.error(err, "handover notification failed"));
+    }
+    return { to: { id: done.to.id, name: done.to.name }, items: done.items, folder: done.folder, elsewhere: done.elsewhere };
   });
 
   /** Admin: emails a person a link to choose a new password. Needs outgoing mail. */

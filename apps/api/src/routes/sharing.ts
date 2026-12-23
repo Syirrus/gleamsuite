@@ -4,6 +4,7 @@ import type { PermissionEntry, ShareLink } from "@gleamsuite/core";
 import { getCtx, grantLink } from "../auth";
 import { requireAccess } from "../access";
 import { db } from "../db";
+import { handOverItem } from "../handover";
 import { fileHref, type FileKind } from "@gleamsuite/core";
 import { config } from "../config";
 import { mailReady, sendMail } from "../mail";
@@ -38,7 +39,11 @@ export async function sharingRoutes(app: FastifyInstance) {
       ? (await db.query("select * from share_links where file_id = $1 order by created_at", [fileId])).map(toLink)
       : [];
     return {
+      kind: file.kind,
+      canManage: role === "owner",
       owner: { id: owner.id, name: owner.name, email: role === "owner" ? owner.email : "" },
+      // Owning a folder gives an owner's rights over what others put in it, but not the right to give their items away.
+      canTransfer: !!ctx.user && ctx.user.id === file.owner_id && !file.trashed_at,
       permissions: role === "owner" ? permissions : ctx.user ? permissions.map((p) => ({ ...p, email: "" })) : [],
       links,
     };
@@ -76,6 +81,25 @@ export async function sharingRoutes(app: FastifyInstance) {
     await requireAccess(ctx, fileId, "owner");
     await db.query("delete from permissions where file_id = $1 and user_id = $2", [fileId, userId]);
     return { ok: true };
+  });
+
+  /** Gives the item to someone else, who then owns it. Only they can give it back. */
+  app.post("/files/:id/owner", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const body = z.object({ email: z.string().trim().toLowerCase().email(), keepAccess: z.boolean().default(true) }).parse(req.body);
+    await requireAccess(ctx, fileId, "owner");
+    if (!ctx.user) throw notFound();
+    const done = await handOverItem(fileId, ctx.user.id, body.email, body.keepAccess);
+    if (await mailReady()) {
+      sendMail({
+        to: done.to.email,
+        subject: `${ctx.user.name} made you the owner of "${done.file.name}"`,
+        text: `Hello ${done.to.name},\n\n${ctx.user.name} (${ctx.user.email}) gave you "${done.file.name}". You own it now, and it counts towards your storage.\n\nOpen it: ${config.publicWebUrl}${fileHref({ id: done.file.id, kind: done.file.kind as FileKind })}`,
+        replyTo: ctx.user.email,
+      }).catch((err) => req.log.error(err, "ownership notification failed"));
+    }
+    return { owner: { id: done.to.id, name: done.to.name }, items: done.items, moved: done.moved };
   });
 
   app.post("/files/:id/links", async (req) => {

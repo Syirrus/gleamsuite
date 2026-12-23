@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { formatBytes, type User } from "@gleamsuite/core";
-import { Button, Dialog, Field, Input, ProgressBar, useToast } from "@gleamsuite/ui";
+import { Button, Dialog, Field, Input, ProgressBar, Select, useToast } from "@gleamsuite/ui";
 import { AIRequests } from "./AIRequests";
 import { api, errorMessage } from "@/lib/api";
 
@@ -16,6 +16,9 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
   const [password, setPassword] = React.useState("");
   const [show, setShow] = React.useState(false);
   const [closing, setClosing] = React.useState<User | null>(null);
+  /** The deactivated person whose files are being handed over, and to whom. */
+  const [giving, setGiving] = React.useState<User | null>(null);
+  const [heir, setHeir] = React.useState("");
   const [open, setOpen] = React.useState(signupOpen);
   const [adding, setAdding] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -61,6 +64,23 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
     }
   };
 
+  const handOver = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!giving) return;
+    setBusy(true);
+    try {
+      const done = await api<{ to: { name: string }; items: number; folder: string | null; elsewhere: number }>(`/users/${giving.id}/handover`, { body: { email: heir } });
+      const stay = done.elsewhere ? ` ${done.elsewhere} of them stay in other people's folders.` : "";
+      toast(`${done.to.name} now owns ${done.items} ${done.items === 1 ? "item" : "items"} of ${giving.name}${done.folder ? `, in the folder "${done.folder}"` : ""}.${stay}`);
+      setGiving(null);
+      setUsers((await api<{ users: User[] }>("/users")).users);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <AIRequests />
@@ -79,7 +99,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
       </label>
       <p className="text-sm text-muted">
         Set how much storage each person may use, change a password, or deactivate an account. A deactivated person is signed out and cannot
-        sign in; their files and shares stay as they are, and the account can be reactivated. New accounts start with the DEFAULT_QUOTA_BYTES
+        sign in; their files and shares stay as they are until you hand them over, and the account can be reactivated. New accounts start with the DEFAULT_QUOTA_BYTES
         value from the server environment.
       </p>
       <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
@@ -152,6 +172,18 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
                   {u.isAdmin ? "Remove admin" : "Make admin"}
                 </Button>
               )}
+              {u.disabled && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setHeir("");
+                    setGiving(u);
+                  }}
+                >
+                  Hand over files
+                </Button>
+              )}
               {u.id !== meId &&
                 (u.disabled ? (
                   <Button size="sm" variant="ghost" onClick={() => patch(u.id, { disabled: false }, `${u.name} can sign in again`)}>
@@ -220,6 +252,40 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
           </form>
         </Dialog>
       )}
+      {giving && (
+        <Dialog open onClose={() => setGiving(null)} title={`Hand over the files of ${giving.name}`} width="max-w-md">
+          <form className="space-y-4" onSubmit={handOver}>
+            <Field label="New owner">
+              <Select required autoFocus value={heir} onChange={(e) => setHeir(e.target.value)}>
+                <option value="" disabled>
+                  Choose a person
+                </option>
+                {users
+                  .filter((u) => !u.disabled)
+                  .map((u) => (
+                    <option key={u.id} value={u.email}>
+                      {u.name} ({u.email})
+                    </option>
+                  ))}
+              </Select>
+            </Field>
+            <ul className="list-disc space-y-1 rounded-md bg-surface-2 py-2 pl-7 pr-3 text-sm text-muted">
+              <li>They will own every file and folder of {giving.name}, private ones too, and can open them all.</li>
+              <li>The files arrive in one folder, &quot;Files from {giving.name}&quot;. Those kept in other people&apos;s folders stay there.</li>
+              <li>People the files are shared with keep their access. The trash stays with the account.</li>
+              <li>This cannot be undone. If the account is reactivated, {giving.name} does not get the files back.</li>
+            </ul>
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setGiving(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={busy || !heir}>
+                Hand over
+              </Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
       {closing && (
         <Dialog
           open
@@ -243,7 +309,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
         >
           <p className="text-sm">
             {closing.name} is signed out now and cannot sign in again until you reactivate the account. Their files, and what they shared with
-            others, stay as they are.
+            others, stay as they are. After this you can hand the files over to someone else.
           </p>
         </Dialog>
       )}

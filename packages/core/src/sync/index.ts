@@ -16,6 +16,11 @@ export const MESSAGE_SYNC = 0;
 export const MESSAGE_AWARENESS = 1;
 export const MESSAGE_AUTH = 2;
 export const MESSAGE_QUERY_AWARENESS = 3;
+/**
+ * Not part of y-protocols. A client sends it with a number after its edits; the server sends the same number back
+ * once everything that client sent before it is stored. Until then the client treats those edits as not saved.
+ */
+export const MESSAGE_SAVED = 4;
 
 /** Close codes the web client reacts to. */
 export const CLOSE_RELOAD = 4001; // document was replaced (version restore): discard local state
@@ -43,6 +48,8 @@ export interface RoomEvents {
   onLocalAwareness?(update: Uint8Array): void;
   /** Any change to the document, local or remote. Use to schedule persistence. */
   onChange?(): void;
+  /** A client asked to hear when its edits so far are stored. Answer with `takeMarks` and `confirm`. */
+  onMark?(): void;
   /** The last connection left. */
   onEmpty?(): void;
 }
@@ -53,6 +60,8 @@ export class Room {
   readonly doc: Y.Doc;
   readonly awareness: awarenessProtocol.Awareness;
   private conns = new Map<SyncConnection, ConnState>();
+  /** Per connection, the latest number it wants confirmed. */
+  private marks = new Map<SyncConnection, number>();
 
   constructor(
     readonly name: string,
@@ -150,6 +159,32 @@ export class Room {
         awarenessProtocol.encodeAwarenessUpdate(this.awareness, Array.from(this.awareness.getStates().keys())),
       );
       conn.send(encoding.toUint8Array(enc));
+    } else if (type === MESSAGE_SAVED && state.canWrite) {
+      this.marks.set(conn, decoding.readVarUint(decoder));
+      this.events.onMark?.();
+    }
+  }
+
+  /** The numbers waiting to be confirmed. Take them together with the state to store, then `confirm` them. */
+  takeMarks(): Map<SyncConnection, number> {
+    const taken = this.marks;
+    this.marks = new Map();
+    return taken;
+  }
+
+  /** Puts numbers back after storing failed, except where the client has sent a later one since. */
+  returnMarks(marks: Map<SyncConnection, number>): void {
+    for (const [conn, mark] of marks) if (this.conns.has(conn) && !this.marks.has(conn)) this.marks.set(conn, mark);
+  }
+
+  /** Tells clients that everything they sent before these numbers is stored. */
+  confirm(marks: Map<SyncConnection, number>): void {
+    for (const [conn, mark] of marks) {
+      if (!this.conns.has(conn)) continue;
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, MESSAGE_SAVED);
+      encoding.writeVarUint(enc, mark);
+      conn.send(encoding.toUint8Array(enc));
     }
   }
 
@@ -186,6 +221,7 @@ export class Room {
     const state = this.conns.get(conn);
     if (!state) return;
     this.conns.delete(conn);
+    this.marks.delete(conn);
     if (state.clients.size > 0) {
       awarenessProtocol.removeAwarenessStates(this.awareness, Array.from(state.clients), null);
     }

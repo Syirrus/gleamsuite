@@ -22,7 +22,7 @@ import { SheetPageSetupDialog } from "./PageSetupDialog";
 import { printSheet } from "./print";
 import { SheetTabs } from "./SheetTabs";
 import { SheetsToolbar } from "./Toolbar";
-import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx } from "./io";
+import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx, listOf } from "./io";
 import { rangeSize, SheetStore, useTopic } from "./store";
 import { sampleForAI } from "./aiSample";
 import "./sheets.css";
@@ -85,11 +85,11 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     if (!store) return;
     try {
       if (/\.xlsx$/i.test(file.name)) {
-        const { sheets, complete } = await importXlsx(store, await file.arrayBuffer());
+        const { sheets, complete, left } = await importXlsx(store, await file.arrayBuffer());
         toast(
-          complete
-            ? `Imported ${sheets} ${sheets === 1 ? "sheet" : "sheets"} from ${file.name}`
-            : "The file is very large, so only the first part was imported",
+          (complete
+            ? `Imported ${sheets} ${sheets === 1 ? "sheet" : "sheets"} from ${file.name}.`
+            : "The file is very large, so only the first part was imported.") + (left.length ? ` Not brought over: ${listOf(left)}.` : ""),
         );
       } else {
         setPendingCsv({ name: file.name, text: await file.text() });
@@ -236,7 +236,12 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       label: "Download workbook as XLSX",
       icon: <Download size={15} />,
       onSelect: () => {
-        if (store) exportXlsx(store).catch((err) => toast(`Could not export: ${errorMessage(err)}`, "error"));
+        if (!store) return;
+        exportXlsx(store)
+          .then((left) => {
+            if (left.length) toast(`Downloaded. Excel will not have: ${listOf(left)}.`);
+          })
+          .catch((err) => toast(`Could not export: ${errorMessage(err)}`, "error"));
       },
     },
     ...(pdf

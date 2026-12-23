@@ -30,6 +30,7 @@ import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
 const PAGE_MAX_BYTES = 5 * 1024 ** 2;
+const MAX_RECOVERED_BYTES = 60 * 1024 ** 2;
 // Exact types only: a stored type is whatever the uploader claimed, and a list such as "text/plain, text/html" must never pass.
 const INLINE_SAFE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|text\/plain)$/;
 const cleanMime = (value: string | null | undefined): string | null => {
@@ -71,6 +72,56 @@ async function assertQuota(userId: string, extra: number): Promise<void> {
   const rows = await db.query<{ quota_bytes: number }>("select quota_bytes from users where id = $1", [userId]);
   const quota = Number(rows[0]?.quota_bytes ?? 0);
   if ((await usedBytes(userId)) + extra > quota) throw new HttpError(413, "Storage quota exceeded. Delete files or empty the trash to free space.");
+}
+
+/** Where an embedded picture, video or sound is kept, as documents write it. */
+const MEDIA_PATH = /\/api\/files\/([\w-]{16})\/media\/([\w-]{16})/g;
+
+interface MediaRow {
+  id: string;
+  file_id: string;
+  mime: string;
+  size: number;
+  blob_key: string;
+}
+
+/** The pictures, videos and sounds in a stored document that this person may open. */
+async function mediaIn(ctx: Ctx, state: Buffer): Promise<MediaRow[]> {
+  const wanted = new Map([...state.toString("latin1").matchAll(MEDIA_PATH)].map((m) => [m[2]!, m[1]!]));
+  if (wanted.size === 0) return [];
+  const rows = await db.query<MediaRow>("select id, file_id, mime, size, blob_key from media where id = any($1::text[])", [[...wanted.keys()]]);
+  const allowed = new Set<string>();
+  for (const fileId of new Set(rows.map((r) => r.file_id))) {
+    const access = await resolveAccess(ctx, fileId);
+    if (access?.role && (!access.file.trashed_at || access.role === "owner")) allowed.add(fileId);
+  }
+  return rows.filter((r) => wanted.get(r.id) === r.file_id && allowed.has(r.file_id));
+}
+
+/**
+ * Gives a copied document its own copies of these pictures, so they outlive the original and open for whoever has the
+ * copy. Ids always have the same length, so writing the new addresses over the old ones leaves the stored document's
+ * structure as it was. A picture that cannot be read keeps its old address.
+ */
+async function ownMedia(state: Buffer, media: MediaRow[], copyId: string): Promise<Buffer> {
+  const copied = new Map<string, string>();
+  for (const m of media) {
+    const mediaId = id();
+    const key = `media/${copyId}/${mediaId}`;
+    try {
+      await storage.put(key, await storage.get(m.blob_key));
+    } catch {
+      continue;
+    }
+    await db.query("insert into media (id, file_id, mime, size, blob_key) values ($1,$2,$3,$4,$5)", [mediaId, copyId, m.mime, m.size, key]);
+    copied.set(`${m.file_id}/${m.id}`, mediaId);
+  }
+  if (copied.size === 0) return state;
+  const out = state.toString("latin1").replace(MEDIA_PATH, (whole, fileId: string, mediaId: string) => {
+    const own = copied.get(`${fileId}/${mediaId}`);
+    return own ? `/api/files/${copyId}/media/${own}` : whole;
+  });
+  return Buffer.from(out, "latin1");
 }
 
 /** Removes uploads that were started more than a day ago and never finished, with the pieces they left behind. */
@@ -269,6 +320,44 @@ export async function fileRoutes(app: FastifyInstance) {
     return { file: toMeta(rows[0]!, "owner") };
   });
 
+  /**
+   * A person's edits that can no longer go into their file, because an older version was restored meanwhile or they
+   * may not edit it any more, kept as a file of their own. The body is the document as they had it.
+   */
+  app.post("/files/recovered", { bodyLimit: MAX_RECOVERED_BYTES }, async (req) => {
+    const user = await requireUser(req);
+    const query = z.object({ name, kind: z.enum(["doc", "sheet", "slides"]), from: z.string().max(64).optional() }).parse(req.query);
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) throw new HttpError(400, "There are no edits to save");
+    await assertQuota(user.id, req.body.length);
+    // Read here and saved afresh, so only a well-formed document is stored.
+    const doc = new Y.Doc();
+    let state: Buffer;
+    let searchText: string;
+    try {
+      Y.applyUpdate(doc, new Uint8Array(req.body));
+      state = Buffer.from(Y.encodeStateAsUpdate(doc));
+      searchText = extractText(query.kind, doc);
+    } catch {
+      throw new HttpError(400, "The edits could not be read");
+    } finally {
+      doc.destroy();
+    }
+    // Next to the original when that is theirs and its folder is not in the trash, else at their top level.
+    const [folder] = query.from
+      ? await db.query<{ id: string }>(
+          "select p.id from files f join files p on p.id = f.parent_id where f.id = $1 and f.owner_id = $2 and p.owner_id = $2 and p.trashed_at is null",
+          [query.from, user.id],
+        )
+      : [];
+    const fileId = id();
+    await db.query("insert into files (id, owner_id, parent_id, name, kind, size, search_text) values ($1, $2, $3, $4, $5, $6, $7)", [
+      fileId, user.id, folder?.id ?? null, query.name, query.kind, state.length, searchText,
+    ]);
+    await db.query("insert into ydocs (file_id, state) values ($1, $2)", [fileId, state]);
+    const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
+    return { file: toMeta(rows[0]!, "owner") };
+  });
+
   app.get("/files/:id", async (req) => {
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
@@ -384,8 +473,10 @@ export async function fileRoutes(app: FastifyInstance) {
     const { id: fileId } = req.params as { id: string };
     const { file } = await requireAccess(ctx, fileId, "viewer");
     if (file.kind === "folder") throw new HttpError(400, "Folders cannot be copied yet");
-    await assertQuota(user.id, Number(file.size));
     const copyId = id();
+    const original = isEditorKind(file.kind) ? await currentState(fileId) : null;
+    const media = original ? await mediaIn(ctx, original) : [];
+    await assertQuota(user.id, media.reduce((sum, m) => sum + Number(m.size), Number(file.size)));
     let blobKey: string | null = null;
     if (file.blob_key) {
       blobKey = `blobs/${copyId}/${id(6)}`;
@@ -396,10 +487,7 @@ export async function fileRoutes(app: FastifyInstance) {
     await db.query("insert into files (id, owner_id, parent_id, name, kind, mime, size, blob_key) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
       copyId, user.id, parentId, `Copy of ${file.name}`.slice(0, 255), file.kind, file.mime, file.size, blobKey,
     ]);
-    if (isEditorKind(file.kind)) {
-      const state = await currentState(fileId);
-      if (state) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, state]);
-    }
+    if (original) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, await ownMedia(original, media, copyId)]);
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [copyId]);
     return { file: toMeta(rows[0]!, "owner") };
   });
@@ -857,6 +945,21 @@ export async function fileRoutes(app: FastifyInstance) {
       throw new HttpError(400, "This version cannot be restored");
     }
     return { ok: true };
+  });
+
+  /**
+   * What a document, spreadsheet or presentation held in an earlier version, for looking at it before restoring.
+   * For editors only: an old version can hold text that was taken out before the file was shared.
+   */
+  app.get("/files/:id/versions/:versionId/state", async (req, reply) => {
+    const ctx = await getCtx(req);
+    const { id: fileId, versionId } = req.params as { id: string; versionId: string };
+    await requireAccess(ctx, fileId, "editor");
+    const rows = await db.query<{ snapshot: Uint8Array | null }>("select snapshot from file_versions where id = $1 and file_id = $2", [versionId, fileId]);
+    if (!rows[0]?.snapshot) throw notFound();
+    const state = Buffer.from(rows[0].snapshot);
+    reply.header("content-type", "application/octet-stream").header("content-length", state.length).header("cache-control", "private, no-store");
+    return reply.send(state);
   });
 
   app.get("/files/:id/versions/:versionId/download", async (req, reply) => {

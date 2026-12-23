@@ -1,12 +1,13 @@
 "use client";
 import * as React from "react";
-import { Download, RotateCcw } from "lucide-react";
+import { Download, Eye, RotateCcw } from "lucide-react";
 import type { FileKind, FileVersion } from "@gleamsuite/core";
 import { formatBytes } from "@gleamsuite/core";
 import { Button, Dialog, Input, Spinner, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { VersionPreview, canPreview, versionName } from "./VersionPreview";
 
-/** Lists saved versions of a file; lets editors name a version and restore an older one. */
+/** Lists saved versions of a file; lets editors name a version, look at an older one and restore it. */
 export function VersionHistory({
   fileId, kind, canEdit, onClose, onRestored,
 }: { fileId: string; kind: FileKind; canEdit: boolean; onClose: () => void; onRestored?: () => void }) {
@@ -14,6 +15,8 @@ export function VersionHistory({
   const [versions, setVersions] = React.useState<FileVersion[] | null>(null);
   const [label, setLabel] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  /** Which version is being looked at, as a place in the list. */
+  const [looking, setLooking] = React.useState<number | null>(null);
   const isBlob = kind === "blob";
 
   const load = React.useCallback(async () => {
@@ -77,10 +80,10 @@ export function VersionHistory({
         </p>
       ) : (
         <ul className="divide-y divide-border">
-          {versions.map((v) => (
+          {versions.map((v, i) => (
             <li key={v.id} className="flex items-center gap-3 py-2.5">
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium">{v.label || "Auto-saved"}</div>
+                <div className="truncate text-sm font-medium">{versionName(v)}</div>
                 <div className="text-xs text-muted">
                   {new Date(v.createdAt).toLocaleString()}
                   {v.createdByName && ` · ${v.createdByName}`} · {formatBytes(v.size)}
@@ -91,6 +94,11 @@ export function VersionHistory({
                   <Download size={13} /> Download
                 </a>
               )}
+              {canEdit && canPreview(kind) && (
+                <Button size="sm" onClick={() => setLooking(i)} disabled={busy}>
+                  <Eye size={13} /> Look
+                </Button>
+              )}
               {canEdit && (
                 <Button size="sm" onClick={() => restore(v)} disabled={busy}>
                   <RotateCcw size={13} /> Restore
@@ -99,6 +107,18 @@ export function VersionHistory({
             </li>
           ))}
         </ul>
+      )}
+      {looking !== null && versions?.[looking] && (
+        <VersionPreview
+          fileId={fileId}
+          kind={kind}
+          versions={versions}
+          index={looking}
+          busy={busy}
+          onIndex={setLooking}
+          onRestore={restore}
+          onClose={() => setLooking(null)}
+        />
       )}
     </Dialog>
   );

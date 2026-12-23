@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { cleanTheme, cleanWallpaper, colorFor, type User } from "@gleamsuite/core";
 import { config } from "./config";
-import { db } from "./db";
+import { db, type Query } from "./db";
 import { HttpError, id, sha256, sign, verify } from "./util";
 
 export const SESSION_COOKIE = "gs_session";
@@ -21,8 +21,8 @@ const cookieOptions = (maxAgeDays: number) => ({
   maxAge: maxAgeDays * 86400,
 });
 
-export async function usedBytes(userId: string): Promise<number> {
-  const rows = await db.query<{ used: number }>(
+export async function usedBytes(userId: string, query: Query = db.query): Promise<number> {
+  const rows = await query<{ used: number }>(
     `select (
        coalesce((select sum(size) from files where owner_id = $1), 0)
        + coalesce((select sum(v.size) from file_versions v join files f on f.id = v.file_id where f.owner_id = $1), 0)

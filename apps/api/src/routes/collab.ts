@@ -41,7 +41,8 @@ export async function collabRoutes(app: FastifyInstance) {
       fileId, role, userId: ctx.user?.id ?? null, linkIds: ctx.linkIds.slice(0, 50), user,
       epoch: await currentEpoch(fileId), exp: Date.now() + TICKET_TTL_MS,
     };
-    return { ticket: sign(ticket), wsUrl: config.publicWsUrl, role, user, file: toMeta(file, role) };
+    // The epoch tells a client that was away whether its copy still belongs to this document, or to one since replaced.
+    return { ticket: sign(ticket), epoch: ticket.epoch, wsUrl: config.publicWsUrl, role, user, file: toMeta(file, role) };
   });
 
   app.get("/ws/:fileId", { websocket: true }, (socket, req) => {

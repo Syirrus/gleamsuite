@@ -441,6 +441,36 @@
   background: rgb(240 138 128 / 0.12);
 }
 
+/* An earlier version next to the document now: what only it has, what was added since, what only looks different. */
+.doc-ver-old {
+  background: rgb(11 122 75 / 0.18);
+  border-radius: 2px;
+}
+.doc-ver-now {
+  color: #b3261e;
+  background: rgb(179 38 30 / 0.1);
+  border-radius: 2px;
+  text-decoration: line-through;
+  user-select: none;
+}
+.docs-content div.doc-ver-now,
+.docs-content li.doc-ver-now {
+  opacity: 0.75;
+}
+.doc-ver-look {
+  border-bottom: 2px dotted #c98500;
+}
+.doc-ver-block-look {
+  box-shadow: -10px 0 0 -7px #c98500;
+}
+.dark .doc-ver-old {
+  background: rgb(122 217 172 / 0.24);
+}
+.dark .doc-ver-now {
+  color: #f08a80;
+  background: rgb(240 138 128 / 0.14);
+}
+
 @media print {
   .docs-content .doc-page-break {
     break-after: page;

@@ -1,5 +1,5 @@
 import { colToName } from "@gleamsuite/core/formula";
-import { formatValue, matchesRule } from "./format";
+import { formatValue, inkOn, matchesRule } from "./format";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, ROW_H, type SheetStore } from "./store";
 
 const MAX_W = 1400;
@@ -111,7 +111,7 @@ export async function sheetImage(store: SheetStore): Promise<string | null> {
       if (!shown.text) continue;
       const size = data?.s?.size ? Math.round((data.s.size * 4) / 3) : 13;
       ctx.font = `${data?.s?.italic ? "italic " : ""}${bold ? 600 : 400} ${size}px ${data?.s?.font || family}`;
-      ctx.fillStyle = color ?? (shown.error ? danger : text);
+      ctx.fillStyle = color ?? (shown.error ? danger : (inkOn(bg) ?? text));
       ctx.textBaseline = "middle";
       ctx.textAlign = shown.align;
       const tx = shown.align === "right" ? cx + w - 6 : shown.align === "center" ? cx + w / 2 : cx + 5;

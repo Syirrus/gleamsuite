@@ -1143,7 +1143,6 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         <ShareDialog
           fileId={sharing.id}
           fileName={sharing.name}
-          canManage={sharing.role === "owner" || sharing.ownerId === me.id}
           onClose={() => {
             setSharing(null);
             reload();

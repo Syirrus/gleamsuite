@@ -38,6 +38,20 @@
   pointer-events: none;
 }
 
+/* Cells that differ from another version of the spreadsheet. */
+.gs-marked {
+  position: absolute;
+  z-index: 1;
+  border: 2px solid #1f9d63;
+  pointer-events: none;
+}
+.gs-marked-value {
+  background: rgb(31 157 99 / 0.14);
+}
+.gs-marked-look {
+  border: 2px dotted #c98500;
+}
+
 .gs-vline {
   position: absolute;
   width: 1px;

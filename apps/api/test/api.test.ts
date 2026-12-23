@@ -10,6 +10,7 @@ import * as decoding from "lib0/decoding";
 import { buildApp } from "../src/app";
 import { db } from "../src/db";
 import { flushAll } from "../src/rooms";
+import { MESSAGE_SAVED } from "@gleamsuite/core/sync";
 import { DOC_FRAGMENT, SHEETS_CELLS, SLIDES_LIST, cellKey } from "@gleamsuite/core";
 
 let app: FastifyInstance;
@@ -296,6 +297,77 @@ describe("api", () => {
     expect((await bob.req("POST", "/api/ai/details", { ids: [ids["notes.pdf"]] })).status).toBeGreaterThanOrEqual(403);
   });
 
+  it("says an edit is saved only once it is stored, and tells a returning client which edition it is", async () => {
+    const doc = (await ada.req("POST", "/api/files", { name: "Confirmations", kind: "doc" })).json.file;
+    const first = (await ada.req("POST", `/api/files/${doc.id}/ticket`)).json;
+    expect(first.epoch).toBe(0);
+    const a = connect(doc.id, first.ticket);
+    const confirmed: number[] = [];
+    a.ws.on("message", (data: Buffer) => {
+      const decoder = decoding.createDecoder(new Uint8Array(data));
+      if (decoding.readVarUint(decoder) === MESSAGE_SAVED) confirmed.push(decoding.readVarUint(decoder));
+    });
+    await a.opened;
+    const stored = async () => {
+      const [row] = await db.query<{ state: Uint8Array }>("select state from ydocs where file_id = $1", [doc.id]);
+      const back = new Y.Doc();
+      Y.applyUpdate(back, new Uint8Array(row!.state));
+      return back.getText("t").toString();
+    };
+    const ask = (n: number) => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, MESSAGE_SAVED);
+      encoding.writeVarUint(enc, n);
+      a.ws.send(encoding.toUint8Array(enc));
+    };
+
+    a.doc.getText("t").insert(0, "kept");
+    ask(1);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(confirmed).toEqual([]);
+    await until(() => confirmed.length > 0);
+    expect(confirmed).toEqual([1]);
+    expect(await stored()).toBe("kept");
+    // A deletion counts too, and with nothing left to store the answer comes at once.
+    a.doc.getText("t").delete(0, 2);
+    ask(2);
+    await until(() => confirmed.length > 1);
+    expect(await stored()).toBe("pt");
+    ask(3);
+    await until(() => confirmed.length > 2);
+
+    expect((await ada.req("POST", `/api/files/${doc.id}/versions`, { label: "Now" })).status).toBe(200);
+    const [version] = (await ada.req("GET", `/api/files/${doc.id}/versions`)).json.versions;
+    await ada.req("POST", `/api/files/${doc.id}/versions/${version.id}/restore`);
+    expect(await a.closed).toBe(4001);
+    expect((await ada.req("POST", `/api/files/${doc.id}/ticket`)).json.epoch).toBe(1);
+  });
+
+  it("keeps edits that no longer fit their file as a file of their own", async () => {
+    const folder = (await ada.req("POST", "/api/files", { name: "Trip", kind: "folder" })).json.file;
+    const doc = (await ada.req("POST", "/api/files", { name: "Plan", kind: "doc", parentId: folder.id })).json.file;
+    const mine = new Y.Doc();
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, [new Y.XmlText("Written on the train")]);
+    mine.getXmlFragment(DOC_FRAGMENT).insert(0, [p]);
+    const body = Buffer.from(Y.encodeStateAsUpdate(mine));
+    const url = `/api/files/recovered?name=${encodeURIComponent("Plan (my unsent edits)")}&kind=doc&from=${doc.id}`;
+
+    const kept = await ada.req("POST", url, body);
+    expect(kept.status).toBe(200);
+    expect(kept.json.file).toMatchObject({ name: "Plan (my unsent edits)", kind: "doc", parentId: folder.id, ownerId: ada.user.id });
+    expect((await ada.req("GET", "/api/files?q=train")).json.files.map((f: any) => f.id)).toContain(kept.json.file.id);
+    // Someone else's folder is not a place to put it.
+    const other = await bob.req("POST", url, body);
+    expect(other.json.file).toMatchObject({ parentId: null, ownerId: bob.user.id });
+    await bob.req("PATCH", `/api/files/${other.json.file.id}`, { trashed: true });
+    await bob.req("DELETE", "/api/trash");
+
+    expect((await ada.req("POST", url, Buffer.from("not a document"))).status).toBe(400);
+    expect((await ada.req("POST", url, Buffer.alloc(0))).status).toBe(400);
+    expect((await new Client().req("POST", url, body)).status).toBe(401);
+  });
+
   it("adds to the end of a file, keeps what was there, and can take the addition back", async () => {
     const block = (text: string) => {
       const d = new Y.Doc();
@@ -401,6 +473,13 @@ describe("api", () => {
 
     const versions = (await ada.req("GET", `/api/files/${doc.id}/versions`)).json.versions;
     const v1 = versions.find((v: any) => v.label === "v1");
+    // Its contents can be looked at first, by people who may edit.
+    const look = await ada.req("GET", `/api/files/${doc.id}/versions/${v1.id}/state`);
+    const old = new Y.Doc();
+    Y.applyUpdate(old, new Uint8Array(look.res.rawPayload));
+    expect(old.getText("t").toString()).toBe("hello");
+    expect((await bob.req("GET", `/api/files/${doc.id}/versions/${v1.id}/state`)).status).toBe(403);
+    expect((await ada.req("GET", `/api/files/${doc.id}/versions/nope/state`)).status).toBe(404);
     expect((await ada.req("POST", `/api/files/${doc.id}/versions/${v1.id}/restore`)).status).toBe(200);
     expect(await a.closed).toBe(4001);
 
@@ -413,6 +492,130 @@ describe("api", () => {
     await until(() => fresh.doc.getText("t").toString() === "hello");
     fresh.ws.close();
     b.ws.close();
+  });
+
+  it("hands files to a new owner, with what is in them and who can open them", async () => {
+    const people: Record<string, Awaited<ReturnType<typeof Client.added>>> = {};
+    for (const name of ["Hana", "Ivan", "Jade", "Kurt"]) people[name] = await Client.added(ada, name);
+    const { Hana: hana, Ivan: ivan, Jade: jade, Kurt: kurt } = people as Record<"Hana" | "Ivan" | "Jade" | "Kurt", Awaited<ReturnType<typeof Client.added>>>;
+    const make = async (c: Client, name: string, kind = "folder", parentId: string | null = null) =>
+      (await c.req("POST", "/api/files", { name, kind, parentId })).json.file.id as string;
+    const share = async (c: Client, id: string, who: string, role: string) =>
+      expect((await c.req("PUT", `/api/files/${id}/permissions`, { email: `${who}@example.com`, role })).status).toBe(200);
+    const roleOf = async (c: Client, id: string) => (await c.req("GET", `/api/files/${id}`)).json.file?.role ?? null;
+    const give = (c: Client, id: string, who: string, keepAccess?: boolean) => c.req("POST", `/api/files/${id}/owner`, { email: `${who}@example.com`, keepAccess });
+    const names = async (c: Client, query: string) => (await c.req("GET", `/api/files?${query}`)).json.files.map((f: any) => f.name).sort();
+
+    // A folder inside a shared folder, holding: her document, something Ivan put there, and something in her trash.
+    const team = await make(hana, "Team");
+    await share(hana, team, "ivan", "editor");
+    await share(hana, team, "kurt", "viewer");
+    const plans = await make(hana, "Plans", "folder", team);
+    const plan = await make(hana, "Plan", "doc", plans);
+    const ivans = await make(ivan, "Ivan's notes", "doc", plans);
+    const old = await make(hana, "Old draft", "doc", plans);
+    await hana.req("PATCH", `/api/files/${old}`, { trashed: true });
+    const link = (await hana.req("POST", `/api/files/${plan}/links`, { role: "viewer" })).json.link;
+
+    // Only the owner can: not an editor, not someone who owns just the folder around it, not a stranger.
+    expect((await give(ivan, plans, "ivan")).status).toBe(403);
+    expect((await give(jade, plans, "jade")).status).toBe(404);
+    expect((await give(new Client(), plans, "jade")).status).toBe(404);
+    expect(await roleOf(hana, ivans)).toBe("owner");
+    expect((await hana.req("GET", `/api/files/${ivans}/sharing`)).json.canTransfer).toBe(false);
+    expect((await give(hana, ivans, "jade")).status).toBe(403);
+    expect((await give(hana, plans, "nobody")).status).toBe(404);
+    expect((await give(hana, plans, "hana")).status).toBe(400);
+    expect((await give(hana, old, "jade")).status).toBe(400);
+
+    // Too big for the new owner's storage: nothing changes.
+    await ada.req("PATCH", `/api/users/${jade.user.id}`, { quotaBytes: 0 });
+    await upload(hana, "big.txt", Buffer.alloc(2000, "a"), plans);
+    expect((await give(hana, plans, "jade")).status).toBe(413);
+    expect(await roleOf(hana, plans)).toBe("owner");
+    expect(await roleOf(jade, plans)).toBe(null);
+    await ada.req("PATCH", `/api/users/${jade.user.id}`, { quotaBytes: 1e9 });
+
+    const given = await give(hana, plans, "jade");
+    expect(given.json).toMatchObject({ owner: { name: "Jade" }, items: 3, moved: true });
+    // It left Hana's folder, so she is an editor and no longer an owner; Jade finds it at her top level.
+    expect(await roleOf(jade, plan)).toBe("owner");
+    expect(await roleOf(hana, plan)).toBe("editor");
+    expect(await names(jade, "parent=root")).toEqual(["Plans"]);
+    expect(await names(hana, `parent=${team}`)).toEqual([]);
+    expect(await names(hana, "view=shared")).toContain("Plans");
+    // Those who had it through the folder above keep the same role, and the link still opens.
+    expect(await roleOf(ivan, plan)).toBe("editor");
+    expect(await roleOf(kurt, plan)).toBe("viewer");
+    expect((await new Client().req("GET", `/api/links/${link.token}`)).status).toBe(200);
+    // Ivan's file is still his. What Hana threw away stays in her trash, and comes back to her own Drive.
+    expect((await ivan.req("GET", `/api/files/${ivans}`)).json.file.ownerId).toBe(ivan.user.id);
+    expect(await names(jade, "view=trash")).toEqual([]);
+    expect(await names(hana, "view=trash")).toEqual(["Old draft"]);
+    await hana.req("PATCH", `/api/files/${old}`, { trashed: false });
+    expect(await names(hana, "parent=root")).toEqual(["Old draft", "Team"]);
+    expect(await roleOf(jade, old)).toBe(null);
+    // She cannot take it back, and without keeping access she is out.
+    expect((await give(hana, plans, "hana")).status).toBe(403);
+    expect((await give(hana, old, "kurt", false)).json.moved).toBe(false);
+    expect(await roleOf(hana, old)).toBe(null);
+
+    // In someone else's folder that the new owner can open, it stays where the others look for it.
+    const inTeam = await make(ivan, "Budget", "doc", team);
+    expect((await give(ivan, inTeam, "kurt")).json.moved).toBe(false);
+    expect(await names(hana, `parent=${team}`)).toEqual(["Budget"]);
+    // One the new owner cannot open: it goes to their Drive, and the folder's owner can still edit it.
+    const second = await make(ivan, "Costs", "doc", team);
+    expect((await give(ivan, second, "jade")).json.moved).toBe(true);
+    expect(await roleOf(hana, second)).toBe("editor");
+
+    // An admin hands over a whole account, once it is deactivated.
+    const elsewhere = await make(ivan, "In the team folder", "doc", team);
+    const mine = await make(ivan, "Ivan's folder");
+    const inside = await make(ivan, "Inside", "doc", mine);
+    const gone = await make(ivan, "Thrown away", "doc", mine);
+    await ivan.req("PATCH", `/api/files/${gone}`, { trashed: true });
+    const handover = (c: Client, who: string) => c.req("POST", `/api/users/${ivan.user.id}/handover`, { email: `${who}@example.com` });
+    expect((await handover(ada, "kurt")).status).toBe(400);
+    await ada.req("PATCH", `/api/users/${ivan.user.id}`, { disabled: true });
+    expect((await handover(kurt, "kurt")).status).toBe(403);
+    expect((await handover(ada, "ivan")).status).toBe(400);
+    const done = await handover(ada, "kurt");
+    expect(done.json).toMatchObject({ to: { name: "Kurt" }, items: 4, folder: "Files from Ivan", elsewhere: 2 });
+    expect(await names(kurt, "parent=root")).toEqual(["Files from Ivan", "Old draft"]);
+    expect(await roleOf(kurt, inside)).toBe("owner");
+    expect(await roleOf(kurt, elsewhere)).toBe("owner");
+    expect(await names(hana, `parent=${team}`)).toEqual(["Budget", "In the team folder"]);
+    expect(await names(kurt, "view=trash")).toEqual([]);
+    expect((await handover(ada, "kurt")).status).toBe(400);
+  });
+
+  it("gives a copy its own pictures, so they outlive the original", async () => {
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const original = (await ada.req("POST", "/api/files", { name: "With picture", kind: "doc" })).json.file.id;
+    const { url } = (await ada.req("POST", `/api/files/${original}/media`, png, { "content-type": "image/png" })).json;
+    const doc = new Y.Doc();
+    const image = new Y.XmlElement("image");
+    image.setAttribute("src", url);
+    const after = new Y.XmlElement("paragraph");
+    after.insert(0, [new Y.XmlText("Text after the picture, 文字")]);
+    doc.getXmlFragment(DOC_FRAGMENT).insert(0, [image, after]);
+    await db.query("insert into ydocs (file_id, state) values ($1, $2) on conflict (file_id) do update set state = excluded.state", [original, Buffer.from(Y.encodeStateAsUpdate(doc))]);
+
+    const copy = (await ada.req("POST", `/api/files/${original}/copy`)).json.file.id;
+    const read = new Y.Doc();
+    Y.applyUpdate(read, new Uint8Array((await db.query("select state from ydocs where file_id = $1", [copy]))[0].state));
+    const body = read.getXmlFragment(DOC_FRAGMENT);
+    const src = (body.get(0) as Y.XmlElement).getAttribute("src")!;
+    expect(src).toMatch(new RegExp(`^/api/files/${copy}/media/[\\w-]{16}$`));
+    expect(body.toString()).toBe(doc.getXmlFragment(DOC_FRAGMENT).toString().replace(url, src));
+
+    await ada.req("PATCH", `/api/files/${original}`, { trashed: true });
+    await ada.req("DELETE", `/api/files/${original}`);
+    expect((await ada.req("GET", url)).status).toBe(404);
+    const shown = await ada.req("GET", src);
+    expect(shown.status).toBe(200);
+    expect(shown.res.rawPayload.equals(png)).toBe(true);
   });
 
   it("manages branding and AI settings as admin only", async () => {

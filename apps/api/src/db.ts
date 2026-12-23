@@ -2,8 +2,12 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config";
 
+export type Query = <T = any>(sql: string, params?: unknown[]) => Promise<T[]>;
+
 export interface Db {
-  query<T = any>(sql: string, params?: unknown[]): Promise<T[]>;
+  query: Query;
+  /** Runs several queries that all take effect, or none do. Use only the `query` it is given: another would wait for this one forever. */
+  tx<T>(run: (query: Query) => Promise<T>): Promise<T>;
   /** Runs several statements without parameters (migrations). */
   exec(sql: string): Promise<void>;
   close(): Promise<void>;
@@ -20,6 +24,22 @@ async function connect(): Promise<Db> {
     const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
     return {
       query: async (sql, params) => (await pool.query(sql, params as any[])).rows,
+      tx: async (run) => {
+        const client = await pool.connect();
+        let broken: Error | undefined;
+        try {
+          await client.query("begin");
+          const result = await run(async (sql, params) => (await client.query(sql, params as any[])).rows);
+          await client.query("commit");
+          return result;
+        } catch (err) {
+          // A connection that cannot even roll back is not handed to anyone else.
+          await client.query("rollback").catch((e: Error) => (broken = e));
+          throw err;
+        } finally {
+          client.release(broken);
+        }
+      },
       exec: async (sql) => {
         await pool.query(sql);
       },
@@ -33,6 +53,7 @@ async function connect(): Promise<Db> {
   await lite.waitReady;
   return {
     query: async (sql, params) => (await lite.query(sql, params as any[])).rows as any[],
+    tx: (run) => lite.transaction((tx) => run(async (sql, params) => (await tx.query(sql, params as any[])).rows as any[])),
     exec: async (sql) => {
       await lite.exec(sql);
     },

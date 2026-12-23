@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { parseCsv, toCsv, roleAtLeast, maxRole, createInitialState, extractText, buildPrompt, extractFormula, extractJson, SHEETS_TABS, SLIDES_LIST, agentTools, buildAgentSystem, isReadTool, CREATE_FILE_TOOL, TRANSLATE_LINKED_TOOL, FILE_TOOLS, TAKE_MESSAGE_TOOL, addedMessage } from "../src";
-import { Room, type SyncConnection } from "../src/sync";
+import * as encoding from "lib0/encoding";
+import { MESSAGE_SAVED, Room, type SyncConnection } from "../src/sync";
 import { configFromEnv, createProvider, AIError } from "../src/ai";
 
 describe("csv", () => {
@@ -78,6 +79,40 @@ describe("sync room", () => {
     expect(a.doc.getText("t").toString()).toBe("hello");
     b.doc.getText("t").insert(5, " world");
     expect(a.doc.getText("t").toString()).toBe("hello world");
+  });
+
+  it("confirms stored edits only to those who may write, and keeps a request whose save failed", () => {
+    const mark = (n: number) => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, MESSAGE_SAVED);
+      encoding.writeVarUint(enc, n);
+      return encoding.toUint8Array(enc);
+    };
+    let asked = 0;
+    const room = new Room("r", null, { onMark: () => asked++ });
+    const writer = pipe();
+    const viewer = pipe();
+    room.connect(writer.conn, true);
+    room.connect(viewer.conn, false);
+    writer.sent.length = viewer.sent.length = 0;
+
+    room.receive(viewer.conn, mark(1));
+    room.receive(writer.conn, mark(3));
+    expect(asked).toBe(1);
+    // The save fails: the number goes back, unless a later one came in meanwhile.
+    const failed = room.takeMarks();
+    room.returnMarks(failed);
+    const again = room.takeMarks();
+    room.receive(writer.conn, mark(5));
+    room.returnMarks(again);
+    expect(writer.sent).toHaveLength(0);
+    room.confirm(room.takeMarks());
+    expect(writer.sent).toEqual([mark(5)]);
+    expect(viewer.sent).toHaveLength(0);
+
+    room.receive(writer.conn, mark(6));
+    room.disconnect(writer.conn);
+    expect(room.takeMarks().size).toBe(0);
   });
 
   it("reports emptiness", () => {

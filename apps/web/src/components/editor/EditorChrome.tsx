@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, Eye, History, Mail, MessageSquare, Share2, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { ChevronLeft, ChevronRight, History, Mail, MessageSquare, Share2, Sparkles } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
@@ -12,6 +12,7 @@ import { usePeers, type Collab, type CollabState } from "@/lib/collab";
 import { ShareDialog } from "./ShareDialog";
 import { CommentsPanel } from "./CommentsPanel";
 import { VersionHistory } from "./VersionHistory";
+import { LostEditsDialog, SaveStatusLabel } from "./UnsentEdits";
 import { usePanelPresence } from "./usePanelPresence";
 import { withFileTools } from "./fileTools";
 import { AIPanel } from "./AIPanel";
@@ -129,7 +130,7 @@ function useBranding(): Branding {
 export function EditorChrome({ state, actions, besideAssistant, toolbar, comments, ai, children, email }: EditorChromeProps) {
   const mailEnabled = useMailEnabled();
   const [emailOpen, setEmailOpen] = React.useState(false);
-  const { collab, synced, connected, error } = state;
+  const { collab, synced, connected, error, recovered, lost } = state;
   const branding = useBranding();
   const toast = useToast();
   const peers = usePeers(collab?.awareness);
@@ -206,9 +207,14 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
     }
   }, [collab]);
 
+  React.useEffect(() => {
+    if (recovered) toast("Edits from your last visit that had not been sent were added");
+  }, [recovered, toast]);
+
   if (error) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 px-6 text-center">
+        <LostEditsDialog lost={lost} denied />
         <h1 className="text-lg font-semibold">
           {error.status === 403 || error.status === 404 ? "You do not have access to this file" : "Could not open this file"}
         </h1>
@@ -241,7 +247,6 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
     }
   };
 
-  const isOwner = collab?.role === "owner";
   // De-duplicate people who have the file open in several tabs.
   const uniquePeers = peers.filter((p, i) => peers.findIndex((q) => (q.id ?? q.clientId) === (p.id ?? p.clientId)) === i);
 
@@ -264,23 +269,7 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
             }}
             className="min-w-0 max-w-[40ch] flex-1 truncate rounded-md border border-transparent bg-transparent px-2 py-1 text-[15px] font-medium hover:border-border focus:border-accent focus:outline-none disabled:hover:border-transparent"
           />
-          {collab && (
-            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted sm:flex" title={connected ? "All changes are saved as you type" : "Reconnecting. Changes are kept locally."}>
-              {collab.readOnly ? (
-                <>
-                  <Eye size={13} /> {collab.canComment ? "Comment only" : "View only"}
-                </>
-              ) : connected ? (
-                <>
-                  <Wifi size={13} /> Saved
-                </>
-              ) : (
-                <>
-                  <WifiOff size={13} /> Offline
-                </>
-              )}
-            </span>
-          )}
+          {collab && <SaveStatusLabel collab={collab} connected={connected} />}
           <div className="flex min-w-0 items-center gap-1 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:flex-wrap max-md:gap-0 max-md:[&_button]:!px-1.5 md:ml-1">{actions}</div>
         </div>
 
@@ -338,10 +327,11 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
         )}
       </div>
 
+      <LostEditsDialog lost={lost} denied={!!collab?.readOnly} />
       {collab && emailOpen && (
         <EmailDialog fileId={collab.fileId} fileName={name} attachment={email?.attachment} attachmentLabel={email?.label} onClose={() => setEmailOpen(false)} />
       )}
-      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} canManage={isOwner} onClose={() => setShareOpen(false)} />}
+      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} onClose={() => setShareOpen(false)} onLeft={() => router.push("/drive")} />}
       {collab && historyOpen && (
         <VersionHistory fileId={collab.fileId} kind={collab.file.kind} canEdit={!collab.readOnly} onClose={() => setHistoryOpen(false)} />
       )}

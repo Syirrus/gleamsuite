@@ -1,4 +1,4 @@
-import type { CellStyle, ConditionalFormat } from "@gleamsuite/core";
+import { contrastRatio, type CellStyle, type ConditionalFormat } from "@gleamsuite/core";
 import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
 
 /** What cells fall back to when they name no currency or date format of their own, and how numbers are written. */
@@ -22,6 +22,13 @@ function numberFormat(numbers: FormatDefaults["numbers"], options: Intl.NumberFo
 
 const SYMBOL_CODE: Record<string, string> = { $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY", "₹": "INR" };
 const TYPED_SYMBOL = /^[+-]?([$€£¥₹])/;
+
+/** Dark text for a cell with a light fill and no text colour of its own, which the dark theme's light text would vanish on. */
+export const inkOn = (bg: string | undefined): string | undefined =>
+  bg && /^#[0-9a-f]{6}$/i.test(bg) && contrastRatio(bg, "#ebe8e1") < 3 ? "#1d1c19" : undefined;
+
+/** The currency of an amount typed with its symbol, such as "€5". */
+export const typedCurrency = (raw: string): string | undefined => SYMBOL_CODE[TYPED_SYMBOL.exec(raw.trim())?.[1] ?? ""];
 
 /** A money formatter in the spreadsheet's number style, or the reader's own: €1,234.50 for some, 1.234,50 € for others. */
 export function money(code: string | undefined, decimals?: number, numbers?: FormatDefaults["numbers"]): Intl.NumberFormat {
@@ -55,7 +62,7 @@ function formatNumber(n: number, style: CellStyle | undefined, raw: string | und
   const numbers = defaults?.numbers;
   const percent = numberFormat(numbers, { style: "percent", maximumFractionDigits: 2 });
   // A typed "€5" keeps its own currency while the cell has no format.
-  const typed = raw && raw.charCodeAt(0) !== 61 && (!format || format === "auto") ? SYMBOL_CODE[TYPED_SYMBOL.exec(raw.trim())?.[1] ?? ""] : undefined;
+  const typed = raw && raw.charCodeAt(0) !== 61 && (!format || format === "auto") ? typedCurrency(raw) : undefined;
   if (decimals !== undefined && format !== "text") {
     const d = Math.min(10, Math.max(0, decimals));
     const fixed = { minimumFractionDigits: d, maximumFractionDigits: d };

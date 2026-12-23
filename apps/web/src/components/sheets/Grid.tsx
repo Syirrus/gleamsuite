@@ -1,9 +1,9 @@
 "use client";
 import * as React from "react";
 import { useSpellcheck } from "@/lib/spellcheck";
-import type { CellRange } from "@gleamsuite/core";
+import { cellKey, type CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
-import { matchesRule, type Display } from "./format";
+import { inkOn, matchesRule, type Display } from "./format";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
 import { ChevronDown, ListFilter } from "lucide-react";
 import { ChartLayer } from "./Charts";
@@ -628,6 +628,17 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
           );
         }
       }
+      const mark = store.marked?.get(cellKey(store.activeSheet, r, c));
+      if (mark) {
+        extras.push(
+          <span
+            key={`mark${r},${c}`}
+            aria-hidden
+            className={`gs-marked gs-marked-${mark}`}
+            style={{ left: offsets[c]! - 1, top: rowTop(metrics, r) - 1, width: offsets[c + 1]! - offsets[c]! + 1, height: ROW_H + 1 }}
+          />,
+        );
+      }
       let bg = data?.s?.bg;
       let color = data?.s?.color;
       let bold = data?.s?.bold;
@@ -661,7 +672,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
               [data?.s?.underline && "underline", data?.s?.strike && "line-through"].filter(Boolean).join(" ") || undefined,
             fontFamily: data?.s?.font,
             fontSize: data?.s?.size ? `${data.s.size}pt` : undefined,
-            color,
+            color: color ?? (shown.error ? undefined : inkOn(bg)),
             background: bg,
           }}
         >

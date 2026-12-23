@@ -1,13 +1,17 @@
 "use client";
 import * as React from "react";
 import { Copy, Link2, Lock, Trash2 } from "lucide-react";
-import type { PermissionEntry, Role, ShareLink } from "@gleamsuite/core";
+import type { FileKind, PermissionEntry, Role, ShareLink } from "@gleamsuite/core";
 import { Avatar, Button, Dialog, Field, IconButton, Input, Select, Spinner, useToast } from "@gleamsuite/ui";
 import { colorFor } from "@gleamsuite/core";
 import { copyText } from "@/lib/clipboard";
 import { api, errorMessage } from "@/lib/api";
 
 interface Sharing {
+  kind: FileKind;
+  canManage: boolean;
+  /** Whether the signed-in person may give the item to someone else: only the one who owns the item itself. */
+  canTransfer: boolean;
   owner: { id: string; name: string; email: string };
   permissions: PermissionEntry[];
   links: ShareLink[];
@@ -29,10 +33,82 @@ function RoleSelect({ value, onChange, disabled }: { value: GrantRole; onChange:
   );
 }
 
+/** Makes someone else the owner. It cannot be taken back, so it says first what changes. */
+function TransferDialog({
+  fileId, fileName, folder, people, onClose, onDone,
+}: {
+  fileId: string;
+  fileName: string;
+  folder: boolean;
+  people: PermissionEntry[];
+  onClose: () => void;
+  onDone: (keptAccess: boolean) => void;
+}) {
+  const toast = useToast();
+  const [email, setEmail] = React.useState("");
+  const [keep, setKeep] = React.useState(true);
+  const [busy, setBusy] = React.useState(false);
+  const known = React.useId();
+  const it = folder ? "the folder" : "it";
+
+  const give = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const done = await api<{ owner: { name: string }; moved: boolean }>(`/files/${fileId}/owner`, { body: { email: email.trim(), keepAccess: keep } });
+      toast(`${done.owner.name} now owns "${fileName}"${done.moved ? " and has it in their Drive" : ""}.${keep ? " You can still edit it." : ""}`);
+      onDone(keep);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onClose={onClose} title={`Give "${fileName}" to someone else`} width="max-w-md">
+      <form className="space-y-4" onSubmit={give}>
+        <Field label="New owner" hint="The email of their account here.">
+          <Input type="email" required autoFocus list={known} autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <datalist id={known}>
+          {people.map((p) => (
+            <option key={p.userId} value={p.email}>
+              {p.name}
+            </option>
+          ))}
+        </datalist>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Let me keep editing {it}
+        </label>
+        <ul className="list-disc space-y-1 rounded-md bg-surface-2 py-2 pl-7 pr-3 text-sm text-muted">
+          <li>You cannot take this back. Only the new owner can return {it} to you.</li>
+          {folder && <li>Everything of yours in the folder goes with it. What other people added stays theirs, and your trash stays yours.</li>}
+          <li>It counts towards their storage instead of yours, and leaves any folder of yours it is in.</li>
+          <li>People it is shared with keep their access, and its own links keep working. Links to a folder it leaves no longer reach it.</li>
+        </ul>
+        <div className="flex justify-end gap-2">
+          <Button type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !email.trim()}>
+            Make them the owner
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 /** People and link sharing for a file or folder. Only owners can change anything. */
 export function ShareDialog({
-  fileId, fileName, canManage, onClose,
-}: { fileId: string; fileName: string; canManage: boolean; onClose: () => void }) {
+  fileId, fileName, onClose, onLeft = onClose,
+}: {
+  fileId: string;
+  fileName: string;
+  onClose: () => void;
+  /** After giving the item away without keeping access to it. */
+  onLeft?: () => void;
+}) {
   const toast = useToast();
   const [data, setData] = React.useState<Sharing | null>(null);
   const [email, setEmail] = React.useState("");
@@ -41,6 +117,9 @@ export function ShareDialog({
   const [linkPassword, setLinkPassword] = React.useState("");
   const [linkExpiry, setLinkExpiry] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [giving, setGiving] = React.useState(false);
+  // Asked of the server each time, since handing the item over changes it while the file is open.
+  const canManage = !!data?.canManage;
 
   const load = React.useCallback(async () => {
     try {
@@ -124,6 +203,11 @@ export function ShareDialog({
                   <div className="truncate text-sm font-medium">{data.owner.name}</div>
                   <div className="truncate text-xs text-muted">{data.owner.email}</div>
                 </div>
+                {data.canTransfer && (
+                  <Button size="sm" variant="ghost" onClick={() => setGiving(true)}>
+                    Transfer ownership
+                  </Button>
+                )}
                 <span className="text-sm text-muted">Owner</span>
               </li>
               {data.permissions.map((p) => (
@@ -203,6 +287,20 @@ export function ShareDialog({
             )}
           </section>
         </div>
+      )}
+      {data && giving && (
+        <TransferDialog
+          fileId={fileId}
+          fileName={fileName}
+          folder={data.kind === "folder"}
+          people={data.permissions}
+          onClose={() => setGiving(false)}
+          onDone={(kept) => {
+            setGiving(false);
+            if (kept) void load();
+            else onLeft();
+          }}
+        />
       )}
     </Dialog>
   );

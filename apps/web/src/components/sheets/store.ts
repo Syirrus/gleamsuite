@@ -1588,6 +1588,14 @@ export class SheetStore {
   /** Display options for this user only; not stored in the document. */
   view = { formulaBar: true, gridlines: true, formulas: false };
 
+  /** Cells to outline, by cell key: those whose content, or only whose look, differs from another version. */
+  marked: ReadonlyMap<string, "value" | "look"> | null = null;
+
+  setMarked(marked: ReadonlyMap<string, "value" | "look"> | null): void {
+    this.marked = marked;
+    this.emit("data");
+  }
+
   /** True while the toolbar's find box is open. */
   findOpen = false;
 
@@ -1860,6 +1868,20 @@ export class SheetStore {
       if (v > max) max = v;
     }
     return { cells, numbers, sum, min, max };
+  }
+
+  /** Adds the highlight rules, charts and pictures of an imported tab. */
+  addToSheet(
+    sheetId: string,
+    parts: { rules: Omit<ConditionalFormat, "id" | "sheetId">[]; charts: Omit<ChartDef, "id" | "sheetId">[]; pictures: Omit<SheetPicture, "id" | "sheetId">[] },
+  ): void {
+    if (this.readOnly) return;
+    const own = <T>(list: T[]) => list.map((item) => ({ ...item, id: newId(), sheetId }));
+    this.transact(() => {
+      if (parts.rules.length) this.cf.push(own(parts.rules));
+      if (parts.charts.length) this.charts.push(own(parts.charts));
+      if (parts.pictures.length) this.pictures.push(own(parts.pictures));
+    });
   }
 
   addRule(rule: Omit<ConditionalFormat, "id" | "sheetId">): void {

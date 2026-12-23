@@ -205,7 +205,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const push = React.useCallback<PushToast>((message, tone = "info", action) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, message, tone, action }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 9000 : tone === "error" ? 6000 : 3500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 9000 : Math.max(tone === "error" ? 6000 : 3500, Math.min(12_000, message.length * 60)));
   }, []);
   return (
     <ToastContext.Provider value={push}>

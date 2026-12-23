@@ -7,6 +7,8 @@ import { db } from "./db";
 import { id } from "./util";
 
 const PERSIST_DEBOUNCE_MS = 1500;
+/** After a failed save, how long until the next try. */
+const PERSIST_RETRY_MS = 5000;
 const AUTO_VERSION_MS = 10 * 60 * 1000;
 const MAX_AUTO_VERSIONS = 40;
 
@@ -16,6 +18,8 @@ interface Entry {
   epoch: number;
   dirty: boolean;
   timer: NodeJS.Timeout | null;
+  /** The save under way, if any. */
+  saving: Promise<void> | null;
   lastVersionAt: number;
   lastEditor: string | null;
 }
@@ -74,6 +78,7 @@ async function load(fileId: string): Promise<Entry | null> {
     epoch: row.epoch ?? 0,
     dirty: false,
     timer: null,
+    saving: null,
     lastVersionAt: Date.now(),
     lastEditor: null,
     room: null as unknown as Room,
@@ -84,6 +89,10 @@ async function load(fileId: string): Promise<Entry | null> {
     onChange: () => {
       entry.dirty = true;
       entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
+    },
+    // With nothing left to store, what the client sent is stored already; otherwise the next save answers.
+    onMark: () => {
+      if (!entry.dirty && !entry.saving) entry.room.confirm(entry.room.takeMarks());
     },
     onEmpty: () => retire(fileId, entry),
   });
@@ -152,18 +161,34 @@ export function noteEditor(fileId: string, userId: string | null): void {
   if (entry && userId) entry.lastEditor = userId;
 }
 
+/** Stores a document's latest state. One save at a time, so an older state is never written over a newer one. */
 async function persist(fileId: string, entry: Entry): Promise<void> {
+  while (entry.saving) await entry.saving;
   if (entry.timer) clearTimeout(entry.timer);
   entry.timer = null;
   if (!entry.dirty) return;
+  entry.saving = store(fileId, entry).finally(() => {
+    entry.saving = null;
+  });
+  await entry.saving;
+}
+
+async function store(fileId: string, entry: Entry): Promise<void> {
   entry.dirty = false;
+  const marks = entry.room.takeMarks();
   const state = Buffer.from(entry.room.encodeState());
   try {
-    await db.query(
+    // A copy from before a restore (an older epoch, on another API replica) must not overwrite the restored document.
+    const stored = await db.query(
       `insert into ydocs (file_id, state, epoch, updated_at) values ($1, $2, $3, now())
-       on conflict (file_id) do update set state = excluded.state, updated_at = now()`,
+       on conflict (file_id) do update set state = excluded.state, updated_at = now() where ydocs.epoch = excluded.epoch
+       returning file_id`,
       [fileId, state, entry.epoch],
     );
+    if (!stored.length) return;
+    entry.room.confirm(marks);
+    // Asked while this save was under way: covered by it, unless there were edits since.
+    if (!entry.dirty) entry.room.confirm(entry.room.takeMarks());
     await db.query("update files set size = $2, search_text = $3, updated_at = now() where id = $1", [
       fileId,
       state.length,
@@ -175,6 +200,9 @@ async function persist(fileId: string, entry: Entry): Promise<void> {
     }
   } catch (err) {
     entry.dirty = true;
+    entry.room.returnMarks(marks);
+    // Try again without waiting for the next edit. With no one left in the document, `retire` does this.
+    if (entry.room.size > 0 && rooms.get(fileId) === entry) entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_RETRY_MS);
     console.error(`[rooms] failed to persist ${fileId}:`, err);
   }
 }

@@ -1,6 +1,6 @@
 import { maxRole, roleAtLeast, type FileKind, type FileMeta, type Role } from "@gleamsuite/core";
 import type { Ctx } from "./auth";
-import { db } from "./db";
+import { db, type Query } from "./db";
 import { forbidden, notFound } from "./util";
 
 export interface FileRow {
@@ -41,8 +41,8 @@ export function toMeta(row: FileRow, role?: Role | null, extra: Partial<FileMeta
 }
 
 /** The file followed by its ancestors, nearest first. */
-export async function ancestry(fileId: string): Promise<FileRow[]> {
-  return db.query<FileRow>(
+export async function ancestry(fileId: string, query: Query = db.query): Promise<FileRow[]> {
+  return query<FileRow>(
     `with recursive chain as (
        select f.*, 0 as depth from files f where f.id = $1
        union all

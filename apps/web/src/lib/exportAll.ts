@@ -1,7 +1,10 @@
 "use client";
 import * as Y from "yjs";
 import type { JSONContent } from "@tiptap/core";
-import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type DataValidation, type SheetPicture, type SheetTab } from "@gleamsuite/core";
+import {
+  DOC_FRAGMENT, SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, cellKey, cleanPaper, parseCellKey,
+  type CellData, type ChartDef, type ConditionalFormat, type DataValidation, type SheetPicture, type SheetTab,
+} from "@gleamsuite/core";
 import { parseLiteral } from "@gleamsuite/core/formula";
 import { api } from "./api";
 
@@ -35,9 +38,10 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
       return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name, readPageSetup(doc)), ext: "docx" };
     }
     if (file.kind === "sheet") {
-      const { buildXlsxFrom } = await import("@/components/sheets/io");
+      const [{ buildXlsxFrom }, { formatValue }] = await Promise.all([import("@/components/sheets/io"), import("@/components/sheets/format")]);
       const cells = doc.getMap<CellData>(SHEETS_CELLS);
       const settings = doc.getMap<string>(SHEETS_SETTINGS);
+      const defaults = { currency: settings.get("currency"), dateFormat: settings.get("dateFormat") };
       const raw = new Map<string, string>();
       cells.forEach((data, key) => {
         const at = parseCellKey(key);
@@ -57,7 +61,17 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
         name: file.name,
         dv: doc.getArray<DataValidation>(SHEETS_DV),
         pictures: doc.getArray<SheetPicture>(SHEETS_PICTURES).toArray(),
-        defaults: { currency: settings.get("currency"), dateFormat: settings.get("dateFormat") },
+        charts: doc.getArray<ChartDef>(SHEETS_CHARTS).toArray(),
+        rules: doc.getArray<ConditionalFormat>(SHEETS_CF).toArray(),
+        page: {
+          paper: cleanPaper({ size: settings.get("paper"), landscape: settings.get("landscape") === "true", margin: settings.get("margin") }),
+          fit: settings.get("printFit") !== "false",
+        },
+        textAt: (row, col, sheetId) => {
+          const v = raw.get(`${sheetId}!${row},${col}`);
+          return v === undefined || v.startsWith("=") ? "" : formatValue(parseLiteral(v), cells.get(cellKey(sheetId, row, col))?.s, v, defaults).text;
+        },
+        defaults,
       });
       return { blob: made.blob, ext: "xlsx" };
     }

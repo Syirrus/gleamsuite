@@ -12,6 +12,8 @@ import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
 import { WallpaperLayer } from "./Wallpaper";
 import { TasksSection } from "@/components/jobs/TaskList";
+import { UnsentNotice } from "@/components/editor/UnsentEdits";
+import { dropCopies, listCopies } from "@/lib/unsent";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
@@ -84,6 +86,13 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   };
 
   const signOut = async () => {
+    // Edits that never reached the server wait in this browser, which the next person here may use too.
+    const unsent = await listCopies(user.id);
+    if (unsent.length) {
+      const names = [...new Set(unsent.map((c) => c.name))].slice(0, 5).join(", ");
+      if (!window.confirm(`Some of your edits have not been sent yet: ${names}. Signing out removes them from this browser. Sign out anyway?`)) return;
+      await dropCopies(unsent.map((c) => c.key));
+    }
     // Recent searches stay in this browser; the next person to sign in here must not see them.
     clearRecent();
     await api("/auth/logout", { method: "POST" }).catch(() => {});
@@ -190,7 +199,11 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
               </Link>
             </div>
           </nav>
-          <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+          <main className="flex min-w-0 flex-1 flex-col">
+            {children}
+            {/* Below the list: it can appear a while after the page did, and nothing above may move under the pointer. */}
+            {pathname.startsWith("/drive") && <UnsentNotice userId={user.id} />}
+          </main>
         </div>
 
         {/* On phones the sidebar is replaced by a bar along the bottom. */}

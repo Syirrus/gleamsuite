@@ -67,11 +67,17 @@ services:
       # Optional: old Office files and "Download as PDF". Remove the # from the converter service at the bottom
       # of this file and set this to http://converter:8080
       CONVERT_URL: ""
+      # Optional: dictation. Remove the # from the speech service at the bottom of this file and set this to
+      # http://speech:8080 (or to another OpenAI-compatible speech-to-text service, with its model and key).
+      # Browsers only allow the microphone on https addresses and on localhost.
+      STT_BASE_URL: ""
+      STT_MODEL: ""
+      STT_API_KEY: ""
     volumes:
       # Uploaded files and pictures. To keep them in a dataset of your own, replace "filedata" with a path,
       # for example /mnt/tank/gleamsuite/files (it must be writable by user 1000).
       - filedata:/data
-    networks: [default, convert]
+    networks: [default, convert, speech]
     ports:
       - "4000:4000"
     healthcheck:
@@ -102,9 +108,20 @@ services:
   #   mem_limit: 1g
   #   networks: [convert]
 
+  # Optional: turns speech into text on this machine, with Whisper, for the microphone in documents, slides,
+  # sheets, the assistant and search. What is said stays here.
+  # speech:
+  #   image: ghcr.io/syirrus/gleamsuite-speech:latest
+  #   restart: unless-stopped
+  #   mem_limit: 1g
+  #   networks: [speech]
+
 networks:
   # The converter opens files from anyone, so it sits alone: no database, no internet.
   convert:
+    internal: true
+  # The speech service hears what people say, so it sits alone as well.
+  speech:
     internal: true
 
 volumes:

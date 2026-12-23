@@ -13,6 +13,11 @@ export default tseslint.config(
     },
   },
   {
+    // The optional speech service runs in Node.
+    files: ["infra/speech/*.mjs"],
+    languageOptions: { globals: { console: "readonly", fetch: "readonly", AbortController: "readonly", AbortSignal: "readonly", Blob: "readonly", FormData: "readonly", Response: "readonly" } },
+  },
+  {
     // The website's recording scripts run in Node.
     files: ["site/**/*.mjs"],
     languageOptions: { globals: { console: "readonly", process: "readonly", setTimeout: "readonly", Buffer: "readonly", URL: "readonly" } },

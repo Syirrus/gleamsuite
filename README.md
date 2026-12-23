@@ -209,6 +209,22 @@ Markdown files also open in their own editor (plain text with a live preview); s
 docker compose --profile convert up -d --build
 ```
 
+### Dictation
+
+With a speech service connected, a microphone appears in Docs, Slides and Sheets, in the assistant's boxes and in Drive's search. Click it and speak: the words are written at the cursor as you talk, and a small microphone below the cursor moves with your voice. Click it again to finish. **Ramble**, next to it, has the assistant sum up what you said once you finish; one Undo brings back your exact words.
+
+The optional speech service (its own container, about 470 MB) does this on your own machine with [Whisper](https://github.com/ggml-org/whisper.cpp), in about a hundred languages, which it recognises by itself. Nothing that is said leaves the machine, and recordings are not kept. One service is enough for everyone who uses the install; nobody has to install anything on their own computer or phone. It is off by default. To switch it on, add `STT_BASE_URL=http://speech:8080` to `.env` and run:
+
+```bash
+docker compose --profile speech up -d --build
+```
+
+With the ready-made images, remove the `#` from the `speech` service at the bottom of `docker-compose.images.yml` and fill in `STT_BASE_URL` as described there. To run it together with the converter, name both: `--profile convert --profile speech`.
+
+- **The address must be `https://` or `localhost`.** Browsers do not allow the microphone on plain `http://` addresses.
+- **Speed depends on the processor.** Four cores of an Apple M1 take one to three seconds for a sentence, so words appear while you speak. On a slower machine they appear a sentence at a time, at each pause. The service takes about 400 MB of memory and uses up to 8 processor cores while it reads; `SPEECH_THREADS` sets another number.
+- **Something faster:** the service uses the processor only. To use a graphics card, or a Mac's, run a Whisper server of your own that answers OpenAI's `/v1/audio/transcriptions`, and put its address in `STT_BASE_URL`.
+
 ## Backing up
 
 Everything lives in two places: the database (all Docs, Sheets and Slides content, names, folders, sharing, accounts) and the file volume (uploads and pictures). One command saves both, plus your `.env`, while the app keeps running:
@@ -265,7 +281,8 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `ALLOW_SIGNUP` | `true` lets anyone who can reach the address create an account. Off by default: after the first account, admins add people under Settings > People, where this can also be switched. |
 | `SETUP_CODE` | Optional. When set, creating the first (admin) account asks for this code. |
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
-| `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional voice input: an OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`), such as a local Whisper server. Empty hides the microphone. |
+| `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional [dictation](#dictation). Set `STT_BASE_URL` to `http://speech:8080` for the speech service that comes with GleamSuite, or to another OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`) with its model and key. Empty hides the microphone. |
+| `SPEECH_THREADS` | How many processor cores the speech service uses. Empty = as many as there are, up to 8. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
 | `CONVERT_URL` | Optional converter for old Office formats and Download as PDF. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
@@ -375,6 +392,7 @@ What an installer should know:
 - **Uploads never run as part of the site.** Files open inside a sandbox or download; HTML pages run cut off from the account and the internet.
 - **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.
 - **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
+- **So is the optional speech service.** It hears what people say, so it has no route to the database or the internet either, keeps no recordings and never logs what was said.
 
 ## Supporting GleamSuite
 

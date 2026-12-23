@@ -67,7 +67,7 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - filedata:/data
-    networks: [default, convert]
+    networks: [default, convert, speech]
     ports:
       - "${API_PUBLISH_PORT:-4000}:4000"
     healthcheck:
@@ -104,8 +104,23 @@ services:
     # It opens files from anyone, so it sits alone: it reaches neither the database nor the internet.
     networks: [convert]
 
+  # Optional: dictation. Turns speech into text on this machine, with Whisper. Start it with
+  #   docker compose --profile speech up -d --build
+  # and set STT_BASE_URL=http://speech:8080 in .env.
+  speech:
+    build: ./infra/speech
+    profiles: ["speech"]
+    restart: unless-stopped
+    mem_limit: 1g
+    environment:
+      SPEECH_THREADS: ${SPEECH_THREADS:-}
+    # It hears what people say, so it sits alone too: nothing can leave it but the answer to GleamSuite.
+    networks: [speech]
+
 networks:
   convert:
+    internal: true
+  speech:
     internal: true
 
 volumes:

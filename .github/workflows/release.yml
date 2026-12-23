@@ -1,7 +1,7 @@
 name: Release images
 
 # Builds the images people install from and puts them in GitHub's registry (ghcr.io):
-#   ghcr.io/<owner>/gleamsuite-api, -web and, when asked for, -converter.
+#   ghcr.io/<owner>/gleamsuite-api, -web and, when asked for, -converter and -speech.
 # Runs when a version tag (v0.1.0) is pushed, or by hand from the Actions tab.
 on:
   push:
@@ -17,6 +17,10 @@ on:
           - linux/amd64,linux/arm64
       converter:
         description: "Also build the optional converter (large)"
+        type: boolean
+        default: false
+      speech:
+        description: "Also build the optional speech service (large)"
         type: boolean
         default: false
 
@@ -35,10 +39,11 @@ jobs:
           - { app: api, context: ., file: apps/api/Dockerfile }
           - { app: web, context: ., file: apps/web/Dockerfile }
           - { app: converter, context: infra/converter, file: infra/converter/Dockerfile }
+          - { app: speech, context: infra/speech, file: infra/speech/Dockerfile }
     steps:
-      # A version tag builds everything; a run by hand builds the converter only when ticked.
+      # A version tag builds everything; a run by hand builds the converter and the speech service only when ticked.
       - id: want
-        run: echo "build=${{ matrix.app != 'converter' || github.event_name == 'push' || inputs.converter }}" >> "$GITHUB_OUTPUT"
+        run: echo "build=${{ github.event_name == 'push' || (matrix.app == 'converter' && inputs.converter) || (matrix.app == 'speech' && inputs.speech) || matrix.app == 'api' || matrix.app == 'web' }}" >> "$GITHUB_OUTPUT"
       - if: steps.want.outputs.build == 'true'
         uses: actions/checkout@v4
       - if: steps.want.outputs.build == 'true'

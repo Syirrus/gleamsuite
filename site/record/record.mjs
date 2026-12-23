@@ -4,13 +4,14 @@
 //   node record.mjs --theme dark            all clips in the dark look
 //   node record.mjs --theme light --only doc,sheet
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
+const sharp = createRequire(import.meta.url)("sharp");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -30,6 +31,11 @@ const LOOKS = {
 };
 /** The picture the look clip puts behind the files. */
 const PHOTO = path.join(here, "photos", THEME === "dark" ? "clouds.jpg" : "field.jpg");
+/**
+ * What is said in the speak clip. A computer voice speaks it into the browser's microphone, and a real speech service
+ * writes it down, so the words arrive as they do for anyone. The clip has no sound.
+ */
+const SPOKEN = `Okay, so, um, I want to write about why every town needs a community garden. The first thing is food. Fresh vegetables cost a lot, and, uh, one raised bed can give a family salad all summer. But honestly, the food isn't even the main thing. It's the people. At our garden I met neighbors I'd lived next to for ten years and never talked to. So yeah, if your town has an empty lot, start small. Three beds, no wait, four beds, a hose, and a sign that says everyone is welcome.`;
 const look = LOOKS[THEME];
 if (!look) throw new Error(`--theme is dark or light, not ${THEME}`);
 
@@ -85,7 +91,7 @@ async function record(page, name, act) {
   const mp4 = path.join(OUT, `${name}-${THEME}.mp4`);
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-vf", "fps=30,scale=1920:-2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "slow", "-movflags", "+faststart", "-an", mp4]);
   // The poster is the clip's last frame, shown before the clip plays and to anyone who turned motion off.
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", frames.at(-1).file, "-vf", "scale=1920:-2:flags=lanczos", "-quality", "82", path.join(OUT, `${name}-${THEME}.webp`)]);
+  await sharp(frames.at(-1).file).resize(1920).webp({ quality: 82 }).toFile(path.join(OUT, `${name}-${THEME}.webp`));
   rmSync(dir, { recursive: true, force: true });
   console.log(`  ${path.relative(process.cwd(), mp4)}  ${frames.length} frames`);
 }
@@ -156,7 +162,10 @@ async function must(res) {
 }
 
 async function person(browser, admin, clip) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: THEME });
+  // Clips that move all over the screen are taken at the size they are shown, so no frame is missed.
+  // The effects are in the letters, so that one is also closer.
+  const [viewport, deviceScaleFactor] = clip === "effects" ? [{ width: 1184, height: 740 }, 1920 / 1184] : [{ width: 1280, height: 800 }, clip === "speak" ? 1.5 : 2];
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor, colorScheme: THEME });
   await ctx.addInitScript(CURSOR);
   const req = ctx.request;
   // The look clip opens the account menu, which shows the address, so that one reads like a person's; recorded again
@@ -219,6 +228,89 @@ const CLIPS = {
       await a.click(slides.getByLabel(/^Slide 1\b/).first());
       await a.wait(1600);
       await a.click(slides.getByLabel(/^Slide 3\b/).first());
+    });
+  },
+
+  async speak({ page, req }) {
+    const { file } = await must(req.post(`${BASE}/api/files`, { data: { name: "Why every town needs a garden", kind: "doc" } }));
+    const a = actor(page);
+    await ready(page, `/docs/${file.id}`, ".ProseMirror");
+    const text = page.locator(".ProseMirror").first();
+    // Closer, so the words can be read in a small window too.
+    await page.getByLabel("Zoom", { exact: true }).selectOption("125");
+    await text.click({ position: { x: 200, y: 20 } });
+    await page.mouse.wheel(0, -2000);
+    await sleep(600);
+    await record(page, "speak", async () => {
+      await a.wait(500);
+      await a.click(page.getByRole("button", { name: "Dictate", exact: true }));
+      await a.click(page.getByRole("button", { name: "Ramble", exact: true }));
+      await page.mouse.move(1120, 640, { steps: 20 });
+      await text.getByText(/everyone is welcome/i).waitFor({ timeout: 60_000 });
+      await a.wait(700);
+      await a.click(page.getByRole("button", { name: "Finish dictating" }).last());
+      await page.mouse.move(1120, 640, { steps: 14 });
+      await text.getByText(/^Every town needs a community garden/).waitFor({ timeout: 30_000 });
+      await a.wait(3200);
+    });
+  },
+
+  async draw({ page, req }) {
+    const { file } = await must(req.post(`${BASE}/api/files`, { data: { name: "Open day", kind: "slides" } }));
+    const a = actor(page);
+    await ready(page, `/slides/${file.id}`, "[aria-label='AI assistant']");
+    // The slide the drawing goes on, made before the recording starts.
+    await page.getByRole("button", { name: "AI assistant" }).click();
+    const box = page.getByPlaceholder(/Say what to change/);
+    await box.fill("Set up the open day slide");
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: /^Apply \d/ }).click({ timeout: 60_000 });
+    await sleep(1500);
+    await page.getByRole("complementary", { name: "Slides" }).getByLabel(/^Slide 1\b/).first().click();
+    await page.keyboard.press("Delete");
+    await sleep(1500);
+    for (const job of (await must(req.get(`${BASE}/api/ai/jobs`))).jobs) await req.delete(`${BASE}/api/ai/jobs/${job.id}`);
+    await ready(page, `/slides/${file.id}`, "[aria-label='AI assistant']");
+    if (!(await page.getByPlaceholder(/Say what to change/).isVisible())) await page.getByRole("button", { name: "AI assistant" }).click();
+    await sleep(900);
+    await record(page, "draw", async () => {
+      await a.wait(400);
+      await a.click(page.getByPlaceholder(/Say what to change/));
+      await a.type("Draw an orange cat watering a sunflower, on the right");
+      await a.press("Enter");
+      await review(page, a);
+      await a.wait(1600);
+      await a.click(page.getByPlaceholder(/Say what|follow-up|Ask/).last());
+      await a.type("Make the cat grey");
+      await a.press("Enter");
+      await review(page, a);
+      await a.wait(2800);
+    });
+  },
+
+  async effects({ page }) {
+    const a = actor(page);
+    await ready(page, "/settings/appearance", "text=Text effect");
+    const pick = (name) => page.locator("label").filter({ hasText: new RegExp(`^${name}$`) });
+    await page.locator("#answer-effect-heading").evaluate((el) => {
+      el.style.scrollMarginTop = "90px";
+      el.scrollIntoView({ block: "start" });
+    });
+    await sleep(800);
+    await record(page, "effects", async () => {
+      await a.wait(400);
+      for (const name of ["Slot machine", "Rain", "Assemble", "Fire"]) {
+        await a.click(pick(name));
+        await a.wait(3000);
+      }
+      // And in a real answer, with the effect chosen last.
+      await a.click(page.getByRole("link", { name: "My Search" }).first());
+      await a.click(page.getByPlaceholder(/Ask anything/));
+      await a.type("Which plants attract bees?");
+      await a.press("Enter");
+      await page.mouse.move(1130, 420, { steps: 16 });
+      await page.getByText("will crop better", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await a.wait(2600);
     });
   },
 
@@ -440,11 +532,36 @@ async function review(page, a) {
   await a.click(apply);
 }
 
-const browser = await chromium.launch();
+/** The voice for the speak clip: a recording of your own (WAV) in DEMO_VOICE, or on a Mac one of its computer voices. */
+function voice() {
+  if (process.env.DEMO_VOICE) return process.env.DEMO_VOICE;
+  const dir = mkdtempSync(path.join(tmpdir(), "demo-voice-"));
+  const [aiff, wav] = [path.join(dir, "voice.aiff"), path.join(dir, "voice.wav")];
+  try {
+    execFileSync("say", ["-v", "Samantha", "-r", "230", "-o", aiff, SPOKEN]);
+    // A moment of quiet first, for the click on Ramble.
+    execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", aiff, "-af", "adelay=900,apad=pad_dur=30", "-ar", "48000", "-ac", "1", wav]);
+  } catch {
+    return null;
+  }
+  return existsSync(wav) ? wav : null;
+}
+
+const wanted = (clip) => !ONLY?.length || ONLY.includes(clip);
+const spoken = wanted("speak") ? voice() : null;
+const browser = await chromium.launch({
+  // Another Chromium than the one this Playwright would download.
+  ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
+  args: spoken ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${spoken}%noloop`] : [],
+});
 try {
   const admin = await workspace(browser);
   for (const [clip, act] of Object.entries(CLIPS)) {
-    if (ONLY?.length && !ONLY.includes(clip)) continue;
+    if (!wanted(clip)) continue;
+    if (clip === "speak" && !(spoken && process.env.STT_BASE_URL)) {
+      console.log("speak: left out. It needs STT_BASE_URL and, away from a Mac, a recording in DEMO_VOICE.");
+      continue;
+    }
     console.log(`${clip} (${THEME})`);
     const who = await person(browser, admin, clip);
     try {

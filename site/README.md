@@ -43,7 +43,17 @@ site/record/record-all.sh                 # every clip, dark and light
 site/record/record-all.sh --only doc      # one clip, both looks
 ```
 
-It needs Node 22, ffmpeg and Playwright's Chromium, and ports 3000, 4000, 9921 and 9922 free. Each clip is an MP4
+It needs Node 22, ffmpeg and Playwright's Chromium, and ports 3000, 4000, 9921 and 9922 free. Where a GleamSuite is
+running already, choose others: `WEB_PORT=3700 API_PORT=4700 site/record/record-all.sh`. `CHROMIUM` names another
+Chromium to use.
+
+The **speak** clip is left out unless there is a speech service to write the words down: set `STT_BASE_URL` (and
+`STT_MODEL`, `STT_API_KEY`) as in `.env`. On a Mac, one of its computer voices speaks the text into the browser's
+microphone; elsewhere, give a WAV recording of it in `DEMO_VOICE`. The clips have no sound, so the voice is not
+published. What Ramble makes of it, and the drawing in the **draw** clip, are answers a real model gave
+(Qwen 35B on a home computer), played back by the demo model.
+
+Each clip is an MP4
 and a WebP still, named `<clip>-<dark|light>`. The looks are set at the top of [`record/record.mjs`](record/record.mjs):
 Midnight wallpaper with the Plum theme for dark, Ocean with no wallpaper for light. The look clip puts a photo from
 [`record/photos/`](record/photos) behind Drive: the clouds in dark, the field in light.

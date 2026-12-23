@@ -2,7 +2,7 @@
 // "thinks" for a moment, then makes the same tool calls a good model would for each scripted request.
 // Nothing here is used by GleamSuite itself.
 import http from "node:http";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
 const PORT = Number(process.env.DEMO_MODEL_PORT || 9921);
 const LOG = process.env.DEMO_LOG;
@@ -109,6 +109,15 @@ const SPANISH = {
   "Trowels and a hand fork": "Palas y una horquilla de mano",
   "Labels and a marker": "Etiquetas y un rotulador",
 };
+
+/** A drawing as Qwen 35B made it on a laptop, asked for the same thing; and the same with a grey cat. */
+const CAT = readFileSync(new URL("cat.svg", import.meta.url), "utf8").trim();
+const GREY = { "#F57C00": "#78909c", "#FF9800": "#90a4ae", "#FFB74D": "#cfd8dc", "#E65100": "#546e7a" };
+const GREY_CAT = CAT.replace(/#F57C00|#FF9800|#FFB74D|#E65100/g, (c) => GREY[c]);
+
+/** What Ramble made of the spoken essay in record.mjs, word for word from the same model. */
+const ESSAY =
+  "Every town needs a community garden. Fresh vegetables cost a lot, and one raised bed can give a family salad all summer. But the food isn't even the main thing. It's the people. At our garden I met neighbors I'd lived next to for ten years and never talked to. If your town has an empty lot, start small. Four beds, a hose, and a sign that says everyone is welcome.";
 
 /** Each scripted request: words that pick it, the thinking shown while it works, its tool calls, and its last reply. */
 const SCRIPTS = [
@@ -270,6 +279,51 @@ const SCRIPTS = [
     ],
   },
   {
+    // Not recorded: the slide the drawing goes on.
+    id: "openday",
+    match: /^Set up the open day slide/i,
+    think: [],
+    steps: [
+      [
+        { name: "set_theme", arguments: { theme: "meadow" } },
+        { name: "add_slide", arguments: { layout: "two-column", title: "Open day at the garden", body: "- Saturday, May 9, from 10 to 4\n- Plant swap and seed table\n- Lemonade for everyone\n- Cats welcome" } },
+      ],
+    ],
+    reply: ["Done."],
+  },
+  {
+    id: "draw",
+    match: /draw an orange cat/i,
+    think: ["**Drawing**\n", "A cat with a watering can, a sunflower in a pot, ", "in the empty space on the right.\n"],
+    steps: [[{ name: "add_drawing", arguments: { description: "An orange cat watering a sunflower", slide: 1, place: "right", svg: CAT } }]],
+    pieces: 60,
+    reply: ["I drew an orange cat with a watering can beside a sunflower, on the right of the slide."],
+  },
+  {
+    id: "grey",
+    match: /make the cat gr[ea]y/i,
+    think: ["**Changing the drawing**\n", "Only the cat's colours.\n"],
+    steps: [
+      (_, request) => [{ name: "read_drawing", arguments: { slide: 1, element: catIn(request) } }],
+      (_, request) => [{ name: "add_drawing", arguments: { description: "A grey cat watering a sunflower", slide: 1, replace: catIn(request), svg: GREY_CAT } }],
+    ],
+    pieces: 30,
+    reply: ["The cat is grey now. Everything else is as it was."],
+  },
+  {
+    id: "effects",
+    match: /attract bees/i,
+    think: ["**Planning the search**\n", "Plants that bees like, for a small garden.\n"],
+    steps: [[{ name: "search_web", arguments: { query: "plants that attract bees small garden", photos_of: "", videos_of: "", how_to: false } }]],
+    reply: [
+      "Plant a mix that flowers from spring to autumn, and leave a little wild.\n\n",
+      "- **Lavender and thyme** do well in dry, sunny spots.\n",
+      "- **Borage** sows itself and flowers for months.\n",
+      `- **Radishes left to bloom** feed bees too ([Radish](${WIKI("Radish")})).\n\n`,
+      `Set them close to the vegetables, and the beans and zucchini will crop better ([Companion planting](${WIKI("Companion_planting")})).`,
+    ],
+  },
+  {
     id: "translate",
     match: /translate this into spanish/i,
     think: ["**Translating**\n", "The whole plan, into Spanish, ", "as a new document linked to this one.\n"],
@@ -297,6 +351,9 @@ const SCRIPTS = [
     ],
   },
 ];
+
+/** The label the cat has in the list of what is on the slide, such as e4. */
+const catIn = (request) => /\b(e\d+)\b[^\n]*orange cat/i.exec(request)?.[1] ?? "e3";
 
 /** The items of a Drive listing, from the request, so moves and renames can use their numbers. */
 function listingOf(messages) {
@@ -345,7 +402,7 @@ http
     res.writeHead(200, { "content-type": "text/event-stream" });
     const send = (delta) => res.write(`data: ${JSON.stringify({ id: "demo", model: "local-model", choices: [{ index: 0, delta }] })}\n\n`);
     const finish = (out) => {
-      res.write(`data: ${JSON.stringify({ id: "demo", model: "local-model", choices: [], usage: { prompt_tokens: Math.round(raw.length / 4), completion_tokens: out } })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "demo", model: "local-model", choices: [], usage: { prompt_tokens: Math.round(raw.replace(/data:image[^"]*/g, "").length / 4), completion_tokens: out } })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
     };
@@ -360,11 +417,23 @@ http
       return finish(Math.round(out.length / 4));
     }
 
+    // Ramble: what was said, written down short and clear.
+    if (/^Someone spoke freely/.test(system)) {
+      await sleep(900);
+      for (const w of ESSAY.split(/(?<= )/)) { send({ content: w }); await sleep(12); }
+      return finish(120);
+    }
+
     // The script follows the newest request the person typed; the tool results after it say how far it has got.
     // A note from the app at the end (next-step ideas, a check of the result) gets no reply, so the clip stays on the result.
     if (isNote(msgs.at(-1) ?? {})) {
       send({ content: "" });
       return finish(1);
+    }
+    // The app shows the model how a slide came out and asks whether it is right.
+    if (/^This picture shows the result/.test(textOf(msgs.at(-1)))) {
+      for (const w of "The picture shows it sits well.".split(/(?<= )/)) { send({ content: w }); await sleep(28); }
+      return finish(10);
     }
     // The newest message a script answers; later user messages (a picture of the result) belong to that request.
     const asks = msgs.map((m, i) => [m, i]).filter(([m]) => m.role === "user" && !isNote(m));
@@ -377,11 +446,19 @@ http
 
     if (script && done < script.steps.length) {
       const step = script.steps[done];
-      const calls = typeof step === "function" ? step(listingOf(msgs)) : step;
+      const calls = typeof step === "function" ? step(listingOf(msgs), msgs.map(textOf).join("\n")) : step;
       if (wantsTool(calls)) {
         const thinking = done === 0 ? script.think : (script.more?.[done] ?? []);
         for (const t of thinking) for (const w of t.split(/(?<= )/)) { send({ reasoning_content: w }); await sleep(55); }
-        calls.forEach((c, i) => send({ tool_calls: [{ index: i, id: `call_${script.id}_${done}_${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.arguments) } }] }));
+        for (const [i, c] of calls.entries()) {
+          // A drawing comes in pieces, as from a real model, so it takes shape on the screen.
+          const [args, n] = [JSON.stringify(c.arguments), script.pieces ?? 1];
+          for (let k = 0; k < n; k++) {
+            const piece = args.slice(Math.floor((args.length * k) / n), Math.floor((args.length * (k + 1)) / n));
+            send({ tool_calls: [{ index: i, ...(k ? {} : { id: `call_${script.id}_${done}_${i}`, type: "function" }), function: { ...(k ? {} : { name: c.name }), arguments: piece } }] });
+            if (n > 1) await sleep(70);
+          }
+        }
         return finish(120 + calls.length * 40);
       }
     }

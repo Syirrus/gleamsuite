@@ -193,7 +193,8 @@ Uploaded files stay as they are. To work on one, open its menu in Drive and choo
 | `.docx` | Document | Text, headings, lists, tables, pictures |
 | `.pdf` | Document | Text only |
 | `.md`, `.txt` | Document | Headings, lists, tables, links, emphasis |
-| `.xlsx`, `.csv` | Spreadsheet | Values, formulas, sheets |
+| `.xlsx` | Spreadsheet | Values, formulas, sheets, fonts and number formats, merged cells, borders, highlight rules, charts, pictures, page setup. It says what could not be carried over. |
+| `.csv` | Spreadsheet | Values |
 | `.pptx` | Presentation | Text with its formatting, lists and links, titles, tables, shapes, lines and what they connect, pictures, plain backgrounds, speaker notes. Theme colours come over as plain colours. Charts, SmartArt and animations are left out; a shape without a counterpart becomes a rectangle, or is left out when it holds no text. |
 
 Markdown files also open in their own editor (plain text with a live preview); saving adds a version to the file. A Document can be downloaded as Markdown from its File menu.
@@ -285,15 +286,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.4.0 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.4.0 .
-docker push registry.example.com/gleamsuite-api:0.4.0
-docker push registry.example.com/gleamsuite-web:0.4.0
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.5.0 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.5.0 .
+docker push registry.example.com/gleamsuite-api:0.5.0
+docker push registry.example.com/gleamsuite-web:0.5.0
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.4.0 \
+  --set image.tag=0.5.0 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

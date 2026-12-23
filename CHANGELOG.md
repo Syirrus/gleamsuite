@@ -2,6 +2,24 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.5.0
+
+Edits made offline are no longer lost, spreadsheets and slides can be laid out properly, and My Search and the version history say more clearly what is going on.
+
+- Edits made without a connection are kept in the browser and sent when it is back, in Docs, Sheets and Slides. "Saved" now means the server has them. Edits that no longer fit their file can be kept as a separate file, and Drive lists files with edits still waiting.
+- Look at an old version before restoring it, with what differs from now marked. This is for people who may edit the file.
+- Versions saved before the assistant adds to a file from Drive or My Search say what it added: "Before the assistant added “GPU options” (214 words)". Files edited in short sessions now get automatic versions too.
+- Sheets: wrapped text with rows that grow to fit, merged cells, borders, and frozen columns next to frozen rows.
+- Excel files keep fonts, sizes, decimals, merged cells, borders, highlight rules, charts, pictures and page setup in both directions, and you are told what could not be carried over.
+- Slides: style single words, with bullets, numbered lists and links in any text box. Add tables, more shapes, and lines and arrows that stay attached to what they connect. PowerPoint files keep all of these in both directions.
+- The assistant can do all of the above in Sheets and Slides, and lay out flow charts, cycles, trees and organisation charts.
+- Give a file or folder to someone else, who then owns it. Admins can hand over the files of a deactivated account.
+- My Search: files attached to a question can be removed again, also single ones from a folder. The depth button shows which depth is chosen and what each one does.
+- My Search: "Earlier in this conversation" opens every question asked before, with its answer and sources.
+- The assistant looks up recent things instead of saying they do not exist, and sees when a search result was published.
+- A copied file has its own copies of the pictures in it; before, they vanished when the original was deleted for good.
+- A presentation no longer opens empty now and then when the connection is quick.
+
 ## 0.4.0
 
 The assistant draws clip art, you can add messages while it works, the Tasks list is a record of what it did, and Drive handles several files at once like a file manager.

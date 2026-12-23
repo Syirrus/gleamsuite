@@ -10,6 +10,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { MAX_LIST_LEVEL, listMarks, parasOf, type ListKind, type MasterSlide, type SlideElement, type TextPara, type TextRun } from "@gleamsuite/core";
 import { useSpellcheck } from "@/lib/spellcheck";
+import { SmoothCaret } from "../editor/smoothCaret";
 import { linkColor, paraCss, textCss } from "./RichText";
 import { JUSTIFY, boxCss } from "./SlideView";
 import { isShape, resolveText, textPads, verticalAlign, type ResolvedText } from "./model";
@@ -394,6 +395,7 @@ export function SlideTextEditor({
         link: { openOnClick: false, autolink: true, defaultProtocol: "https", HTMLAttributes: { target: null, rel: null, title: "Hold Cmd or Ctrl and click to open" } },
       }),
       SlideParagraph, TextStyle, Color, FontFamily, FontSize, Selection,
+      SmoothCaret.configure({ turned: () => (live.current.el.rotation ? frame.current : null) }),
       SlideText.configure({ el: () => live.current.el, look: () => live.current.look, onLink: () => live.current.onLink(), onDone: () => finish.current(),
         onMove: (to) => {
           if (!live.current.onMove) return false;

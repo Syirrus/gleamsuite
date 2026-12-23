@@ -5,6 +5,7 @@ import { themeScript } from "@/lib/theme-script";
 import { themeCss, wallpaperAccentCss } from "@gleamsuite/core";
 import { getBranding, getUser } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
+import { SmoothFields } from "@/lib/fieldCaret";
 import { JobsHost } from "@/components/jobs/JobsHost";
 import { TasksPill } from "@/components/jobs/TaskList";
 import "./globals.css";
@@ -46,6 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <style id="wall-accent" dangerouslySetInnerHTML={{ __html: wallAccent }} />
       </head>
       <body>
+        <SmoothFields />
         <ToastProvider>
           {/* Background tasks wrap the Drive assistant too, so its requests are tasks like any other. */}
           <JobsHost signedIn={!!user}>

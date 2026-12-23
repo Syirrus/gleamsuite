@@ -14,6 +14,7 @@ import type { Extensions } from "@tiptap/react";
 import { DOC_FRAGMENT } from "@gleamsuite/core";
 import type { Collab } from "@/lib/collab";
 import { CommentMark, createSuggestions, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
+import { SmoothCaret } from "../editor/smoothCaret";
 import { Find } from "./find";
 import { PageGaps } from "./pageGaps";
 
@@ -40,7 +41,7 @@ const SafeYoutube = Youtube.extend({
 
 /**
  * Everything a document is made of, for the editor on screen and for the copy a background task works in.
- * `caret: false` leaves out the other people's cursors, which a copy nobody looks at has no use for.
+ * `caret: false` leaves out the cursors, which a copy nobody looks at has no use for.
  */
 export function docExtensions(collab: Collab, opts: { mode: { current: SuggestionMode }; caret?: boolean }): Extensions {
   return [
@@ -76,6 +77,6 @@ export function docExtensions(collab: Collab, opts: { mode: { current: Suggestio
     createSuggestions(opts.mode),
     Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
     // The whole user object is published: the header's presence list relies on its id.
-    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user })]),
+    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret]),
   ];
 }

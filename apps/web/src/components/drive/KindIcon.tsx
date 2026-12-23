@@ -7,14 +7,14 @@ export const KIND_LABEL: Record<FileKind, string> = { folder: "Folder", doc: "Do
 export function KindIcon({ file, size = 18 }: { file: Pick<FileMeta, "kind" | "mime">; size?: number }) {
   switch (file.kind) {
     case "folder":
-      return <Folder size={size} className="text-muted" fill="currentColor" fillOpacity={0.18} />;
+      return <Folder size={size} className="shrink-0 text-muted" fill="currentColor" fillOpacity={0.18} />;
     case "doc":
-      return <FileText size={size} className="text-[#2b6cb0] dark:text-[#7fb2e5]" />;
+      return <FileText size={size} className="shrink-0 text-[#2b6cb0] dark:text-[#7fb2e5]" />;
     case "sheet":
-      return <Table2 size={size} className="text-[#2f8f4e] dark:text-[#7fd09a]" />;
+      return <Table2 size={size} className="shrink-0 text-[#2f8f4e] dark:text-[#7fd09a]" />;
     case "slides":
-      return <Presentation size={size} className="text-[#c0621a] dark:text-[#eda66b]" />;
+      return <Presentation size={size} className="shrink-0 text-[#c0621a] dark:text-[#eda66b]" />;
     default:
-      return file.mime?.startsWith("image/") ? <ImageIcon size={size} className="text-muted" /> : <FileIcon size={size} className="text-muted" />;
+      return file.mime?.startsWith("image/") ? <ImageIcon size={size} className="shrink-0 text-muted" /> : <FileIcon size={size} className="shrink-0 text-muted" />;
   }
 }

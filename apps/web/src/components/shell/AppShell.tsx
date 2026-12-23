@@ -7,6 +7,7 @@ import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper }
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
 import { clearRecent } from "@/components/assistant/recentSearches";
+import { keepWhereabouts } from "@/lib/whereabouts";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
@@ -103,6 +104,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     }
     // Recent searches stay in this browser; the next person to sign in here must not see them.
     clearRecent();
+    keepWhereabouts(null);
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     window.location.href = "/login";
   };

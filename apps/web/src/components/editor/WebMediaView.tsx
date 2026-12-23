@@ -2,16 +2,16 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, ExternalLink, Play, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react";
 import type { WebMedia } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 
 /*
- * Photos and videos found for an answer on My Search. Every picture comes through the workspace's own server, so the
- * sites they are on never see who is looking; a photo opens full size here, and a video opens on its own site.
+ * Photos found for an answer on My Search; videos are in WebVideos. Every picture comes through the workspace's own
+ * server, so the sites they are on never see who is looking. A photo opens full size here.
  */
 
-const site = (url: string) => {
+export const site = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
@@ -54,44 +54,6 @@ export function PhotoStrip({ media, max = 5 }: { media: WebMedia[]; max?: number
         ))}
       </ul>
       {open !== null && <Viewer photos={photos} start={open} onClose={() => setOpen(null)} />}
-    </section>
-  );
-}
-
-/** Videos as cards: the picture with its length, the title and where it is; it plays on its own site. */
-export function VideoCards({ media, max = 4 }: { media: WebMedia[]; max?: number }) {
-  const [all, drop] = useLoadable(media.filter((m) => m.kind === "video"));
-  const videos = all.slice(0, max);
-  if (!videos.length) return null;
-  return (
-    <section aria-label="Videos" className="gs-rise">
-      <h2 className="mb-2 text-xs font-medium text-muted">Videos</h2>
-      <ul className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
-        {videos.map((m, i) => (
-          <li key={m.thumb} className="gs-card-in min-w-0" style={{ animationDelay: `${i * 70}ms` }}>
-            <a
-              href={m.page}
-              target="_blank"
-              rel="noreferrer noopener"
-              className="group flex h-full gap-3 rounded-xl border border-border bg-surface p-2 transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-md"
-            >
-              <span className="relative aspect-video w-36 shrink-0 overflow-hidden rounded-lg bg-surface-2">
-                <img src={m.thumb} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => drop(m)} className="size-full object-cover transition duration-500 group-hover:scale-[1.05]" />
-                <span className="absolute inset-0 flex items-center justify-center">
-                  <span className="flex size-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition group-hover:scale-110 group-hover:bg-accent">
-                    <Play size={14} className="translate-x-px fill-current" />
-                  </span>
-                </span>
-                {m.length && <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] font-medium tabular-nums text-white">{m.length}</span>}
-              </span>
-              <span className="flex min-w-0 flex-col justify-between py-0.5">
-                <span className="line-clamp-2 text-[13px] font-medium leading-snug">{m.title}</span>
-                <span className="truncate text-xs text-muted">{[m.author, site(m.page)].filter(Boolean).join(" · ")}</span>
-              </span>
-            </a>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }

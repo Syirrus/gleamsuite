@@ -499,7 +499,7 @@ export function TasksPill() {
           needs > 0 ? "border-amber-500" : "border-border",
         )}
       >
-        {needs > 0 ? <StatusDot status="asking" /> : working > 0 ? <StatusDot status="running" /> : <Pause size={12} className="text-muted" />}
+        {needs > 0 ? <StatusDot status="asking" /> : working > 0 ? <StatusDot status="running" /> : <Pause size={12} className="shrink-0 text-muted" />}
         <span className="truncate font-medium">{label}</span>
         {first && working > 0 && !needs && first.live.seconds ? <span className="shrink-0 tabular-nums text-muted">{clock(first.live.seconds)}</span> : null}
       </button>

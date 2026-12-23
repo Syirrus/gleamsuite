@@ -1,3 +1,4 @@
+import { AnswerEffectForm } from "@/components/settings/AnswerEffectForm";
 import { ThemeForm } from "@/components/settings/ThemeForm";
 import { TypingForm } from "@/components/settings/TypingForm";
 import { WallpaperForm } from "@/components/settings/WallpaperForm";
@@ -9,6 +10,7 @@ export default async function AppearancePage() {
     <div className="space-y-8">
       <ThemeForm initial={user.theme} workspace={branding.theme} locked={branding.themeLocked} />
       <WallpaperForm initial={user.wallpaper} locked={branding.themeLocked} />
+      <AnswerEffectForm />
       <TypingForm />
     </div>
   );

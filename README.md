@@ -106,6 +106,8 @@ Docs, Sheets and Slides underline misspelt words as you type, using the browser'
 
 The text cursor glides as you type, in documents, slides, cells and other text fields. Its speed, blinking, width and colour, and how new letters come in (at once, fading in, or like ink), are chosen under Settings → Appearance → Typing and remembered in that browser. It is not used on phones and tablets, or when your system is set to show less motion. In Docs, File → Focus mode dims everything but the paragraph you are writing.
 
+The assistant's answers can appear in nine ways: the soft fade they start with, or slot machine, fire, rain, assemble, ember, ripple, scramble and glitch. Choose one under Settings → Appearance → Text effect, where a sample plays; the choice is remembered in that browser. With reduced motion switched on in the system, answers appear plainly.
+
 ## Thinking level and context
 
 In **Settings > AI**, an admin sets the **thinking level** for everyone (Model default, Off, Low, Medium, High). What each level does depends on the model: many local models only tell Off from the rest. The assistant panel shows how much of the model's **context** the conversation uses. The size is read from LM Studio when it is the AI service, and is known for Claude models; for other services an admin can type it in. The size itself is set where the model is loaded.
@@ -156,6 +158,9 @@ You can keep typing while the assistant is busy, in Drive, My Search, Docs, Shee
 
 - **How much it reads is up to you.** The button with the three bars switches between quick, standard and deep. The deeper the search, the more pages are read before you get an answer, the longer it takes, and the fuller and darker the bars.
 - **It knows what day it is.** Every request carries the date and time, and results come with the day they were published when the search service knows it. The assistant is told to look up newer things rather than say they do not exist. A small model may still get this wrong now and then.
+- **Videos and photos come with the answer when they help.** For something you want to do yourself ("how to paint a wall"), the best video stands above the written steps, with up to three more below. YouTube and Vimeo videos play right in the page; others open on their own site. Until you press play, your browser contacts no video site: the preview pictures come through your GleamSuite server. Once a video plays, its site sees your address and that of your GleamSuite. Which videos turn up depends on the video engines switched on in your SearXNG.
+- **Places come on a map.** Ask where something is, what is near somewhere ("Italian restaurants in Utrecht") or how to get there, and the answer has a map with numbered pins, addresses and distances, and the route by car, bike or on foot with its directions. It needs no account and costs nothing: places come from [Nominatim](https://nominatim.org), routes from [Valhalla](https://valhalla.github.io/valhalla/) and the map from [OpenFreeMap](https://openfreemap.org), all on [OpenStreetMap](https://www.openstreetmap.org/copyright) data. These public services are meant for modest use, so GleamSuite asks for at most one place and one route a second and keeps answers for a while. About a hundred kinds of places are known, from pharmacies to climbing halls; what the map has no nearby match for, it says so instead of showing something far away. There is no live traffic, public transport, opening hours or reviews.
+- **Where you are stays yours.** For "near me" the page asks first: share your location, type a town, or neither. The services are contacted by your GleamSuite server and never by your browser, a search near you sends only a position rounded to about a kilometre, and only a route sends the exact starting point. A town or address goes out as you typed it. Your position is not saved with answers. Browsers share a location only over `https` or on `localhost`; without that you can still type a town. An admin can switch maps off in **Settings > AI**.
 - **Files and folders can be attached** to a question. The files taken from a folder are listed under it, and each can be removed on its own.
 - **Earlier answers stay at hand.** A follow-up question clears the page; **Earlier in this conversation** above it opens any question asked before, with its answer and sources. Looking back sends nothing to the AI service.
 
@@ -284,6 +289,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional [dictation](#dictation). Set `STT_BASE_URL` to `http://speech:8080` for the speech service that comes with GleamSuite, or to another OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`) with its model and key. Empty hides the microphone. |
 | `SPEECH_THREADS` | How many processor cores the speech service uses. Empty = as many as there are, up to 8. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
+| `MAP_PLACES_URL`, `MAP_ROUTES_URL`, `MAP_TILES_URL` | Other servers for [maps in searches](#my-search), such as your own: Nominatim for places, Valhalla for routes, OpenFreeMap for the map. Empty = the free public ones. |
 | `CONVERT_URL` | Optional converter for old Office formats and Download as PDF. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
 | `AI_MAX_REQUEST_SECONDS` | Longest one AI request may run before it is stopped. Default `600`; `0` removes the limit. |
 
@@ -345,7 +351,7 @@ How the pieces fit:
 
 ## What is and is not here
 
-Honest scope for 0.1, so you know what you are forking:
+Honest scope, so you know what you are getting:
 
 - **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
 - **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
@@ -357,7 +363,7 @@ Honest scope for 0.1, so you know what you are forking:
 - **Sharing by email** requires the other person to have an account; use a share link otherwise.
 - **Video** is served without HTTP range requests, so very large media seeks poorly. Embedded media is capped at 50 MB.
 - **Not yet load-tested.** The design (CRDT rooms, Redis fan-out, stateless web tier) is meant to scale horizontally, but nobody has measured it at scale.
-- The Docker images, Compose stack and Helm chart have not been run end to end yet. Try them in a test environment before production use.
+- **The Helm chart** has not been run end to end yet. Try it in a test environment first. The Compose setup and the Docker images are in daily use, on a Mac and on TrueNAS.
 
 ## Contributing
 

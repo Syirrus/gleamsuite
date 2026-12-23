@@ -285,6 +285,7 @@ interface WebSetting {
   url: string;
   enabled: boolean;
   discover: string[];
+  maps: boolean;
 }
 interface EngineCheck {
   name: string;
@@ -306,7 +307,7 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
         setSaved(s);
         setUrl(s.url);
       })
-      .catch(() => setSaved({ url: "", enabled: false, discover: [] }));
+      .catch(() => setSaved({ url: "", enabled: false, discover: [], maps: true }));
   }, []);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -318,7 +319,7 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
       setBusy(false);
     }
   };
-  const store = (next: { url: string; enabled: boolean; discover?: string[] }, done = next.url.trim() ? "Web search settings saved" : "Web search removed") =>
+  const store = (next: { url: string; enabled: boolean; discover?: string[]; maps?: boolean }, done = next.url.trim() ? "Web search settings saved" : "Web search removed") =>
     run(async () => {
       setSaved(await api<WebSetting>("/settings/ai/web", { method: "PUT", body: next }));
       await onChange();
@@ -375,6 +376,25 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
           </Button>
         )}
       </div>
+      {saved.url && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <div className="font-medium">Maps</div>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={saved.maps}
+              disabled={busy}
+              onChange={(e) => store({ url: saved.url, enabled: saved.enabled, maps: e.target.checked }, e.target.checked ? "Maps switched on" : "Maps switched off")}
+            />
+            Show places and routes on a map
+          </label>
+          <p className="text-muted">
+            For questions such as where something is or how to get there. This server then asks three free services that run on
+            OpenStreetMap data: Nominatim for places, Valhalla for routes and OpenFreeMap for the map. They see this server, never the
+            person asking. For "near me" people are asked first, and can type a town instead of sharing their location.
+          </p>
+        </div>
+      )}
       {saved.url && (
         <div className="space-y-2 border-t border-border pt-3">
           <div>

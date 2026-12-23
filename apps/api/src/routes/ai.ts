@@ -1,7 +1,9 @@
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -11,7 +13,8 @@ import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
-import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting } from "../websearch";
+import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, mapsOn, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting, withLead } from "../websearch";
+import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
 import { fetchImage, readPage } from "../webpage";
 import { stepEnded, stepStarted } from "../jobs";
 
@@ -22,6 +25,7 @@ interface StoredAI {
   apiKeyEnc?: string;
 }
 
+const squeeze = promisify(gzip);
 const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
 const allowRequest = rateLimiter(30, 60 * 1000);
 // A folder of pictures is looked at one picture per request, so these have room of their own.
@@ -32,6 +36,13 @@ const allowSpeech = rateLimiter(150, 60 * 1000);
 const allowSearch = rateLimiter(20, 60 * 1000);
 /** Pictures per person: a page of thumbnails and their full sizes, many times over. */
 const allowMedia = rateLimiter(300, 60 * 1000);
+/** Lookups of places and routes per person. */
+const allowPlaces = rateLimiter(40, 60 * 1000);
+/** Pieces of map per person: moving and zooming around for a minute, on a large screen. */
+const allowTiles = rateLimiter(2400, 60 * 1000);
+const point = z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) });
+/** The language of a request, such as nl out of nl-NL. */
+const lang = z.string().regex(/^[a-z]{2,3}$/).optional();
 /** A description that is really the model saying it could not make the picture out. */
 const NO_LOOK = /\b(cannot|can't|unable to|not able to) (identify|see|view|make out|determine|describe)\b|re-?upload|provide (a|the|more) (image|picture|context)/i;
 
@@ -234,6 +245,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     contextTokens: context.tokens,
     contextSource: context.source,
     webSearch: await webSearchOn(),
+    maps: await mapsOn(),
     discover: (await webSearchOn()) && discoverEngines(await webSearchSetting()).length > 0,
     simple: (await getSetting<boolean>("ai_simple")) === true,
     voice: !!config.stt,
@@ -386,23 +398,24 @@ export async function aiRoutes(app: FastifyInstance) {
   app.get("/settings/ai/web", async (req) => {
     await requireAdmin(req);
     const s = await webSearchSetting();
-    return { url: s?.url ?? "", enabled: !!s?.enabled, discover: discoverEngines(s) };
+    return { url: s?.url ?? "", enabled: !!s?.enabled, discover: discoverEngines(s), maps: s?.maps !== false };
   });
 
   app.put("/settings/ai/web", async (req) => {
     await requireAdmin(req);
     const body = z
-      .object({ url: z.string().max(500), enabled: z.boolean(), discover: z.array(z.enum(DISCOVER_ENGINES as [string, ...string[]])).max(DISCOVER_ENGINES.length).optional() })
+      .object({ url: z.string().max(500), enabled: z.boolean(), discover: z.array(z.enum(DISCOVER_ENGINES as [string, ...string[]])).max(DISCOVER_ENGINES.length).optional(), maps: z.boolean().optional() })
       .parse(req.body);
     if (!body.url.trim()) {
       await deleteSetting("ai_web");
-      return { url: "", enabled: false, discover: discoverEngines(null) };
+      return { url: "", enabled: false, discover: discoverEngines(null), maps: true };
     }
     const before = await webSearchSetting();
     const discover = body.discover ? [...new Set(body.discover)] : before?.discover;
-    const next = { url: cleanInstanceUrl(body.url), enabled: body.enabled, ...(discover ? { discover } : {}) };
+    const maps = body.maps ?? before?.maps;
+    const next = { url: cleanInstanceUrl(body.url), enabled: body.enabled, ...(discover ? { discover } : {}), ...(maps !== undefined ? { maps } : {}) };
     await setSetting("ai_web", next);
-    return { ...next, discover: discoverEngines(next) };
+    return { ...next, discover: discoverEngines(next), maps: next.maps !== false };
   });
 
   /** Tries an address before it is saved, with a real query, and says what came back. */
@@ -433,6 +446,8 @@ export async function aiRoutes(app: FastifyInstance) {
         // What to show photos and videos of beside the answer, when the model names it and the page can show them.
         photos: z.string().trim().max(100).optional(),
         videos: z.string().trim().max(100).optional(),
+        // The user wants to do it themselves, so the best video goes above the answer.
+        howTo: z.boolean().optional(),
         // Discover: also ask independent engines and keep the sites the big ones missed, or ask only them.
         discover: z.enum(["also", "only"]).optional(),
         // Attached files, to check the query against; those the user allowed in searches; and what the user wrote.
@@ -449,6 +464,9 @@ export async function aiRoutes(app: FastifyInstance) {
       for (const t of (await readReferences(ctx, checked)).texts) {
         const pieces = searchLeaks(body.query, t.text, body.said ?? "");
         if (pieces.length) return { results: [], held: { id: t.attached, name: t.name, pieces: pieces.slice(0, 6) } };
+        // What to show pictures of goes to the search engines as well; one that holds such details is left out.
+        if (body.photos && searchLeaks(body.photos, t.text, body.said ?? "").length) delete body.photos;
+        if (body.videos && searchLeaks(body.videos, t.text, body.said ?? "").length) delete body.videos;
       }
     }
     const setting = await webSearchSetting();
@@ -458,7 +476,7 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.photos) wanted.push(["photo", body.photos]);
     if (body.videos) wanted.push(["video", body.videos]);
     // Photos and videos are asked for alongside; an instance without them, or one that fails, just shows none.
-    const found = Promise.all(wanted.map(([k, subject]) => searchMedia(setting.url, subject, k).catch((): WebMedia[] => [])));
+    const found = Promise.all(wanted.map(([k, subject]) => searchMedia(setting.url, subject, k).then((m) => (k === "video" && body.howTo ? withLead(m) : m)).catch((): WebMedia[] => [])));
     const engines = discoverEngines(setting);
     let results: WebResult[];
     let toRead: WebResult[];
@@ -492,6 +510,61 @@ export async function aiRoutes(app: FastifyInstance) {
       }),
     );
     return { results, media: (await found).flat() };
+  });
+
+  /** Places for the map in an answer: what is asked for, and where to look. Details out of attached files never go along. */
+  app.post("/ai/places", async (req) => {
+    const user = await requireUser(req);
+    const body = z
+      .object({
+        of: z.string().trim().min(1).max(120),
+        kind: z.enum(Object.keys(PLACE_KINDS) as [string, ...string[]]).optional(),
+        near: z.union([z.string().trim().max(120), point]).optional(),
+        one: z.boolean().optional(),
+        hint: z.string().max(200).optional(),
+        also: z.array(z.string().trim().min(1).max(40)).max(5).optional(),
+        lang,
+        references: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        said: z.string().max(40_000).optional(),
+      })
+      .parse(req.body);
+    if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
+    if (!allowPlaces(user.id)) throw new HttpError(429, "Too many map lookups. Wait a minute and try again.");
+    const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
+    if (checked.length) {
+      const words = [body.of, typeof body.near === "string" ? body.near : "", ...(body.also ?? [])].join(" ");
+      for (const t of (await readReferences(await getCtx(req), checked)).texts) if (searchLeaks(words, t.text, body.said ?? "").length) return { map: null, private: true };
+    }
+    return { map: await findPlaces({ of: body.of, near: body.near, one: body.one, hint: body.hint, also: body.also, lang: body.lang, ...(isPlaceKind(body.kind) ? { kind: body.kind } : {}) }) };
+  });
+
+  app.post("/ai/route", async (req) => {
+    const user = await requireUser(req);
+    const body = z.object({ from: point, to: point, by: z.enum(TRAVEL_BY), lang }).parse(req.body);
+    if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
+    if (!allowPlaces(user.id)) throw new HttpError(429, "Too many map lookups. Wait a minute and try again.");
+    return { route: await findRoute(body.from, body.to, body.by, body.lang) };
+  });
+
+  // The map itself: how it looks, then its pieces. With maps switched off a saved answer keeps its list of places, without the map.
+  app.get("/ai/map/style/:theme", async (req, reply) => {
+    await requireUser(req);
+    if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
+    const { theme } = z.object({ theme: z.enum(Object.keys(MAP_STYLES) as [keyof typeof MAP_STYLES]) }).parse(req.params);
+    return reply.header("content-type", "application/json").header("cache-control", "private, max-age=3600").send(await mapStyle(theme));
+  });
+
+  app.get("/ai/map/*", async (req, reply) => {
+    const user = await requireUser(req);
+    if (!allowTiles(user.id)) throw new HttpError(429, "Too many pieces of map. Wait a minute.");
+    const piece = await mapPiece((req.params as { "*": string })["*"]);
+    reply.header("cache-control", "private, max-age=604800").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox");
+    if (!piece) return reply.code(204).send();
+    reply.header("content-type", piece.type);
+    // Pieces of map shrink to about half on the way, which counts on a phone.
+    if (piece.type !== "image/png" && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) return reply.header("content-encoding", "gzip").header("vary", "accept-encoding").send(await squeeze(piece.body));
+    return reply.send(piece.body);
   });
 
   // A picture found by a search, fetched by this server so the sites it comes from never see the person's address.
@@ -608,7 +681,7 @@ export async function aiRoutes(app: FastifyInstance) {
         input: z.object({
           instruction: z.string().max(40_000),
           context: z.string().max(60_000).optional(),
-          meta: z.record(z.string(), z.string().max(500)).optional(),
+          meta: z.record(z.string(), z.string().max(MAX_META)).optional(),
         }),
         fileId: z.string().optional(),
       })
@@ -880,7 +953,7 @@ export async function aiRoutes(app: FastifyInstance) {
         module: z.enum(["docs", "sheets", "slides", "drive"]),
         fileId: z.string(),
         context: z.string().max(60_000).optional(),
-        meta: z.record(z.string(), z.string().max(500)).optional(),
+        meta: z.record(z.string(), z.string().max(MAX_META)).optional(),
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
         /** The person switched on web search for this request. */
         web: z.boolean().optional(),
@@ -918,11 +991,12 @@ export async function aiRoutes(app: FastifyInstance) {
     const web = !!body.web && !simple && (await webSearchOn());
     const { config } = await resolveConfig();
     const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
-    const tools = agentTools(body.module, simple, web, allowance);
+    const maps = web && (await mapsOn());
+    const tools = agentTools(body.module, simple, web, allowance, maps);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const provider = createProvider(config);
-    let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web);
+    let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
     if (body.references?.length) {
       if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
         throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");

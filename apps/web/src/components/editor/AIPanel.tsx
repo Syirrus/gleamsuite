@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { MAX_ATTACHED, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { asksWhere, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -13,9 +13,12 @@ import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
-import { PhotoStrip, VideoCards } from "./WebMediaView";
+import { PhotoStrip } from "./WebMediaView";
+import { LeadVideo, VideoCards, videoPlaying } from "./WebVideos";
 import { answerText, history, latestAnswer, planRequest, splitRequest, type Turn } from "./contextFit";
 import { EarlierTurns } from "./EarlierTurns";
+import { PlaceMap, WhereCard, fetchRoute, type WhereAnswer } from "./PlaceMap";
+import { keepWhereabouts, pageLanguage, rough, startOf, usesMiles, whereabouts } from "@/lib/whereabouts";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
 import { AttachedFiles } from "./AttachedFiles";
@@ -141,7 +144,8 @@ function mediaNote(wanted: boolean, shown: WebMedia[]): string {
   const videos = shown.length - photos;
   if (!shown.length) return "\nNo photos or videos were found to show.";
   const what = [photos && plural(photos, "photo"), videos && plural(videos, "video")].filter(Boolean).join(" and ");
-  return `\nShown to the user with your answer: ${what} from the web. You have not seen them, so do not describe them; you may mention that they are there.`;
+  const lead = shown.some((m) => m.lead) ? " One video is above your answer and the rest are below it; answer the question in full all the same." : "";
+  return `\nShown to the user with your answer: ${what} from the web.${lead} You have not seen them, so do not describe them; you may mention that they are there.`;
 }
 
 function mediaDetail(shown: WebMedia[]): string {
@@ -534,7 +538,7 @@ function QuestionCard({ text, options, onPick }: { text: string; options: string
           ))}
         </div>
       )}
-      <p className="mt-2.5 text-xs text-muted">{options.length ? "Or write your own answer in the box above." : "Write your answer in the box above."}</p>
+      <p className="mt-2.5 text-xs text-muted">{options.length ? "Or write your own answer in the box below." : "Write your answer in the box below."}</p>
     </section>
   );
 }
@@ -581,6 +585,8 @@ interface Run {
   /** What its searches found, so the answer keeps its sources. */
   found?: WebResult[];
   media?: WebMedia[];
+  /** Its places on a map; only here with the person's own position, which is never saved. */
+  map?: MapView;
 }
 
 /** The pages an answer drew on: those it links to, or else the pages it read; one each, a handful at most. */
@@ -955,9 +961,10 @@ export function AIPanel({
   /** What this run found on the web, so the reply's sources can be shown, and whether it searched at all. */
   const [found, setFound] = React.useState<WebResult[]>([]);
   const [media, setMedia] = React.useState<WebMedia[]>([]);
+  const lead = media.some((m) => m.lead);
   const [searched, setSearched] = React.useState(false);
   /** A search on its way, so the live line can say so; `deep` when it also reads the top pages. */
-  const [searching, setSearching] = React.useState<{ deep: boolean } | null>(null);
+  const [searching, setSearching] = React.useState<{ deep: boolean; map?: boolean } | null>(null);
   /** My Search's recent searches, kept in this browser; which one this conversation is; and whether it was reopened from the list. */
   const [recent, setRecent] = React.useState<RecentSearch[]>([]);
   const searchId = React.useRef<string | null>(null);
@@ -987,6 +994,9 @@ export function AIPanel({
   const box = React.useRef<HTMLTextAreaElement | null>(null);
   /** A search waiting for the user's permission, and the attached files the user allowed in searches this conversation. */
   const [held, setHeld] = React.useState<HeldSearch | null>(null);
+  /** Places on a map for the answer, and a request about what is near waiting to hear where the person is. */
+  const [map, setMap] = React.useState<MapView | null>(null);
+  const [where, setWhere] = React.useState<{ what: string; exact: boolean; problem?: string; answer: (a: WhereAnswer) => void } | null>(null);
   const allowedInSearch = React.useRef(new Set<string>());
   /** Files picked with @, drawn as pills in the message for as long as their name is in it. */
   const [mentions, setMentions] = React.useState<{ id: string; name: string }[]>([]);
@@ -1128,7 +1138,7 @@ export function AIPanel({
     const content = feedInner.current;
     if (!el || !content) return;
     const watch = new ResizeObserver(() => {
-      if (follow.current) el.scrollTop = el.scrollHeight;
+      if (follow.current && !videoPlaying()) el.scrollTop = el.scrollHeight;
       edges(el);
     });
     // The feed itself shrinks when the bar with Apply appears below it, so both are watched.
@@ -1162,7 +1172,7 @@ export function AIPanel({
     // The model has no clock: each request says when it is, from this browser's clock and time zone.
     else input = { ...input, meta: { ...input.meta, Now: nowLine() } };
     // My Search is a search page: questions about the world are looked up there, not answered from memory.
-    if (page && !from) input = { ...input, meta: { ...input.meta, Page: "My Search, the workspace's web search. Search the web for every question about the world, even one you know the answer to, and answer from what you find with its sources. Show photos or videos (media) for anything that can be seen or watched. Only questions about the user's files or this conversation need no search." } };
+    if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE } };
     let images: string[] = [];
     if (agent.getImages && sendImages && !blind && !from) images = await agent.getImages().catch(() => []);
     let earlier = history(turns);
@@ -1179,6 +1189,7 @@ export function AIPanel({
         module: config.module,
         simple: !!status.simple,
         web,
+        maps: !!status.maps,
         outline: input.context ?? "",
         meta: input.meta,
         request: instruction,
@@ -1222,6 +1233,98 @@ export function AIPanel({
     let searches = from?.searches ?? 0;
     /** What the user decided for a file's details in this request, so searches sent together are not asked twice. */
     const decided = new Map<string, HeldChoice>();
+    /** Where the person is, asked once for a request; null when they rather not say. */
+    let start: MapView["from"] | null | undefined;
+    let turnedBack = false;
+    const findStart = async (ask: MapAsk): Promise<MapView["from"] | null> => {
+      if (start !== undefined) return start;
+      let problem: string | undefined;
+      let kept = whereabouts();
+      while (!signal?.aborted) {
+        if (!kept) {
+          const answer = await new Promise<WhereAnswer>((resolve) => {
+            if (signal?.aborted) return resolve(null);
+            signal?.addEventListener("abort", () => resolve(null), { once: true });
+            setWhere({ what: ask.of, exact: !!ask.route, problem, answer: resolve });
+          });
+          setWhere(null);
+          if (!answer) break;
+          kept = answer;
+        }
+        try {
+          start = await startOf(kept);
+          keepWhereabouts(kept);
+          return start;
+        } catch (err) {
+          problem = errorMessage(err);
+          kept = null;
+        }
+      }
+      return (start = null);
+    };
+    /** Looks up what a search wants on a map and shows it. Returns what the model should know about it; it never fails. */
+    const showPlaces = async (ask: MapAsk, hint: string): Promise<string> => {
+      try {
+        const from = ask.near === "me" ? await findStart(ask) : null;
+        if (ask.near === "me" && !from) return "\nThe user did not say where they are, so there is no map. Do not ask again: answer in general, and say in one sentence that a town in the question gives a map.";
+        const res = await api<{ map: MapView | null; private?: boolean }>("/ai/places", {
+          body: {
+            of: ask.of,
+            ...(ask.kind ? { kind: ask.kind } : {}),
+            ...(from ? { near: rough(from) } : ask.near ? { near: ask.near } : {}),
+            ...(ask.route ? { one: true } : {}),
+            hint,
+            ...(ask.also ? { also: ask.also } : {}),
+            lang: pageLanguage(),
+            ...(refs.length ? { references: refs, allowed: [...allowedInSearch.current], said: messages.flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n").slice(-40_000) } : {}),
+          },
+          signal,
+        });
+        if (res.private) {
+          setActivity((a) => [...a, { kind: "note", text: "No map: it would have sent details from an attached file" }]);
+          return "\nNo map is shown: what was asked for holds details from an attached file.";
+        }
+        let shown = res.map;
+        if (!shown) {
+          setActivity((a) => [...a, { kind: "note", text: `Not found on the map: ${ask.of}` }]);
+          return ask.near
+            ? `\nThe map has no "${ask.of}" near ${from ? "the user" : ask.near}, so no map is shown. Say in one sentence that none was found on the map nearby, and do not offer places in other countries or far away as if they were near.`
+            : "\nThe map service found no such place, so no map is shown. Do not mention a map.";
+        }
+        // The exact position stays here: distances are worked out in the browser.
+        if (from) shown = { ...shown, from, places: shown.places.map((p) => ({ ...p, km: kmBetween(from, p) })).sort((a, b) => a.km - b.km) };
+        let problem = "";
+        const to = shown.places[0];
+        if (ask.route && shown.from && to) {
+          try {
+            shown = { ...shown, route: await fetchRoute(shown.from, to, ask.route) };
+          } catch (err) {
+            problem = `\nThe route could not be drawn (${errorMessage(err)}). Say so in one sentence.`;
+          }
+        }
+        if (signal?.aborted) return "";
+        record.map = shown;
+        setMap(shown);
+        // The map above the answer stays in view while the answer is written below it.
+        follow.current = false;
+        const plain = ask.kind && onlyKind(ask.of, ask.kind);
+        setActivity((a) => [
+          ...a,
+          {
+            kind: "step",
+            text: ask.route && !problem ? `Drew the route to ${to?.name ?? ask.of}` : `Looked up ${ask.of} on the map`,
+            detail: shown.route
+              ? `${shown.from?.me ? "From where you are" : `From ${shown.from?.label}`}: ${duration(shown.route.minutes)}, ${distance(shown.route.km, usesMiles())}`
+              : `${plural(shown.places.length, "place")}${shown.from && (to?.km ?? 0) <= 100 ? ` near ${shown.from.me ? "you" : shown.from.label}` : ""}${shown.anyOfKind && !plain ? ", none by that exact name" : ""}`,
+          },
+        ]);
+        return `\n${mapNote(shown, usesMiles())}${problem}`;
+      } catch (err) {
+        if (signal?.aborted) return "";
+        setActivity((a) => [...a, { kind: "note", text: "The map did not work", detail: errorMessage(err) }]);
+        return `\nNo map is shown (${errorMessage(err)}). Answer without it.`;
+      }
+    };
     // The live count starts from an estimate of what is sent; each step's real count replaces it when the step ends.
     let known = 0;
     let sentAt = messages.length;
@@ -1387,7 +1490,10 @@ export function AIPanel({
         let result = "";
         try {
           if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
-          if (call.name === ASK_USER_TOOL) {
+          // Where the person is, is for the map to ask: it has a button for it, and keeps the answer private. Turned back once at most.
+          const toMap = call.name === ASK_USER_TOOL && web && !!status?.maps && !record.map && start === undefined && !turnedBack && asksWhere(String(call.arguments.question ?? ""));
+          if (toMap) turnedBack = true;
+          if (call.name === ASK_USER_TOOL && !toMap) {
             const text = String(call.arguments.question ?? "").trim();
             if (!text) throw new Error("question is empty.");
             const options = Array.isArray(call.arguments.options) ? call.arguments.options.map(String).filter(Boolean).slice(0, 4) : [];
@@ -1397,7 +1503,9 @@ export function AIPanel({
             // The run ends here; the user's next message is the answer.
             return;
           }
-          if (call.name === TAKE_MESSAGE_TOOL) {
+          if (toMap) {
+            result = `The question was not shown. If you want to know where the user is, call ${SEARCH_WEB_TOOL} now with map_of and with map_near "me": the app then asks them itself. If your question is about something else, ask it again.`;
+          } else if (call.name === TAKE_MESSAGE_TOOL) {
             const message = addedRef.current.find((a) => !a.when);
             if (!message) result = "No message is waiting. Carry on with the request.";
             else {
@@ -1434,12 +1542,23 @@ export function AIPanel({
               searches++;
               record.searched = true;
               setSearched(true);
+              let places: Promise<string> | null = null;
               try {
                 const deep = call.arguments.read_pages === true;
-                // Only My Search has room to show photos and videos; the side panels leave them out.
-                const subject = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 100);
-                const wanted = { photos: subject(call.arguments.photos_of), videos: subject(call.arguments.videos_of) };
-                const asks = wanted.photos || wanted.videos ? { ...(wanted.photos ? { photos: wanted.photos } : {}), ...(wanted.videos ? { videos: wanted.videos } : {}) } : null;
+                // The first map of a request stays, unless a later search adds the way there.
+                const wantsMap = status?.maps ? (mapAsk(call.arguments, mediaSubject) ?? nearMeAsk(instruction, query)) : null;
+                if (wantsMap && (!record.map || (wantsMap.route && !record.map.route))) {
+                  // Where the person is comes first; the lookup itself runs beside the search.
+                  if (wantsMap.near === "me") await findStart(wantsMap);
+                  places = showPlaces(wantsMap, query);
+                }
+                // One search of a request finds enough videos; the next ones need not bother the video sites again.
+                const enough = (record.media ?? []).filter((m) => m.kind === "video").length >= MAX_WEB_VIDEOS;
+                const wanted = { photos: mediaSubject(call.arguments.photos_of), videos: enough ? "" : mediaSubject(call.arguments.videos_of) };
+                const asks =
+                  wanted.photos || wanted.videos
+                    ? { ...(wanted.photos ? { photos: wanted.photos } : {}), ...(wanted.videos ? { videos: wanted.videos, howTo: call.arguments.how_to === true } : {}) }
+                    : null;
                 setSearching({ deep });
                 // Independent engines only when the person asked for that in words; alongside the rest when Discover is on.
                 const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page || webOn) && discoverOn ? "also" : undefined;
@@ -1495,8 +1614,10 @@ export function AIPanel({
                 setFound((f) => [...f, ...results]);
                 record.found = [...(record.found ?? []), ...results];
                 if (shown.length) {
-                  setMedia((m) => [...m, ...shown]);
-                  record.media = [...(record.media ?? []), ...shown];
+                  setMedia((m) => joinMedia(m, shown));
+                  record.media = joinMedia(record.media ?? [], shown);
+                  // The video above the answer stays in view while the answer is written below it.
+                  if (shown.some((m) => m.lead)) follow.current = false;
                 }
                 result = webBlock(query, results) + mediaNote(!!asks, shown);
                 const read = results.filter((r) => r.text);
@@ -1524,6 +1645,12 @@ export function AIPanel({
                 setHeld(null);
                 result = `Web search is not available right now (${errorMessage(err)}). Answer without it, and say so.`;
                 setActivity((a) => [...a, { kind: "note", text: "Web search did not work", detail: errorMessage(err) }]);
+              }
+              if (places) {
+                // Looking for a sport takes a few questions, one a second, so this can outlast the search.
+                setSearching({ deep: false, map: true });
+                result += await places;
+                setSearching(null);
               }
             }
           } else if (call.name === READ_RESULT_TOOL) {
@@ -1622,6 +1749,7 @@ export function AIPanel({
     setCannot([]);
     setRate(null);
     setMedia([]);
+    setMap(null);
     // A follow-up in a reopened search is new work, with its own progress.
     setReopened(false);
     if (mode === "agent" || from) {
@@ -1708,7 +1836,7 @@ export function AIPanel({
       if (agentMode && (record.said || record.proposed.length || record.question || record.offered?.length)) {
         if (outcome === "none" && record.proposed.length) outcome = "pending";
         const sources = record.found?.length ? sourcesOf(record.said, record.found) : [];
-        const turn: Turn = { ask: asked, ...(taken.length ? { added: taken } : {}), said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}) };
+        const turn: Turn = { ask: asked, ...(taken.length ? { added: taken } : {}), said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}), ...(record.map ? { map: mapToKeep(record.map) } : {}) };
         nextTurns = [...turns, turn];
         setTurns((t) => [...t, turn]);
       }
@@ -1758,9 +1886,9 @@ export function AIPanel({
   }, [queue, hold]);
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const phase = waiting ? "Waiting for room" : searching ? (searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  const phase = waiting ? "Waiting for room" : where || held ? "Waiting for your answer" : searching ? (searching.map ? "Looking on the map" : searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
-  const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || searching ? phase : null;
+  const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching ? phase : null;
   const shortPhase = phase;
   const stagedCount = staged.length;
   const asking = !!question;
@@ -1845,6 +1973,7 @@ export function AIPanel({
     setLive(null);
     setFound([]);
     setMedia([]);
+    setMap(null);
     setSearched(false);
   };
   const newConversation = () => {
@@ -1866,6 +1995,7 @@ export function AIPanel({
     setOutput(last.said);
     setFound((last.sources ?? []).map((src) => ({ ...src, snippet: "" })));
     setMedia(last.media ?? []);
+    setMap(last.map ?? null);
     setReopened(true);
     setRunId((n) => n + 1);
   };
@@ -2346,7 +2476,7 @@ export function AIPanel({
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={live?.edit?.text ?? null} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
                 </div>
               )}
               {mode === "agent" && !reopened && <AddedMessages items={added} running={running} />}
@@ -2356,17 +2486,20 @@ export function AIPanel({
                   <span className="gs-shimmer font-medium">Writing</span>
                 </p>
               )}
-              {media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
-              {found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={page ? 6 : 4} maxFound={page ? 6 : 2} />}
-              {mode === "agent" && running && !output && !held && (
+              {map && <PlaceMap key={`map-${runId}-${map.title}-${map.route ? "way" : ""}`} map={map} page={page} />}
+              {lead ? <LeadVideo key={`lead-${runId}`} media={media} /> : !map && media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
+              {found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
+              {mode === "agent" && running && !output && !held && !where && (
                 <AnswerComing key={`coming-${runId}`} label={searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
               )}
               {output && (
                 <div className="gs-rise">
-                  <StreamedMarkdown text={output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
+                  <StreamedMarkdown lively text={output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
                 </div>
               )}
-              {!running && output && media.length > 0 && <VideoCards key={`videos-${runId}`} media={media} max={page ? 4 : 2} />}
+              {/* Something to do starts with the video, and a place with its map; the photos and the other videos follow the answer. */}
+              {!running && output && (lead || map) && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
+              {!running && output && media.length > 0 && <VideoCards key={`videos-${runId}`} media={media.filter((m) => !m.lead)} max={(page ? 4 : 2) - (lead ? 1 : 0)} />}
               {mode === "agent" && cannot.length > 0 && (
                 <section className="gs-rise rounded-xl border border-border bg-surface-2 p-3 text-sm">
                   <p className="flex items-center gap-1.5 text-xs font-medium text-muted">
@@ -2394,6 +2527,7 @@ export function AIPanel({
                 </p>
               )}
               {held && <HeldSearchCard key={`h-${held.query}`} held={held} />}
+              {where && <WhereCard key={`w-${where.problem ?? ""}`} what={where.what} exact={where.exact} problem={where.problem} onAnswer={where.answer} />}
               {mode === "agent" && question && !running && (
                 <QuestionCard
                   key={`q-${runId}`}
@@ -2553,7 +2687,7 @@ export function AIPanel({
                 )}
                 {next && !running && staged.length === 0 && output && (
                   <Button variant="primary" onClick={next.go} className="gs-rise max-w-full">
-                    <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} />
+                    <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} className="shrink-0" />
                   </Button>
                 )}
                 {composer(false)}
@@ -2642,7 +2776,7 @@ export function AIPanel({
             )}
             {next && !running && staged.length === 0 && output && (
               <Button variant="primary" onClick={next.go} className="gs-rise max-w-full">
-                <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} />
+                <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} className="shrink-0" />
               </Button>
             )}
             {mode === "task" && output && !running && (

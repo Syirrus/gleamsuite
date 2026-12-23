@@ -5,7 +5,9 @@ import { cn, useToast } from "@gleamsuite/ui";
 import { copyText } from "@/lib/clipboard";
 import { answerText, splitRequest, type Turn } from "./contextFit";
 import { StreamedMarkdown } from "./StreamedMarkdown";
-import { PhotoStrip, VideoCards } from "./WebMediaView";
+import { PlaceMap } from "./PlaceMap";
+import { PhotoStrip } from "./WebMediaView";
+import { VideoCards } from "./WebVideos";
 
 const LONG = 140;
 
@@ -29,6 +31,7 @@ const EarlierAnswer = React.memo(function EarlierAnswer({ turn, page }: { turn: 
       ))}
       {turn.said.trim() ? <StreamedMarkdown text={turn.said} streaming={false} className="gs-answer text-sm leading-6" /> : !turn.question && !turn.proposed.length && <p className="text-xs text-muted">There was no written answer.</p>}
       {turn.question && <p className="break-words">It asked you: {turn.question}</p>}
+      {turn.map && <PlaceMap map={turn.map} page={page} />}
       {!!turn.media?.length && (
         <>
           <PhotoStrip media={turn.media} max={page ? 5 : 3} />

@@ -53,6 +53,15 @@ export const config = {
   /** Longest one AI request may run before it is stopped; 0 means no limit. */
   /** Optional converter for old Office formats (the `converter` service); empty means they cannot be opened. */
   convertUrl: (env.CONVERT_URL || "").replace(/\/+$/, ""),
+  /**
+   * Maps in searches: free services on OpenStreetMap data, none of which needs an account. Each address can point at
+   * a copy of your own: Nominatim for places, Valhalla for routes, OpenFreeMap for the map itself.
+   */
+  maps: {
+    places: (env.MAP_PLACES_URL || "https://nominatim.openstreetmap.org").replace(/\/+$/, ""),
+    routes: (env.MAP_ROUTES_URL || "https://valhalla1.openstreetmap.de").replace(/\/+$/, ""),
+    tiles: (env.MAP_TILES_URL || "https://tiles.openfreemap.org").replace(/\/+$/, ""),
+  },
   aiMaxSeconds: num(env.AI_MAX_REQUEST_SECONDS, 600),
   /** Speech-to-text for dictating requests: an OpenAI-compatible /v1/audio/transcriptions service, such as a local Whisper server. */
   stt: env.STT_BASE_URL

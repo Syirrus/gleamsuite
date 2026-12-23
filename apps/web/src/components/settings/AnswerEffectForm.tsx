@@ -1,0 +1,93 @@
+"use client";
+import * as React from "react";
+import { RotateCcw } from "lucide-react";
+import { TEXT_EFFECTS, type TextEffect } from "@gleamsuite/core";
+import { Button, cn } from "@gleamsuite/ui";
+import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
+import { useLessMotion, useTextEffect } from "@/lib/textEffect";
+
+const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
+  soft: { name: "Soft", about: "Words fade in gently. This is the standard effect." },
+  slot: { name: "Slot machine", about: "Each letter spins like a drum and stops in its place." },
+  fire: { name: "Fire", about: "Small flames burn behind the newest words." },
+  rain: { name: "Rain", about: "Letters fall into place in random order, with small splashes." },
+  assemble: { name: "Assemble", about: "Scattered letters fly together into words." },
+  ember: { name: "Ember", about: "Letters arrive glowing and cool down." },
+  ripple: { name: "Ripple", about: "The newest letters rise like the front of a wave." },
+  scramble: { name: "Scramble", about: "Random letters settle into the right ones." },
+  glitch: { name: "Glitch", about: "Colours split and jump for a moment, then line up." },
+};
+
+const SAMPLE = `**Start with the edges.** Paint a strip about five centimetres wide along the ceiling and corners, then roll the rest in a W shape.
+
+- Keep a wet edge so the strokes blend.
+- Let the first coat dry for two to four hours.`;
+
+/** The sample answer, written out from the start each time it is mounted. */
+function Sample({ effect }: { effect: TextEffect }) {
+  const [writing, setWriting] = React.useState(true);
+  React.useEffect(() => {
+    const done = setTimeout(() => setWriting(false), 50);
+    return () => clearTimeout(done);
+  }, []);
+  return <StreamedMarkdown lively effect={effect} text={SAMPLE} streaming={writing} className="gs-answer text-sm leading-6 text-text" />;
+}
+
+/** How the assistant's answers come in. Takes effect at once and is kept in this browser, so there is nothing to save. */
+export function AnswerEffectForm() {
+  const [effect, setEffect] = useTextEffect();
+  const [round, setRound] = React.useState(0);
+  const still = useLessMotion();
+  return (
+    <section className="space-y-4 border-t border-border pt-8" aria-labelledby="answer-effect-heading">
+      <div className="space-y-1">
+        <h2 id="answer-effect-heading" className="text-sm font-medium">
+          Text effect
+        </h2>
+        <p className="text-sm text-muted">How the assistant’s answers appear while they are written. Takes effect at once and is remembered in this browser.</p>
+      </div>
+      <div role="radiogroup" aria-labelledby="answer-effect-heading" className="flex max-w-xl flex-wrap gap-2">
+        {TEXT_EFFECTS.map((e) => (
+          <label
+            key={e}
+            className={cn(
+              // Holds the hidden radio button: on its own it would land outside the scrolling area, and the browser would move the whole page to reach it.
+              "relative cursor-pointer rounded-full border px-3 py-1.5 text-sm transition-colors has-focus-visible:ring-2 has-focus-visible:ring-accent",
+              e === effect ? "border-accent bg-accent/10 text-text" : "border-border text-muted hover:bg-surface-2 hover:text-text",
+            )}
+          >
+            <input
+              type="radio"
+              name="answer-effect"
+              value={e}
+              checked={e === effect}
+              onChange={() => setEffect(e)}
+              // Picking the same one again plays it again.
+              onClick={() => setRound((n) => n + 1)}
+              className="sr-only"
+            />
+            {EFFECTS[e].name}
+          </label>
+        ))}
+      </div>
+      <div className="max-w-xl rounded-xl border border-border bg-surface p-4">
+        {/* As tall as the whole sample from the start, so the page below stays put while it plays. */}
+        <div className="grid">
+          <div className="invisible col-start-1 row-start-1" aria-hidden>
+            <StreamedMarkdown text={SAMPLE} streaming={false} className="gs-answer text-sm leading-6" />
+          </div>
+          <div className="col-start-1 row-start-1 min-w-0">
+            <Sample key={`${effect}-${round}`} effect={effect} />
+          </div>
+        </div>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <p className="text-xs text-muted">{EFFECTS[effect].about}</p>
+          <Button variant="ghost" onClick={() => setRound((n) => n + 1)}>
+            <RotateCcw size={14} className="shrink-0" /> Play again
+          </Button>
+        </div>
+      </div>
+      {still && <p className="max-w-xl text-xs text-muted">Not in use on this device: it is set to show less motion, so answers simply appear.</p>}
+    </section>
+  );
+}

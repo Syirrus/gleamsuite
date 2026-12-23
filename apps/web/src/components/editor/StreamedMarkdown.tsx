@@ -1,7 +1,10 @@
 "use client";
 import * as React from "react";
+import { dropEmptyLine, dropHalfTable, settleLink, wholeWords, type TextEffect } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 import { markdownToHtml } from "@/components/docs/markdown";
+import { useTextEffect } from "@/lib/textEffect";
+import { LetterShow } from "./letterEffects";
 
 /** How long freshly shown text takes to fade in, in milliseconds. Kept in step with `.gs-md-in` in globals.css. */
 const FADE_MS = 420;
@@ -22,7 +25,10 @@ function settle(text: string): string {
   if (fences % 2 === 1) return s; // Inside a code block nothing else is markup; the converter runs it to the end.
   // A lone marker at the very end has nothing to wrap yet; leave it out for this frame.
   s = s.replace(/(\*\*|\*|__|~~|`)$/, "");
-  const lastLine = s.slice(s.lastIndexOf("\n") + 1);
+  s = dropHalfTable(s);
+  const from = s.lastIndexOf("\n") + 1;
+  if ((s.slice(from).match(/`/g)?.length ?? 0) % 2 === 0) s = s.slice(0, from) + settleLink(s.slice(from));
+  const lastLine = s.slice(from);
   if ((lastLine.match(/`/g)?.length ?? 0) % 2 === 1) s += "`";
   const plain = lastLine.replace(/`[^`]*`/g, "");
   if ((plain.match(/\*\*/g)?.length ?? 0) % 2 === 1) s += "**";
@@ -130,15 +136,25 @@ function windowStart(text: string, upto: number, keep: number): number {
  * An assistant reply shown as formatted text, streamed in smoothly while it is being written.
  * `keep` shows only the last few thousand characters of a long text, such as the model's reasoning.
  * `className` replaces the default text size and colour.
+ * `lively` plays the text effect chosen in the settings, or the one given as `effect`; without it the text fades in softly.
  */
-export function StreamedMarkdown({ text, streaming, className, keep }: { text: string; streaming: boolean; className?: string; keep?: number }) {
-  const length = useSmoothLength(text, streaming);
+export function StreamedMarkdown({ text, streaming, className, keep, lively = false, effect: given }: { text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
+  const [chosen] = useTextEffect();
+  const effect: TextEffect = lively ? (given ?? chosen) : "soft";
+  const due = useSmoothLength(text, streaming);
+  // Letters that move need their whole word laid out, or it would jump to the next line halfway through.
+  const length = effect === "soft" ? due : wholeWords(text, due, !streaming);
   const visible = text.slice(keep ? windowStart(text, length, keep) : 0, length);
   const animating = streaming || length < text.length;
-  const html = React.useMemo(() => markdownToHtml(spaceHeadings(animating ? settle(visible) : visible)), [visible, animating]);
+  const whole = effect !== "soft";
+  const html = React.useMemo(() => markdownToHtml(spaceHeadings(animating ? settle(whole ? dropEmptyLine(visible) : visible) : visible)), [visible, animating, whole]);
   const box = React.useRef<HTMLDivElement>(null);
+  const back = React.useRef<HTMLDivElement>(null);
+  const front = React.useRef<HTMLDivElement>(null);
+  const show = React.useRef<LetterShow | null>(null);
   const marks = React.useRef<Mark[]>([]);
   const renderedLength = React.useRef(0);
+  const wasAnimating = React.useRef(false);
 
   React.useLayoutEffect(() => {
     const el = box.current;
@@ -150,7 +166,14 @@ export function StreamedMarkdown({ text, streaming, className, keep }: { text: s
     }
     const now = performance.now();
     const total = el.textContent?.length ?? 0;
-    if (!animating || reducedMotion()) {
+    // The last words arrive together with the end of the answer, and still come in like the others.
+    const arriving = animating || wasAnimating.current;
+    wasAnimating.current = animating;
+    if (lively && back.current && front.current && !reducedMotion()) {
+      show.current ??= new LetterShow(el, back.current, front.current, renderedLength.current);
+      show.current.update(effect !== "soft" && arriving ? effect : null, now);
+    } else show.current?.stop();
+    if (!animating || reducedMotion() || effect !== "soft") {
       marks.current = [];
     } else {
       if (total > renderedLength.current) marks.current.push({ start: renderedLength.current, end: total, at: now });
@@ -158,7 +181,23 @@ export function StreamedMarkdown({ text, streaming, className, keep }: { text: s
       fadeFresh(el, marks.current, now);
     }
     renderedLength.current = total;
-  }, [html, animating]);
+  }, [html, animating, effect, lively]);
 
-  return <div ref={box} className={cn("gs-md break-words", className ?? "text-sm leading-relaxed text-text")} aria-busy={animating} />;
+  React.useEffect(
+    () => () => {
+      show.current?.destroy();
+      show.current = null;
+    },
+    [],
+  );
+
+  const answer = <div ref={box} className={cn("gs-md break-words", className ?? "text-sm leading-relaxed text-text")} aria-busy={animating} />;
+  if (!lively) return answer;
+  return (
+    <div className="gs-fx">
+      <div ref={back} className="gs-fx-layer -z-10" aria-hidden />
+      {answer}
+      <div ref={front} className="gs-fx-layer" aria-hidden />
+    </div>
+  );
 }

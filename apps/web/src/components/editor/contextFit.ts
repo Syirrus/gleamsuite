@@ -1,4 +1,4 @@
-import { agentTools, buildAgentSystem, type AIAgentMessage, type AIModule, type WebMedia } from "@gleamsuite/core";
+import { agentTools, buildAgentSystem, type AIAgentMessage, type AIModule, type MapView, type WebMedia } from "@gleamsuite/core";
 
 /*
  * Fitting an assistant request into the model's context: when the model holds little, the file outline, earlier
@@ -20,6 +20,8 @@ export interface Turn {
   sources?: { title: string; url: string; discovered?: boolean }[];
   /** Photos and videos shown with the answer on My Search, so a reopened search shows them again. */
   media?: WebMedia[];
+  /** Places shown on a map with the answer, without where the person was. */
+  map?: MapView;
 }
 
 /** A request without the material handed over from Drive with it, and whether there was any. */
@@ -131,6 +133,8 @@ export function planRequest(o: {
   module: AIModule;
   simple: boolean;
   web: boolean;
+  /** Whether searches may show a map, which takes a few more lines of the tools. */
+  maps: boolean;
   outline: string;
   meta: Record<string, string> | undefined;
   request: string;
@@ -139,7 +143,7 @@ export function planRequest(o: {
   pictures: number;
 }) {
   const fixed =
-    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web)) +
+    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4);

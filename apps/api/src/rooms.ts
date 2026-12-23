@@ -67,8 +67,10 @@ function publish(fileId: string, type: number, payload: Uint8Array = new Uint8Ar
 /* ------------------------------ Rooms ------------------------------ */
 
 async function load(fileId: string): Promise<Entry | null> {
-  const rows = await db.query<{ kind: FileKind; state: Uint8Array | null; epoch: number | null }>(
-    "select f.kind, y.state, y.epoch from files f left join ydocs y on y.file_id = f.id where f.id = $1",
+  const rows = await db.query<{ kind: FileKind; state: Uint8Array | null; epoch: number | null; versioned_at: string | Date }>(
+    `select f.kind, y.state, y.epoch,
+       coalesce((select v.created_at from file_versions v where v.file_id = f.id order by v.created_at desc limit 1), f.created_at) as versioned_at
+     from files f left join ydocs y on y.file_id = f.id where f.id = $1`,
     [fileId],
   );
   const row = rows[0];
@@ -79,7 +81,8 @@ async function load(fileId: string): Promise<Entry | null> {
     dirty: false,
     timer: null,
     saving: null,
-    lastVersionAt: Date.now(),
+    // Counted from the last version, not from now: a file edited in many short sessions gets its versions too.
+    lastVersionAt: new Date(row.versioned_at).getTime(),
     lastEditor: null,
     room: null as unknown as Room,
   };
@@ -123,13 +126,20 @@ function retire(fileId: string, entry: Entry): void {
 /**
  * Changes a document on the server, as one more editor would: people who have it open see the change arrive and keep
  * their own edits. A version of the document as it was is saved first, so the change can be taken back; its id is
- * returned.
+ * returned. `label` names that version from the document as it is; when it throws, nothing is saved or changed.
  */
-export async function editDocument(fileId: string, userId: string, label: string, change: (doc: Y.Doc) => void): Promise<string> {
+export async function editDocument(fileId: string, userId: string, label: (doc: Y.Doc) => string, change: (doc: Y.Doc) => void): Promise<string> {
   const entry = await getRoom(fileId);
   if (!entry) throw new Error("The document was not found");
+  let name: string;
+  try {
+    name = label(entry.room.doc);
+  } catch (err) {
+    if (entry.room.size === 0) retire(fileId, entry);
+    throw err;
+  }
   await persist(fileId, entry);
-  const versionId = await saveVersion(fileId, Buffer.from(entry.room.encodeState()), label, userId);
+  const versionId = await saveVersion(fileId, Buffer.from(entry.room.encodeState()), name, userId);
   entry.room.doc.transact(() => change(entry.room.doc));
   entry.lastEditor = userId;
   await persist(fileId, entry);
@@ -195,7 +205,6 @@ async function store(fileId: string, entry: Entry): Promise<void> {
       extractText(entry.kind, entry.room.doc),
     ]);
     if (Date.now() - entry.lastVersionAt > AUTO_VERSION_MS) {
-      entry.lastVersionAt = Date.now();
       await saveVersion(fileId, state, null, entry.lastEditor);
     }
   } catch (err) {
@@ -209,6 +218,9 @@ async function store(fileId: string, entry: Entry): Promise<void> {
 
 export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null): Promise<string> {
   const versionId = id();
+  // The next automatic version is due ten minutes after this one, whoever made it.
+  const live = rooms.get(fileId);
+  if (live) live.lastVersionAt = Date.now();
   await db.query("insert into file_versions (id, file_id, label, size, snapshot, created_by) values ($1, $2, $3, $4, $5, $6)", [
     versionId,
     fileId,

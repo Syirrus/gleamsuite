@@ -1,23 +1,28 @@
 import type { Cell, ConditionalFormattingRule, Workbook, Worksheet } from "exceljs";
 import type JSZip from "jszip";
 import {
-  PAPER_MARGINS, parseCellKey, parseCsv, toCsv,
-  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type Paper, type SheetPicture, type SheetTab,
+  Merges, PAPER_MARGINS, parseCellKey, parseCsv, toCsv,
+  type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type Paper, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, renameSheetInFormula } from "@gleamsuite/core/formula";
+import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, parseRangeA1, renameSheetInFormula } from "@gleamsuite/core/formula";
 import { DOC_FONTS } from "@/components/docs/fonts";
 import { downloadBlob, uploadMedia } from "@/lib/api";
 import { asBitmap } from "@/lib/drawings";
 import { dateKind, valueText } from "./format";
-import { DEFAULT_COL_W, ROW_H, type SheetStore } from "./store";
-import { PLACEHOLDER, chartContent, placeCharts, readCharts, type ChartContent, type FileChart } from "./xlsxCharts";
+import { DEFAULT_COL_W, DENSE_LIMIT, ROW_H, type SheetStore } from "./store";
+import { MAX_ROW_H, MIN_ROW_H, mayGrow } from "./rowFit";
+import { PLACEHOLDER, chartContent, placeCharts, readCharts, sheetPaths, type ChartContent, type FileChart } from "./xlsxCharts";
 import {
-  hasBorder, notInExcel, readColor, readDefaultFont, readExcelFormula, readExcelRule, readFill, readFont, readNumFmt, readTheme,
-  toArgb, toDateFmt, toExcelFont, toExcelFormula, toExcelRule, toNumFmt,
+  hasDiagonal, notInExcel, readBorder, readColor, readDefaultFont, readExcelFormula, readExcelRule, readFill, readFont, readNumFmt, readTheme,
+  toArgb, toDateFmt, toExcelBorder, toExcelFont, toExcelFormula, toExcelRule, toNumFmt,
 } from "./xlsxStyle";
 
 /** Imports stop here so a huge file cannot freeze the tab or the sync server. */
 const MAX_IMPORT_CELLS = 300_000;
+const MAX_IMPORT_HEIGHTS = 5000;
+const MAX_IMPORT_MERGES = 5000;
+/** Empty cells brought in for their fill or borders alone. Some files style a million of them. */
+const MAX_IMPORT_LOOKS = 50_000;
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -113,6 +118,9 @@ export const buildXlsx = (store: SheetStore) =>
     cells: store.cells,
     sheets: store.sheets,
     cols: store.cols,
+    rows: store.rows,
+    merges: store.merges.toArray(),
+    fitted: (id) => store.fittedHeights(id, true),
     getValue: (r, c, id) => store.getValue(r, c, id),
     name: store.collab.file.name,
     dv: store.dv,
@@ -131,6 +139,11 @@ export interface XlsxSource {
   sheets: SheetTab[];
   dv?: { forEach: (fn: (rule: DataValidation) => void) => void };
   cols: { forEach: (fn: (width: number, key: string) => void) => void };
+  /** Row heights set by hand, by "tab!row". */
+  rows?: { forEach: (fn: (height: number, key: string) => void) => void };
+  merges?: CellMerge[];
+  /** The rows of a tab that are higher than usual because of their text. */
+  fitted?: (sheetId: string) => ReadonlyMap<number, number>;
   pictures?: SheetPicture[];
   charts?: ChartDef[];
   rules?: ConditionalFormat[];
@@ -173,8 +186,11 @@ const CHAR = 7;
 /** Points in a pixel, for row heights. */
 const PT = 0.75;
 
+/** The highest a row can be in Excel, in points. */
+const EXCEL_MAX_PT = 409;
+
 /** Where a picture or chart starts, as Excel counts it: a column and a row, and how far into that cell. */
-function excelSpot(store: XlsxSource, p: { sheetId: string; x: number; y: number }) {
+function excelSpot(store: XlsxSource, p: { sheetId: string; x: number; y: number }, heights: ReadonlyMap<number, number> | undefined) {
   const tab = store.sheets.find((t) => t.id === p.sheetId);
   const widths = new Map<number, number>();
   store.cols.forEach((width, key) => {
@@ -195,7 +211,7 @@ function excelSpot(store: XlsxSource, p: { sheetId: string; x: number; y: number
     nativeCol: col.n,
     nativeColOff: Math.round(col.part * (widths.get(col.n) ?? DEFAULT_COL_W) * EMU),
     nativeRow: row.n,
-    nativeRowOff: Math.round(row.part * ROW_H * EMU),
+    nativeRowOff: Math.round(row.part * (heights?.get(row.n) ?? ROW_H) * EMU),
   };
 }
 
@@ -226,6 +242,9 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
     if (data.v) raws.set(`${pos.sheetId}!${pos.row},${pos.col}`, data.v);
   });
 
+  /** By tab, the height of every row that is not the usual one, and which of those only follow their text. */
+  const heights = new Map<string, Map<number, number>>();
+  const follow = new Map<number, Set<number>>();
   const taken = new Set<string>();
   const names = new Map(store.sheets.map((tab) => [tab.id, worksheetName(tab.name, taken)]));
   const renamed = renamer(store.sheets.map((tab) => ({ from: tab.name, to: names.get(tab.id)! })));
@@ -247,7 +266,17 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
     store.cols.forEach((width, key) => {
       if (key.startsWith(prefix)) sheet.getColumn(Number(key.slice(prefix.length)) + 1).width = Math.round((width / CHAR) * 100) / 100;
     });
-    if (tab.frozen) sheet.views = [{ state: "frozen", ySplit: tab.frozen }];
+    const own = new Map(store.fitted?.(tab.id));
+    const auto = new Set(own.keys());
+    store.rows?.forEach((height, key) => {
+      if (!key.startsWith(prefix)) return;
+      own.set(Number(key.slice(prefix.length)), height);
+      auto.delete(Number(key.slice(prefix.length)));
+    });
+    for (const [row, height] of own) sheet.getRow(row + 1).height = Math.min(EXCEL_MAX_PT, Math.round(height * PT * 100) / 100);
+    heights.set(tab.id, own);
+    if (auto.size) follow.set(sheet.id, auto);
+    if (tab.frozen || tab.frozenCols) sheet.views = [{ state: "frozen", ySplit: tab.frozen ?? 0, xSplit: tab.frozenCols ?? 0 }];
     for (const r of tab.hiddenRows ?? []) sheet.getRow(r + 1).hidden = true;
     for (const c of tab.hiddenCols ?? []) sheet.getColumn(c + 1).hidden = true;
     if (tab.color) sheet.properties.tabColor = { argb: `FF${tab.color.slice(1).toUpperCase()}` };
@@ -297,12 +326,21 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       const numFmt = kind ? (kind === "date" ? datePattern : `${datePattern} hh:mm`) : toNumFmt(data.s, data.v, value, store.defaults);
       if (numFmt) cell.numFmt = numFmt;
       const s = data.s;
+      // Excel shows a line break only in a cell that wraps.
+      const wraps = s?.wrap || (typeof value === "string" && value.includes("\n"));
+      if (wraps || s?.align || s?.valign) {
+        cell.alignment = { ...(s?.align ? { horizontal: s.align } : {}), ...(s?.valign ? { vertical: s.valign } : {}), ...(wraps ? { wrapText: true } : {}) };
+      }
       if (!s) continue;
       const font = toExcelFont(s);
       if (font) cell.font = font;
       const fill = toArgb(s.bg);
       if (fill) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
-      if (s.align) cell.alignment = { horizontal: s.align };
+      if (s.border) cell.border = toExcelBorder(s.border);
+    }
+    // After the cells, because a value set on a covered cell would land in the first one. Each keeps its own look, or borders would go.
+    for (const m of new Merges((store.merges ?? []).filter((m) => m.sheetId === tab.id).map((m) => m.range)).list) {
+      sheet.mergeCellsWithoutStyle(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1);
     }
     // Where several rules fit a cell the first one wins, so they are numbered in order across the whole tab.
     (store.rules ?? []).filter((rule) => rule.sheetId === tab.id).forEach((rule, i) => {
@@ -335,7 +373,7 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       continue;
     }
     const imageId = workbook.addImage({ base64: image.data, extension: image.extension });
-    const spot = excelSpot(store, p);
+    const spot = excelSpot(store, p, heights.get(p.sheetId));
     // The library takes this exact form too, though its types only name the rounded one.
     sheet.addImage(imageId, { tl: spot as unknown as { col: number; row: number }, ext: { width: p.w, height: p.h }, editAs: "oneCell" });
   }
@@ -358,17 +396,21 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
     // A chart without numbers draws nothing here either.
     if (!content) continue;
     const imageId = workbook.addImage({ base64: PLACEHOLDER, extension: "png" });
-    sheet.addImage(imageId, { tl: excelSpot(store, def) as unknown as { col: number; row: number }, ext: { width: def.w, height: def.h }, editAs: "oneCell" });
+    sheet.addImage(imageId, { tl: excelSpot(store, def, heights.get(def.sheetId)) as unknown as { col: number; row: number }, ext: { width: def.w, height: def.h }, editAs: "oneCell" });
     charts.push({ media: `image${imageId + 1}.png`, name: `Chart ${charts.length + 1}`, content });
   }
   let buffer = (await workbook.xlsx.writeBuffer()) as unknown as ArrayBuffer;
-  if (charts.length || store.rules?.length) {
+  if (charts.length || store.rules?.length || follow.size) {
     const zip = await openZip(buffer);
     await placeCharts(zip, charts);
     // The library cannot say that no further rule applies once one fits.
     for (const path of Object.keys(zip.files).filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/.test(p))) {
       const xml = await zip.file(path)!.async("string");
-      if (xml.includes("<cfRule ")) zip.file(path, xml.replace(/<cfRule /g, '<cfRule stopIfTrue="1" '));
+      let next = xml.replace(/<cfRule /g, '<cfRule stopIfTrue="1" ');
+      // Nor that a row's height follows its text: it marks every height as set by hand, and then the row never grows again.
+      const auto = follow.get(Number(/(\d+)\.xml$/.exec(path)![1]));
+      if (auto) next = next.replace(/<row r="(\d+)" ht="[\d.]+" customHeight="1"/g, (all, r: string) => (auto.has(Number(r) - 1) ? all.replace(' customHeight="1"', "") : all));
+      if (next !== xml) zip.file(path, next);
     }
     buffer = await zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
   }
@@ -429,8 +471,14 @@ function cellStyle(cell: Cell, look: FileLook): CellStyle | undefined {
   const style: CellStyle = { ...readFont(cell.font, look.font, look.theme, DOC_FONTS), ...readNumFmt(cell.numFmt, !!cell.formula) };
   const bg = readFill(cell.fill, look.theme);
   if (bg) style.bg = bg;
+  const border = readBorder(cell.border, look.theme);
+  if (border) style.border = border;
   const horizontal = cell.alignment?.horizontal;
   if (horizontal === "left" || horizontal === "center" || horizontal === "right") style.align = horizontal;
+  // At the bottom is where text is anyway.
+  const vertical = cell.alignment?.vertical;
+  if (vertical === "top" || vertical === "middle") style.valign = vertical;
+  if (cell.alignment?.wrapText) style.wrap = true;
   return Object.keys(style).length ? style : undefined;
 }
 
@@ -532,13 +580,43 @@ function readRules(sheet: Worksheet, theme: string[]): { rules: Omit<Conditional
   return { rules: found.slice(0, 200).map((f) => f.rule), left: left || found.length > 200 };
 }
 
-/** A worksheet's column widths as we took them over, and its row heights in the file, in pixels. */
+/** A worksheet's column widths as we took them over, and its row heights in the file and here, in pixels. */
 interface FileGrid {
   widths: Map<number, number>;
   rowHeight: (row: number) => number;
+  /** The height a row gets here, as far as it is known before its text is measured. */
+  ours: (row: number) => number;
 }
 
-/** Where a corner in the file is on our grid, whose rows are all the same height. */
+/** Row heights set by hand in a worksheet, in pixels. Others follow their text, there as here. */
+function readRowHeights(xml: string): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const [tag] of xml.matchAll(/<row\b[^>]*>/g)) {
+    if (!/\scustomHeight="(1|true)"/.test(tag)) continue;
+    const row = Number(/\sr="(\d+)"/.exec(tag)?.[1]) - 1;
+    const height = Number(/\sht="([\d.]+)"/.exec(tag)?.[1]) / PT;
+    if (row >= 0 && height > 0) out.set(row, Math.min(MAX_ROW_H, Math.max(MIN_ROW_H, Math.round(height))));
+  }
+  return out;
+}
+
+/** The merged cells of a worksheet, as far as our columns go. */
+function readMerges(sheet: Worksheet): CellRange[] {
+  return (((sheet.model as { merges?: string[] }).merges ?? []) as string[]).flatMap((a1) => {
+    const range = parseRangeA1(a1);
+    return range && range.c1 < MAX_COLS ? [{ ...range, c2: Math.min(range.c2, MAX_COLS - 1) }] : [];
+  });
+}
+
+/** How far apart two corners in the file are on our grid, from top to bottom. */
+function drop(grid: FileGrid, from: { row: number; dy: number }, to: { row: number; dy: number }): number {
+  const into = (at: { row: number; dy: number }) => Math.min(1, at.dy / grid.rowHeight(at.row)) * grid.ours(at.row);
+  let high = into(to) - into(from);
+  for (let row = from.row; row < Math.min(to.row, from.row + 5000); row++) high += grid.ours(row);
+  return high;
+}
+
+/** Where a corner in the file is stored here: along the columns as they are, and down as if every row had the usual height. */
 function spotOf({ widths, rowHeight }: FileGrid, at: { col: number; dx: number; row: number; dy: number }): { x: number; y: number } {
   let x = 0;
   for (let c = 0; c < Math.min(at.col, MAX_COLS); c++) x += widths.get(c) ?? DEFAULT_COL_W;
@@ -568,7 +646,7 @@ async function readPictures(fileId: string, workbook: Workbook, sheet: Worksheet
       const src = await uploadMedia(fileId, new File([new Uint8Array(image.buffer as ArrayBuffer)], `picture.${image.extension}`, { type }));
       const from = spotOf(grid, cornerOf(tl));
       const to = br ? spotOf(grid, cornerOf(br)) : null;
-      pictures.push({ src, alt: "", ...from, w: Math.max(8, Math.round(ext?.width ?? to!.x - from.x)), h: Math.max(8, Math.round(ext?.height ?? to!.y - from.y)) });
+      pictures.push({ src, alt: "", ...from, w: Math.max(8, Math.round(ext?.width ?? to!.x - from.x)), h: Math.max(8, Math.round(ext?.height ?? drop(grid, cornerOf(tl), cornerOf(br!)))) });
     } catch {
       left = true;
     }
@@ -578,7 +656,7 @@ async function readPictures(fileId: string, workbook: Workbook, sheet: Worksheet
 
 function placeChart(chart: FileChart, grid: FileGrid): Omit<ChartDef, "id" | "sheetId"> {
   const from = spotOf(grid, chart.from);
-  const size = "w" in chart.to ? chart.to : (({ x, y }) => ({ w: x - from.x, h: y - from.y }))(spotOf(grid, chart.to));
+  const size = "w" in chart.to ? chart.to : { w: spotOf(grid, chart.to).x - from.x, h: drop(grid, chart.from, chart.to) };
   return { type: chart.type, title: chart.title, range: chart.range, ...from, w: Math.max(240, Math.round(size.w)), h: Math.max(180, Math.round(size.h)) };
 }
 
@@ -595,9 +673,11 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     font: readDefaultFont(await zip.file("xl/styles.xml")?.async("string")),
   };
   const charts = await readCharts(zip);
+  const paths = await sheetPaths(zip);
   const left = new Set<string>();
   const missing = new Set<string>();
   let budget = MAX_IMPORT_CELLS;
+  let looks = MAX_IMPORT_LOOKS;
   let first: string | null = null;
   let sheets = 0;
   for (const sheet of workbook.worksheets) {
@@ -606,9 +686,7 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     sheet.eachRow((row, r) => {
       row.eachCell((cell, c) => {
         if (budget <= 0 || c > MAX_COLS) return;
-        if (cell.isMerged) left.add("merged cells");
-        if (hasBorder(cell.border)) left.add("cell borders");
-        if (cell.alignment?.wrapText) left.add("wrapped text");
+        if (hasDiagonal(cell.border)) left.add("diagonal lines in cells");
         if (cell.note) left.add("cell notes");
         // The cells a merge covers repeat its value; only the first one holds it.
         const v = cell.isMerged && cell.master !== cell ? "" : cellRaw(cell, missing);
@@ -618,11 +696,39 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
         entries.push({ row: r - 1, col: c - 1, data: { ...(v ? { v } : {}), ...(s ? { s } : {}) } });
       });
     });
+    // Empty cells count too when they can be seen: the boxes of a blank form, the coloured end of a header row.
+    for (let r = 1; r <= sheet.rowCount && budget > 0; r++) {
+      const row = sheet.findRow(r);
+      for (let c = 1; row && c <= Math.min(row.cellCount, MAX_COLS); c++) {
+        const cell = row.findCell(c);
+        // Zero is an empty cell; the others were read above.
+        if (!cell || cell.type !== 0) continue;
+        const s = cellStyle(cell, look);
+        if (!s?.border && !s?.bg) continue;
+        if (looks <= 0) {
+          left.add("the look of some empty cells");
+          break;
+        }
+        looks--;
+        entries.push({ row: r - 1, col: c - 1, data: { s } });
+      }
+      if (looks <= 0) break;
+    }
     const id = store.addSheet(sheet.name, false);
     if (!id) break;
     first ??= id;
     sheets++;
     store.writeCells(entries, id);
+    const merges = readMerges(sheet);
+    const fitting = merges.filter((m) => (m.r2 - m.r1 + 1) * (m.c2 - m.c1 + 1) <= DENSE_LIMIT).slice(0, MAX_IMPORT_MERGES);
+    if (fitting.length < merges.length) left.add("some merged cells");
+    store.addMerges(fitting, id);
+    // A height that is about the usual one says nothing, unless the row would grow without it.
+    const grows = new Set(entries.filter((e) => mayGrow(e.data?.s, e.data?.v)).map((e) => e.row));
+    const custom = readRowHeights((await zip.file(paths.get(sheet.name) ?? "")?.async("string")) ?? "");
+    const fixed = [...custom].filter(([row, height]) => Math.abs(height - ROW_H) > 4 || grows.has(row));
+    if (fixed.length > MAX_IMPORT_HEIGHTS) left.add("some row heights");
+    store.batch(() => fixed.slice(0, MAX_IMPORT_HEIGHTS).forEach(([row, height]) => store.setRowHeight(row, 1, height, id)));
     const widths = new Map<number, number>();
     (sheet.columns ?? []).forEach((column, i) => {
       if (column.width && Math.abs(column.width * CHAR - DEFAULT_COL_W) > 8) {
@@ -631,10 +737,9 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
         widths.set(i, width);
       }
     });
-    // Rows kept in place, the filter, and dropdowns or number limits come along too.
+    // Rows and columns kept in place, the filter, and dropdowns or number limits come along too.
     const pane = ((sheet.views ?? []) as { state?: string; ySplit?: number; xSplit?: number }[]).find((v) => v.state === "frozen");
-    if (pane?.ySplit && pane.ySplit > 0) store.setFrozen(Math.min(20, Math.round(pane.ySplit)), id);
-    if (pane?.xSplit) left.add("frozen columns");
+    if (pane?.ySplit || pane?.xSplit) store.setFrozen({ rows: Math.round(pane.ySplit ?? 0), cols: Math.round(pane.xSplit ?? 0) }, id);
     const filter = filterRange(sheet.autoFilter);
     if (filter) store.setFilter(filter, id);
     const limits = readValidations(sheet);
@@ -659,7 +764,12 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     if (drawn?.skipped) left.add(drawn.skipped === 1 ? "a chart" : `${drawn.skipped} charts`);
     if (drawn?.simplified) left.add(drawn.simplified === 1 ? "the exact look of a chart" : `the exact look of ${drawn.simplified} charts`);
     const usual = sheet.properties?.defaultRowHeight || 15;
-    const grid: FileGrid = { widths, rowHeight: (row) => (sheet.findRow(row + 1)?.height || usual) / PT };
+    const rowHeight = (row: number) => (sheet.findRow(row + 1)?.height || usual) / PT;
+    const grid: FileGrid = {
+      widths,
+      rowHeight,
+      ours: (row) => custom.get(row) ?? (rowHeight(row) > (usual / PT) * 1.4 ? rowHeight(row) : ROW_H),
+    };
     const placed = await readPictures(store.collab.fileId, workbook, sheet, grid);
     if (placed.left) left.add("some pictures");
     store.addToSheet(id, { rules: rules.rules, charts: (drawn?.charts ?? []).map((c) => placeChart(c, grid)), pictures: placed.pictures });

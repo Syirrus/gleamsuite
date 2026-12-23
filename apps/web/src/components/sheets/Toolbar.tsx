@@ -1,22 +1,36 @@
 "use client";
 import * as React from "react";
 import {
-  Baseline, Bold, ChevronDown, DollarSign, Italic, Minus, PaintBucket, PaintRoller, Percent, Plus, Printer, Redo2,
-  RemoveFormatting, Search, Strikethrough, TextAlignCenter, TextAlignEnd, TextAlignStart, Underline, Undo2,
+  AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, Baseline, Bold, ChevronDown, DollarSign, Italic, Minus, PaintBucket, PaintRoller, Percent, Plus, Printer, Redo2,
+  RemoveFormatting, Search, Strikethrough, TableCellsMerge, TextAlignCenter, TextAlignEnd, TextAlignStart, TextWrap, Underline, Undo2,
 } from "lucide-react";
-import type { CellStyle } from "@gleamsuite/core";
+import type { CellStyle, MergeWay } from "@gleamsuite/core";
 import { ColorPicker, IconButton, Menu, Select, useToast } from "@gleamsuite/ui";
 import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { printSheet } from "./print";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import { CURRENCIES, DATE_FORMATS } from "@gleamsuite/core/formula";
 import { money } from "./format";
+import { BordersTool } from "./BordersTool";
 import { useTopic, type SheetStore } from "./store";
 
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 
 const DEFAULT_SIZE_PT = 10;
 const ZOOMS = [50, 75, 90, 100, 125, 150, 200];
+export const VALIGNS = [
+  { id: "top", label: "Align to top" },
+  { id: "middle", label: "Align to middle" },
+  { id: "bottom", label: "Align to bottom" },
+] as const;
+
+/** Merges the selected cells, and says so when values had to go: only one fits in a merged cell. */
+export function mergeSelection(store: SheetStore, how: MergeWay, toast: ReturnType<typeof useToast>) {
+  const why = store.cannotMerge(store.range, how);
+  if (why) return toast(why);
+  const dropped = store.mergeCells(store.range, how);
+  if (dropped) toast(`A merged cell keeps one value: ${dropped} other${dropped === 1 ? " was" : "s were"} removed. Undo brings ${dropped === 1 ? "it" : "them"} back.`);
+}
 
 function TextTool({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -117,8 +131,9 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
     else apply({ format, decimals: undefined });
   };
 
+  const partly = () => toast("The selection is very large, so only cells with content were formatted");
   const apply = (patch: Partial<CellStyle> | null) => {
-    if (!store.applyStyle(patch)) toast("The selection is very large, so only cells with content were formatted");
+    if (!store.applyStyle(patch)) partly();
     store.focusGrid();
   };
   const toggle = (key: "bold" | "italic" | "underline" | "strike") => apply({ [key]: !style[key] });
@@ -127,7 +142,7 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
   // Decimal places currently shown in the active cell, so the +/- buttons step from what is visible.
   const shownDecimals = () => {
     if (style.decimals !== undefined) return style.decimals;
-    const { row, col } = store.anchor;
+    const { row, col } = store.cell;
     const m = store.display(row, col).text.match(/[.,](\d+)\D*$/);
     // Three digits after the last mark of a whole number are a thousands group ("¥1,234"), not decimals.
     const value = store.getValue(row, col);
@@ -135,6 +150,7 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
     return m ? m[1]!.length : 0;
   };
   const stepDecimals = (by: number) => apply({ decimals: Math.min(10, Math.max(0, shownDecimals() + by)) });
+  const merged = store.mergesOf().touching(store.range).length > 0;
   const font = fontName(style.font);
   const zoom = Math.round(store.zoom * 100);
 
@@ -277,6 +293,7 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
       <ColorPicker label="Fill color" value={style.bg} keepFocus onPick={(bg) => apply({ bg })} onReset={() => apply({ bg: undefined })} resetLabel="No fill">
         <PaintBucket size={16} />
       </ColorPicker>
+      <BordersTool store={store} onPartial={partly} />
       <ToolbarDivider />
       <IconButton label="Align left" active={style.align === "left"} onMouseDown={keepFocus} onClick={() => align("left")}>
         <TextAlignStart size={16} />
@@ -286,6 +303,36 @@ export function SheetsToolbar({ store }: { store: SheetStore }) {
       </IconButton>
       <IconButton label="Align right" active={style.align === "right"} onMouseDown={keepFocus} onClick={() => align("right")}>
         <TextAlignEnd size={16} />
+      </IconButton>
+      <Menu
+        trigger={
+          <button
+            type="button"
+            aria-label="Vertical alignment"
+            title="Vertical alignment"
+            onMouseDown={keepFocus}
+            className="inline-flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-md px-1.5 text-text hover:bg-surface-2"
+          >
+            {style.valign === "top" ? <AlignVerticalJustifyStart size={16} /> : style.valign === "middle" ? <AlignVerticalJustifyCenter size={16} /> : <AlignVerticalJustifyEnd size={16} />}
+            <ChevronDown size={12} className="text-muted" />
+          </button>
+        }
+        items={VALIGNS.map((v) => ({ label: v.label, checked: (style.valign ?? "bottom") === v.id, onSelect: () => apply({ valign: v.id === "bottom" ? undefined : v.id }) }))}
+      />
+      <IconButton label="Wrap text" active={!!style.wrap} onMouseDown={keepFocus} onClick={() => apply({ wrap: !style.wrap })}>
+        <TextWrap size={16} />
+      </IconButton>
+      <IconButton
+        label={merged ? "Unmerge cells" : "Merge cells"}
+        active={merged}
+        onMouseDown={keepFocus}
+        onClick={() => {
+          if (merged) store.unmerge();
+          else mergeSelection(store, "all", toast);
+          store.focusGrid();
+        }}
+      >
+        <TableCellsMerge size={16} />
       </IconButton>
       <ToolbarDivider />
       <IconButton label="Clear formatting" onMouseDown={keepFocus} onClick={() => apply(null)}>

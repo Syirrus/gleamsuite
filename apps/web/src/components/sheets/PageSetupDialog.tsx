@@ -49,6 +49,13 @@ export function SheetPageSetupDialog({ store, onClose, onPrint }: { store: Sheet
           <input type="checkbox" checked={draft.headings} onChange={(e) => setDraft({ ...draft, headings: e.target.checked })} />
           Print the column letters and row numbers
         </label>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={draft.gridlines} onChange={(e) => setDraft({ ...draft, gridlines: e.target.checked })} />
+          <span>
+            Print the grid lines
+            <span className="block text-xs text-muted">The faint lines between all cells. Borders you add are always printed.</span>
+          </span>
+        </label>
         <p className="text-xs text-muted">Applies to every tab of this spreadsheet, for everyone who prints it.</p>
       </div>
     </Dialog>

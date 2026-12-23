@@ -3,16 +3,16 @@ import * as React from "react";
 import { Trash2 } from "lucide-react";
 import type { SheetPicture } from "@gleamsuite/core";
 import { IconButton } from "@gleamsuite/ui";
-import { useTopic, type SheetStore } from "./store";
+import { useFloating, useTopic, type Box, type SheetStore, type Within } from "./store";
 
 const MIN_SIZE = 24;
 const STEP = 8;
 
-type Box = Pick<SheetPicture, "x" | "y" | "w" | "h">;
-
-function PictureCard({ store, picture }: { store: SheetStore; picture: SheetPicture }) {
-  const [drag, setDrag] = React.useState<Box | null>(null);
-  const box = drag ?? picture;
+function PictureCard({ store, picture, within }: { store: SheetStore; picture: SheetPicture; within?: Within }) {
+  const drag = useFloating(store, picture.id);
+  const top = store.lines.place(picture.y);
+  const box = drag ?? { x: picture.x, y: top, w: picture.w, h: picture.h };
+  if (within && (box.x >= within.w || box.y >= within.h)) return null;
   const fixed = store.readOnly;
   const name = picture.alt || "Picture";
 
@@ -22,25 +22,27 @@ function PictureCard({ store, picture }: { store: SheetStore; picture: SheetPict
     e.stopPropagation();
     (e.currentTarget.closest("figure") as HTMLElement | null)?.focus({ preventScroll: true });
     const from = { x: e.clientX, y: e.clientY };
-    const start: Box = { x: picture.x, y: picture.y, w: picture.w, h: picture.h };
+    const start: Box = { x: picture.x, y: top, w: picture.w, h: picture.h };
     let next = start;
     const move = (ev: PointerEvent) => {
-      const dx = ev.clientX - from.x;
-      const dy = ev.clientY - from.y;
+      const dx = (ev.clientX - from.x) / store.zoom;
+      const dy = (ev.clientY - from.y) / store.zoom;
       if (mode === "move") next = { ...start, x: Math.max(0, Math.round(start.x + dx)), y: Math.max(0, Math.round(start.y + dy)) };
       else {
         // The shape stays: whichever way the corner is pulled further decides the size.
         const scale = Math.max(MIN_SIZE / Math.min(start.w, start.h), (start.w + dx) / start.w, (start.h + dy) / start.h);
         next = { ...start, w: Math.round(start.w * scale), h: Math.round(start.h * scale) };
       }
-      setDrag(next);
+      store.setFloating({ id: picture.id, box: next });
     };
     const stop = (keep: boolean) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
-      setDrag(null);
-      if (keep && (next.x !== start.x || next.y !== start.y || next.w !== start.w)) store.updatePicture(picture.id, next);
+      store.setFloating(null);
+      if (keep && (next.x !== start.x || next.y !== start.y || next.w !== start.w)) {
+        store.updatePicture(picture.id, { ...next, y: mode === "move" ? store.lines.store(next.y) : picture.y });
+      }
     };
     const up = () => stop(true);
     const cancel = () => stop(false);
@@ -52,7 +54,7 @@ function PictureCard({ store, picture }: { store: SheetStore; picture: SheetPict
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (fixed || e.target !== e.currentTarget) return;
     const by = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] }[e.key];
-    if (by) store.updatePicture(picture.id, { x: Math.max(0, picture.x + by[0]!), y: Math.max(0, picture.y + by[1]!) });
+    if (by) store.updatePicture(picture.id, { x: Math.max(0, picture.x + by[0]!), y: store.lines.store(Math.max(0, top + by[1]!)) });
     else if (e.key === "Delete" || e.key === "Backspace") {
       store.removePicture(picture.id);
       store.focusGrid();
@@ -65,7 +67,7 @@ function PictureCard({ store, picture }: { store: SheetStore; picture: SheetPict
   return (
     <figure
       data-nogrid
-      tabIndex={fixed ? undefined : 0}
+      tabIndex={fixed ? undefined : within ? -1 : 0}
       aria-label={name}
       onKeyDown={onKeyDown}
       onMouseDown={(e) => e.stopPropagation()}
@@ -97,13 +99,13 @@ function PictureCard({ store, picture }: { store: SheetStore; picture: SheetPict
   );
 }
 
-/** Pictures and drawings of the active sheet, floating over the cells and scrolling with them. */
-export function PictureLayer({ store }: { store: SheetStore }) {
+/** Pictures and drawings of the active sheet, floating over the cells and scrolling with them; frozen panes draw those that reach into them too. */
+export function PictureLayer({ store, within }: { store: SheetStore; within?: Within }) {
   useTopic(store, "charts");
   return (
     <>
       {store.picturesOn().map((p) => (
-        <PictureCard key={p.id} store={store} picture={p} />
+        <PictureCard key={p.id} store={store} picture={p} within={within} />
       ))}
     </>
   );

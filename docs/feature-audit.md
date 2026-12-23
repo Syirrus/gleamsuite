@@ -8,7 +8,7 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 
 **Standing rule.** Each editor feature ships together with its assistant tool.
 
-**Progress.** Items marked ✅ are built. Phase 1 was finished on 2026-12-23, after version 0.4.0.
+**Progress.** Items marked ✅ are built. Phase 1 was finished on 2026-12-23, after version 0.4.0. Phase 2 is under way: the Sheets layout items (5, 7, 8 and 9) and the Slides items (6, 10 and 11) are built.
 
 ---
 
@@ -27,13 +27,13 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 
 | # | Feature | App | Size | Why it matters |
 | --- | --- | --- | --- | --- |
-| 5 | Wrap text, row heights, vertical alignment | Sheets | L | Every row is one fixed height, so long text is cut off. |
-| 6 | Bullets, numbered lists, links and mixed formatting inside a text box; font per box | Slides | L | A box holds plain text in one style. You cannot bold one word. |
-| 7 | Merge cells | Sheets | L | Used in most reports, invoices and forms. |
-| 8 | Cell borders | Sheets | M | Printed sheets look unfinished without them. |
-| 9 | Freeze columns | Sheets | M | Only rows can be frozen, so wide tables lose their labels. |
-| 10 | Tables | Slides | L | None today. PowerPoint tables import as loose text. |
-| 11 | Lines, arrows and more shapes | Slides | M | Only rectangles and ellipses exist, so no diagrams. |
+| 5 ✅ | Wrap text, row heights, vertical alignment | Sheets | L | Every row is one fixed height, so long text is cut off. |
+| 6 ✅ | Bullets, numbered lists, links and mixed formatting inside a text box; font per box | Slides | L | A box holds plain text in one style. You cannot bold one word. |
+| 7 ✅ | Merge cells | Sheets | L | Used in most reports, invoices and forms. |
+| 8 ✅ | Cell borders | Sheets | M | Printed sheets look unfinished without them. |
+| 9 ✅ | Freeze columns | Sheets | M | Only rows can be frozen, so wide tables lose their labels. |
+| 10 ✅ | Tables | Slides | L | None today. PowerPoint tables import as loose text. |
+| 11 ✅ | Lines, arrows and more shapes | Slides | M | Only rectangles and ellipses exist, so no diagrams. |
 | 12 | Formula suggestions and help while typing | Sheets | M | You must know each function's name and order by heart. |
 | 13 | Missing everyday functions | Sheets | M | 97 exist. Missing: SUBTOTAL, CHOOSE, LOOKUP, SPLIT, ROW, COLUMN, OFFSET, INDIRECT, RAND, PMT, NPV, IRR, PERCENTILE and others. |
 | 14 | Formulas that fill many cells: FILTER, SORT, UNIQUE, ARRAYFORMULA, then QUERY | Sheets | L | Many real Google spreadsheets depend on them. |
@@ -103,8 +103,8 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 | Area | Google Sheets | GleamSuite |
 | --- | --- | --- |
 | Functions | Far more, including array functions | 97, no array functions |
-| Wrap, merge, borders, row height, vertical alignment | Yes | No |
-| Freeze | Rows and columns | Rows only |
+| Wrap, merge, borders, row height, vertical alignment | Yes | Yes |
+| Freeze | Rows and columns | Rows and columns |
 | Filters | Shared and personal | Shared only |
 | Dropdowns and validation | Many kinds | Lists and number limits |
 | Checkboxes, cell links, named ranges, protection | Yes | No |
@@ -117,9 +117,10 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 
 | Area | Google Slides | GleamSuite |
 | --- | --- | --- |
-| Text boxes | Full formatting, lists, links | One style for each box |
-| Shapes | Many, plus lines and connectors | Rectangle and ellipse |
-| Tables, charts | Yes | No |
+| Text boxes | Full formatting, lists, links | Yes: formatting for single words, lists, links, fonts |
+| Shapes | Many, plus lines and connectors | 25 shapes, plus lines and connectors that stay attached. The assistant draws whole diagrams |
+| Tables | Yes | Yes |
+| Charts | Yes | No |
 | Pictures, video, audio | Yes, with crop | Yes, no crop |
 | Align, distribute, snap, rotate | Yes | Yes |
 | Group objects | Yes | No |

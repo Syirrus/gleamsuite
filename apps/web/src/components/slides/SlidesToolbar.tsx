@@ -1,15 +1,19 @@
 "use client";
 import * as React from "react";
 import {
-  AlignCenter, AlignLeft, AlignRight, Ban, Baseline, Bold, BringToFront, Circle, Film, ImageIcon, Italic,
-  LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Square, Trash2, Type, Undo2, Wallpaper, Sparkles,
-  Underline, Strikethrough, AlignHorizontalDistributeCenter, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
-  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
+  AlignCenter, AlignLeft, AlignRight, Ban, Baseline, Bold, BringToFront, Film, ImageIcon, Italic,
+  LayoutTemplate, Music, PaintBucket, PenLine, Redo2, SendToBack, Trash2, Type, Undo2, Wallpaper, Sparkles,
+  Underline, Strikethrough, List, ListOrdered, ListIndentDecrease, ListIndentIncrease, Link as LinkIcon, ChevronDown, AlignHorizontalDistributeCenter, AlignStartVertical, AlignCenterVertical, AlignEndVertical,
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal, AlignVerticalSpaceAround, AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd,
 } from "lucide-react";
-import type { MasterSlide, SlideElement, SlideLayout } from "@gleamsuite/core";
+import type { MasterSlide, ShapeChoice, SlideElement, SlideLayout, SlideLine } from "@gleamsuite/core";
 import { Button, ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
-import { LAYOUTS, TRANSITIONS, hasText, resolveFill, resolveText, toHex6, type Arrange, type SlideData, type SlideTransition } from "./model";
+import { DOC_FONTS, fontName } from "@/components/docs/fonts";
+import { ChangeShape, InsertLine, InsertShape, LineMenu, StrokeMenu } from "./shapeTools";
+import { InsertTable } from "./tableTools";
+import type { TextTools } from "./textTools";
+import { LAYOUTS, TRANSITIONS, hasText, isShape, resolveFill, resolveStroke, toHex6, type Arrange, type SlideData, type SlideTransition } from "./model";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -17,9 +21,24 @@ export interface SlidesToolbarProps {
   slide: SlideData | undefined;
   master: MasterSlide;
   selected: SlideElement[];
+  /** Tools for the selected text; null when nothing with text is selected. */
+  text: TextTools | null;
   onUndo: () => void;
   onRedo: () => void;
-  onInsert: (type: "text" | "rect" | "ellipse") => void;
+  onInsertText: () => void;
+  onInsertShape: (choice: ShapeChoice) => void;
+  /** Turns the selected shapes into another one. */
+  onShape: (choice: ShapeChoice) => void;
+  /** Draws a line next, or joins the two selected elements with it. */
+  onInsertLine: (line: SlideLine) => void;
+  /** Whether a line is about to be drawn. */
+  drawing: boolean;
+  /** Whether two elements are selected that a line can join. */
+  joins: boolean;
+  onLine: (patch: Partial<SlideLine>) => void;
+  onInsertTable: (rows: number, cols: number) => void;
+  /** The Table menu while a table is selected. */
+  table: React.ReactNode;
   onFiles: (files: File[]) => void;
   onMediaUrl: (kind: MediaKind) => void;
   onPatch: (patch: Partial<SlideElement>) => void;
@@ -37,7 +56,7 @@ const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 
 const ACCEPT: Record<MediaKind, string> = { image: "image/*", video: "video/*", audio: "audio/*" };
 
 export function SlidesToolbar({
-  slide, master, selected, onUndo, onRedo, onInsert, onFiles, onMediaUrl, onPatch, onOrder, onArrange, onDelete, onLayout, onBackground, onTransition,
+  slide, master, selected, text, onUndo, onRedo, onInsertText, onInsertShape, onShape, onInsertLine, drawing, joins, onLine, onInsertTable, table, onFiles, onMediaUrl, onPatch, onOrder, onArrange, onDelete, onLayout, onBackground, onTransition,
 }: SlidesToolbarProps) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [accept, setAccept] = React.useState(ACCEPT.image);
@@ -49,15 +68,23 @@ export function SlidesToolbar({
   };
 
   const first = selected[0];
-  const textual = selected.filter(hasText);
-  const firstText = textual[0];
-  const text = firstText ? resolveText(firstText, master) : null;
-  const fillable = textual;
+  const fillable = selected.filter((e) => hasText(e) || e.table);
+  const firstText = fillable[0];
+  const shapes = selected.filter(isShape);
+  const lines = selected.filter((e) => e.type === "line");
+  const edged = selected.filter((e) => hasText(e) || e.table || e.type === "line");
   const noSlide = !slide;
-  const sizes = text && !FONT_SIZES.includes(text.fontSize) ? [...FONT_SIZES, text.fontSize].sort((a, b) => a - b) : FONT_SIZES;
+  const sizes = text?.size && !FONT_SIZES.includes(text.size) ? [...FONT_SIZES, text.size].sort((a, b) => a - b) : FONT_SIZES;
+  const face = text?.font ? fontName(text.font) : null;
+  /** A tool for the selected text. It leaves the cursor in the text being edited. */
+  const tool = (label: string, icon: React.ReactNode, onClick: () => void, active?: boolean, disabled = !text) => (
+    <IconButton label={label} disabled={disabled} active={active} onMouseDown={(e) => e.preventDefault()} onClick={onClick}>
+      {icon}
+    </IconButton>
+  );
 
   return (
-    <>
+    <div data-text-tools className="contents">
       <IconButton label="Undo" onClick={onUndo}>
         <Undo2 size={16} />
       </IconButton>
@@ -66,15 +93,12 @@ export function SlidesToolbar({
       </IconButton>
       <ToolbarDivider />
 
-      <IconButton label="Insert text box" disabled={noSlide} onClick={() => onInsert("text")}>
+      <IconButton label="Insert text box" disabled={noSlide} onClick={onInsertText}>
         <Type size={16} />
       </IconButton>
-      <IconButton label="Insert rectangle" disabled={noSlide} onClick={() => onInsert("rect")}>
-        <Square size={16} />
-      </IconButton>
-      <IconButton label="Insert ellipse" disabled={noSlide} onClick={() => onInsert("ellipse")}>
-        <Circle size={16} />
-      </IconButton>
+      <InsertShape disabled={noSlide} onPick={onInsertShape} />
+      <InsertLine disabled={noSlide} active={drawing} joins={joins} onPick={onInsertLine} />
+      <InsertTable disabled={noSlide} onInsert={onInsertTable} />
       <Menu
         trigger={
           <IconButton label="Insert image" disabled={noSlide}>
@@ -122,51 +146,93 @@ export function SlidesToolbar({
       />
       <ToolbarDivider />
 
+      <Menu
+        trigger={
+          <button
+            type="button"
+            aria-label="Font"
+            title="Font"
+            disabled={!text}
+            onMouseDown={(e) => e.preventDefault()}
+            className="inline-flex h-8 w-32 shrink-0 items-center justify-between gap-1 rounded-md border border-border bg-surface px-2 text-sm text-text hover:bg-surface-2 disabled:pointer-events-none disabled:opacity-40"
+          >
+            <span className="truncate">{!text ? "Font" : text.font === undefined ? "Several" : (face ?? "Theme font")}</span>
+            <ChevronDown size={14} className="shrink-0 text-muted" />
+          </button>
+        }
+        items={[
+          { label: "Theme font", checked: text?.font === null, onSelect: () => text?.set({ font: undefined }) },
+          ...DOC_FONTS.map((f, i) => ({
+            label: f.name,
+            checked: face === f.name,
+            separator: i === 0,
+            labelStyle: { fontFamily: f.family, fontSize: 15 },
+            onSelect: () => text?.set({ font: f.family }),
+          })),
+        ]}
+      />
       <Select
         aria-label="Font size"
-        className="h-8 w-[4.5rem]"
+        title="Font size"
+        className="h-8 w-20 disabled:opacity-40"
         disabled={!text}
-        value={text ? String(text.fontSize) : ""}
-        onChange={(e) => onPatch({ fontSize: Number(e.target.value) })}
+        value={text?.size ? String(text.size) : ""}
+        onChange={(e) => text?.set({ fontSize: Number(e.target.value) })}
       >
-        {!text && <option value="">Size</option>}
+        {!text?.size && <option value="">{text ? "–" : "Size"}</option>}
         {sizes.map((s) => (
           <option key={s} value={s}>
             {s}
           </option>
         ))}
       </Select>
-      <IconButton label="Bold" disabled={!text} active={!!text?.bold} onClick={() => onPatch({ bold: !text?.bold })}>
-        <Bold size={16} />
-      </IconButton>
-      <IconButton label="Italic" disabled={!text} active={!!text?.italic} onClick={() => onPatch({ italic: !text?.italic })}>
-        <Italic size={16} />
-      </IconButton>
-      <IconButton label="Underline" disabled={!text} active={!!text?.underline} onClick={() => onPatch({ underline: !text?.underline || undefined })}>
-        <Underline size={16} />
-      </IconButton>
-      <IconButton label="Strikethrough" disabled={!text} active={!!text?.strike} onClick={() => onPatch({ strike: !text?.strike || undefined })}>
-        <Strikethrough size={16} />
-      </IconButton>
-      <IconButton label="Align left" disabled={!text} active={text?.align === "left"} onClick={() => onPatch({ align: "left" })}>
-        <AlignLeft size={16} />
-      </IconButton>
-      <IconButton label="Align center" disabled={!text} active={text?.align === "center"} onClick={() => onPatch({ align: "center" })}>
-        <AlignCenter size={16} />
-      </IconButton>
-      <IconButton label="Align right" disabled={!text} active={text?.align === "right"} onClick={() => onPatch({ align: "right" })}>
-        <AlignRight size={16} />
-      </IconButton>
+      {tool("Bold", <Bold size={16} />, () => text?.set({ bold: !text.bold }), text?.bold)}
+      {tool("Italic", <Italic size={16} />, () => text?.set({ italic: !text.italic }), text?.italic)}
+      {tool("Underline", <Underline size={16} />, () => text?.set({ underline: !text.underline }), text?.underline)}
+      {tool("Strikethrough", <Strikethrough size={16} />, () => text?.set({ strike: !text.strike }), text?.strike)}
       <ColorPicker
         label="Text color"
+        keepFocus
         disabled={!text}
-        value={toHex6(text?.color, "#000000")}
-        onPick={(color) => onPatch({ color })}
-        onReset={() => onPatch({ color: undefined })}
+        value={toHex6(text?.color ?? undefined, "#000000")}
+        onPick={(color) => text?.set({ color })}
+        onReset={() => text?.set({ color: undefined })}
         resetLabel="Theme color"
       >
         <Baseline size={15} />
       </ColorPicker>
+      {tool("Link", <LinkIcon size={16} />, () => text?.openLink(), !!text?.link)}
+      {tool("Align left", <AlignLeft size={16} />, () => text?.set({ align: "left" }), text?.align === "left")}
+      {tool("Align center", <AlignCenter size={16} />, () => text?.set({ align: "center" }), text?.align === "center")}
+      {tool("Align right", <AlignRight size={16} />, () => text?.set({ align: "right" }), text?.align === "right")}
+      {tool("Bulleted list", <List size={16} />, () => text?.toggleList("bullet"), text?.list === "bullet")}
+      {tool("Numbered list", <ListOrdered size={16} />, () => text?.toggleList("number"), text?.list === "number")}
+      {tool("Decrease list level", <ListIndentDecrease size={16} />, () => text?.indent(-1), undefined, !text?.list)}
+      {tool("Increase list level", <ListIndentIncrease size={16} />, () => text?.indent(1), undefined, !text?.list)}
+      <Menu
+        trigger={
+          <IconButton label="Vertical position of the text" disabled={!text} onMouseDown={(e) => e.preventDefault()}>
+            <AlignVerticalSpaceAround size={16} />
+          </IconButton>
+        }
+        items={([["top", "Top", AlignVerticalJustifyStart], ["middle", "Middle", AlignVerticalJustifyCenter], ["bottom", "Bottom", AlignVerticalJustifyEnd]] as const).map(([valign, label, Icon]) => ({
+          label, icon: <Icon size={14} />, checked: text?.valign === valign, onSelect: () => onPatch({ valign }),
+        }))}
+      />
+      {table && (
+        <>
+          <ToolbarDivider />
+          {table}
+        </>
+      )}
+      {lines.length > 0 && lines.length === selected.length && (
+        <>
+          <ToolbarDivider />
+          <LineMenu selected={lines} onLine={onLine} />
+        </>
+      )}
+      <ToolbarDivider />
+
       <ColorPicker
         label="Fill color"
         disabled={fillable.length === 0}
@@ -178,15 +244,17 @@ export function SlidesToolbar({
         <PaintBucket size={15} />
       </ColorPicker>
       <ColorPicker
-        label="Border color"
-        disabled={fillable.length === 0}
-        value={toHex6(firstText?.stroke, "#000000")}
+        label={lines.length && lines.length === edged.length ? "Line color" : "Border color"}
+        disabled={edged.length === 0}
+        value={toHex6((edged[0] && resolveStroke(edged[0], master)) ?? undefined, "#000000")}
         onPick={(stroke) => onPatch({ stroke })}
-        onReset={() => onPatch({ stroke: undefined })}
-        resetLabel="No border"
+        onReset={() => onPatch({ stroke: "none" })}
+        resetLabel={lines.length && lines.length === edged.length ? "Theme color" : "No border"}
       >
         <PenLine size={15} />
       </ColorPicker>
+      <StrokeMenu selected={edged.filter((e) => !e.table)} onPatch={onPatch} />
+      {shapes.length > 0 && shapes.length === selected.length && <ChangeShape selected={shapes} onPick={onShape} />}
       <Menu
         trigger={
           <IconButton label="Remove fill or border" disabled={fillable.length === 0}>
@@ -195,7 +263,7 @@ export function SlidesToolbar({
         }
         items={[
           { label: "No fill", onSelect: () => onPatch({ fill: "none" }) },
-          { label: "No border", onSelect: () => onPatch({ stroke: undefined }) },
+          { label: "No border", onSelect: () => onPatch({ stroke: "none" }) },
           {
             label: "Use theme colors",
             separator: true,
@@ -273,6 +341,6 @@ export function SlidesToolbar({
           { label: "Use this on every slide", separator: true, onSelect: () => onTransition(slide?.transition ?? "", true) },
         ]}
       />
-    </>
+    </div>
   );
 }

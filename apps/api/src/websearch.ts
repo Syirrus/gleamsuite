@@ -193,12 +193,19 @@ export async function searchMedia(instance: string, query: string, kind: "photo"
   return out;
 }
 
+/** The day out of a result's date, or none when it is missing, not a date, or still to come. */
+function dayOf(raw: unknown): string | undefined {
+  const day = /^\d{4}-\d{2}-\d{2}/.exec(String(raw ?? ""))?.[0];
+  const at = day ? Date.parse(day) : NaN;
+  return at <= Date.now() + 86_400_000 ? day : undefined;
+}
+
 /**
  * Asks a SearXNG instance and returns its top results as plain text. Errors say what to fix on the instance, since
  * the two usual problems (JSON output not switched on, the rate limiter blocking the server) are both settings there.
  */
 export async function searchWeb(instance: string, query: string, engines?: string[], max = WEB_RESULTS): Promise<WebResult[]> {
-  const data = await ask<{ results?: { title?: unknown; url?: unknown; content?: unknown }[] }>(instance, query, engines?.length ? { engines: engines.join(",") } : {});
+  const data = await ask<{ results?: { title?: unknown; url?: unknown; content?: unknown; publishedDate?: unknown; pubdate?: unknown }[] }>(instance, query, engines?.length ? { engines: engines.join(",") } : {});
   const seen = new Set<string>();
   const results: WebResult[] = [];
   for (const r of data.results ?? []) {
@@ -212,7 +219,8 @@ export async function searchWeb(instance: string, query: string, engines?: strin
     const href = link.toString();
     if (seen.has(href)) continue;
     seen.add(href);
-    results.push({ title: plain(r.title, TITLE_CHARS) || link.hostname, url: href.slice(0, 500), snippet: plain(r.content, SNIPPET_CHARS) });
+    const date = dayOf(r.publishedDate) ?? dayOf(r.pubdate);
+    results.push({ title: plain(r.title, TITLE_CHARS) || link.hostname, url: href.slice(0, 500), snippet: plain(r.content, SNIPPET_CHARS), ...(date ? { date } : {}) });
     if (results.length >= max) break;
   }
   return results;

@@ -1,9 +1,12 @@
 "use client";
 import * as React from "react";
+import type { CellRange, MergeWay } from "@gleamsuite/core";
+import { Columns3, Globe, Paintbrush, Rows3, TableCellsMerge, TableCellsSplit, UnfoldVertical } from "lucide-react";
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { colToName as colName, rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, Input, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
-import { useTopic, type SheetStore } from "./store";
+import { MAX_FROZEN, useTopic, type SheetStore } from "./store";
+import { VALIGNS, mergeSelection } from "./Toolbar";
 import { ValidationDialog } from "./ValidationDialog";
 
 const ZOOMS = [50, 75, 100, 125, 150, 200];
@@ -121,15 +124,26 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
     { label: "Find and replace", shortcut: mod("H"), disabled: ro, onSelect: () => store.setReplaceOpen(true) },
   ];
 
+  const freeze = (axis: "row" | "col", n: number) => {
+    store.setFrozen(axis === "row" ? { rows: n } : { cols: n });
+    const fits = store.canPin(axis, axis === "row" ? store.lines.top(n) : store.leftOf(n));
+    if (n && !fits) toast(`This window is too small to keep ${axis === "row" ? "those rows" : "those columns"} in place. They stay in place where there is more room.`);
+    store.focusGrid();
+  };
   const zoom = Math.round(store.zoom * 100);
   const view: MenuItem[] = [
     { label: "Formula bar", checked: store.view.formulaBar, onSelect: () => store.setView({ formulaBar: !store.view.formulaBar }) },
     { label: "Gridlines", checked: store.view.gridlines, onSelect: () => store.setView({ gridlines: !store.view.gridlines }) },
     { label: "Show formulas", checked: store.view.formulas, onSelect: () => store.setView({ formulas: !store.view.formulas }) },
-    { label: "No frozen rows", separator: true, checked: store.frozen === 0, disabled: ro, onSelect: () => store.setFrozen(0) },
-    { label: "Freeze 1 row", checked: store.frozen === 1, disabled: ro, onSelect: () => store.setFrozen(1) },
-    ...(row > 0 && row < 20
-      ? [{ label: `Freeze up to row ${row + 1}`, checked: store.frozen === row + 1, disabled: ro, onSelect: () => store.setFrozen(row + 1) }]
+    { label: "No frozen rows", separator: true, checked: store.frozen === 0, disabled: ro, onSelect: () => freeze("row", 0) },
+    { label: "Freeze 1 row", checked: store.frozen === 1, disabled: ro, onSelect: () => freeze("row", 1) },
+    ...(row > 0 && row < MAX_FROZEN
+      ? [{ label: `Freeze up to row ${row + 1}`, checked: store.frozen === row + 1, disabled: ro, onSelect: () => freeze("row", row + 1) }]
+      : []),
+    { label: "No frozen columns", separator: true, checked: store.frozenCols === 0, disabled: ro, onSelect: () => freeze("col", 0) },
+    { label: "Freeze 1 column", checked: store.frozenCols === 1, disabled: ro, onSelect: () => freeze("col", 1) },
+    ...(col > 0 && col < MAX_FROZEN
+      ? [{ label: `Freeze up to column ${colName(col)}`, checked: store.frozenCols === col + 1, disabled: ro, onSelect: () => freeze("col", col + 1) }]
       : []),
     ...ZOOMS.map((z, i) => ({
       label: `Zoom ${z}%`,
@@ -167,14 +181,63 @@ export function EditViewMenus({ store }: { store: SheetStore }) {
   );
 }
 
+/** The Format menu. What it opens is shown by the editor. */
+export function FormatMenu({ store, onDialog }: { store: SheetStore; onDialog: (dialog: "height" | "cf" | "formats") => void }) {
+  useTopic(store, "sel");
+  useTopic(store, "data");
+  const toast = useToast();
+  const ro = store.readOnly;
+  const style = store.activeStyle;
+  const merge = (label: string, how: MergeWay, rest: Partial<MenuItem> = {}): MenuItem => ({
+    label,
+    disabled: ro,
+    onSelect: () => {
+      mergeSelection(store, how, toast);
+      store.focusGrid();
+    },
+    ...rest,
+  });
+  const apply = (patch: Parameters<SheetStore["applyStyle"]>[0]) => {
+    store.applyStyle(patch);
+    store.focusGrid();
+  };
+  const items: MenuItem[] = [
+    { label: "Wrap text", checked: !!style.wrap, disabled: ro, onSelect: () => apply({ wrap: !style.wrap }) },
+    ...VALIGNS.map((v) => ({
+      label: v.label,
+      checked: (style.valign ?? "bottom") === v.id,
+      disabled: ro,
+      onSelect: () => apply({ valign: v.id === "bottom" ? undefined : v.id }),
+    })),
+    { label: "Row height", icon: <UnfoldVertical size={15} />, disabled: ro, onSelect: () => onDialog("height") },
+    merge("Merge cells", "all", { separator: true, icon: <TableCellsMerge size={15} /> }),
+    merge("Merge each row", "rows", { icon: <Rows3 size={15} /> }),
+    merge("Merge each column", "columns", { icon: <Columns3 size={15} /> }),
+    {
+      label: "Unmerge cells",
+      icon: <TableCellsSplit size={15} />,
+      disabled: ro || !store.mergesOf().touching(store.range).length,
+      onSelect: () => {
+        store.unmerge();
+        store.focusGrid();
+      },
+    },
+    { label: "Conditional formatting", icon: <Paintbrush size={15} />, separator: true, onSelect: () => onDialog("cf") },
+    { label: "Numbers, currency and dates", icon: <Globe size={15} />, disabled: ro, onSelect: () => onDialog("formats") },
+  ];
+  return <Menu trigger={trigger("Format")} items={items} />;
+}
+
 const SHORTCUTS: [string, string][] = [
   ["Edit the active cell", "F2 or Enter after typing"],
+  ["Start a new line in a cell", mac ? "⌥ + Enter" : "Alt + Enter"],
   ["Move between cells", "Arrow keys, Tab, Enter"],
   ["Jump to the edge of data", `${mac ? "⌘" : "Ctrl"} + arrow`],
   ["Extend the selection", "Shift + arrow"],
   ["Select all", mod("A")],
   ["Undo / redo", `${mod("Z")} / ${mod("Y")}`],
   ["Bold / italic / underline", `${mod("B")} / ${mod("I")} / ${mod("U")}`],
+  ["Outline the selected cells", mod("Shift+7")],
   ["Copy / cut / paste", `${mod("C")} / ${mod("X")} / ${mod("V")}`],
   ["Clear cells", "Delete or Backspace"],
   ["Pick cells for a formula", "Type =, then click or drag cells"],
@@ -188,7 +251,7 @@ function ReplaceDialog({ store, onClose }: { store: SheetStore; onClose: () => v
   const [matchCase, setMatchCase] = React.useState(false);
   const [formulas, setFormulas] = React.useState(false);
   const sel = store.range;
-  const many = sel.r1 !== sel.r2 || sel.c1 !== sel.c2;
+  const many = !store.oneCell(sel);
   const [inSelection, setInSelection] = React.useState(many);
   const all = () => {
     const n = store.replaceAll(find, replace, { matchCase, formulas, range: inSelection && many ? sel : undefined });
@@ -255,16 +318,21 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
     else fn(range);
     store.focusGrid();
   };
+  const sortRows = (range: CellRange, by: number, ascending: boolean) => {
+    const why = store.mergeInWay(range);
+    if (why) toast(why);
+    else store.sortRange(range, by, ascending);
+  };
   const sortSheet = (ascending: boolean) => {
     const used = store.usedRange();
     // Rows kept in place at the top, and a filter's header row, are headings: they stay where they are.
     const first = Math.max(store.frozen, (store.filter?.range.r1 ?? -1) + 1);
     if (!used || used.r2 < first) toast("There is nothing to sort");
-    else store.sortRange({ ...used, r1: Math.max(used.r1, first) }, col, ascending);
+    else sortRows({ ...used, r1: Math.max(used.r1, first) }, col, ascending);
     store.focusGrid();
   };
   const sortRange = (ascending: boolean) =>
-    withTarget((range) => store.sortRange(range, Math.min(Math.max(col, range.c1), range.c2), ascending));
+    withTarget((range) => sortRows(range, Math.min(Math.max(col, range.c1), range.c2), ascending));
 
   const data: MenuItem[] = [
     { label: "Sort sheet A to Z", disabled: ro, onSelect: () => sortSheet(true) },
@@ -292,6 +360,8 @@ export function DataToolsMenus({ store }: { store: SheetStore }) {
       disabled: ro,
       onSelect: () =>
         withTarget((range) => {
+          const why = store.mergeInWay(range, "compared and removed");
+          if (why) return void toast(why);
           const n = store.removeDuplicates(range);
           toast(n ? `Removed ${plural(n, "duplicate row")} from ${rangeToA1(range)}` : "No duplicate rows found");
         }),

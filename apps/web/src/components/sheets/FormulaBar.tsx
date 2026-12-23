@@ -10,15 +10,15 @@ export function FormulaBar({ store }: { store: SheetStore }) {
   useTopic(store, "sel");
   useTopic(store, "edit");
   useTopic(store, "data");
-  const { row, col } = store.anchor;
+  const { row, col } = store.cell;
   const range = store.range;
-  const multi = range.r1 !== range.r2 || range.c1 !== range.c2;
+  const multi = !store.oneCell(range);
   const ref = multi && !store.editing ? rangeToA1(range) : refToA1(row, col);
   const [name, setName] = React.useState<string | null>(null);
   const value = store.editing ? store.editing.text : store.getRaw(row, col);
   // A formula broken by a deletion remembers what it said, so it can be understood and repaired.
   const was = store.editing ? undefined : store.getCell(row, col)?.was;
-  const content = React.useRef<HTMLInputElement>(null);
+  const content = React.useRef<HTMLTextAreaElement>(null);
   useRefCaret(store, content);
   // A formula that is being finished on another tab is typed here, since its own cell is out of sight.
   const away = store.editing && store.editing.sheetId !== store.activeSheet ? store.activeSheet : null;
@@ -61,8 +61,10 @@ export function FormulaBar({ store }: { store: SheetStore }) {
       <span aria-hidden className="px-2.5 font-serif text-sm italic text-muted">
         fx
       </span>
-      <input
+      {/* One line high, but it keeps the line breaks of a cell that has them. */}
+      <textarea
         ref={content}
+        rows={1}
         aria-label="Cell content"
         value={value}
         readOnly={store.readOnly}
@@ -82,7 +84,7 @@ export function FormulaBar({ store }: { store: SheetStore }) {
         onBlur={() => {
           if (store.editing?.inBar) store.commitEdit();
         }}
-        className="h-full min-w-0 flex-1 bg-transparent pr-2 text-[13px] placeholder:text-muted/70 focus:outline-none"
+        className="h-full min-w-0 flex-1 resize-none overflow-hidden whitespace-pre bg-transparent py-1.5 pr-2 text-[13px] leading-5 placeholder:text-muted/70 focus:outline-none"
       />
       {was && (
         <span className="max-w-[45%] shrink-0 truncate border-l border-border px-2 text-xs text-muted" title={`Before a cell it used was deleted: ${was}`}>

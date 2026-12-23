@@ -463,6 +463,9 @@ export function useYObserve(type: Y.AbstractType<any> | null | undefined): numbe
     if (!type) return;
     const bump = () => setVersion((v) => v + 1);
     type.observeDeep(bump);
+    // The document may have arrived after the page was first drawn and before this started to listen. Without another
+    // look a deck would stay empty on the screen until the next edit.
+    bump();
     return () => type.unobserveDeep(bump);
   }, [type]);
   return version;

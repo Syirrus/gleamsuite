@@ -1,25 +1,32 @@
 import * as React from "react";
 import * as Y from "yjs";
-import { SLIDE_THEMES, cleanDrawing, fitDrawing, layoutElements, newId, type AIToolCall, type MasterSlide, type SlideElement, type SlideLayout } from "@gleamsuite/core";
+import {
+  LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
+  mergeTable, newId, ownLooks, pointsFrom, rewrite, shapeFields, shapeLabel, spansIn, splitTable, styleBox, styleWords, tableOf, tableRange, tableSpans, textOf, toMarkdown, withEnds, withParas,
+  type AIToolCall, type LineEnd, type LineJoin, type ListKind, type MasterSlide, type ShapeChoice, type Side, type SlideElement, type SlideLayout, type SlideLine, type SlideTable, type TableRange, type TextPara, type TextStyle, type VAlign,
+} from "@gleamsuite/core";
+import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import {
-  LINE_HEIGHT,
   LOCAL_ORIGIN,
-  TEXT_PAD_X,
-  TEXT_PAD_Y,
   buildSlide,
   clamp,
   clampBox,
   clean,
+  deleteSlide,
   duplicateSlide,
   setSkip,
   arrangeElements,
   type Arrange,
   hasText,
   isLayout,
+  isNoColor,
+  isShape,
   moveSlide,
   nextZ,
+  boxById,
+  putBoxes,
   putElements,
   readSlides,
   removeElements,
@@ -30,7 +37,10 @@ import {
   isTransition, setTransition, applyLayout,
 } from "./model";
 import { SlideAgentPreview, type SlideChange } from "./AgentPreview";
+import { diagramElements, type Diagram } from "./diagram";
 import { slideImage } from "./snapshot";
+import { resizeTable, settleTable, tableLayout, withBox } from "./tableLayout";
+import { textBoxHeight } from "./textLayout";
 
 const OUTLINE_LIMIT = 40_000;
 const TEXT_PREVIEW = 300;
@@ -45,6 +55,8 @@ export interface SlideAgentState {
   master: MasterSlide;
   currentId: string | null;
   selection: string[];
+  /** The marked cells of the selected table. */
+  range: TableRange | null;
   title: string;
 }
 
@@ -56,7 +68,7 @@ interface Base {
 
 /**
  * Slides added while applying, so several new slides after the same slide keep their order. Each is also kept by its
- * number among the new ones ("new 1"), so a drawing can go on it.
+ * number among the new ones ("new 1"), so a drawing can go on it, and elements by the name they were given (see `nameKey`).
  */
 type Inserted = Map<string, string>;
 
@@ -72,24 +84,97 @@ const quote = (s: string, n = 44) => {
   return `"${flat.length > n ? `${flat.slice(0, n)}…` : flat}"`;
 };
 
-const kind = (el: SlideElement) => (el.role ? `${el.role} text` : el.type === "rect" ? "rectangle" : el.type);
+const kind = (el: SlideElement) =>
+  el.role ? `${el.role} text` : isShape(el) ? shapeLabel(choiceOf(el)).toLowerCase() : el.line && (el.line.start === "arrow" || el.line.end === "arrow") ? "arrow" : el.type;
 
-function elementLine(el: SlideElement, index: number, limit: number): string {
+const DASHED = { dash: "dashed", dot: "dotted" };
+const ROUTES = { elbow: "angled", curved: "curved" };
+
+/** Where a line runs, in words. */
+function lineWords(el: SlideElement, elements: SlideElement[]): string {
+  const { x1, y1, x2, y2 } = lineEnds(el);
+  const end = (join: LineJoin | undefined, x: number, y: number) => {
+    const at = join ? elements.findIndex((e) => e.id === join.id) : -1;
+    return at < 0 ? `(${x}, ${y})` : `e${at + 1} (${join!.side} side)`;
+  };
+  const { line } = el;
+  return [
+    `from ${end(line?.from, x1, y1)} to ${end(line?.to, x2, y2)}`,
+    line?.route ? ROUTES[line.route] : "straight",
+    line?.start ? `${line.start} at its start` : "",
+    line?.end ? `${line.end} at its end` : "",
+  ].filter(Boolean).join(", ");
+}
+
+/** A border or line in words: its colour, how thick it is and its dashes. */
+const penWords = (el: SlideElement): string[] => [
+  isNoColor(el.stroke) ? "" : `${el.line ? "" : "border "}${el.stroke}`,
+  el.strokeWidth && el.strokeWidth !== LINE_WIDTH ? `${el.strokeWidth} px thick` : "",
+  el.dash ? DASHED[el.dash] : "",
+].filter(Boolean);
+
+/** A look in words, as the outline and the list of proposed changes give it. */
+const lookWords = (look: TextStyle): string[] => [
+  look.fontSize !== undefined ? `size ${look.fontSize}` : "",
+  look.font ? `font ${fontName(look.font)}` : "",
+  look.bold !== undefined ? (look.bold ? "bold" : "not bold") : "",
+  look.italic !== undefined ? (look.italic ? "italic" : "not italic") : "",
+  look.underline !== undefined ? (look.underline ? "underlined" : "not underlined") : "",
+  look.strike !== undefined ? (look.strike ? "struck through" : "not struck through") : "",
+  look.color ? `color ${look.color}` : "",
+].filter(Boolean);
+
+/** Cell texts are cut shorter than other text in the outline: a table has many. */
+const CELL_PREVIEW = 80;
+const TABLE_PREVIEW_ROWS = 30;
+
+/** A table as rows of its cells, with what cannot be seen from the text: merged cells and cells with a look of their own. */
+function tableLines(el: SlideElement, index: number, limit: number): string[] {
+  const table = el.table!;
+  const { owner, spans } = tableSpans(table);
+  const full = limit === Infinity;
+  const cut = (text: string) => (!full && text.length > CELL_PREVIEW ? `${text.slice(0, CELL_PREVIEW)}…` : text);
+  const rows = full ? table.rows : table.rows.slice(0, TABLE_PREVIEW_ROWS);
+  const lines = rows.map((_, r) =>
+    `    row ${r + 1}: ${JSON.stringify(table.cols.map((_c, c) => (owner[r]![c]!.r === r && owner[r]![c]!.c === c ? cut(toMarkdown(cellAt(table, r, c))) : null)))}`);
+  if (rows.length < table.rows.length) lines.push(`    (${table.rows.length - rows.length} more rows; call read_slide to see them)`);
+  const merged = spans.filter((s) => s.across > 1 || s.down > 1).map((s) => `row ${s.r + 1} column ${s.c + 1} covers ${s.down} × ${s.across} cells (rows × columns)`);
+  if (merged.length) lines.push(`    merged: ${merged.join("; ")}`);
+  const looks = spans.flatMap((s) => {
+    const cell = cellAt(table, s.r, s.c);
+    const look = [...lookWords(cell), cell.align ? `align ${cell.align}` : "", cell.valign ? `at the ${cell.valign}` : "", cell.fill ? `fill ${cell.fill}` : ""].filter(Boolean);
+    return look.length ? [`row ${s.r + 1} column ${s.c + 1}: ${look.join(" ")}`] : [];
+  });
+  if (looks.length) lines.push(`    looks: ${looks.slice(0, full ? 200 : 12).join("; ")}${!full && looks.length > 12 ? "; …" : ""}`);
+  const widths = table.cols.map((c) => Math.round(c.w)).join(", ");
+  return [
+    `  e${index + 1} table, x=${el.x} y=${el.y} w=${el.w} h=${el.h}, ${table.rows.length} rows and ${table.cols.length} columns${table.header ? ", heading row" : ""}${table.banded ? ", shaded rows" : ""}, column widths ${widths}${el.stroke ? `, lines ${el.stroke}` : ""}`,
+    ...lines,
+  ];
+}
+
+function elementLine(el: SlideElement, index: number, limit: number, elements: SlideElement[]): string {
+  if (el.table) return tableLines(el, index, limit).join("\n");
+  if (el.type === "line") return `  e${index + 1} ${kind(el)} ${[lineWords(el, elements), ...penWords(el)].join(", ")}`;
   const style = [
     el.fontSize ? `size ${el.fontSize}` : "",
+    el.font ? `font ${fontName(el.font)}` : "",
     el.bold ? "bold" : "",
     el.italic ? "italic" : "",
     el.underline ? "underlined" : "",
     el.strike ? "struck through" : "",
     el.align ? `align ${el.align}` : "",
+    el.valign ? `text at the ${el.valign}` : "",
     el.color ? `color ${el.color}` : "",
     el.fill ? `fill ${el.fill}` : "",
+    ...(isNoColor(el.stroke) ? [] : penWords(el)),
     el.rotation ? `rotated ${el.rotation}°` : "",
   ].filter(Boolean);
-  const text = el.text ?? "";
+  const text = toMarkdown(el);
+  const apart = ownLooks(el).slice(0, 8).map((o) => `${quote(o.words)} ${lookWords(o.look).join(" ")}`);
   const shown = text.length > limit ? `${text.slice(0, limit)}… (shortened, ${text.length} characters)` : text;
   return `  e${index + 1} ${kind(el)}, x=${el.x} y=${el.y} w=${el.w} h=${el.h}${style.length ? `, ${style.join(" ")}` : ""}${
-    hasText(el) ? `: ${JSON.stringify(shown)}` : el.alt ? `, showing ${JSON.stringify(el.alt)}` : ""
+    hasText(el) ? `: ${JSON.stringify(shown)}${apart.length ? ` (words with their own look: ${apart.join("; ")})` : ""}` : el.alt ? `, showing ${JSON.stringify(el.alt)}` : ""
   }`;
 }
 
@@ -97,7 +182,7 @@ function slideBlock(base: Base, index: number, limit: number): string {
   const slide = base.slides[index]!;
   const lines = [
     `Slide ${index + 1} (layout: ${slide.layout}${slide.transition ? `, ${slide.transition} transition` : ""}${slide.skip ? ", skipped when presenting" : ""})${index === base.current ? ", the slide the user is looking at" : ""}`,
-    ...slide.elements.map((el, i) => elementLine(el, i, limit)),
+    ...slide.elements.map((el, i) => elementLine(el, i, limit, slide.elements)),
   ];
   if (!slide.elements.length) lines.push("  (no elements)");
   if (slide.notes.trim()) {
@@ -122,10 +207,14 @@ function outline(base: Base): string {
   return out.join("\n\n");
 }
 
+/** The tools that work on a slide added earlier in the same request. */
+const ADDERS = ["add_diagram", "add_drawing", "add_element", "add_table", "draw_line"];
+const ON_NEW_SLIDES = `${ADDERS.slice(0, -1).join(", ")} and ${ADDERS.at(-1)!}`;
+
 function slideAt(base: Base, value: unknown, what = "slide"): { slide: SlideData; n: number } {
   const n = Number(value);
   if (Number.isInteger(n) && n > base.slides.length) {
-    fail(`The deck as given has slides 1 to ${base.slides.length}. On a slide added in this run only add_drawing and add_element work; its text, layout and notes belong in its add_slide call.`);
+    fail(`The deck as given has slides 1 to ${base.slides.length}. On a slide added in this run only ${ON_NEW_SLIDES} work; its text, layout and notes belong in its add_slide call.`);
   }
   if (!Number.isInteger(n) || n < 1 || n > base.slides.length) fail(`${what} must be a slide number from 1 to ${base.slides.length}.`);
   return { slide: base.slides[n - 1]!, n };
@@ -139,11 +228,29 @@ function elementAt(slide: SlideData, n: number, value: unknown): { el: SlideElem
   return { el: el!, label: `e${slide.elements.indexOf(el!) + 1}` };
 }
 
+/** A font by its name in the toolbar; null for the theme's own. */
+function fontArg(value: unknown): string | null {
+  const name = String(value).trim().toLowerCase();
+  if (name === "theme" || name === "default" || name === "theme font") return null;
+  const font = DOC_FONTS.find((f) => f.name.toLowerCase() === name);
+  if (!font) fail(`font must be one of: ${DOC_FONTS.map((f) => f.name).join(", ")}, or "theme" for the theme's own font.`);
+  return font!.family;
+}
+
 const COLOR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
+/** Changes to an element. `text` is light Markdown, and a `list` of null takes bullets and numbers away. */
+type Patch = Omit<Partial<SlideElement>, "rich"> & { list?: ListKind | null };
+
+function shapeArg(value: unknown, name: string): ShapeChoice {
+  const said = String(value).trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const choice = SHAPE_CHOICES.find((c) => c === said || shapeLabel(c).toLowerCase().replace(/\s+/g, "-") === said) ?? fail(`${name} must be one of: ${SHAPE_CHOICES.join(", ")}.`);
+  return choice as ShapeChoice;
+}
+
 /** Reads the style and geometry arguments shared by add_element and update_element. */
-function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
-  const patch: Partial<SlideElement> = {};
+function stylePatch(a: Record<string, unknown>): Patch {
+  const patch: Patch = {};
   for (const key of ["x", "y", "w", "h"] as const) {
     if (a[key] === undefined || a[key] === null) continue;
     const v = Number(a[key]);
@@ -160,6 +267,11 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
     if (!Number.isFinite(v)) fail("font_size must be a number.");
     patch.fontSize = clamp(Math.round(v), 8, 120);
   }
+  if (a.font !== undefined && a.font !== null) patch.font = fontArg(a.font) ?? undefined;
+  if (a.list !== undefined && a.list !== null) {
+    if (a.list !== "bullet" && a.list !== "number" && a.list !== "none") fail('list must be "bullet", "number" or "none".');
+    patch.list = a.list === "none" ? null : (a.list as ListKind);
+  }
   if (typeof a.bold === "boolean") patch.bold = a.bold;
   if (typeof a.italic === "boolean") patch.italic = a.italic;
   if (typeof a.underline === "boolean") patch.underline = a.underline || undefined;
@@ -167,6 +279,11 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
   if (a.align !== undefined && a.align !== null) {
     if (a.align !== "left" && a.align !== "center" && a.align !== "right") fail('align must be "left", "center" or "right".');
     patch.align = a.align as "left" | "center" | "right";
+  }
+  if (a.vertical_align !== undefined && a.vertical_align !== null) {
+    const v = String(a.vertical_align).toLowerCase().replace("center", "middle");
+    if (v !== "top" && v !== "middle" && v !== "bottom") fail('vertical_align must be "top", "middle" or "bottom".');
+    patch.valign = v as VAlign;
   }
   if (a.color !== undefined && a.color !== null) {
     if (typeof a.color !== "string" || !COLOR.test(a.color)) fail("color must be a hex colour such as #1a1a1a.");
@@ -181,6 +298,16 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
     if (typeof a.stroke !== "string" || (a.stroke !== "none" && !COLOR.test(a.stroke))) fail('stroke must be a hex colour or "none".');
     patch.stroke = a.stroke as string;
   }
+  if (a.stroke_width !== undefined && a.stroke_width !== null) {
+    const v = Number(a.stroke_width);
+    if (!Number.isFinite(v)) fail("stroke_width must be a number of pixels.");
+    patch.strokeWidth = clamp(Math.round(v), 1, 24);
+  }
+  if (a.dash !== undefined && a.dash !== null) {
+    if (a.dash !== "solid" && a.dash !== "dash" && a.dash !== "dot") fail('dash must be "solid", "dash" or "dot".');
+    patch.dash = a.dash === "solid" ? undefined : (a.dash as "dash" | "dot");
+  }
+  if (a.shape !== undefined && a.shape !== null) Object.assign(patch, shapeFields(shapeArg(a.shape, "shape")));
   if (a.fill !== undefined && a.fill !== null) {
     if (typeof a.fill !== "string" || (a.fill !== "none" && !COLOR.test(a.fill))) fail('fill must be a hex colour or "none".');
     patch.fill = a.fill as string;
@@ -188,43 +315,60 @@ function stylePatch(a: Record<string, unknown>): Partial<SlideElement> {
   return patch;
 }
 
-function describePatch(patch: Partial<SlideElement>): string {
+/** An element with changes made to it: first the look of the whole box, then the words, which may say more about some of them. */
+function edited(el: SlideElement, { text, list, ...patch }: Patch): SlideElement {
+  let next = styleBox(el, patch);
+  if (text !== undefined) next = rewrite(next, text);
+  return list === undefined ? next : listBox(next, list);
+}
+
+/** A width or dashes need a border to show on. */
+const withBorder = (el: SlideElement, patch: Patch, master: MasterSlide): SlideElement =>
+  (patch.strokeWidth || patch.dash) && !el.line && isNoColor(el.stroke) ? { ...el, stroke: master.bodyColor } : el;
+
+/** What text written as Markdown says, for the list of proposed changes. */
+const words = (text: string) => textOf(fromMarkdown(text));
+
+function describePatch(patch: Patch, line = false): string {
+  const edge = line ? "" : "border ";
   const parts: string[] = [];
-  if (patch.text !== undefined) parts.push(`set text to ${quote(patch.text)}`);
+  if (patch.type) parts.push(`turn into a ${shapeLabel(patch.type === "ellipse" ? "ellipse" : (patch.shape ?? "rect")).toLowerCase()}`);
+  if (patch.text !== undefined) parts.push(`set text to ${quote(words(patch.text))}`);
+  if (patch.list !== undefined) parts.push(patch.list === "bullet" ? "bulleted list" : patch.list === "number" ? "numbered list" : "no bullets or numbers");
   const box = (["x", "y", "w", "h"] as const).filter((k) => patch[k] !== undefined);
   if (box.length) parts.push(`${box.some((k) => k === "w" || k === "h") ? "move/resize" : "move"} (${box.map((k) => `${k}=${patch[k]}`).join(" ")})`);
   const style = [
     patch.fontSize !== undefined ? `size ${patch.fontSize}` : "",
+    "font" in patch ? (patch.font ? `font ${fontName(patch.font)}` : "theme font") : "",
     patch.bold !== undefined ? (patch.bold ? "bold" : "not bold") : "",
     patch.italic !== undefined ? (patch.italic ? "italic" : "not italic") : "",
     "underline" in patch ? (patch.underline ? "underlined" : "not underlined") : "",
     "strike" in patch ? (patch.strike ? "struck through" : "not struck through") : "",
     patch.align ? `align ${patch.align}` : "",
+    patch.valign ? `text at the ${patch.valign}` : "",
     patch.color ? `colour ${patch.color}` : "",
     patch.fill ? `fill ${patch.fill}` : "",
-    patch.stroke ? `border ${patch.stroke}` : "",
+    patch.stroke ? `${edge || "colour "}${patch.stroke}` : "",
+    patch.strokeWidth ? `${edge}${patch.strokeWidth} px thick` : "",
+    "dash" in patch ? `${edge}${patch.dash ? DASHED[patch.dash] : "solid"}` : "",
     patch.rotation !== undefined ? (patch.rotation ? `rotate to ${patch.rotation}°` : "no rotation") : "",
   ].filter(Boolean);
   if (style.length) parts.push(style.join(", "));
   return parts.join("; ");
 }
 
-/** Shrinks the font until the text is likely to fit its box. An estimate: exact widths depend on the font. */
-function fitText(el: SlideElement): SlideElement {
-  if (!el.text) return el;
+/** Shrinks the font until the text fits its box. */
+function fitText(el: SlideElement, master: MasterSlide): SlideElement {
   let size = el.fontSize ?? 20;
-  const width = el.w - TEXT_PAD_X * 2;
-  const height = el.h - TEXT_PAD_Y * 2;
-  const lines = (s: number) => el.text!.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil((line.length * s * 0.52) / width)), 0);
-  while (size > 12 && lines(size) * size * LINE_HEIGHT > height) size -= 2;
+  while (size > 12 && textBoxHeight({ ...el, fontSize: size }, master) > el.h) size -= 2;
   return size === (el.fontSize ?? 20) ? el : { ...el, fontSize: size };
 }
 
 const MARKUP = /<\/?(?:table|tr|td|div|span|img|p|br|h[1-6]|ul|ol|li|b|i|strong|em|font|style|script)\b[^>]*>/i;
 
-/** Slide text is plain: markup would show up on the slide as code. */
+/** HTML would show up on the slide as code. */
 function plainText(text: string, name: string): void {
-  if (MARKUP.test(text)) fail(`${name} contains HTML, which would appear on the slide as code. Send plain text with line breaks; use the style arguments for formatting, or call cannot_do.`);
+  if (MARKUP.test(text)) fail(`${name} contains HTML, which would appear on the slide as code. Write lists, bold, italics and links in Markdown, use the style arguments for the rest, or call cannot_do.`);
 }
 
 const optionalText = (value: unknown, name: string): string | undefined => {
@@ -255,8 +399,111 @@ const newSlide = (base: Base, a: Record<string, unknown>): number => {
   return Number.isInteger(n) && n > 0 ? n : 0;
 };
 
+/* ------------------------------- Tables ------------------------------- */
+
+/** Rows of cells as text. Models also send numbers, and now and then the whole list as text. */
+function rowsArg(value: unknown, name: string): string[][] {
+  let rows = value;
+  if (typeof rows === "string") {
+    try {
+      rows = JSON.parse(rows);
+    } catch {
+      /* said below */
+    }
+  }
+  if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) fail(`${name} must be a list of lists of text, for example [["Region","Q1"],["North","1,200"]].`);
+  return (rows as unknown[][]).map((row) => row.map((cell) => {
+    if (cell !== null && typeof cell === "object") fail(`Every cell in ${name} must be text.`);
+    const text = cell === null || cell === undefined ? "" : String(cell);
+    plainText(text, name);
+    return text.slice(0, 1000);
+  }));
+}
+
+function tableAt(slide: SlideData, n: number, value: unknown): { el: SlideElement; label: string; table: SlideTable } {
+  const { el, label } = elementAt(slide, n, value);
+  if (!el.table) fail(`${label} on slide ${n} is not a table. Use update_element for it.`);
+  return { el, label, table: el.table! };
+}
+
+/** One row or column number, counted from 1; what is left out is `or`. */
+function lineArg(value: unknown, name: string, count: number, or: number): number {
+  if (value === undefined || value === null) return or;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > count) fail(`${name} must be from 1 to ${count}.`);
+  return n;
+}
+
+/** The chosen cells, counted from 0. */
+function rangeArg(a: Record<string, unknown>, table: SlideTable): TableRange {
+  const [rows, cols] = [table.rows.length, table.cols.length];
+  const r1 = lineArg(a.first_row, "first_row", rows, 1);
+  const c1 = lineArg(a.first_column, "first_column", cols, 1);
+  const r2 = lineArg(a.last_row, "last_row", rows, a.first_row == null ? rows : r1);
+  const c2 = lineArg(a.last_column, "last_column", cols, a.first_column == null ? cols : c1);
+  if (r2 < r1 || c2 < c1) fail("last_row and last_column cannot come before first_row and first_column.");
+  return { r1: r1 - 1, r2: r2 - 1, c1: c1 - 1, c2: c2 - 1 };
+}
+
+const rangeWords = (table: SlideTable, { r1, r2, c1, c2 }: TableRange): string => {
+  const some = (from: number, to: number, count: number, one: string) => (from === 0 && to === count - 1 ? "" : from === to ? `${one} ${from + 1}` : `${one}s ${from + 1} to ${to + 1}`);
+  return [some(r1, r2, table.rows.length, "row"), some(c1, c2, table.cols.length, "column")].filter(Boolean).join(", ") || "every cell";
+};
+
+/**
+ * The same cells in the table as it is now, where rows and columns may have come or gone; null when none are left. All
+ * rows or all columns takes in those added since.
+ */
+function liveRange(was: SlideTable, now: SlideTable, { r1, r2, c1, c2 }: TableRange): TableRange | null {
+  const find = (old: { id: string }[], list: { id: string }[], from: number, to: number) => {
+    const ids = from === 0 && to === old.length - 1 ? null : new Set(old.slice(from, to + 1).map((x) => x.id));
+    return list.flatMap((x, i) => (!ids || ids.has(x.id) ? [i] : []));
+  };
+  const rows = find(was.rows, now.rows, r1, r2);
+  const cols = find(was.cols, now.cols, c1, c2);
+  return rows.length && cols.length ? tableRange(now, { r: Math.min(...rows), c: Math.min(...cols) }, { r: Math.max(...rows), c: Math.max(...cols) }) : null;
+}
+
+/** Changes the cells of a range as if they were text boxes. */
+function onCells(el: SlideElement, range: TableRange, master: MasterSlide, change: (cell: SlideElement, r: number, c: number) => SlideElement): SlideTable {
+  const inside = new Set(spansIn(el.table!, range).map((s) => `${s.r},${s.c}`));
+  return tableLayout(el, master).cells.filter((c) => inside.has(`${c.r},${c.c}`)).reduce((table, c) => withBox(table, change(c.el, c.r, c.c)), el.table!);
+}
+
+function widthsArg(value: unknown, cols: number): number[] | null {
+  if (value === undefined || value === null) return null;
+  const list = Array.isArray(value) ? value.map(Number) : [];
+  if (list.length !== cols || !list.every((n) => Number.isFinite(n) && n > 0)) fail(`column_widths must be ${cols} numbers above 0, one per column.`);
+  return list;
+}
+
+const withWidths = (table: SlideTable, widths: number[], total: number): SlideTable => {
+  const sum = widths.reduce((a, b) => a + b, 0);
+  return { ...table, cols: table.cols.map((c, i) => ({ ...c, w: Math.max(24, (widths[i]! / sum) * total) })) };
+};
+
+/** Column widths that follow from the text: a column of names gets more room than one of figures. */
+const naturalWidths = (rows: string[][], cols: number): number[] =>
+  Array.from({ length: cols }, (_, c) => Math.max(7, Math.min(32, ...[Math.max(0, ...rows.map((r) => Math.max(0, ...words(r[c] ?? "").split("\n").map((l) => l.length))))])));
+
+/** Makes the text of a new table smaller until it ends above the bottom margin. */
+function fitTable(el: SlideElement, master: MasterSlide): SlideElement {
+  let next = settleTable(el, master);
+  const all: TableRange = { r1: 0, c1: 0, r2: el.table!.rows.length - 1, c2: el.table!.cols.length - 1 };
+  for (let size = 15; size >= 11 && next.y + next.h > 500; size--) {
+    const table = onCells(next, all, master, (cell) => styleBox(cell, { fontSize: size }));
+    next = settleTable({ ...next, table: { ...table, rows: table.rows.map((r) => ({ ...r, h: Math.min(r.h, size * 2) })) } }, master);
+  }
+  return next;
+}
+
 type Place = "left" | "right" | "center";
 const PLACES: Record<Place, string> = { left: "on the left", right: "on the right", center: "in the middle" };
+function placeArg(value: unknown): Place | null {
+  const said = String(value ?? "").toLowerCase().replace("centre", "center");
+  if (said && !(said in PLACES)) fail("place must be left, right or center.");
+  return said ? (said as Place) : null;
+}
 
 /** The space for a drawing below a slide's title: a half, the whole width, or with nothing named the empty text box. */
 function spaceOn(slide: SlideData, place: Place | null) {
@@ -267,6 +514,118 @@ function spaceOn(slide: SlideData, place: Place | null) {
   const under = title ? title.y + title.h + 20 : 40;
   const [y, bottom] = under <= 330 ? [under, 490] : [40, title!.y - 20];
   return { x: place === "right" ? 495 : 60, y, w: place === "left" || place === "right" ? 405 : 840, h: bottom - y };
+}
+
+/** The cell of a table that format_text works in, as a text box; null when the element is not a table. */
+function wordsCell(el: SlideElement, label: string, a: Record<string, unknown>, master: MasterSlide): SlideElement | null {
+  if (!el.table) return null;
+  if (a.row == null || a.column == null) fail(`${label} is a table: also give the row and column of the cell the words are in. To style whole cells, use format_table.`);
+  const r = lineArg(a.row, "row", el.table.rows.length, 1) - 1;
+  const c = lineArg(a.column, "column", el.table.cols.length, 1) - 1;
+  const span = tableSpans(el.table).owner[r]![c]!;
+  return tableLayout(el, master).cells.find((x) => x.r === span.r && x.c === span.c)!.el;
+}
+
+/* ------------------------- Diagrams and lines ------------------------- */
+
+const wordOf = (value: unknown): string => String(value ?? "").trim().toLowerCase();
+/** An element of a slide by the name it was given in this request. */
+const nameKey = (slideId: string, name: string) => `named ${slideId} ${name}`;
+
+/** The names a call gives to the elements it adds. */
+const namesIn = (call: AIToolCall): string[] =>
+  call.name === "add_element" ? [wordOf(call.arguments.name)]
+  : call.name === "add_diagram" && Array.isArray(call.arguments.boxes) ? call.arguments.boxes.map((b) => wordOf((b as Record<string, unknown> | null)?.name))
+  : [];
+
+const MAX_DIAGRAM = 24;
+
+function diagramArg(a: Record<string, unknown>): Diagram & { names: string[] } {
+  const list = Array.isArray(a.boxes) ? (a.boxes as Record<string, unknown>[]) : fail('boxes must be a list such as [{"name":"order","text":"Order comes in"}].');
+  if (!list.length) fail("boxes is empty.");
+  if (list.length > MAX_DIAGRAM) fail(`A diagram on a slide has at most ${MAX_DIAGRAM} boxes. Split it over several slides.`);
+  const names: string[] = [];
+  const boxes = list.map((b, i) => {
+    const text = optionalText(b?.text, `The text of box ${i + 1}`)?.trim() || fail(`Box ${i + 1} has no text.`);
+    const name = wordOf(b.name) || wordOf(text);
+    if (names.includes(name)) fail(`Two boxes are called "${name}". Give every box a name of its own.`);
+    names.push(name);
+    if (b.fill != null && (typeof b.fill !== "string" || (b.fill !== "none" && !COLOR.test(b.fill)))) fail("fill must be a hex colour such as #2b6cb0.");
+    return { text: text.slice(0, 200), choice: b.shape == null ? ("round" as const) : shapeArg(b.shape, "shape"), ...(b.fill ? { fill: b.fill as string } : {}) };
+  });
+  const joins = a.lines == null ? [] : Array.isArray(a.lines) ? (a.lines as Record<string, unknown>[]) : fail('lines must be a list such as [{"from":"order","to":"check"}].');
+  const lines = joins.map((l) => {
+    const [from, to] = [l?.from, l?.to].map((end) => {
+      const at = names.indexOf(wordOf(end));
+      return at >= 0 ? at : fail(`lines names a box "${String(end ?? "")}" that is not in boxes. The boxes are: ${names.join(", ")}.`);
+    }) as [number, number];
+    const label = optionalText(l.label, "label")?.trim().slice(0, 60);
+    return { from, to, ...(label ? { label } : {}) };
+  });
+  const way = wordOf(a.direction);
+  if (way && way !== "right" && way !== "down") fail('direction must be "right" or "down".');
+  return { boxes, lines, down: way === "down", arrows: a.arrows !== false, names };
+}
+
+/** What draw_line says about one end of a line: an element, by its label or its name, or a point on the slide. */
+interface EndArg {
+  /** Null lets go of what the end is attached to. */
+  on?: { id?: string; name?: string } | null;
+  side?: Side;
+  x?: number;
+  y?: number;
+}
+
+function endArg(a: Record<string, unknown>, which: "from" | "to", at: { slide: SlideData; n: number } | null): EndArg {
+  const [x, y] = (which === "from" ? ["x1", "y1"] : ["x2", "y2"]).map((key, i) => {
+    if (a[key] === undefined || a[key] === null) return undefined;
+    const v = Number(a[key]);
+    return Number.isFinite(v) ? clamp(Math.round(v), 0, i ? 540 : 960) : fail(`${key} must be a number.`);
+  });
+  const side = wordOf(a[`${which}_side`]);
+  if (side && !SIDES.includes(side as Side)) fail(`${which}_side must be top, right, bottom or left.`);
+  const said = wordOf(a[which]);
+  const label = at && /^e\d+$/.test(said) ? elementAt(at.slide, at.n, said) : null;
+  if (label && !canJoin(label.el)) fail(`${label.label} is a line; a line can only be attached to other elements.`);
+  return {
+    ...(!said ? {} : { on: said === "none" ? null : label ? { id: label.el.id } : { name: said } }),
+    ...(side ? { side: side as Side } : {}), ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }),
+  };
+}
+
+/** A line with its ends where draw_line says; what it does not say stays as it is, or is chosen to run clear of other elements. */
+function runLine(line: SlideElement, ends: { from: EndArg; to: EndArg }, slide: SlideData, inserted: Inserted): SlideElement | null {
+  const find = (id: string | undefined) => slide.elements.find((e) => e.id === id && canJoin(e));
+  const was = line.line ?? {};
+  const joins = (["from", "to"] as const).map((which) => {
+    const { on, side, x, y } = ends[which];
+    if (on) {
+      const el = find(on.id ?? inserted.get(nameKey(slide.id, on.name!)));
+      return el ? { el, side } : null;
+    }
+    // A point given for an end takes it off what it was attached to.
+    const el = on === null || x !== undefined || y !== undefined ? undefined : find(was[which]?.id);
+    return { el, side: el ? (side ?? was[which]!.side) : undefined };
+  });
+  const [from, to] = joins;
+  if (!from || !to || (from.el && from.el === to.el)) return null;
+  const now = lineEnds(line);
+  const point = { x1: ends.from.x ?? now.x1, y1: ends.from.y ?? now.y1, x2: ends.to.x ?? now.x2, y2: ends.to.y ?? now.y2 };
+  const nearest = (el: SlideElement, x: number, y: number): Side =>
+    SIDES.map((side) => ({ side, p: joinPoint(el, side) })).sort((a, b) => Math.hypot(a.p.x - x, a.p.y - y) - Math.hypot(b.p.x - x, b.p.y - y))[0]!.side;
+  let sides: { from?: Side; to?: Side } = {};
+  if (from.el && to.el) {
+    sides = was.route ? clearSides(from.el, to.el, { route: was.route, others: slide.elements.filter((e) => canJoin(e) && e !== from.el && e !== to.el) }) : facingSides(from.el, to.el);
+  } else if (from.el) sides = { from: nearest(from.el, point.x2, point.y2) };
+  else if (to.el) sides = { to: nearest(to.el, point.x1, point.y1) };
+  const a = from.el && { id: from.el.id, side: from.side ?? sides.from! };
+  const b = to.el && { id: to.el.id, side: to.side ?? sides.to! };
+  const { from: _from, to: _to, ...rest } = was;
+  const [p, q] = [a && joinPoint(from.el!, a.side), b && joinPoint(to.el!, b.side)];
+  return withEnds(
+    { ...line, line: { ...rest, ...(a ? { from: a } : {}), ...(b ? { to: b } : {}) } },
+    { x1: p?.x ?? point.x1, y1: p?.y ?? point.y1, x2: q?.x ?? point.x2, y2: q?.y ?? point.y2 },
+  );
 }
 
 function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): Step {
@@ -289,15 +648,14 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
         [anchor, where] = [at.slide.id, `after slide ${at.n}`];
       }
       return {
-        summary: `Add a ${layout} slide ${where}${title ? `: ${quote(title)}` : ""}`,
+        summary: `Add a ${layout} slide ${where}${title ? `: ${quote(words(title))}` : ""}`,
         needs: anchor === "end" || anchor === "start" ? [] : [{ slide: anchor }],
         run: (doc, inserted) => {
           let body = 0;
+          const contents = (role: SlideElement["role"]): TextPara[] =>
+            role === "title" || role === "subtitle" ? fromMarkdown((role === "title" ? title : subtitle) ?? "", { lists: false }) : pointsFrom(bodies[body++] ?? "");
           const elements = layoutElements(layout).map((el) =>
-            fitText({
-              ...el,
-              text: (el.role === "title" ? title : el.role === "subtitle" ? subtitle : bodies[body++]) ?? "",
-            }),
+            fitText(withParas(el, contents(el.role)), base.master),
           );
           const id = newId();
           const arr = slidesArray(doc);
@@ -307,7 +665,7 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
             const found = arr.toArray().findIndex((s) => s.get("id") === after);
             index = found < 0 ? arr.length : found + 1;
           }
-          arr.insert(index, [buildSlide({ id, layout, background: "", notes, elements })]);
+          arr.insert(index, [buildSlide(doc, { id, layout, background: "", notes, elements })]);
           inserted.set(anchor, id);
           let count = 1;
           while (inserted.has(`new ${count}`)) count++;
@@ -321,19 +679,79 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const { el, label } = elementAt(slide, n, a.element);
       const patch = stylePatch(a);
       if (!Object.keys(patch).length) fail("Nothing to change: pass at least one field besides slide and element.");
-      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.bold !== undefined || "underline" in patch || "strike" in patch)) {
+      if (patch.type && !isShape(el)) fail(`${label} is a ${kind(el)}; only a shape can be turned into another shape.`);
+      if (el.type === "line") {
+        if (Object.keys(patch).some((k) => !["x", "y", "stroke", "strokeWidth", "dash"].includes(k))) {
+          fail(`${label} is a line: only its position, stroke, stroke_width and dash change here. Change its ends, its route and its arrow heads with draw_line; a line has no text, fill or rotation.`);
+        }
+        if (("x" in patch || "y" in patch) && (el.line?.from || el.line?.to)) fail(`${label} is attached to other elements and follows them. Move those, or change its ends with draw_line.`);
+        if (isNoColor(patch.stroke)) delete patch.stroke;
+      }
+      if (el.table) {
+        if (patch.text !== undefined || patch.list !== undefined) fail(`${label} is a table: write its cells with set_table_cells.`);
+        const other = Object.keys(patch).filter((k) => !["x", "y", "w", "h", "stroke"].includes(k));
+        if (other.length) fail(`${label} is a table: only x, y, w, h and stroke (the colour of its lines) change here. Use format_table for the look of its cells; a table cannot be turned.`);
+        return {
+          summary: `Slide ${n}, ${label} (table): ${describePatch(patch)}`,
+          needs: [{ slide: slide.id, element: el.id }],
+          run: (doc) => {
+            const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
+            if (!now?.table) return;
+            const sized = "w" in patch || "h" in patch ? resizeTable(now, clamp(patch.w ?? now.w, 40, 960), clamp(patch.h ?? now.h, 20, 540), base.master) : now;
+            const moved = { ...sized, x: patch.x ?? now.x, y: patch.y ?? now.y, ...("stroke" in patch ? { stroke: patch.stroke } : {}) };
+            putElements(doc, slide.id, [clean({ ...moved, ...("x" in patch || "y" in patch ? { x: clamp(moved.x, 0, Math.max(0, 960 - moved.w)), y: clamp(moved.y, 0, Math.max(0, 540 - moved.h)) } : {}) })]);
+          },
+        };
+      }
+      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.valign || patch.bold !== undefined || patch.list !== undefined || "font" in patch || "underline" in patch || "strike" in patch)) {
         fail(`${label} is ${el.type === "image" ? "an image" : `a ${el.type} element`} and has no text; only its position and size can change.`);
       }
       return {
-        summary: `Slide ${n}, ${label} (${kind(el)}): ${describePatch(patch)}`,
+        summary: `Slide ${n}, ${label} (${kind(el)}): ${describePatch(patch, el.type === "line")}`,
         needs: [{ slide: slide.id, element: el.id }],
         run: (doc) => {
           const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
           if (!now) return;
-          const next = { ...now, ...patch };
+          const next = withBorder(edited(now, patch), patch, base.master);
+          if (next.type === "line") {
+            putElements(doc, slide.id, [clean({ ...next, x: clamp(next.x, 0, 960 - next.w), y: clamp(next.y, 0, 540 - next.h) })]);
+            return;
+          }
           // Only a change of place or size is fitted to the slide; a turn or a restyle leaves the box where it is.
           const boxed = ["x", "y", "w", "h"].some((k) => k in patch);
           putElements(doc, slide.id, [clean(boxed ? { ...next, ...clampBox(next) } : next)]);
+        },
+      };
+    }
+    case "format_text": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label } = elementAt(slide, n, a.element);
+      if (!hasText(el) && !el.table) fail(`${label} has no text.`);
+      const cell = wordsCell(el, label, a, base.master);
+      const boxId = cell?.id ?? el.id;
+      const said = typeof a.words === "string" ? a.words.trim() : "";
+      if (!said) fail("words is required: the exact words to format, as they are on the slide.");
+      const { text: _text, list: _list, align: _align, ...patch } = stylePatch({ ...a, x: undefined, y: undefined, w: undefined, h: undefined, fill: undefined, stroke: undefined, rotation: undefined });
+      const look: TextStyle & { link?: string | null } = patch;
+      // Taking bold and the like away has to be said on words in a box that has it.
+      if (a.underline === false) look.underline = false;
+      if (a.strikethrough === false) look.strike = false;
+      if (a.link !== undefined && a.link !== null) {
+        const link = String(a.link).trim();
+        look.link = !link || link.toLowerCase() === "none" ? null : (asLink(link) ?? fail("link must be a web address, an email address, or \"none\" to remove it."));
+      }
+      if (!Object.keys(look).length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, color, font_size, font or link.");
+      const nth = a.occurrence === undefined || a.occurrence === null ? undefined : Number(a.occurrence);
+      if (nth !== undefined && (!Number.isInteger(nth) || nth < 1)) fail("occurrence must be 1 for the first place the words appear, 2 for the second, and so on.");
+      const how = [...lookWords(look), "font" in look && !look.font ? "theme font" : "", look.link ? `link to ${look.link}` : look.link === null ? "no link" : ""].filter(Boolean);
+      return {
+        summary: `Slide ${n}, ${label} (${kind(el)}${cell ? `, row ${Number(a.row)} column ${Number(a.column)}` : ""}): ${quote(said)} ${how.join(", ")}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const live = liveSlide(doc, slide.id);
+          const now = live && boxById(live, boxId, base.master);
+          const done = now && styleWords(now, said, look, nth);
+          if (done) putBoxes(doc, slide.id, [clean(done.el)]);
         },
       };
     }
@@ -341,8 +759,11 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const fresh = newSlide(base, a);
       const n = fresh ? Number(a.slide) : slideAt(base, a.slide).n;
       const slideId = (inserted: Inserted) => (fresh ? (inserted.get(`new ${fresh}`) ?? "") : base.slides[n - 1]!.id);
-      const type = a.type === "text" || a.type === "rect" || a.type === "ellipse" || a.type === "image" ? a.type : fail('type must be "text", "rect", "ellipse" or "image".');
-      const patch = stylePatch(a);
+      const said = wordOf(a.type);
+      const look: Pick<SlideElement, "type" | "shape"> = said === "text" || said === "image" ? { type: said } : shapeFields(shapeArg(a.type, "type"));
+      const { type } = look;
+      const patch = stylePatch({ ...a, shape: undefined });
+      const name = wordOf(a.name);
       if (type === "image") {
         const src = typeof a.src === "string" ? a.src.trim() : "";
         // Only a picture this deck already uses. An address from anywhere else could carry the deck's text away in it
@@ -356,14 +777,241 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       if (type === "text" && !patch.text?.trim()) fail("A text box needs text.");
       const box = clampBox({ x: patch.x!, y: patch.y!, w: patch.w!, h: patch.h! });
       return {
-        summary: `Slide ${n}: add a ${type === "rect" ? "rectangle" : type === "text" ? "text box" : type === "image" ? `picture (${quote(patch.src ?? "", 60)})` : "ellipse"} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(patch.text)}` : ""}`,
+        summary: `Slide ${n}: add a ${type === "text" ? "text box" : type === "image" ? `picture (${quote(patch.src ?? "", 60)})` : kind({ ...look } as SlideElement)} at x=${box.x} y=${box.y} (${box.w}×${box.h})${patch.text ? ` with ${quote(words(patch.text))}` : ""}`,
         needs: fresh ? [] : [{ slide: slideId(new Map()) }],
         run: (doc, inserted) => {
           const now = liveSlide(doc, slideId(inserted));
           if (!now) return;
           // Text put where a new slide's empty text box is takes its place.
           if (fresh && type === "text") clearCovered(doc, now, box);
-          putElements(doc, now.id, [clean({ ...patch, ...box, id: newId(), type, z: nextZ(now) })]);
+          const el = edited({ ...box, id: newId(), ...look, z: nextZ(now) }, { ...patch, ...box });
+          if (name) inserted.set(nameKey(now.id, name), el.id);
+          putElements(doc, now.id, [clean(withBorder(el, patch, base.master))]);
+        },
+      };
+    }
+    case "add_diagram": {
+      const said = diagramArg(a);
+      const place = placeArg(a.place);
+      const fresh = newSlide(base, a);
+      const at = fresh ? null : slideAt(base, a.slide);
+      const { boxes, lines, names } = said;
+      return {
+        summary: `Slide ${at?.n ?? Number(a.slide)}: add a diagram of ${boxes.length} ${boxes.length === 1 ? "box" : "boxes"}${place ? ` ${PLACES[place]}` : ""}: ${quote(boxes.map((b) => words(b.text)).join(lines.length ? " → " : ", "), 90)}`,
+        needs: at ? [{ slide: at.slide.id }] : [],
+        run: (doc, inserted) => {
+          const now = liveSlide(doc, at?.slide.id ?? inserted.get(`new ${fresh}`) ?? "");
+          if (!now) return;
+          const space = spaceOn(now, place);
+          const made = diagramElements(said, space, nextZ(now), base.master) ??
+            fail(`The diagram does not fit${place && place !== "center" ? " in half a slide" : ""}: ${boxes.length} boxes would be too small to read. Use fewer boxes, at most 6 after each other, or split it over several slides.`);
+          clearCovered(doc, now, space);
+          names.forEach((name, i) => inserted.set(nameKey(now.id, name), made[i]!.id));
+          putElements(doc, now.id, made);
+        },
+      };
+    }
+    case "draw_line": {
+      const fresh = newSlide(base, a);
+      const at = fresh ? null : slideAt(base, a.slide);
+      const n = at?.n ?? Number(a.slide);
+      const old = a.element == null || a.element === "" ? null : at ? elementAt(at.slide, n, a.element) : fail("A line on a slide added in this request cannot be changed further; draw it as it should be.");
+      if (old && old.el.type !== "line") fail(`${old.label} is a ${kind(old.el)}, not a line. To draw a line from or to it, use from and to and leave element out.`);
+      const ends = { from: endArg(a, "from", at), to: endArg(a, "to", at) };
+      const { stroke, strokeWidth, dash: _dash } = stylePatch({ stroke: a.stroke, stroke_width: a.stroke_width, dash: a.dash });
+      const look: Partial<SlideElement> = {
+        ...(a.stroke == null ? {} : { stroke: isNoColor(stroke) ? undefined : stroke }), ...(strokeWidth ? { strokeWidth } : {}), ...(a.dash == null ? {} : { dash: _dash }),
+      };
+      const route = wordOf(a.route);
+      if (route && !["straight", "angled", "curved"].includes(route)) fail('route must be "straight", "angled" or "curved".');
+      const caps: Pick<SlideLine, "start" | "end"> = {};
+      for (const key of ["start", "end"] as const) {
+        const cap = wordOf(a[key]);
+        if (cap && !["none", "arrow", "dot"].includes(cap)) fail(`${key} must be "none", "arrow" or "dot".`);
+        if (cap) caps[key] = cap === "none" ? undefined : (cap as LineEnd);
+      }
+      if (!old) {
+        for (const [which, end] of Object.entries(ends)) {
+          if (!end.on && (end.x === undefined || end.y === undefined)) fail(`Say where the line ${which === "from" ? "starts: from, or x1 and y1" : "ends: to, or x2 and y2"}.`);
+        }
+        // A line between two things usually points at the second.
+        if (!("end" in caps) && ends.from.on && ends.to.on) caps.end = "arrow";
+      } else if (!Object.keys(ends.from).length && !Object.keys(ends.to).length && !Object.keys(look).length && !route && !Object.keys(caps).length) {
+        fail("Nothing to change: say what should be different about the line.");
+      }
+      const same = (["id", "name"] as const).some((k) => ends.from.on?.[k] && ends.from.on[k] === ends.to.on?.[k]);
+      if (same) fail("A line cannot start and end at the same element.");
+      const change = (el: SlideElement): SlideElement => ({
+        ...el, ...look, line: { ...el.line, ...(route ? { route: route === "angled" ? "elbow" : route === "curved" ? "curved" : undefined } : {}), ...caps },
+      });
+      const end = (e: EndArg, given: unknown) => (e.on ? (e.on.id ? wordOf(given) : quote(wordOf(given))) : e.on === null ? "nothing" : `(${e.x ?? "same"}, ${e.y ?? "same"})`);
+      const how = [
+        route, caps.start ? `${caps.start} at its start` : "", "start" in caps && !caps.start && old ? "nothing at its start" : "",
+        caps.end === "dot" || (old && caps.end) ? `${caps.end} at its end` : "", "end" in caps && !caps.end && old ? "nothing at its end" : "",
+        look.stroke ? `colour ${look.stroke}` : "", look.strokeWidth ? `${look.strokeWidth} px thick` : "", "dash" in look ? (look.dash ? DASHED[look.dash] : "solid") : "",
+      ].filter(Boolean).join(", ");
+      const moved = [
+        !old || Object.keys(ends.from).length ? `from ${!Object.keys(ends.from).length || (!ends.from.on && ends.from.side) ? "the same place" : end(ends.from, a.from)}` : "",
+        !old || Object.keys(ends.to).length ? `to ${!Object.keys(ends.to).length || (!ends.to.on && ends.to.side) ? "the same place" : end(ends.to, a.to)}` : "",
+      ].filter(Boolean).join(" ");
+      return {
+        summary: `Slide ${n}${old ? `, ${old.label} (${kind(old.el)}): ${[moved, how].filter(Boolean).join(", ")}` : `: draw ${caps.end === "arrow" || caps.start === "arrow" ? "an arrow" : "a line"} ${moved}${how ? ` (${how})` : ""}`}`,
+        needs: [...(at ? [{ slide: at.slide.id, element: old?.el.id }] : []), ...[ends.from, ends.to].flatMap((e) => (at && e.on?.id ? [{ slide: at.slide.id, element: e.on.id }] : []))],
+        run: (doc, inserted) => {
+          const now = liveSlide(doc, at?.slide.id ?? inserted.get(`new ${fresh}`) ?? "");
+          const line = old ? now?.elements.find((e) => e.id === old.el.id) : { id: newId(), type: "line" as const, x: 0, y: 0, w: 0, h: 0, z: now ? nextZ(now) : 0 };
+          const next = now && line && runLine(change(line), ends, now, inserted);
+          if (next) putElements(doc, now.id, [clean({ ...next, line: clean(next.line!) })]);
+        },
+      };
+    }
+    case "add_table": {
+      const rows = rowsArg(a.rows, "rows");
+      const cols = Math.max(...rows.map((r) => r.length));
+      if (!cols) fail("rows has no cells.");
+      if (cols > MAX_TABLE_COLS || rows.length > MAX_TABLE_ROWS) fail(`A table on a slide has at most ${MAX_TABLE_COLS} columns and ${MAX_TABLE_ROWS} rows. Split it over several slides.`);
+      const widths = widthsArg(a.column_widths, cols) ?? naturalWidths(rows, cols);
+      const patch = stylePatch({ x: a.x, y: a.y, w: a.w });
+      const fresh = newSlide(base, a);
+      const at = fresh ? null : slideAt(base, a.slide);
+      const n = at?.n ?? Number(a.slide);
+      const first = quote(rows[0]!.map(words).filter(Boolean).join(", "));
+      return {
+        summary: `Slide ${n}: add a table of ${rows.length} ${rows.length === 1 ? "row" : "rows"} and ${cols} ${cols === 1 ? "column" : "columns"}${first === '""' ? "" : `: ${first}`}`,
+        needs: at ? [{ slide: at.slide.id }] : [],
+        run: (doc, inserted) => {
+          const now = liveSlide(doc, at?.slide.id ?? inserted.get(`new ${fresh}`) ?? "");
+          if (!now) return;
+          const space = spaceOn(now, null);
+          const w = clamp(patch.w ?? (patch.x === undefined ? space.w : 960 - 40 - patch.x), 60, 960);
+          const x = clamp(patch.x ?? space.x, 0, 960 - w);
+          const table = tableOf(rows.map((row) => Array.from({ length: cols }, (_, c) => fromMarkdown(row[c] ?? ""))), w, {
+            ...(a.header_row === false ? {} : { header: true }), ...(a.shaded_rows === true ? { banded: true } : {}),
+          });
+          const el = fitTable({ id: newId(), type: "table", x, y: clamp(patch.y ?? space.y, 0, 500), w, h: 0, z: nextZ(now), table: withWidths(table, widths, w) }, base.master);
+          clearCovered(doc, now, el);
+          putElements(doc, now.id, [clean(el)]);
+        },
+      };
+    }
+    case "set_table_cells": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label, table } = tableAt(slide, n, a.element);
+      const rows = rowsArg(a.rows, "rows");
+      const r = lineArg(a.row, "row", table.rows.length, 1) - 1;
+      const c = lineArg(a.column, "column", table.cols.length, 1) - 1;
+      const wide = Math.max(...rows.map((row) => row.length));
+      if (r + rows.length > table.rows.length || c + wide > table.cols.length) {
+        fail(`${label} has ${table.rows.length} rows and ${table.cols.length} columns, so this text does not fit from row ${r + 1}, column ${c + 1}. Add rows or columns with change_table, which also takes their text.`);
+      }
+      const { owner } = tableSpans(table);
+      rows.forEach((row, y) => row.forEach((text, x) => {
+        const span = owner[r + y]![c + x]!;
+        if (text.trim() && (span.r !== r + y || span.c !== c + x)) fail(`Row ${r + y + 1}, column ${c + x + 1} is covered by the merged cell at row ${span.r + 1}, column ${span.c + 1}. Write the text there, or split the cells with format_table.`);
+      }));
+      const one = rows.length === 1 && wide === 1;
+      return {
+        summary: `Slide ${n}, ${label} (table): ${one ? `row ${r + 1}, column ${c + 1} to ${quote(words(rows[0]![0]!))}` : `write ${rows.flat().length} cells from row ${r + 1}, column ${c + 1}: ${quote(rows.flat().map(words).filter(Boolean).join(", "))}`}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const live = liveSlide(doc, slide.id);
+          if (!live) return;
+          putBoxes(doc, slide.id, rows.flatMap((row, y) => row.flatMap((text, x) => {
+            const cell = boxById(live, `${el.id}/${table.rows[r + y]!.id}/${table.cols[c + x]!.id}`, base.master);
+            return cell ? [rewrite(cell, text)] : [];
+          })));
+        },
+      };
+    }
+    case "change_table": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label, table } = tableAt(slide, n, a.element);
+      const [act, line] = (["add_rows", "add_columns", "delete_rows", "delete_columns"].includes(String(a.change)) ? String(a.change) : fail("change must be add_rows, add_columns, delete_rows or delete_columns.")).split("_") as ["add" | "delete", "rows" | "columns"];
+      const lines = line === "rows" ? table.rows : table.cols;
+      const cells = a.cells === undefined || a.cells === null || act === "delete" ? null : rowsArg(a.cells, "cells");
+      const count = a.count === undefined || a.count === null ? (cells?.length ?? 1) : Number(a.count);
+      if (!Number.isInteger(count) || count < 1) fail("count must be 1 or more.");
+      if (cells && cells.length > count) fail(`cells has ${cells.length} lists for ${count} new ${line}.`);
+      const what = (k: number) => (k === 1 ? line.slice(0, -1) : line);
+      const needs = [{ slide: slide.id, element: el.id }];
+      const change = (run: (now: SlideElement) => SlideTable) => (doc: Y.Doc) => {
+        const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
+        if (now?.table) putElements(doc, slide.id, [clean({ ...now, table: run(now) })]);
+      };
+      const index = (now: SlideTable, id: string) => (line === "rows" ? now.rows : now.cols).findIndex((x) => x.id === id);
+      if (act === "delete") {
+        if (a.at === undefined || a.at === null) fail(`at is required: the number of the first ${what(1)} to delete.`);
+        const from = lineArg(a.at, "at", lines.length, 1) - 1;
+        if (from + count > lines.length) fail(`${label} has only ${lines.length} ${line}.`);
+        if (count >= lines.length) fail(`A table keeps at least one ${what(1)}. Use delete_element to remove the whole table.`);
+        const ids = lines.slice(from, from + count).map((x) => x.id);
+        return {
+          summary: `Slide ${n}, ${label} (table): delete ${what(count)} ${from + 1}${count > 1 ? ` to ${from + count}` : ""}`,
+          needs,
+          run: change((now) => ids.reduce((t, id) => {
+            const i = index(t, id);
+            return i < 0 ? t : line === "rows" ? deleteRows(t, i, i) : deleteCols(t, i, i);
+          }, now.table!)),
+        };
+      }
+      const max = line === "rows" ? MAX_TABLE_ROWS : MAX_TABLE_COLS;
+      if (lines.length + count > max) fail(`A table on a slide has at most ${max} ${line}.`);
+      const across = line === "rows" ? table.cols.length : table.rows.length;
+      if (cells?.some((list) => list.length > across)) fail(`Each new ${what(1)} has ${across} cells in this table; cells has more.`);
+      const at = lineArg(a.at, "at", lines.length + 1, lines.length + 1) - 1;
+      const before = lines[at]?.id;
+      return {
+        summary: `Slide ${n}, ${label} (table): add ${count} ${what(count)} ${before ? `before ${what(1)} ${at + 1}` : "at the end"}${cells ? `: ${quote(cells.flat().map(words).filter(Boolean).join(", "))}` : ""}`,
+        needs,
+        run: change((now) => {
+          const t = now.table!;
+          const size = line === "rows" ? t.rows.length : t.cols.length;
+          const found = before ? index(t, before) : -1;
+          const i = found < 0 ? size : found;
+          // New ones look like the one before them, or like the one after when they come first or right below a heading.
+          const like = i === 0 || (i === 1 && line === "rows" && t.header && size > 1) ? Math.min(i, size - 1) : i - 1;
+          const longer = line === "rows" ? insertRows(t, i, count, like) : insertCols(t, i, count, like);
+          if (!cells) return longer;
+          const range = line === "rows" ? { r1: i, r2: i + count - 1, c1: 0, c2: t.cols.length - 1 } : { r1: 0, r2: t.rows.length - 1, c1: i, c2: i + count - 1 };
+          // The text is given for the rows and columns the table had, some of which an earlier step may have taken out.
+          const place = (list: { id: string }[], had: { id: string }[], k: number) => had.findIndex((x) => x.id === list[k]!.id);
+          return onCells({ ...now, table: longer }, range, base.master, (cell, r, c) => {
+            const text = line === "rows" ? cells[r - i]?.[place(longer.cols, table.cols, c)] : cells[c - i]?.[place(longer.rows, table.rows, r)];
+            return text ? rewrite(cell, text) : cell;
+          });
+        }),
+      };
+    }
+    case "format_table": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label, table } = tableAt(slide, n, a.element);
+      const range = rangeArg(a, table);
+      const { font_size, bold, italic, underline, strikethrough, align, vertical_align, color, font } = a;
+      const patch = stylePatch({ font_size, bold, italic, underline, strikethrough, align, vertical_align, color, font, fill: a.cell_color });
+      const widths = widthsArg(a.column_widths, table.cols.length);
+      const header = typeof a.header_row === "boolean" ? a.header_row : undefined;
+      const banded = typeof a.shaded_rows === "boolean" ? a.shaded_rows : undefined;
+      const merge = typeof a.merge === "boolean" ? a.merge : undefined;
+      const chosen = spansIn(table, tableRange(table, { r: range.r1, c: range.c1 }, { r: range.r2, c: range.c2 }));
+      if (merge && chosen.length < 2) fail("Merging needs two or more cells: give first_row, last_row, first_column and last_column.");
+      if (merge && chosen.length === tableSpans(table).spans.length) fail("That would merge the whole table into one cell. Give the rows and columns to merge.");
+      const cells = [describePatch(patch), merge ? "merge into one cell" : merge === false ? "split merged cells" : ""].filter(Boolean);
+      const whole = [
+        header === undefined ? "" : header ? "first row as heading" : "no heading row", banded === undefined ? "" : banded ? "shaded rows" : "no shaded rows", widths ? `column widths ${widths.join(" : ")}` : "",
+      ].filter(Boolean);
+      if (!cells.length && !whole.length) fail("Nothing to change: pass at least one field besides slide and element.");
+      return {
+        summary: `Slide ${n}, ${label} (table): ${[...whole, ...(cells.length ? [`${rangeWords(table, range)}: ${cells.join(", ")}`] : [])].join("; ")}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
+          if (!now?.table) return;
+          let next: SlideTable = { ...now.table, ...(header === undefined ? {} : { header }), ...(banded === undefined ? {} : { banded }) };
+          if (widths && next.cols.length === widths.length) next = withWidths(next, widths, now.w);
+          const here = liveRange(table, next, range);
+          if (here && merge !== undefined) next = merge ? mergeTable(next, here) : splitTable(next, here);
+          if (here && Object.keys(patch).length) next = onCells({ ...now, table: next }, here, base.master, (cell) => styleBox(cell, patch));
+          putElements(doc, slide.id, [clean({ ...now, table: next })]);
         },
       };
     }
@@ -374,9 +1022,7 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const sides = (["x", "y", "w", "h"] as const).filter(given);
       const patch = stylePatch({ x: a.x, y: a.y, w: a.w, h: a.h });
       if ((patch.w ?? 10) < 10 || (patch.h ?? 10) < 10) fail("w and h must be at least 10.");
-      const said = String(a.place ?? "").toLowerCase().replace("centre", "center");
-      if (said && !(said in PLACES)) fail("place must be left, right or center.");
-      const place = said ? (said as Place) : null;
+      const place = placeArg(a.place);
       const space = (on: SlideData, or?: SlideElement) => {
         const from = or && !place ? or : spaceOn(on, place);
         const box = sides.length === 4 || (or && !place) ? { x: patch.x ?? from.x, y: patch.y ?? from.y, w: patch.w ?? from.w, h: patch.h ?? from.h } : from;
@@ -481,6 +1127,8 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const names = Array.isArray(a.elements) ? a.elements : fail("elements must be a list of element labels.");
       if (!names.length) fail("elements is empty.");
       const picked = names.map((name) => elementAt(slide, n, name));
+      const tied = picked.filter((p) => p.el.line?.from || p.el.line?.to);
+      if (tied.length === picked.length) fail(`${tied.map((p) => p.label).join(" and ")} ${tied.length === 1 ? "is a line" : "are lines"} attached to other elements and will follow them; arrange those instead.`);
       const ids = [...new Set(picked.map((p) => p.el.id))];
       const how = ({ spread_horizontally: "spread-h", spread_vertically: "spread-v" } as Record<string, Arrange>)[String(a.how)] ??
         (["left", "center", "right", "top", "middle", "bottom"].includes(String(a.how)) ? (String(a.how) as Arrange) : fail("how must be left, center, right, top, middle, bottom, spread_horizontally or spread_vertically."));
@@ -551,10 +1199,8 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
         summary: `Delete slide ${n}`,
         needs: [{ slide: slide.id }],
         run: (doc) => {
-          const arr = slidesArray(doc);
-          const index = arr.toArray().findIndex((s) => s.get("id") === slide.id);
           // A deck keeps at least one slide.
-          if (index >= 0 && arr.length > 1) arr.delete(index, 1);
+          if (slidesArray(doc).length > 1) deleteSlide(doc, slide.id);
         },
       };
     }
@@ -570,6 +1216,19 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     return { slides: s.slides, master: s.master, current: Math.max(0, s.slides.findIndex((x) => x.id === s.currentId)) };
   };
   let base = snapshot();
+  /** The slides as the edits would leave them. They run on a private copy of the deck; the real one is untouched. */
+  const tryOut = (calls: AIToolCall[]): { before: SlideData[]; after: SlideData[] } => {
+    const copy = new Y.Doc();
+    Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+    const before = readSlides(copy);
+    const inserted: Inserted = new Map();
+    copy.transact(() => {
+      for (const call of calls) plan(base, call).run(copy, inserted);
+    });
+    const after = readSlides(copy);
+    copy.destroy();
+    return { before, after };
+  };
 
   return {
     getInput: () => {
@@ -583,6 +1242,8 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
       };
       const selected = current?.elements.flatMap((el, i) => (s.selection.includes(el.id) ? [`e${i + 1}`] : [])) ?? [];
       if (selected.length) meta["selected on the current slide"] = selected.join(", ");
+      const marked = current?.elements.find((el) => el.table && s.selection.length === 1 && s.selection[0] === el.id)?.table;
+      if (marked && s.range) meta["selected cells of that table"] = rangeWords(marked, s.range);
       return { context: outline(base), meta };
     },
     getImages: async () => {
@@ -595,14 +1256,57 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     validate: (calls) => {
       const added = calls.filter((c) => c.name === "add_slide").length;
       const last = calls.at(-1);
-      if ((last?.name !== "add_drawing" && last?.name !== "add_element") || newSlide(base, last.arguments) <= added) return;
+      if (last?.name === "format_text") {
+        // The words may be ones an earlier step of this request writes, so the element is looked up as that leaves it.
+        const { slide, n } = slideAt(base, last.arguments.slide);
+        const { el, label } = elementAt(slide, n, last.arguments.element);
+        const then = tryOut(calls.slice(0, -1)).after.find((s) => s.id === slide.id);
+        const cell = wordsCell(el, label, last.arguments, base.master);
+        const now = then && boxById(then, cell?.id ?? el.id, base.master);
+        if (cell && !now) fail(`An earlier step merges or deletes row ${Number(last.arguments.row)}, column ${Number(last.arguments.column)} of ${label}. Format the words before that step, or leave it out.`);
+        const said = String(last.arguments.words ?? "").trim();
+        const nth = last.arguments.occurrence == null ? undefined : Number(last.arguments.occurrence);
+        if (now && said && !styleWords(now, said, {}, nth)) {
+          fail(`${label} on slide ${n} does not have ${quote(said, 80)}${nth ? ` ${nth} times` : " on one line"}. It says: ${JSON.stringify((now.text ?? "").slice(0, 1500))}. Give the words as they are there.`);
+        }
+        return;
+      }
+      if (last && ["add_table", "change_table", "set_table_cells"].includes(last.name) && newSlide(base, last.arguments) <= added) {
+        // Rows grow with their text, so only trying it tells whether the table still fits.
+        const before = tryOut(calls.slice(0, -1)).after.flatMap((s) => s.elements);
+        const low = tryOut(calls).after.flatMap((s) => s.elements).find((e) => e.table && e.y + e.h > 540 && !before.some((b) => b.id === e.id && b.y + b.h >= e.y + e.h));
+        if (low) fail(`The table would be ${low.h} pixels high and run off the bottom of the slide, which is 540 high. Use fewer rows or shorter text, move the table up first, or split it over several slides.`);
+        return;
+      }
+      if (last?.name === "draw_line" && newSlide(base, last.arguments) <= added) {
+        const slide = Number(last.arguments.slide);
+        const names = calls.slice(0, -1).filter((c) => Number(c.arguments.slide) === slide).flatMap(namesIn).filter(Boolean);
+        for (const which of ["from", "to"]) {
+          const said = wordOf(last.arguments[which]);
+          if (!said || said === "none" || names.includes(said) || (slide <= base.slides.length && /^e\d+$/.test(said))) continue;
+          fail(`Slide ${slide} has nothing called "${said}". Use ${slide <= base.slides.length ? "an element label such as e2, or " : ""}${names.length ? `one of the names given in this request: ${names.join(", ")}` : "a name you gave to an element with add_element or add_diagram before this call"}.`);
+        }
+        return;
+      }
+      if (last?.name === "add_diagram" && newSlide(base, last.arguments) <= added) {
+        const before = tryOut(calls.slice(0, -1)).after;
+        for (const slide of tryOut(calls).after) {
+          const was = before.find((s) => s.id === slide.id)?.elements ?? [];
+          const made = slide.elements.filter((e) => canJoin(e) && !was.some((b) => b.id === e.id));
+          const under = slide.elements.find((e) => was.some((b) => b.id === e.id) && ((e.type === "text" && e.text?.trim()) || e.table || e.type === "image") &&
+            made.some((m) => Math.min(e.x + e.w, m.x + m.w) - Math.max(e.x, m.x) > 10 && Math.min(e.y + e.h, m.y + m.h) - Math.max(e.y, m.y) > 10));
+          if (under) fail(`The diagram would cover the ${kind(under)}${under.text ? ` ${quote(under.text)}` : ""}. Put it on a slide of its own, or first move or narrow that to one half of the slide with update_element and give the other half as place.`);
+        }
+        return;
+      }
+      if (!last || !ADDERS.includes(last.name) || newSlide(base, last.arguments) <= added) return;
       const count = base.slides.length;
       fail(`There is no slide ${String(last.arguments.slide)}. The deck has slides 1 to ${count}${added ? `, and the ${added === 1 ? "slide" : "slides"} you added ${added === 1 ? "is" : "are"} ${Array.from({ length: added }, (_, i) => count + i + 1).join(", ")}` : "; call add_slide first to draw on a new one"}.`);
     },
     recorded: (calls) => {
       if (calls.at(-1)?.name !== "add_slide") return "";
       const n = base.slides.length + calls.filter((c) => c.name === "add_slide").length;
-      return `This new slide is slide ${n} for add_drawing and add_element.`;
+      return `This new slide is slide ${n} for ${ON_NEW_SLIDES}.`;
     },
     read: (call) => {
       if (call.name === "read_drawing") {
@@ -615,16 +1319,7 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     },
     describe: (call) => plan(base, call).summary,
     preview: (calls) => {
-      // The edits run on a private copy of the deck; the real one is untouched.
-      const copy = new Y.Doc();
-      Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
-      const before = readSlides(copy);
-      const inserted: Inserted = new Map();
-      copy.transact(() => {
-        for (const call of calls) plan(base, call).run(copy, inserted);
-      });
-      const after = readSlides(copy);
-      copy.destroy();
+      const { before, after } = tryOut(calls);
       const same = (a: SlideData, b: SlideData) => JSON.stringify(a) === JSON.stringify(b);
       const changes: SlideChange[] = [];
       after.forEach((slide, i) => {

@@ -1,18 +1,19 @@
 "use client";
 import * as React from "react";
 import { Film, ImageIcon, Music } from "lucide-react";
-import { SLIDE_H, SLIDE_W, type MasterSlide, type SlideElement } from "@gleamsuite/core";
+import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, shapeOf, shapePath, type MasterSlide, type SlideElement } from "@gleamsuite/core";
+import { RichText } from "./RichText";
 import {
-  LINE_HEIGHT,
   TEXT_PAD_X,
   TEXT_PAD_Y,
   hasText,
-  isNoColor,
-  isShape,
   resolveFill,
-  resolveText,
+  resolveStroke,
+  textPads,
+  verticalAlign,
   type SlideData,
 } from "./model";
+import { tableLayout } from "./tableLayout";
 
 export interface SlideViewProps {
   slide: SlideData;
@@ -28,22 +29,8 @@ export interface SlideViewProps {
   playableId?: string | null;
   /** Element whose text is being edited in place and is therefore not drawn. */
   hideTextId?: string | null;
-}
-
-export function textCss(el: SlideElement, master: MasterSlide): React.CSSProperties {
-  const t = resolveText(el, master);
-  return {
-    color: t.color,
-    fontFamily: t.fontFamily,
-    fontSize: t.fontSize,
-    fontWeight: t.bold ? 700 : 400,
-    fontStyle: t.italic ? "italic" : "normal",
-    textDecoration: [t.underline && "underline", t.strike && "line-through"].filter(Boolean).join(" ") || undefined,
-    textAlign: t.align,
-    lineHeight: LINE_HEIGHT,
-    whiteSpace: "pre-wrap",
-    overflowWrap: "break-word",
-  };
+  /** Lets the viewer open links in the text. Off for thumbnails and while editing. */
+  links?: boolean;
 }
 
 export function boxCss(el: SlideElement): React.CSSProperties {
@@ -55,6 +42,61 @@ export function boxCss(el: SlideElement): React.CSSProperties {
     height: el.h,
     transform: el.rotation ? `rotate(${el.rotation}deg)` : undefined,
   };
+}
+
+/** Where the text of a box sits in it, for a column of flex items. */
+export const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
+
+function TableView({ el, master, hideTextId, links }: { el: SlideElement; master: MasterSlide; hideTextId?: string | null; links?: boolean }) {
+  const { cells, line } = tableLayout(el, master);
+  return (
+    <div role="table" style={{ ...boxCss(el), transform: undefined }}>
+      {cells.map((cell) => (
+        <div
+          key={cell.el.id}
+          role="cell"
+          style={{
+            position: "absolute", left: cell.el.x - el.x, top: cell.el.y - el.y, width: cell.el.w, height: cell.el.h,
+            display: "flex", flexDirection: "column", justifyContent: JUSTIFY[verticalAlign(cell.el)],
+            padding: `${TEXT_PAD_Y}px ${TEXT_PAD_X}px`, boxSizing: "border-box", background: cell.background ?? undefined,
+          }}
+        >
+          {/* Drawn over the edge, so cells side by side share one line. */}
+          {line && <div style={{ position: "absolute", inset: -0.5, border: `1px solid ${line}`, pointerEvents: "none" }} />}
+          {hideTextId !== cell.el.id && cell.el.text ? <RichText el={cell.el} master={cell.master} links={links} /> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The filled and outlined shape behind the text of a box. The outline is centred on its edge, as in PowerPoint. */
+function Outline({ el, master }: { el: SlideElement; master: MasterSlide }) {
+  const fill = resolveFill(el, master);
+  const stroke = resolveStroke(el, master);
+  if (!fill && !stroke) return null;
+  const width = el.strokeWidth ?? LINE_WIDTH;
+  const pen = stroke ? { stroke, strokeWidth: width, strokeDasharray: dashOf(el.dash, width)?.join(" ") } : {};
+  const kind = shapeOf(el);
+  const lid = kind && SHAPES[kind].lid?.(el.w, el.h);
+  return (
+    <svg aria-hidden width={el.w} height={el.h} style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}>
+      <path d={shapePath(el)} fill={fill ?? "none"} {...pen} />
+      {lid && <path d={lid} fill={fill ? "#ffffff40" : "none"} {...pen} />}
+    </svg>
+  );
+}
+
+function LineView({ el, master, elements }: { el: SlideElement; master: MasterSlide; elements: SlideElement[] }) {
+  const color = resolveStroke(el, master) ?? undefined;
+  const width = el.strokeWidth ?? LINE_WIDTH;
+  const { path, heads } = drawLine(el, elements);
+  return (
+    <svg aria-hidden width={SLIDE_W} height={SLIDE_H} style={{ position: "absolute", left: 0, top: 0, overflow: "visible", pointerEvents: "none" }}>
+      <path d={path} fill="none" stroke={color} strokeWidth={width} strokeDasharray={dashOf(el.dash, width)?.join(" ")} strokeLinejoin="round" />
+      {heads.map((d, i) => <path key={i} d={d} fill={color} />)}
+    </svg>
+  );
 }
 
 function Placeholder({ icon, label }: { icon: React.ReactNode; label: string }) {
@@ -72,29 +114,29 @@ function Placeholder({ icon, label }: { icon: React.ReactNode; label: string }) 
 }
 
 function ElementView({
-  el, master, media, playable, hideText,
-}: { el: SlideElement; master: MasterSlide; media: "static" | "live" | "playable"; playable: boolean; hideText: boolean }) {
+  el, elements, master, media, playable, hideTextId, links,
+}: { el: SlideElement; elements: SlideElement[]; master: MasterSlide; media: "static" | "live" | "playable"; playable: boolean; hideTextId?: string | null; links?: boolean }) {
   const box = boxCss(el);
 
+  if (el.type === "table") return el.table ? <TableView el={el} master={master} hideTextId={hideTextId} links={links} /> : null;
+
+  if (el.type === "line") return <LineView el={el} master={master} elements={elements} />;
+
   if (hasText(el)) {
-    const shape = isShape(el);
-    const fill = resolveFill(el, master);
+    const { l, t, r, b } = textPads(el);
     return (
-      <div
-        style={{
-          ...box,
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: shape ? "center" : "flex-start",
-          padding: `${TEXT_PAD_Y}px ${TEXT_PAD_X}px`,
-          boxSizing: "border-box",
-          overflow: "hidden",
-          background: fill ?? undefined,
-          border: isNoColor(el.stroke) ? undefined : `2px solid ${el.stroke}`,
-          borderRadius: el.type === "ellipse" ? "50%" : undefined,
-        }}
-      >
-        {!hideText && el.text ? <div style={textCss(el, master)}>{el.text}</div> : null}
+      <div style={box}>
+        <Outline el={el} master={master} />
+        {hideTextId !== el.id && el.text ? (
+          <div
+            style={{
+              position: "absolute", inset: 0, display: "flex", flexDirection: "column", justifyContent: JUSTIFY[verticalAlign(el)],
+              padding: `${t}px ${r}px ${b}px ${l}px`, boxSizing: "border-box", overflow: "hidden",
+            }}
+          >
+            <RichText el={el} master={master} links={links} />
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -134,7 +176,7 @@ function ElementView({
   );
 }
 
-function SlideViewImpl({ slide, master, number, media = "static", playableId, hideTextId }: SlideViewProps) {
+function SlideViewImpl({ slide, master, number, media = "static", playableId, hideTextId, links }: SlideViewProps) {
   return (
     <div
       style={{
@@ -147,7 +189,7 @@ function SlideViewImpl({ slide, master, number, media = "static", playableId, hi
       }}
     >
       {slide.elements.map((el) => (
-        <ElementView key={el.id} el={el} master={master} media={media} playable={playableId === el.id} hideText={hideTextId === el.id} />
+        <ElementView key={el.id} el={el} elements={slide.elements} master={master} media={media} playable={playableId === el.id} hideTextId={hideTextId} links={links} />
       ))}
       {master.footer && (
         <div
@@ -171,7 +213,7 @@ function SlideViewImpl({ slide, master, number, media = "static", playableId, hi
 function sameSlide(a: SlideData, b: SlideData): boolean {
   if (a === b) return true;
   if (a.id !== b.id || a.background !== b.background || a.elements.length !== b.elements.length) return false;
-  // Element objects are immutable in the shared document, so identity is enough.
+  // Element objects are never changed in place, so identity is enough.
   return a.elements.every((e, i) => e === b.elements[i]);
 }
 
@@ -180,7 +222,7 @@ export const SlideView = React.memo(
   SlideViewImpl,
   (a, b) =>
     sameSlide(a.slide, b.slide) && a.master === b.master && a.number === b.number && a.media === b.media &&
-    a.playableId === b.playableId && a.hideTextId === b.hideTextId,
+    a.playableId === b.playableId && a.hideTextId === b.hideTextId && a.links === b.links,
 );
 
 /** A slide scaled to a given width. */

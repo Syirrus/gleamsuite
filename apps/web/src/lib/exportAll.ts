@@ -2,8 +2,8 @@
 import * as Y from "yjs";
 import type { JSONContent } from "@tiptap/core";
 import {
-  DOC_FRAGMENT, SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, cellKey, cleanPaper, parseCellKey,
-  type CellData, type ChartDef, type ConditionalFormat, type DataValidation, type SheetPicture, type SheetTab,
+  DEFAULT_COL_W, DOC_FRAGMENT, Merges, SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_MERGES, SHEETS_PICTURES, SHEETS_ROWS, SHEETS_SETTINGS, SHEETS_TABS, cellKey, cleanPaper, parseCellKey,
+  type CellData, type CellMerge, type ChartDef, type ConditionalFormat, type DataValidation, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
 import { parseLiteral } from "@gleamsuite/core/formula";
 import { api } from "./api";
@@ -38,10 +38,13 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
       return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name, readPageSetup(doc)), ext: "docx" };
     }
     if (file.kind === "sheet") {
-      const [{ buildXlsxFrom }, { formatValue }] = await Promise.all([import("@/components/sheets/io"), import("@/components/sheets/format")]);
+      const [{ buildXlsxFrom }, { formatValue }, { fitRows, mayGrow }] = await Promise.all([
+        import("@/components/sheets/io"), import("@/components/sheets/format"), import("@/components/sheets/rowFit"),
+      ]);
       const cells = doc.getMap<CellData>(SHEETS_CELLS);
       const settings = doc.getMap<string>(SHEETS_SETTINGS);
       const defaults = { currency: settings.get("currency"), dateFormat: settings.get("dateFormat") };
+      const merges = doc.getArray<CellMerge>(SHEETS_MERGES).toArray();
       const raw = new Map<string, string>();
       cells.forEach((data, key) => {
         const at = parseCellKey(key);
@@ -51,6 +54,23 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
         cells,
         sheets: doc.getArray<SheetTab>(SHEETS_TABS).toArray(),
         cols: doc.getMap<number>(SHEETS_COLS),
+        rows: doc.getMap<number>(SHEETS_ROWS),
+        merges,
+        fitted: (sheetId) => {
+          const merged = new Merges(merges.filter((m) => m.sheetId === sheetId).map((m) => m.range));
+          return fitRows(
+            [...cells].flatMap(([key, data]) => {
+              const at = parseCellKey(key);
+              const value = data?.v && !data.v.startsWith("=") ? parseLiteral(data.v) : null;
+              if (!at || at.sheetId !== sheetId || value === null || !mayGrow(data.s, value)) return [];
+              const m = merged.at(at.row, at.col);
+              if (m && (m.r1 !== m.r2 || m.c1 !== at.col)) return [];
+              let width = 0;
+              for (let c = at.col; c <= (m?.c2 ?? at.col); c++) width += doc.getMap<number>(SHEETS_COLS).get(`${sheetId}!${c}`) ?? DEFAULT_COL_W;
+              return [{ row: at.row, cell: { text: formatValue(value, data.s, data.v, defaults).text, isText: typeof value === "string", width, style: data.s, bold: !!data.s?.bold } }];
+            }),
+          );
+        },
         // Formulas are written without a stored result; Excel and others work them out when the file is opened.
         getValue: (row, col, sheetId) => {
           const v = raw.get(`${sheetId}!${row},${col}`);

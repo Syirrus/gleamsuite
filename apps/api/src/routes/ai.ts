@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceInfo, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_WEB_PAGES, PAGE_CHARS, agentTools, buildAgentSystem, buildPrompt, isEditorKind, referenceText, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -73,7 +73,7 @@ function isLocalEndpoint(c: AIProviderConfig | null): boolean {
   );
 }
 
-const REF_FILES = 12;
+const REF_FILES = MAX_ATTACHED;
 const REF_CHARS_EACH = 20_000;
 const REF_CHARS_ALL = 60_000;
 const TEXT_UPLOAD = /\.(md|markdown|txt|csv|tsv|json|log|xml|html?|ya?ml)$/i;
@@ -99,21 +99,36 @@ async function fileText(row: FileRow, cap: number): Promise<{ text: string; trun
 const READ_FILES = 5;
 const READ_CHARS_EACH = 6_000;
 
-/** Reads the files a user attached as reference material. Folders stand for the files directly inside them. */
+/**
+ * Reads the files a user attached as reference material. Folders stand for the files directly inside them. One that
+ * was deleted or is no longer shared stops the request, so nothing is answered without it unnoticed; with `gone` it
+ * is listed there instead.
+ */
 async function readReferences(
   ctx: Ctx,
   ids: string[],
-): Promise<{ info: AIReferenceInfo[]; block: string; texts: { attached: string; name: string; text: string }[] }> {
-  const files: { row: FileRow; folder?: string; attached: string }[] = [];
+  gone?: string[],
+): Promise<{ info: AIReferenceInfo[]; folders: AIReferenceFolder[]; block: string; texts: { attached: string; name: string; text: string }[] }> {
+  const files: { row: FileRow; attached: string }[] = [];
+  const folders: AIReferenceFolder[] = [];
   for (const fileId of ids) {
-    const { file } = await requireAccess(ctx, fileId, "viewer");
+    const access = await requireAccess(ctx, fileId, "viewer").catch((err: unknown) => {
+      if (!(err instanceof HttpError) || err.status >= 500) throw err;
+      if (!gone) throw new HttpError(404, "An attached file was deleted or is no longer shared with you, so your request was not sent. Ask again to go on without that file.");
+      gone.push(fileId);
+      return null;
+    });
+    if (!access) continue;
+    const { file } = access;
     if (file.kind !== "folder") files.push({ row: file, attached: file.id });
     else {
+      const [count] = await db.query<{ n: number }>("select count(*)::int as n from files where parent_id = $1 and trashed_at is null and kind <> 'folder'", [file.id]);
+      folders.push({ id: file.id, name: file.name, total: count?.n ?? 0, used: 0 });
       const children = await db.query<FileRow>(
         `select ${FILE_COLUMNS} from files f where f.parent_id = $1 and f.trashed_at is null and f.kind <> 'folder' order by f.name limit ${REF_FILES}`,
         [file.id],
       );
-      for (const row of children) files.push({ row, folder: file.name, attached: file.id });
+      for (const row of children) files.push({ row, attached: file.id });
     }
   }
   const info: AIReferenceInfo[] = [];
@@ -121,10 +136,11 @@ async function readReferences(
   /** Each file's text, by the file or folder that was attached, to check web searches against. */
   const texts: { attached: string; name: string; text: string }[] = [];
   let budget = REF_CHARS_ALL;
-  const seen = new Set<string>();
-  for (const { row, folder, attached } of files.slice(0, REF_FILES)) {
-    if (seen.has(row.id)) continue;
-    seen.add(row.id);
+  // A file attached by itself and with its folder counts once.
+  const each = files.filter((f, i) => files.findIndex((o) => o.row.id === f.row.id) === i);
+  for (const { row, attached } of each.slice(0, REF_FILES)) {
+    const folder = folders.find((f) => f.id === row.parent_id);
+    if (folder) folder.used++;
     const read = await fileText(row, REF_CHARS_EACH);
     let { text, truncated } = read;
     const readable = read.readable;
@@ -134,7 +150,7 @@ async function readReferences(
     }
     budget -= text.length;
     const words = text.match(/\S+/g)?.length ?? 0;
-    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(folder ? { folder } : {}) });
+    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(folder ? { folderId: folder.id } : {}) });
     if (readable && text) {
       texts.push({ attached, name: row.name, text });
       // The closing tag cannot be forged from inside a file.
@@ -148,7 +164,7 @@ async function readReferences(
         ...parts,
       ].join("\n\n")
     : "";
-  return { info, block, texts };
+  return { info, folders, block, texts };
 }
 
 const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
@@ -651,11 +667,13 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   /** What attaching these files would send: each file's name, whether it can be read, and its size in words. */
-  app.post("/ai/references", async (req) => {
+  app.post("/ai/references", async (req): Promise<AIReferences> => {
     await requireUser(req);
     const ctx = await getCtx(req);
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(REF_FILES) }).parse(req.body);
-    return { files: (await readReferences(ctx, body.ids)).info };
+    const gone: string[] = [];
+    const { info, folders } = await readReferences(ctx, body.ids, gone);
+    return { files: info, folders, gone };
   });
 
   /** The text inside a few files, for the Drive assistant when a request depends on what files say. */

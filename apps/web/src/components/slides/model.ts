@@ -5,12 +5,25 @@ import {
   SLIDE_H,
   SLIDE_THEMES,
   SLIDE_W,
+  SLIDES_CELLS,
+  copyElements,
+  followLines,
+  fromMarkdown,
+  joinTable,
   layoutElements,
+  letGo,
   newId,
+  readTableCells,
+  textInsets,
+  withParas,
   type MasterSlide,
   type SlideElement,
   type SlideLayout,
+  type TableCell,
+  type TextPara,
+  type VAlign,
 } from "@gleamsuite/core";
+import { cellId, settleTable, tableLayout, withBox } from "./tableLayout";
 
 /** Transaction origin of this user's edits; the undo manager tracks only this. */
 export const LOCAL_ORIGIN = "slides-local";
@@ -48,6 +61,8 @@ const LAYOUT_IDS = new Set<string>(LAYOUTS.map((l) => l.id));
 export const isLayout = (v: unknown): v is SlideLayout => typeof v === "string" && LAYOUT_IDS.has(v);
 
 export const slidesArray = (doc: Y.Doc) => doc.getArray<Y.Map<unknown>>(SLIDES_LIST);
+/** The cells of every table in the deck. */
+export const cellsMap = (doc: Y.Doc) => doc.getMap<TableCell>(SLIDES_CELLS);
 export const metaMap = (doc: Y.Doc) => doc.getMap<unknown>(SLIDES_META);
 
 export const DEFAULT_MASTER: MasterSlide = SLIDE_THEMES[0]!.master;
@@ -57,10 +72,34 @@ function elementsMap(slide: Y.Map<unknown>): Y.Map<SlideElement> | null {
   return els instanceof Y.Map ? (els as Y.Map<SlideElement>) : null;
 }
 
-export function readSlide(slide: Y.Map<unknown>): SlideData {
+interface JoinedTable {
+  cells: TableCell[];
+  keys: string;
+  master: MasterSlide;
+  el: SlideElement;
+}
+
+/** Tables as they were last put together, so a slide that did not change is not drawn again. */
+const joined = new WeakMap<SlideElement, JoinedTable>();
+
+function wholeTable(el: SlideElement, own: Record<string, TableCell>, master: MasterSlide): SlideElement | null {
+  const cells = Object.values(own);
+  const keys = Object.keys(own).join();
+  const kept = joined.get(el);
+  if (kept && kept.master === master && kept.keys === keys && kept.cells.every((c, i) => c === cells[i])) return kept.el;
+  const table = joinTable(el, own);
+  if (!table) return null;
+  const whole = settleTable({ ...el, table }, master);
+  joined.set(el, { cells, keys, master, el: whole });
+  return whole;
+}
+
+function readSlideWith(slide: Y.Map<unknown>, tables: Map<string, Record<string, TableCell>>, master: MasterSlide): SlideData {
   const elements: SlideElement[] = [];
   elementsMap(slide)?.forEach((e) => {
-    if (e && typeof e === "object" && typeof e.id === "string") elements.push(e);
+    if (!e || typeof e !== "object" || typeof e.id !== "string") return;
+    const el = e.type === "table" ? wholeTable(e, tables.get(e.id) ?? {}, master) : e;
+    if (el) elements.push(el);
   });
   elements.sort((a, b) => (a.z ?? 0) - (b.z ?? 0) || (a.id < b.id ? -1 : 1));
   const layout = slide.get("layout");
@@ -73,17 +112,29 @@ export function readSlide(slide: Y.Map<unknown>): SlideData {
     notes: typeof notes === "string" ? notes : "",
     ...(isTransition(slide.get("transition")) ? { transition: slide.get("transition") as SlideTransition } : {}),
     ...(slide.get("skip") === true ? { skip: true } : {}),
-    elements,
+    elements: followLines(elements),
   };
 }
 
+const reader = (doc: Y.Doc) => {
+  const tables = readTableCells(doc);
+  const master = readMaster(doc);
+  return (slide: Y.Map<unknown>) => readSlideWith(slide, tables, master);
+};
+
 export function readSlides(doc: Y.Doc): SlideData[] {
-  return slidesArray(doc).map(readSlide).filter((s) => s.id);
+  // Anything that is not a slide is passed over, so that one bad entry does not keep the deck from opening.
+  return slidesArray(doc).toArray().filter((s) => s instanceof Y.Map).map(reader(doc)).filter((s) => s.id);
 }
+
+const masters = new WeakMap<object, MasterSlide>();
 
 export function readMaster(doc: Y.Doc): MasterSlide {
   const stored = metaMap(doc).get("master");
-  return stored && typeof stored === "object" ? { ...DEFAULT_MASTER, ...(stored as Partial<MasterSlide>) } : DEFAULT_MASTER;
+  if (!stored || typeof stored !== "object") return DEFAULT_MASTER;
+  let master = masters.get(stored);
+  if (!master) masters.set(stored, (master = { ...DEFAULT_MASTER, ...(stored as Partial<MasterSlide>) }));
+  return master;
 }
 
 export function readThemeId(doc: Y.Doc): string {
@@ -95,12 +146,48 @@ function findSlide(doc: Y.Doc, id: string): { slide: Y.Map<unknown>; index: numb
   const arr = slidesArray(doc);
   for (let i = 0; i < arr.length; i++) {
     const slide = arr.get(i);
-    if (slide.get("id") === id) return { slide, index: i };
+    if (slide instanceof Y.Map && slide.get("id") === id) return { slide, index: i };
   }
   return null;
 }
 
-export function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map<unknown> {
+/** Writes an element. The cells of a table go into entries of their own, and only those that changed are written. */
+function store(doc: Y.Doc, map: Y.Map<SlideElement>, el: SlideElement): void {
+  if (el.type !== "table" || !el.table) {
+    map.set(el.id, clean(el));
+    return;
+  }
+  const { cells, ...frame } = el.table;
+  const all = cellsMap(doc);
+  const slots = new Set(Object.keys(cells));
+  all.forEach((_, key) => {
+    if (key.startsWith(`${el.id}/`) && !slots.has(key.slice(el.id.length + 1))) all.delete(key);
+  });
+  for (const [slot, cell] of Object.entries(cells)) {
+    const key = `${el.id}/${slot}`;
+    if (JSON.stringify(all.get(key)) !== JSON.stringify(cell)) all.set(key, cell);
+  }
+  const next = clean({ ...el, table: { ...clean(frame), cells: {} } });
+  // Its size follows from its rows and columns whenever it is read. Were a taller row a change to the table, typing in a
+  // cell would bring back a row that someone else is taking out.
+  const known = (e: SlideElement | undefined) => JSON.stringify(e && { ...e, w: 0, h: 0 });
+  // A map that is not part of a deck yet cannot be read.
+  if (!map.doc || known(map.get(el.id)) !== known(next)) map.set(el.id, next);
+}
+
+/** Takes elements out together with the cells of those that are tables. */
+function drop(doc: Y.Doc, map: Y.Map<SlideElement>, ids: string[]): void {
+  const gone = new Set(ids.filter((id) => map.get(id)?.type === "table"));
+  for (const id of ids) map.delete(id);
+  if (!gone.size) return;
+  const all = cellsMap(doc);
+  all.forEach((_, key) => {
+    if (gone.has(key.slice(0, key.indexOf("/")))) all.delete(key);
+  });
+}
+
+/** A slide to put into `doc`. Call it inside the change that inserts it: cells of its tables are written right away. */
+export function buildSlide(doc: Y.Doc, data: Omit<SlideData, "id"> & { id?: string }): Y.Map<unknown> {
   const slide = new Y.Map<unknown>();
   slide.set("id", data.id ?? newId());
   slide.set("layout", data.layout);
@@ -109,7 +196,7 @@ export function buildSlide(data: Omit<SlideData, "id"> & { id?: string }): Y.Map
   if (data.transition) slide.set("transition", data.transition);
   if (data.skip) slide.set("skip", true);
   const elements = new Y.Map<SlideElement>();
-  for (const e of data.elements) elements.set(e.id, e);
+  for (const e of data.elements) store(doc, elements, e);
   slide.set("elements", elements);
   return slide;
 }
@@ -127,7 +214,7 @@ export function addSlide(doc: Y.Doc, layout: SlideLayout, at: number): string {
   const id = newId();
   tx(doc, () => {
     const arr = slidesArray(doc);
-    const slide = buildSlide({ id, layout, background: "", notes: "", elements: layoutElements(layout) });
+    const slide = buildSlide(doc, { id, layout, background: "", notes: "", elements: layoutElements(layout) });
     arr.insert(Math.max(0, Math.min(at, arr.length)), [slide]);
   });
   return id;
@@ -136,10 +223,10 @@ export function addSlide(doc: Y.Doc, layout: SlideLayout, at: number): string {
 export function duplicateSlide(doc: Y.Doc, id: string): string | null {
   const found = findSlide(doc, id);
   if (!found) return null;
-  const data = readSlide(found.slide);
+  const data = reader(doc)(found.slide);
   const copyId = newId();
   tx(doc, () => {
-    const copy = buildSlide({ ...data, id: copyId, elements: data.elements.map((e) => ({ ...e, id: newId() })) });
+    const copy = buildSlide(doc, { ...data, id: copyId, elements: copyElements(data.elements, newId) });
     slidesArray(doc).insert(found.index + 1, [copy]);
   });
   return copyId;
@@ -148,17 +235,21 @@ export function duplicateSlide(doc: Y.Doc, id: string): string | null {
 export function deleteSlide(doc: Y.Doc, id: string): void {
   const found = findSlide(doc, id);
   if (!found) return;
-  tx(doc, () => slidesArray(doc).delete(found.index, 1));
+  tx(doc, () => {
+    const map = elementsMap(found.slide);
+    if (map) drop(doc, map, Array.from(map.keys()));
+    slidesArray(doc).delete(found.index, 1);
+  });
 }
 
 export function moveSlide(doc: Y.Doc, from: number, to: number): void {
   const arr = slidesArray(doc);
   if (from === to || from < 0 || from >= arr.length) return;
   // Yjs arrays cannot move an item, so the slide is re-inserted as a copy with the same id.
-  const data = readSlide(arr.get(from));
+  const data = reader(doc)(arr.get(from));
   tx(doc, () => {
     arr.delete(from, 1);
-    arr.insert(Math.max(0, Math.min(to, arr.length)), [buildSlide(data)]);
+    arr.insert(Math.max(0, Math.min(to, arr.length)), [buildSlide(doc, data)]);
   });
 }
 
@@ -197,7 +288,9 @@ export type Arrange = "left" | "center" | "right" | "top" | "middle" | "bottom" 
  * Lines elements up, as Google Slides' Arrange > Align and Distribute. One element is aligned to the slide; several
  * to the box around them. Spreading needs three or more and evens out the gaps between them.
  */
-export function arrangeElements(els: SlideElement[], how: Arrange): SlideElement[] {
+export function arrangeElements(all: SlideElement[], how: Arrange): SlideElement[] {
+  // An attached line goes where the elements it is attached to go.
+  const els = all.filter((e) => !e.line?.from && !e.line?.to);
   if (!els.length) return els;
   const one = els.length === 1;
   const left = one ? 0 : Math.min(...els.map((e) => e.x));
@@ -241,33 +334,90 @@ export function putElements(doc: Y.Doc, slideId: string, elements: SlideElement[
   const map = els && elementsMap(els);
   if (!map || elements.length === 0) return;
   tx(doc, () => {
-    for (const e of elements) map.set(e.id, clean(e));
+    for (const e of elements) store(doc, map, e);
   });
+}
+
+/** The element or table cell an id names. */
+export function boxById(slide: SlideData, id: string | null, master: MasterSlide): SlideElement | undefined {
+  const cell = cellId(id);
+  const el = slide.elements.find((e) => e.id === (cell?.element ?? id));
+  return cell && el?.table ? tableLayout(el, master).cells.find((c) => c.el.id === id)?.el : cell ? undefined : el;
+}
+
+/** Writes changed boxes, which may be cells of tables, onto the tables as they are now. */
+export function putBoxes(doc: Y.Doc, slideId: string, boxes: SlideElement[]): void {
+  const whole = boxes.filter((b) => !cellId(b.id));
+  const cells = boxes.filter((b) => cellId(b.id));
+  if (!cells.length) return putElements(doc, slideId, whole);
+  const slide = readSlides(doc).find((s) => s.id === slideId);
+  if (!slide) return;
+  const tables = slide.elements.flatMap((el) => {
+    const own = cells.filter((b) => cellId(b.id)!.element === el.id);
+    return el.table && own.length ? [{ ...el, table: own.reduce(withBox, el.table) }] : [];
+  });
+  putElements(doc, slideId, [...whole, ...tables]);
+}
+
+/** Writes the text of one box as it is edited on the slide. Returns the box as it now is, or null when it is gone. */
+export function writeText(doc: Y.Doc, slideId: string, elementId: string, paras: TextPara[]): SlideElement | null {
+  if (cellId(elementId)) {
+    const master = readMaster(doc);
+    const now = () => {
+      const slide = readSlides(doc).find((s) => s.id === slideId);
+      return slide && boxById(slide, elementId, master);
+    };
+    const cell = now();
+    if (!cell) return null;
+    putBoxes(doc, slideId, [withParas(cell, paras, true)]);
+    return now() ?? null;
+  }
+  const slide = findSlide(doc, slideId)?.slide;
+  const map = slide && elementsMap(slide);
+  // Only the text is written, onto the box as it is now: one that someone else deleted stays deleted.
+  const live = map?.get(elementId);
+  if (!map || !live) return null;
+  const next = clean(withParas(live, paras, true));
+  if (JSON.stringify(Object.entries(next).sort()) === JSON.stringify(Object.entries(live).sort())) return live;
+  tx(doc, () => map.set(elementId, next));
+  return next;
+}
+
+/** Lines attached to elements that go away stay on the slide, where they are now. */
+function release(doc: Y.Doc, map: Y.Map<SlideElement>, elements: SlideElement[], ids: string[]): void {
+  const gone = new Set(ids);
+  for (const el of elements) {
+    if (!gone.has(el.id) && [el.line?.from, el.line?.to].some((j) => j && gone.has(j.id))) store(doc, map, letGo(el, gone));
+  }
 }
 
 export function removeElements(doc: Y.Doc, slideId: string, ids: string[]): void {
   const slide = findSlide(doc, slideId)?.slide;
   const map = slide && elementsMap(slide);
   if (!map || ids.length === 0) return;
+  const { elements } = reader(doc)(slide);
   tx(doc, () => {
-    for (const id of ids) map.delete(id);
+    release(doc, map, elements, ids);
+    drop(doc, map, ids);
   });
 }
 
-/** Replaces the placeholders with those of `layout`, carrying over text where roles match. */
+/** Replaces the placeholders with those of `layout`, carrying over text and its formatting where roles match. */
 export function applyLayout(doc: Y.Doc, slideId: string, layout: SlideLayout): void {
   const found = findSlide(doc, slideId);
   const map = found && elementsMap(found.slide);
   if (!found || !map) return;
-  const existing = readSlide(found.slide).elements.filter((e) => e.role);
+  const { elements } = reader(doc)(found.slide);
+  const existing = elements.filter((e) => e.role);
   const used = new Set<string>();
   const next = layoutElements(layout).map((placeholder) => {
     const match = existing.find((e) => e.role === placeholder.role && !used.has(e.id));
     if (!match) return placeholder;
     used.add(match.id);
-    return { ...placeholder, text: match.text ?? placeholder.text };
+    return clean({ ...placeholder, id: match.id, text: match.text ?? placeholder.text, rich: match.rich, font: match.font });
   });
   tx(doc, () => {
+    release(doc, map, elements, existing.filter((e) => !used.has(e.id)).map((e) => e.id));
     for (const e of existing) map.delete(e.id);
     for (const e of next) map.set(e.id, e);
     found.slide.set("layout", layout);
@@ -279,8 +429,8 @@ export function replaceElements(doc: Y.Doc, slideId: string, layout: SlideLayout
   const map = found && elementsMap(found.slide);
   if (!found || !map) return;
   tx(doc, () => {
-    for (const key of Array.from(map.keys())) map.delete(key);
-    for (const e of elements) map.set(e.id, clean(e));
+    drop(doc, map, Array.from(map.keys()));
+    for (const e of elements) store(doc, map, e);
     found.slide.set("layout", layout);
   });
 }
@@ -296,11 +446,13 @@ export function appendOutline(doc: Y.Doc, entries: OutlineEntry[]): string | nul
   tx(doc, () => {
     const slides = entries.map((entry) => {
       const elements = layoutElements("title-content").map((e) =>
-        e.role === "title" ? { ...e, text: entry.title } : { ...e, text: entry.bullets.join("\n") },
+        e.role === "title"
+          ? { ...e, text: entry.title }
+          : clean(withParas(e, entry.bullets.flatMap((b) => fromMarkdown(b)).map((p): TextPara => ({ ...p, list: p.list ?? "bullet" })))),
       );
       const id = newId();
       first ??= id;
-      return buildSlide({ id, layout: "title-content", background: "", notes: entry.notes, elements });
+      return buildSlide(doc, { id, layout: "title-content", background: "", notes: entry.notes, elements });
     });
     slidesArray(doc).push(slides);
   });
@@ -335,8 +487,14 @@ export const nextZ = (slide: SlideData) => slide.elements.reduce((max, e) => Mat
 
 /* ----------------------------- Styling ----------------------------- */
 
+/** Whether a box still holds the words a new slide comes with, which typing replaces. */
+export const isPlaceholder = (slide: SlideData, el: SlideElement): boolean =>
+  !!el.role && layoutElements(slide.layout).some((p) => p.role === el.role && p.text === el.text);
+
 export const isShape = (el: SlideElement) => el.type === "rect" || el.type === "ellipse";
 export const hasText = (el: SlideElement) => el.type === "text" || isShape(el);
+/** Where the text of a box sits from top to bottom. */
+export const verticalAlign = (el: SlideElement): VAlign => el.valign ?? (isShape(el) ? "middle" : "top");
 export const isMedia = (el: SlideElement) => el.type === "video" || el.type === "audio";
 export const isNoColor = (c: string | undefined) => !c || c === "none" || c === "transparent";
 
@@ -352,7 +510,13 @@ export function toHex6(color: string | undefined, fallback = "#000000"): string 
   return fallback;
 }
 
-function readableOn(background: string): string {
+/** One colour laid over another, `amount` of it from 0 to 1. */
+export function mixColors(over: string, under: string, amount: number): string {
+  const [a, b] = [toHex6(over), toHex6(under, "#ffffff")];
+  return `#${[1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * amount + parseInt(b.slice(i, i + 2), 16) * (1 - amount)).toString(16).padStart(2, "0")).join("")}`;
+}
+
+export function readableOn(background: string): string {
   const hex = toHex6(background, "#888888");
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   return (r! * 299 + g! * 587 + b! * 114) / 1000 > 150 ? "#1a1a1a" : "#ffffff";
@@ -381,7 +545,7 @@ export function resolveText(el: SlideElement, master: MasterSlide): ResolvedText
   const fallback = shape && fill ? readableOn(fill) : el.role === "title" ? master.titleColor : master.bodyColor;
   return {
     color: el.color ?? fallback,
-    fontFamily: el.role === "title" ? master.titleFont : master.bodyFont,
+    fontFamily: el.font ?? (el.role === "title" ? master.titleFont : master.bodyFont),
     fontSize: el.fontSize ?? (shape ? 18 : 20),
     align: el.align ?? (shape ? "center" : "left"),
     bold: !!el.bold,
@@ -391,8 +555,18 @@ export function resolveText(el: SlideElement, master: MasterSlide): ResolvedText
   };
 }
 
+/** The colour of a border or line; null for none. Lines take the text colour unless they have their own. */
+export function resolveStroke(el: SlideElement, master: MasterSlide): string | null {
+  return isNoColor(el.stroke) ? (el.type === "line" ? master.bodyColor : null) : el.stroke!;
+}
+
 export const TEXT_PAD_X = 8;
 export const TEXT_PAD_Y = 6;
+/** How far the text of a box stays from its sides. */
+export function textPads(el: SlideElement): { l: number; t: number; r: number; b: number } {
+  const { l, t, r, b } = textInsets(el);
+  return { l: l + TEXT_PAD_X, t: t + TEXT_PAD_Y, r: r + TEXT_PAD_X, b: b + TEXT_PAD_Y };
+}
 export const LINE_HEIGHT = 1.25;
 
 export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));

@@ -14,6 +14,9 @@ import {
   extractText,
   isEditorKind,
   parseCellKey,
+  rowsAdded,
+  slideAdded,
+  textAdded,
   type CellData,
   type FileKind,
   type FileMeta,
@@ -864,7 +867,6 @@ export async function fileRoutes(app: FastifyInstance) {
       .parse(req.body);
     const { file } = await requireAccess(ctx, fileId, "editor");
     if (file.trashed_at) throw new HttpError(400, "This file is in the trash");
-    const label = "Before the assistant added to it";
     let added: number;
     let versionId: string;
     if (file.kind === "doc") {
@@ -878,7 +880,7 @@ export async function fileRoutes(app: FastifyInstance) {
       const blocks = extra.getXmlFragment(DOC_FRAGMENT).toArray();
       if (!blocks.length) throw new HttpError(400, "The text to add is empty");
       await assertQuota(user.id, body.state.length);
-      versionId = await editDocument(fileId, user.id, label, (doc) => {
+      versionId = await editDocument(fileId, user.id, () => textAdded(extra), (doc) => {
         const content = doc.getXmlFragment(DOC_FRAGMENT);
         content.insert(content.length, blocks.map((b) => b.clone() as Y.XmlElement | Y.XmlText));
       });
@@ -886,33 +888,34 @@ export async function fileRoutes(app: FastifyInstance) {
     } else if (file.kind === "sheet") {
       if (!body.rows) throw new HttpError(400, "Send the rows to add");
       await assertQuota(user.id, JSON.stringify(body.rows).length);
-      let missing = false;
-      versionId = await editDocument(fileId, user.id, label, (doc) => {
+      const { rows, sheet } = body;
+      /** The tab they go on, and its name when there are others. */
+      const target = (doc: Y.Doc) => {
         const tabs = doc.getArray<SheetTab>(SHEETS_TABS).toArray();
-        const wanted = body.sheet?.trim().toLowerCase();
+        const wanted = sheet?.trim().toLowerCase();
         const tab = wanted ? tabs.find((t) => t.name.toLowerCase() === wanted) : tabs[0];
-        if (!tab) {
-          missing = true;
-          return;
-        }
+        if (!tab) throw new HttpError(400, sheet ? `There is no tab named "${sheet}"` : "The spreadsheet has no tabs");
+        return { tab, named: tabs.length > 1 ? tab.name : null };
+      };
+      versionId = await editDocument(fileId, user.id, (doc) => rowsAdded(rows, target(doc).named), (doc) => {
+        const { tab } = target(doc);
         const cells = doc.getMap<CellData>(SHEETS_CELLS);
         let last = -1;
         for (const [key, cell] of cells) {
           const at = parseCellKey(key);
           if (at?.sheetId === tab.id && cell.v !== undefined && cell.v !== "") last = Math.max(last, at.row);
         }
-        body.rows!.forEach((row, r) =>
+        rows.forEach((row, r) =>
           row.forEach((v, c) => {
             if (v !== "") cells.set(cellKey(tab.id, last + 1 + r, c), { v });
           }),
         );
       });
-      if (missing) throw new HttpError(400, body.sheet ? `There is no tab named "${body.sheet}"` : "The spreadsheet has no tabs");
-      added = body.rows.length;
+      added = rows.length;
     } else if (file.kind === "slides") {
       if (!body.slide) throw new HttpError(400, "Send the slide to add");
       const { title, body: text, notes } = body.slide;
-      versionId = await editDocument(fileId, user.id, label, (doc) => {
+      versionId = await editDocument(fileId, user.id, () => slideAdded(title), (doc) => {
         doc.getArray(SLIDES_LIST).push([createSlide(text ? "title-content" : "section", { title, body: text ?? "", notes: notes ?? "" })]);
       });
       added = 1;

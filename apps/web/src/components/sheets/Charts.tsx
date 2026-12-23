@@ -4,7 +4,7 @@ import { Trash2 } from "lucide-react";
 import type { ChartDef } from "@gleamsuite/core";
 import { colToName, rangeToA1 } from "@gleamsuite/core/formula";
 import { IconButton } from "@gleamsuite/ui";
-import { useTopic, type SheetStore } from "./store";
+import { useFloating, useTopic, type Box, type SheetStore, type Within } from "./store";
 
 const MAX_SERIES = 8;
 const MAX_POINTS = 200;
@@ -248,18 +248,13 @@ function ChartView({ data, type, width, height }: { data: ChartData; type: Chart
   );
 }
 
-interface Box {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-function ChartCard({ store, def }: { store: SheetStore; def: ChartDef }) {
-  const [drag, setDrag] = React.useState<Box | null>(null);
+function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; within?: Within }) {
+  const drag = useFloating(store, def.id);
   const [title, setTitle] = React.useState(def.title);
   React.useEffect(() => setTitle(def.title), [def.title]);
-  const box = drag ?? def;
+  const top = store.lines.place(def.y);
+  const box = drag ?? { x: def.x, y: top, w: def.w, h: def.h };
+  if (within && (box.x >= within.w || box.y >= within.h)) return null;
   const data = readChartData(store, def);
   const fallbackTitle = `${def.type[0]!.toUpperCase()}${def.type.slice(1)} chart of ${rangeToA1(def.range)}`;
 
@@ -269,22 +264,22 @@ function ChartCard({ store, def }: { store: SheetStore; def: ChartDef }) {
     e.stopPropagation();
     const sx = e.clientX;
     const sy = e.clientY;
-    const start: Box = { x: def.x, y: def.y, w: def.w, h: def.h };
+    const start: Box = { x: def.x, y: top, w: def.w, h: def.h };
     let next = start;
     const move = (ev: MouseEvent) => {
-      const dx = ev.clientX - sx;
-      const dy = ev.clientY - sy;
+      const dx = (ev.clientX - sx) / store.zoom;
+      const dy = (ev.clientY - sy) / store.zoom;
       next =
         mode === "move"
           ? { ...start, x: Math.max(0, start.x + dx), y: Math.max(0, start.y + dy) }
           : { ...start, w: Math.max(240, start.w + dx), h: Math.max(180, start.h + dy) };
-      setDrag(next);
+      store.setFloating({ id: def.id, box: next });
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      setDrag(null);
-      if (next !== start) store.updateChart(def.id, next);
+      store.setFloating(null);
+      if (next !== start) store.updateChart(def.id, { ...next, y: mode === "move" ? store.lines.store(next.y) : def.y });
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -352,14 +347,17 @@ function ChartCard({ store, def }: { store: SheetStore; def: ChartDef }) {
   );
 }
 
-/** Charts of the active sheet, floating over the cells and scrolling with them. */
-export function ChartLayer({ store }: { store: SheetStore }) {
+/**
+ * Charts of the active sheet, floating over the cells and scrolling with them. A frozen pane draws those that reach
+ * into it as well, so they are not cut off by it.
+ */
+export function ChartLayer({ store, within }: { store: SheetStore; within?: Within }) {
   useTopic(store, "charts");
   useTopic(store, "data");
   return (
     <>
       {store.sheetCharts.map((def) => (
-        <ChartCard key={def.id} store={store} def={def} />
+        <ChartCard key={def.id} store={store} def={def} within={within} />
       ))}
     </>
   );

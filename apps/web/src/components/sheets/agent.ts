@@ -1,12 +1,13 @@
-import { cleanDrawing, parseCellKey, type AIToolCall, type CellRange, type CellStyle, type SheetPicture } from "@gleamsuite/core";
+import { BORDER_PLACES, BORDER_STYLES, MERGE_WAYS, cleanDrawing, parseCellKey, type AIToolCall, type BorderLine, type BorderPlace, type CellRange, type CellStyle, type MergeWay, type SheetPicture } from "@gleamsuite/core";
 import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { valueText } from "./format";
+import { MAX_ROW_H, MIN_ROW_H } from "./rowFit";
 import { sheetImage } from "./snapshot";
-import { describeRule, type SheetPage, type SheetStore } from "./store";
+import { MAX_FROZEN, describeRule, type SheetPage, type SheetStore } from "./store";
 import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "@gleamsuite/core";
 
 const MAX_READ_CELLS = 4000;
@@ -103,6 +104,13 @@ const pictureWidth = (value: unknown): number => {
   return w >= 24 && w <= 2000 ? w : fail("width must be a number of pixels from 24 to 2000.");
 };
 
+const merged = (ranges: CellRange[]) => (ranges.length ? `. This splits the merged ${ranges.length === 1 ? "cell" : "cells"} ${ranges.slice(0, 4).map(rangeToA1).join(", ")}${ranges.length > 4 ? ", …" : ""}` : "");
+/** Said with a step that moves rows: merged cells among them are split. */
+const splits = (store: SheetStore, sheetId: string, range: CellRange) => merged(store.mergesOf(sheetId).touching(range));
+/** Said with values for cells that lie under a merged one: it is split, or the values could not be seen. */
+const covers = (store: SheetStore, writes: { sheetId: string; row: number; col: number; value: string }[]) =>
+  merged([...new Set(writes.flatMap((w) => (w.value && store.mergesOf(w.sheetId).covered(w.row, w.col) ? [store.mergesOf(w.sheetId).at(w.row, w.col)!] : [])))]);
+
 function plan(call: AIToolCall, store: SheetStore, active: string, source: DrawingSource = unsaved): Step {
   const a = call.arguments;
   switch (call.name) {
@@ -119,11 +127,11 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       const name = (w: (typeof writes)[number]) => label(store, active, w.sheetId, refToA1(w.row, w.col));
       return {
         summary:
-          writes.length === 1
+          (writes.length === 1
             ? first.value
               ? `Set ${name(first)} to ${quote(first.value)}`
               : `Clear ${name(first)}`
-            : `Set ${writes.length} cells: ${writes.slice(0, 4).map(name).join(", ")}${writes.length > 4 ? ", …" : ""}`,
+            : `Set ${writes.length} cells: ${writes.slice(0, 4).map(name).join(", ")}${writes.length > 4 ? ", …" : ""}`) + covers(store, writes),
         run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, w.sheetId, true)),
         writes,
       };
@@ -139,10 +147,11 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       if (!width) fail("The rows have no values.");
       if (block.length * width > MAX_WRITE_CELLS) fail(`Too many cells in one call (limit ${MAX_WRITE_CELLS}).`);
       const target = { r1: start.row, c1: start.col, r2: start.row + block.length - 1, c2: start.col + width - 1 };
+      const writes = block.flatMap((row, r) => row.map((value, c) => ({ sheetId, row: start.row + r, col: start.col + c, value })));
       return {
-        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target))}`,
+        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target))}${covers(store, writes)}`,
         run: (store) => store.writeBlock(block, start, sheetId, true),
-        writes: block.flatMap((row, r) => row.map((value, c) => ({ sheetId, row: start.row + r, col: start.col + c, value }))),
+        writes,
       };
     }
     case "insert_rows": {
@@ -217,8 +226,52 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
         patch.align = al as CellStyle["align"];
         parts.push(`align ${al}`);
       }
+      if (a.vertical_align !== undefined && a.vertical_align !== null) {
+        const v = String(a.vertical_align);
+        if (v !== "top" && v !== "middle" && v !== "bottom") fail(`Unknown vertical_align "${v}".`);
+        patch.valign = v === "bottom" ? undefined : (v as "top" | "middle");
+        parts.push(`text at the ${v}`);
+      }
+      if (typeof a.wrap === "boolean") {
+        patch.wrap = a.wrap;
+        parts.push(a.wrap ? "wrap long text" : "text on one line");
+      }
       if (!parts.length) fail("No formatting properties were given.");
       return { summary: `Format ${rangeToA1(target)}: ${parts.join(", ")}`, run: (store) => void store.applyStyle(patch, false, target) };
+    }
+    case "set_borders": {
+      const target = range(a.range);
+      const place = String(a.where ?? "all").toLowerCase() as BorderPlace;
+      if (!BORDER_PLACES.includes(place)) fail(`where must be one of: ${BORDER_PLACES.join(", ")}.`);
+      const style = String(a.style ?? "thin").toLowerCase();
+      if (style !== "none" && !BORDER_STYLES.includes(style as BorderLine["style"])) fail(`style must be one of: ${BORDER_STYLES.join(", ")}, none.`);
+      const color = a.color === undefined || a.color === null || a.color === "" ? undefined : hex(a.color, "color").toLowerCase();
+      const where = rangeToA1(target);
+      const words: Record<BorderPlace, string> = {
+        all: `all borders of ${where}`, inner: `the lines inside ${where}`, horizontal: `the lines between the rows of ${where}`, vertical: `the lines between the columns of ${where}`,
+        outer: `the outline of ${where}`, left: `the left edge of ${where}`, right: `the right edge of ${where}`, top: `the top edge of ${where}`, bottom: `the bottom edge of ${where}`, none: `all borders of ${where}`,
+      };
+      if (place === "none" || style === "none") return { summary: `Remove ${words[place]}`, run: (store) => void store.applyBorders(place, null, target) };
+      const single = target.r1 === target.r2 && target.c1 === target.c2;
+      if ((place === "inner" && single) || (place === "horizontal" && target.r1 === target.r2) || (place === "vertical" && target.c1 === target.c2)) fail(`${where} has no ${place} lines inside it. Use outer, or a larger range.`);
+      const line: BorderLine = { style: style as BorderLine["style"], ...(color && color !== "#000000" ? { color } : {}) };
+      return { summary: `Draw ${words[place]}: ${style}${color ? ` ${color}` : ""}`, run: (store) => void store.applyBorders(place, line, target) };
+    }
+    case "merge_cells": {
+      const target = range(a.range);
+      const where = rangeToA1(target);
+      const how = String(a.how ?? "all").toLowerCase();
+      if (how === "unmerge") return { summary: `Unmerge the cells in ${where}`, run: (store) => void store.unmerge(target) };
+      if (!MERGE_WAYS.includes(how as MergeWay)) fail(`how must be one of: ${MERGE_WAYS.join(", ")}, unmerge.`);
+      const way = how as MergeWay;
+      const why = store.cannotMerge(target, way);
+      if (why) fail(why);
+      const lost = store.valuesLost(target, way);
+      const each = way === "rows" ? "each row of " : way === "columns" ? "each column of " : "";
+      return {
+        summary: `Merge ${each}${where}${lost ? `. Only the first value of a merged cell is kept, so ${lines(lost, "value")} will be removed` : ""}`,
+        run: (store) => void store.mergeCells(target, way),
+      };
     }
     case "add_chart": {
       const type = String(a.type ?? "").toLowerCase();
@@ -288,6 +341,17 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
         },
       };
     }
+    case "set_row_height": {
+      const first = rowIndex(a.first_row);
+      const last = a.last_row === undefined || a.last_row === null ? first : rowIndex(a.last_row);
+      if (last < first) fail("last_row is before first_row.");
+      if (last - first >= MAX_LINES) fail(`Too many rows in one call (limit ${MAX_LINES}).`);
+      const what = last > first ? `rows ${first + 1}-${last + 1}` : `row ${first + 1}`;
+      if (a.fit_text === true) return { summary: `Let ${what} follow the height of the text`, run: (store) => store.setRowHeight(first, last - first + 1, null) };
+      const height = Math.round(Number(a.height));
+      if (a.height === undefined || a.height === null || !Number.isFinite(height) || height < MIN_ROW_H || height > MAX_ROW_H) fail(`Give height as a number of pixels from ${MIN_ROW_H} to ${MAX_ROW_H}, or fit_text. A usual row is 24.`);
+      return { summary: `Make ${what} ${height} px high`, run: (store) => store.setRowHeight(first, last - first + 1, height) };
+    }
     case "sort_range": {
       const full = range(a.range);
       const by = colIndex(a.by_column);
@@ -297,8 +361,11 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       if (body.r2 <= body.r1) fail("There are fewer than two rows to sort.");
       const ascending = a.descending !== true;
       return {
-        summary: `Sort ${rangeToA1(body)} by column ${colToName(by)}, ${ascending ? "smallest first" : "largest first"}${header ? " (header row kept)" : ""}`,
-        run: (store) => store.sortRange(body, by, ascending),
+        summary: `Sort ${rangeToA1(body)} by column ${colToName(by)}, ${ascending ? "smallest first" : "largest first"}${header ? " (header row kept)" : ""}${splits(store, active, body)}`,
+        run: (store) => {
+          store.unmerge(body);
+          store.sortRange(body, by, ascending);
+        },
       };
     }
     case "add_highlight_rule": {
@@ -346,10 +413,20 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
     case "clear_filter":
       if (!store.filter) fail("This tab has no filter.");
       return { summary: "Remove the filter and show every row", run: (store) => store.setFilter(null) };
-    case "freeze_rows": {
-      const n = Number(a.count);
-      if (!Number.isInteger(n) || n < 0 || n > 20) fail("count must be a whole number from 0 to 20.");
-      return { summary: n ? `Keep the top ${lines(n, "row")} in place while scrolling` : "Unfreeze the top rows", run: (store) => store.setFrozen(n) };
+    case "freeze": {
+      const count = (value: unknown, name: string) => {
+        if (value === undefined || value === null || value === "") return undefined;
+        const n = Number(value);
+        if (!Number.isInteger(n) || n < 0 || n > MAX_FROZEN) fail(`${name} must be a whole number from 0 to ${MAX_FROZEN}.`);
+        return n;
+      };
+      const rows = count(a.rows, "rows");
+      const cols = count(a.columns, "columns");
+      if (rows === undefined && cols === undefined) fail("Give rows, columns or both.");
+      const kept = [rows ? `the top ${lines(rows, "row")}` : "", cols ? `the first ${lines(cols, "column")}` : ""].filter(Boolean);
+      const freed = [rows === 0 ? "rows" : "", cols === 0 ? "columns" : ""].filter(Boolean);
+      const summary = [kept.length ? `Keep ${kept.join(" and ")} in place while scrolling` : "", freed.length ? `Unfreeze the ${freed.join(" and ")}` : ""].filter(Boolean).join(". ");
+      return { summary, run: (store) => store.setFrozen({ rows, cols }) };
     }
     case "set_validation": {
       const target = range(a.range);
@@ -418,14 +495,18 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
         patch.headings = a.print_headings;
         parts.push(a.print_headings ? "with column letters and row numbers" : "without column letters and row numbers");
       }
-      if (!parts.length) fail("Pass paper_size, orientation, margins, fit_to_width or print_headings.");
+      if (typeof a.print_gridlines === "boolean") {
+        patch.gridlines = a.print_gridlines;
+        parts.push(a.print_gridlines ? "with grid lines" : "without grid lines");
+      }
+      if (!parts.length) fail("Pass paper_size, orientation, margins, fit_to_width, print_headings or print_gridlines.");
       return { summary: `Page setup for printing: ${parts.join(", ")}`, run: (s) => s.setPageSetup(patch) };
     }
     case "clean_data": {
       const target = range(a.range);
       const action = String(a.action ?? "");
       const where = rangeToA1(target);
-      if (action === "remove_duplicates") return { summary: `Remove repeated rows in ${where}`, run: (store) => void store.removeDuplicates(target) };
+      if (action === "remove_duplicates") return { summary: `Remove repeated rows in ${where}${splits(store, active, target)}`, run: (store) => { store.unmerge(target); store.removeDuplicates(target); } };
       if (action === "trim_whitespace") return { summary: `Trim extra spaces in ${where}`, run: (store) => void store.trimWhitespace(target) };
       if (action === "split_to_columns") return { summary: `Split the text in column ${colToName(target.c1)} of ${where} into columns`, run: (store) => void store.splitToColumns(target) };
       return fail("action must be remove_duplicates, trim_whitespace or split_to_columns.");
@@ -519,6 +600,14 @@ function spans(list: number[], name: (n: number) => string): string {
   return out.slice(0, 20).join(", ") + (out.length > 20 ? ", …" : "");
 }
 
+/** The rows with a height set by hand, those of one height together. */
+function heightNote(store: SheetStore, sheetId: string): string {
+  const byHeight = new Map<number, number[]>();
+  for (const [row, height] of store.setHeights(sheetId)) byHeight.set(height, [...(byHeight.get(height) ?? []), row + 1]);
+  const parts = [...byHeight].slice(0, 6).map(([height, rows]) => `${spans(rows.sort((a, b) => a - b), String)} at ${height} px`);
+  return parts.length ? `row heights set by hand: ${parts.join("; ")}` : "";
+}
+
 /** One cell as the model reads it: what was typed, what it shows, and what a broken formula used to say. */
 function cellLine(store: SheetStore, active: string, sheetId: string, row: number, col: number): string {
   const at = label(store, active, sheetId, refToA1(row, col));
@@ -550,6 +639,12 @@ function readRange(store: SheetStore, active: string, call: AIToolCall): string 
 }
 
 const MAX_ERROR_CELLS = 150;
+
+/** The merged cells of a tab: their value is in the first cell, and the others under them are empty. */
+function mergeNote(store: SheetStore, sheetId: string): string {
+  const { list } = store.mergesOf(sheetId);
+  return list.length ? `merged cells ${list.slice(0, 30).map(rangeToA1).join(" ")}${list.length > 30 ? ` and ${list.length - 30} more` : ""}` : "";
+}
 
 /**
  * Every tab with its size and headers, and the formulas that show an error, on any tab. This is what lets the
@@ -584,8 +679,11 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
     const bad = errors.filter((e) => e.sheetId === t.id).length;
     const notes = [
       t.frozen ? `top ${lines(t.frozen, "row")} frozen` : "",
+      t.frozenCols ? `first ${lines(t.frozenCols, "column")} frozen` : "",
       t.hiddenRows?.length ? `hidden rows ${spans(t.hiddenRows.map((r) => r + 1), String)}` : "",
       t.hiddenCols?.length ? `hidden columns ${spans(t.hiddenCols, colToName)}` : "",
+      heightNote(store, t.id),
+      mergeNote(store, t.id),
       t.color ? `tab colour ${t.color}` : "",
       t.filter ? `filter on ${rangeToA1(t.filter.range)}${Object.keys(t.filter.hide).length ? ` hiding ${Object.entries(t.filter.hide).map(([c, v]) => `${v.map((x) => quote(x || "(blank)")).join(", ")} in ${colToName(Number(c))}`).join("; ")}` : ""}` : "",
     ].filter(Boolean);

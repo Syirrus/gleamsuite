@@ -9,6 +9,8 @@ const KEY = "gleamsuite.search.recent";
 const MAX = 12;
 /** An answer kept for reopening; the conversation keeps no more of the latest answer than this either. */
 const ANSWER_CHARS = 16_000;
+/** How much of one long conversation is kept: its latest questions and answers up to this many characters. */
+const SEARCH_CHARS = 150_000;
 
 export interface RecentSearch {
   id: string;
@@ -41,12 +43,24 @@ function write(list: RecentSearch[]): void {
   }
 }
 
+/** The latest turns that fit, always with the last one. */
+function newest(turns: Turn[]): Turn[] {
+  let from = turns.length - 1;
+  let chars = 0;
+  for (let i = turns.length - 1; i >= 0; i--) {
+    chars += JSON.stringify(turns[i]).length;
+    if (chars > SEARCH_CHARS && i < turns.length - 1) break;
+    from = i;
+  }
+  return turns.slice(Math.max(0, from));
+}
+
 /** Saves a search as it stands now, newest first. */
 export function saveRecent(entry: RecentSearch): RecentSearch[] {
   const kept: RecentSearch = {
     ...entry,
     title: entry.title.replace(/\s+/g, " ").trim().slice(0, 160),
-    turns: entry.turns.slice(-6).map((t) => ({ ...t, ask: t.ask.slice(0, 3000), said: t.said.slice(0, ANSWER_CHARS) })),
+    turns: newest(entry.turns.map((t) => ({ ...t, ask: t.ask.slice(0, 3000), said: t.said.slice(0, ANSWER_CHARS) }))),
   };
   const list = [kept, ...readRecent().filter((r) => r.id !== entry.id)].slice(0, MAX);
   write(list);

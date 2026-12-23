@@ -1,5 +1,5 @@
-import type { Border, Color, Fill, Font } from "exceljs";
-import type { CellStyle, ConditionalFormat } from "@gleamsuite/core";
+import type { Border, Borders, Color, Fill, Font } from "exceljs";
+import { BORDER_SIDES, type BorderLine, type CellBorder, type CellStyle, type ConditionalFormat } from "@gleamsuite/core";
 import { DATE_FORMATS, FUNCTION_NAMES, colToName, isFormula, parseNumeric } from "@gleamsuite/core/formula";
 import { typedCurrency, type FormatDefaults } from "./format";
 
@@ -109,8 +109,36 @@ export function readFont(font: Partial<Font> | undefined, usual: FileFont, theme
   return style;
 }
 
-export const hasBorder = (border: Partial<Record<"top" | "left" | "bottom" | "right", Partial<Border>>> | undefined) =>
-  !!border && [border.top, border.left, border.bottom, border.right].some((side) => side?.style);
+/* --------------------------------- Borders ---------------------------------- */
+
+export function toExcelBorder(border: CellBorder): Partial<Borders> {
+  const out: Partial<Borders> = {};
+  for (const side of BORDER_SIDES) {
+    const line = border[side];
+    if (line) out[side] = { style: line.style, color: { argb: toArgb(line.color) ?? "FF000000" } };
+  }
+  return out;
+}
+
+/** Our line for each of Excel's that is not one of ours. */
+const LINE_LIKE: Record<string, BorderLine["style"]> = {
+  hair: "dotted", dashDot: "dashed", dashDotDot: "dashed", slantDashDot: "dashed", mediumDashed: "dashed", mediumDashDot: "dashed", mediumDashDotDot: "dashed",
+};
+
+export function readBorder(border: Partial<Borders> | undefined, theme: string[]): CellBorder | undefined {
+  const out: CellBorder = {};
+  for (const side of BORDER_SIDES) {
+    const line = border?.[side] as Partial<Border> | undefined;
+    if (!line?.style) continue;
+    const color = readColor(line.color, theme);
+    // Black is the usual colour, which follows the light and dark theme.
+    out[side] = { style: LINE_LIKE[line.style] ?? (line.style as BorderLine["style"]), ...(color && color !== "#000000" ? { color } : {}) };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Lines across a cell, which GleamSuite does not have. */
+export const hasDiagonal = (border: Partial<Borders> | undefined) => !!border?.diagonal?.style && !!(border.diagonal.up || border.diagonal.down);
 
 /* ------------------------------ Number formats ------------------------------ */
 

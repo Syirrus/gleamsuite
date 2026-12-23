@@ -179,6 +179,15 @@ describe("assistant tools for other files", () => {
       expect(buildAgentSystem(module, input, true)).not.toContain("Other files:");
     }
   });
+  it("tells the assistant that newer things exist, and to search for them only where it can", () => {
+    const input = { context: "[1] (paragraph) Hello", meta: { Now: "Wednesday, 23 December 2026" } };
+    for (const module of ["docs", "sheets", "slides", "drive"] as const) {
+      const [web, plain, simple] = [buildAgentSystem(module, input, false, true), buildAgentSystem(module, input), buildAgentSystem(module, input, true)];
+      for (const text of [web, plain, simple]) expect(text).toMatch(/What you know stops well before today[\s\S]*Now: Wednesday, 23 December 2026/);
+      expect(web).toContain("Search for it first.");
+      for (const text of [plain, simple]) expect(text).not.toContain("Search for it first.");
+    }
+  });
   it("counts the new tools as changes, not reads", () => {
     for (const name of FILE_TOOLS) expect(isReadTool(name)).toBe(false);
   });

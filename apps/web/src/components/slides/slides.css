@@ -1,18 +1,39 @@
-.slides-text-editor {
-  resize: none;
-  border: 0;
-  outline: 0;
-  background: transparent;
+/* One paragraph of slide text, drawn the same way while it is shown and while it is edited. */
+.slides-para {
   margin: 0;
-  overflow: hidden;
 }
 
-@supports (field-sizing: content) {
-  .slides-text-editor[data-centered="true"] {
-    field-sizing: content;
-    height: auto !important;
-    max-height: 100%;
-  }
+/* The bullet or number sits in the space its line is indented by. A wide number pushes the text along. */
+.slides-para[data-mark]::before {
+  content: attr(data-mark);
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: var(--step);
+  margin-left: calc(-1 * var(--step));
+  padding-right: 0.35em;
+  color: var(--mark-color);
+  font-family: var(--mark-font);
+  font-size: var(--mark-size);
+  font-weight: var(--mark-weight);
+  font-style: var(--mark-style);
+  white-space: pre;
+  text-align: left;
+}
+
+.slides-text-editor {
+  outline: 0;
+  cursor: text;
+  user-select: text;
+}
+
+.slides-text-editor a {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+/* The selected words stay marked while a menu or the link box has the focus. */
+.slides-text-editor .selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .slides-present:fullscreen {

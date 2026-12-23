@@ -1,11 +1,13 @@
 "use client";
 import * as React from "react";
 import { useSpellcheck } from "@/lib/spellcheck";
-import { cellKey, type CellRange } from "@gleamsuite/core";
+import { BORDER_WIDTH, RowLines, borderRuns, cellKey, type BorderRun, type CellRange } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
-import { inkOn, matchesRule, type Display } from "./format";
+import { inkOn, type Display } from "./format";
+import { MAX_ROW_H, MIN_ROW_H, lineHeight } from "./rowFit";
 import { DEFAULT_COL_W, HEAD_H, HEAD_W, MIN_COL_W, ROW_H, formulaRefs, normalizeRange, useTopic, type Pos, type SheetStore } from "./store";
 import { ChevronDown, ListFilter } from "lucide-react";
+import { cn } from "@gleamsuite/ui";
 import { ChartLayer } from "./Charts";
 import { PictureLayer } from "./Pictures";
 import { CellPopup, type PopupTarget } from "./CellPopup";
@@ -24,39 +26,13 @@ interface Metrics {
   totalH: number;
   rowCount: number;
   colCount: number;
-  /** Rows hidden by the filter, in order. They take no room. */
-  hidden: number[];
-  /** Rows kept in place at the top. */
+  /** Where the rows are, with their heights and the hidden ones left out. */
+  rows: RowLines;
+  /** Rows kept in place at the top, columns kept in place at the left, and how much room they take. */
   frozen: number;
-}
-
-/** How many hidden rows lie above a row. */
-function hiddenAbove(hidden: number[], row: number): number {
-  let lo = 0;
-  let hi = hidden.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (hidden[mid]! < row) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** Distance of a row's top edge from the top of the cells. */
-const rowTop = (m: Pick<Metrics, "hidden">, row: number) => (row - hiddenAbove(m.hidden, row)) * ROW_H;
-
-/** The row drawn at a distance from the top of the cells. */
-function rowAtY(m: Pick<Metrics, "hidden" | "rowCount">, y: number): number {
-  const k = Math.max(0, Math.floor(y / ROW_H));
-  // The kth visible row: k plus the hidden rows that come before it.
-  let lo = 0;
-  let hi = m.hidden.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (m.hidden[mid]! - mid <= k) lo = mid + 1;
-    else hi = mid;
-  }
-  return Math.min(m.rowCount - 1, k + lo);
+  frozenCols: number;
+  pinnedH: number;
+  pinnedW: number;
 }
 
 function colAt(offsets: number[], x: number): number {
@@ -77,9 +53,13 @@ const isField = (target: EventTarget | null) =>
 // Colours for the references of the formula being edited, in order of appearance.
 const REF_COLORS = ["#e8710a", "#9334e6", "#1a73e8", "#188038", "#d93025", "#12a4af"];
 
-export function handleEditorKey(store: SheetStore, e: React.KeyboardEvent): void {
+export function handleEditorKey(store: SheetStore, e: React.KeyboardEvent<HTMLTextAreaElement>): void {
   if (e.nativeEvent.isComposing) return;
-  if (e.key === "Enter") {
+  if (e.key === "Enter" && (e.altKey || e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    // Typed through the browser, so its own undo knows of it and the text is read as any other typing.
+    document.execCommand("insertText", false, "\n");
+  } else if (e.key === "Enter") {
     e.preventDefault();
     store.commitEdit();
     store.move(e.shiftKey ? -1 : 1, 0);
@@ -102,19 +82,19 @@ export function Grid({ store }: { store: SheetStore }) {
   useTopic(store, "data");
   const scroller = React.useRef<HTMLDivElement>(null);
   const layer = React.useRef<HTMLDivElement>(null);
-  const frozenPane = React.useRef<HTMLDivElement>(null);
   const [popup, setPopup] = React.useState<PopupTarget | null>(null);
   const openPopup = React.useCallback((target: PopupTarget) => setPopup(target), []);
-  const hidden = store.hiddenRows;
-  const frozen = store.frozen;
+  const lines = store.lines;
+  const [room, setRoom] = React.useState(store.room);
   const [view, setView] = React.useState<View>({ r0: 0, r1: 50, c0: 0, c1: 20 });
   const [resizing, setResizing] = React.useState<{ col: number; width: number } | null>(null);
+  const [rowDrag, setRowDrag] = React.useState<{ row: number; height: number } | null>(null);
   const [fillPreview, setFillPreview] = React.useState<CellRange | null>(null);
 
   const rowCount = store.rowCount;
   const colCount = store.colCount;
   const hiddenCols = store.hiddenCols;
-  const metrics = React.useMemo<Metrics>(() => {
+  const sizes = React.useMemo(() => {
     const widths = store.widths;
     const offsets = new Array<number>(colCount + 1);
     let x = 0;
@@ -125,9 +105,19 @@ export function Grid({ store }: { store: SheetStore }) {
       x += resizing?.col === c ? resizing.width : (widths.get(c) ?? DEFAULT_COL_W);
     }
     offsets[colCount] = x;
-    return { offsets, totalW: x, totalH: (rowCount - hidden.length) * ROW_H, rowCount, colCount, hidden, frozen };
+    // While a row's edge is dragged it is drawn at the height it would get.
+    const rows = rowDrag ? new RowLines(rowCount, lines.hidden, new Map([...lines.tall, [rowDrag.row, rowDrag.height]])) : lines;
+    return { offsets, totalW: x, totalH: rows.total, rowCount, colCount, rows };
     // layoutV invalidates the widths read from the store.
-  }, [store, layoutV, rowCount, colCount, resizing, hidden, hiddenCols, frozen]);
+  }, [store, layoutV, rowCount, colCount, resizing, rowDrag, lines, hiddenCols]);
+  // Rows and columns stay in place only while they leave room to scroll the others in: a phone may be too small for them.
+  store.room = room;
+  const wantedCols = Math.min(store.frozenCols, colCount - 1);
+  const pinnedH = store.canPin("row", sizes.rows.top(store.frozen)) ? sizes.rows.top(store.frozen) : 0;
+  const pinnedW = store.canPin("col", sizes.offsets[wantedCols]!) ? sizes.offsets[wantedCols]! : 0;
+  const frozen = pinnedH ? store.frozen : 0;
+  const frozenCols = pinnedW ? wantedCols : 0;
+  const metrics = React.useMemo<Metrics>(() => ({ ...sizes, frozen, frozenCols, pinnedH, pinnedW }), [sizes, frozen, frozenCols, pinnedH, pinnedW]);
   const metricsRef = React.useRef(metrics);
   metricsRef.current = metrics;
 
@@ -140,11 +130,13 @@ export function Grid({ store }: { store: SheetStore }) {
     const h = Math.max(0, el.clientHeight - HEAD_H);
     const w = Math.max(0, el.clientWidth - HEAD_W);
     store.scroll = { left, top };
-    store.pageRows = Math.max(1, Math.floor(h / ROW_H) - 1);
+    store.pinned = { rows: m.frozen, cols: m.frozenCols, w: m.pinnedW, h: m.pinnedH };
+    if (w > 0 && h > 0) setRoom((r) => (r && r.w === w && r.h === h ? r : { w, h }));
+    store.pageRows = Math.max(1, m.rows.at(top + h) - m.rows.at(top + m.pinnedH) - 1);
     const next: View = {
-      r0: Math.max(0, rowAtY(m, top) - 4),
-      r1: Math.min(m.rowCount - 1, rowAtY(m, top + h) + 5),
-      c0: Math.max(0, colAt(m.offsets, left) - 1),
+      r0: Math.max(m.frozen, m.rows.at(top + m.pinnedH) - 4),
+      r1: Math.min(m.rowCount - 1, m.rows.at(top + h) + 5),
+      c0: Math.max(m.frozenCols, colAt(m.offsets, left + m.pinnedW) - 1),
       c1: Math.min(m.colCount - 1, colAt(m.offsets, left + w) + 1),
     };
     setView((v) => (v.r0 === next.r0 && v.r1 === next.r1 && v.c0 === next.c0 && v.c1 === next.c1 ? v : next));
@@ -172,34 +164,41 @@ export function Grid({ store }: { store: SheetStore }) {
     const pos = store.reveal;
     const el = scroller.current;
     if (!pos || !el) return;
-    const { offsets } = metrics;
+    const { offsets, pinnedH, pinnedW } = metrics;
     if (pos.col >= metrics.colCount) return;
     store.reveal = null;
+    const m = store.mergesOf().at(pos.row, pos.col);
     const left = offsets[pos.col]!;
-    const right = offsets[pos.col + 1]!;
-    const top = rowTop(metrics, pos.row);
+    const right = offsets[Math.min(m?.c2 ?? pos.col, metrics.colCount - 1) + 1]!;
+    const top = metrics.rows.top(pos.row);
+    const high = metrics.rows.top((m?.r2 ?? pos.row) + 1) - top;
     const viewW = el.clientWidth - HEAD_W;
     const viewH = el.clientHeight - HEAD_H;
-    if (left < el.scrollLeft) el.scrollLeft = left;
-    else if (right > el.scrollLeft + viewW) el.scrollLeft = Math.min(left, right - viewW + 1);
-    // Frozen rows are always in view; the others must clear them.
-    const pinned = rowTop(metrics, metrics.frozen);
+    // Frozen rows and columns are always in view; the others must clear them.
+    if (pos.col >= metrics.frozenCols) {
+      if (left - pinnedW < el.scrollLeft) el.scrollLeft = left - pinnedW;
+      else if (right > el.scrollLeft + viewW) el.scrollLeft = Math.min(left - pinnedW, right - viewW + 1);
+    }
     if (pos.row < metrics.frozen) return;
-    if (top - pinned < el.scrollTop) el.scrollTop = top - pinned;
-    else if (top + ROW_H > el.scrollTop + viewH) el.scrollTop = top + ROW_H - viewH + 1;
+    if (top - pinnedH < el.scrollTop) el.scrollTop = top - pinnedH;
+    else if (top + high > el.scrollTop + viewH) {
+      // A row higher than the window shows its beginning.
+      el.scrollTop = Math.min(top - pinnedH, top + high - viewH + 1);
+    }
   }, [store, selV, metrics]);
 
   const cellFromPoint = React.useCallback((clientX: number, clientY: number): Pos => {
     const rect = layer.current!.getBoundingClientRect();
     const m = metricsRef.current;
     const z = store.zoom;
-    const col = colAt(m.offsets, (clientX - rect.left) / z);
-    // Over the frozen rows the pointer is on them, wherever the sheet is scrolled to.
-    const pane = frozenPane.current?.getBoundingClientRect();
-    if (pane && m.frozen > 0 && clientY < pane.bottom) {
-      return { row: Math.min(m.frozen - 1, rowAtY(m, (clientY - pane.top) / z)), col };
-    }
-    return { row: rowAtY(m, (clientY - rect.top) / z), col };
+    // Over the frozen rows and columns the pointer is on them, wherever the sheet is scrolled to.
+    const window = scroller.current!.getBoundingClientRect();
+    const x = (clientX - window.left) / z - HEAD_W;
+    const y = (clientY - window.top) / z - HEAD_H;
+    return {
+      row: y < m.pinnedH ? Math.min(m.frozen - 1, m.rows.at(Math.max(0, y))) : m.rows.at((clientY - rect.top) / z),
+      col: x < m.pinnedW ? Math.min(m.frozenCols - 1, colAt(m.offsets, x)) : colAt(m.offsets, (clientX - rect.left) / z),
+    };
   }, [store]);
 
   const drag = React.useCallback(
@@ -325,6 +324,34 @@ export function Grid({ store }: { store: SheetStore }) {
     window.addEventListener("mouseup", up);
   };
 
+  /** Dragging a row's lower edge. When it is one of several selected rows, they all get the height. */
+  const startRowResize = (e: React.MouseEvent, row: number) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startY = e.clientY;
+    const startH = metricsRef.current.rows.height(row);
+    let height = startH;
+    const move = (ev: MouseEvent) => {
+      height = Math.min(MAX_ROW_H, Math.max(MIN_ROW_H, Math.round(startH + (ev.clientY - startY) / store.zoom)));
+      setRowDrag({ row, height });
+    };
+    const up = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (height !== startH) store.setRowHeight(...rowsWith(row), height);
+      setRowDrag(null);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+  /** The selected rows when whole rows are selected and this is one of them, else just this one. */
+  const rowsWith = (row: number): [number, number] => {
+    const q = store.range;
+    const whole = q.c1 === 0 && q.c2 >= metricsRef.current.colCount - 1;
+    return whole && row >= q.r1 && row <= q.r2 ? [q.r1, q.r2 - q.r1 + 1] : [row, 1];
+  };
+
   const pasteValues = React.useRef(false);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.target !== e.currentTarget || store.editing) return;
@@ -371,6 +398,8 @@ export function Grid({ store }: { store: SheetStore }) {
         else if (mod && key === "u") store.toggleStyle("underline");
         else if (mod && key === "a") selectAll();
         else if (mod && !shift && key === ";") store.insertToday();
+        // By the key itself: with Shift it types another sign on every keyboard.
+        else if (mod && shift && e.code === "Digit7") store.applyBorders("outer", { style: "thin" });
         else if (mod && key === "h") store.setReplaceOpen(true);
         else if (mod && shift && key === "v") {
           // The paste that follows takes values only; the browser still delivers it.
@@ -403,7 +432,31 @@ export function Grid({ store }: { store: SheetStore }) {
     store.pasteFrom(e.clipboardData, valuesOnly);
   };
 
-  const frozenH = rowTop(metrics, frozen);
+  const peers = usePeerCells(store);
+  // The grid is drawn in up to four parts: the cells that scroll, the frozen rows, the frozen columns, and the corner both share.
+  const views = React.useMemo(() => {
+    const top = { ...view, r0: 0, r1: frozen - 1 };
+    const cols = { c0: 0, c1: frozenCols - 1 };
+    return { top, left: { ...view, ...cols }, corner: { ...top, ...cols } };
+  }, [view, frozen, frozenCols]);
+  const pane = (kind: "top" | "left" | "corner") => {
+    const w = kind === "top" ? metrics.totalW : pinnedW;
+    const h = kind === "left" ? metrics.totalH : pinnedH;
+    if (!w || !h) return null;
+    const within = { w: kind === "top" ? Infinity : pinnedW, h: kind === "left" ? Infinity : pinnedH };
+    return (
+      <div className="gs-cells absolute" style={{ left: HEAD_W, top: 0, width: w, height: h }} onMouseDown={onCellsMouseDown} onDoubleClick={onCellsDoubleClick}>
+        <div data-pane={kind} className={cn("absolute inset-0 overflow-hidden bg-surface", kind !== "top" && "shadow-[2px_0_0_var(--border)]")}>
+          <CellLayer store={store} view={views[kind]} metrics={metrics} onPopup={openPopup} />
+          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={startFill} />
+          <ChartLayer store={store} within={within} />
+          <PictureLayer store={store} within={within} />
+        </div>
+        {/* Not clipped: what is typed may need more room than the frozen cells take. */}
+        <EditorAt store={store} metrics={metrics} inRows={kind !== "left"} inCols={kind !== "top"} />
+      </div>
+    );
+  };
 
   return (
     <>
@@ -434,30 +487,23 @@ export function Grid({ store }: { store: SheetStore }) {
           onRow={selectRows}
           onAll={selectAll}
           onResize={store.readOnly ? undefined : startResize}
-          pinnedRef={frozenPane}
-          pinned={
-            frozen > 0 ? (
-              <div
-                className="gs-cells absolute overflow-hidden"
-                style={{ left: HEAD_W, top: 0, width: metrics.totalW, height: frozenH }}
-                onMouseDown={onCellsMouseDown}
-                onDoubleClick={onCellsDoubleClick}
-              >
-                <CellLayer store={store} view={{ ...view, r0: 0, r1: frozen - 1 }} metrics={metrics} onPopup={openPopup} />
-                <Overlay store={store} metrics={metrics} fillPreview={null} onFillStart={startFill} pinned />
-              </div>
-            ) : null
-          }
+          onRowResize={store.readOnly ? undefined : startRowResize}
+          onRowFit={(row) => store.setRowHeight(...rowsWith(row), null)}
+          top={pane("top")}
+          left={pane("left")}
+          corner={pane("corner")}
         />
         <div
           ref={layer}
+          data-pane="main"
           className="gs-cells absolute"
           style={{ left: HEAD_W, top: HEAD_H, width: metrics.totalW, height: metrics.totalH }}
           onMouseDown={onCellsMouseDown}
           onDoubleClick={onCellsDoubleClick}
         >
           <CellLayer store={store} view={view} metrics={metrics} onPopup={openPopup} />
-          <Overlay store={store} metrics={metrics} fillPreview={fillPreview} onFillStart={startFill} />
+          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={startFill} />
+          <EditorAt store={store} metrics={metrics} inRows={false} inCols={false} />
           <ChartLayer store={store} />
           <PictureLayer store={store} />
         </div>
@@ -476,36 +522,39 @@ interface HeadersProps {
   onRow: (e: React.MouseEvent, row: number) => void;
   onAll: () => void;
   onResize?: (e: React.MouseEvent, col: number) => void;
-  /** The frozen rows, drawn between the column letters and the scrolling rows. */
-  pinned?: React.ReactNode;
-  pinnedRef?: React.Ref<HTMLDivElement>;
+  onRowResize?: (e: React.MouseEvent, row: number) => void;
+  onRowFit: (row: number) => void;
+  /** The frozen rows, the frozen columns, and the cells in both. */
+  top: React.ReactNode;
+  left: React.ReactNode;
+  corner: React.ReactNode;
 }
 
-function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, pinned, pinnedRef }: HeadersProps) {
+function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, onRowResize, onRowFit, top, left, corner }: HeadersProps) {
   useTopic(store, "sel");
   const range = store.range;
   const { offsets } = metrics;
-  const cols: React.ReactNode[] = [];
   const hiddenCols = store.hiddenCols;
-  for (let c = view.c0; c <= view.c1 && c < metrics.colCount; c++) {
-    if (hiddenCols.has(c)) continue;
-    cols.push(
-      <div
-        key={c}
-        role="columnheader"
-        aria-colindex={c + 1}
-        className="gs-head"
-        // A column letter that follows hidden columns is marked, so the gap can be seen.
-        data-gap-col={c > 0 && hiddenCols.has(c - 1) ? true : undefined}
-        data-on={c >= range.c1 && c <= range.c2}
-        style={{ left: HEAD_W + offsets[c]!, width: offsets[c + 1]! - offsets[c]!, height: HEAD_H, top: 0 }}
-        onMouseDown={(e) => onColumn(e, c)}
-      >
-        {colToName(c)}
-        {onResize && <span className="gs-resize" onMouseDown={(e) => onResize(e, c)} />}
-      </div>,
-    );
-  }
+  const colHead = (c: number) => (
+    <div
+      key={c}
+      role="columnheader"
+      aria-colindex={c + 1}
+      className="gs-head"
+      // A column letter that follows hidden columns is marked, so the gap can be seen.
+      data-gap-col={c > 0 && hiddenCols.has(c - 1) ? true : undefined}
+      data-on={c >= range.c1 && c <= range.c2}
+      style={{ left: HEAD_W + offsets[c]!, width: offsets[c + 1]! - offsets[c]!, height: HEAD_H, top: 0 }}
+      onMouseDown={(e) => onColumn(e, c)}
+    >
+      {colToName(c)}
+      {onResize && <span className="gs-resize" onMouseDown={(e) => onResize(e, c)} />}
+    </div>
+  );
+  const cols: React.ReactNode[] = [];
+  for (let c = view.c0; c <= view.c1 && c < metrics.colCount; c++) if (!hiddenCols.has(c)) cols.push(colHead(c));
+  const pinnedCols: React.ReactNode[] = [];
+  for (let c = 0; c < metrics.frozenCols; c++) if (!hiddenCols.has(c)) pinnedCols.push(colHead(c));
   const rowHead = (r: number, key: string) => (
     <div
       key={key}
@@ -515,10 +564,18 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, pinne
       data-on={r >= range.r1 && r <= range.r2}
       // A row number that follows hidden rows is marked, so the gap can be seen.
       data-gap={r > 0 && store.isHidden(r - 1) ? true : undefined}
-      style={{ left: 0, top: rowTop(metrics, r), width: HEAD_W, height: ROW_H }}
+      style={{ left: 0, top: metrics.rows.top(r), width: HEAD_W, height: metrics.rows.height(r) }}
       onMouseDown={(e) => onRow(e, r)}
     >
-      {r + 1}
+      {metrics.rows.height(r) >= 12 && r + 1}
+      {onRowResize && (
+        <span
+          className="gs-resize-row"
+          title="Drag to change the height, double-click to fit the text"
+          onMouseDown={(e) => onRowResize(e, r)}
+          onDoubleClick={() => onRowFit(r)}
+        />
+      )}
     </div>
   );
   const rows: React.ReactNode[] = [];
@@ -529,38 +586,56 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, pinne
   for (let r = 0; r < metrics.frozen; r++) {
     if (!store.isHidden(r)) pinnedRows.push(rowHead(r, `p${r}`));
   }
-  const pinnedH = rowTop(metrics, metrics.frozen);
+  const { pinnedH, pinnedW } = metrics;
   return (
     <>
       <div role="row" className="sticky top-0 z-30" style={{ height: HEAD_H, width: metrics.totalW + HEAD_W }}>
         {cols}
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label="Select all cells"
-          className="gs-head sticky left-0 z-10"
-          style={{ position: "sticky", width: HEAD_W, height: HEAD_H }}
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={onAll}
-        />
+        <div className="sticky left-0 z-10" style={{ width: HEAD_W, height: HEAD_H }}>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Select all cells"
+            className="gs-head left-0 top-0"
+            style={{ width: HEAD_W, height: HEAD_H }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onAll}
+          />
+          {pinnedW > 0 && <div aria-hidden className="pointer-events-none absolute top-0 bg-border" style={{ left: HEAD_W + pinnedW, width: 2, height: HEAD_H }} />}
+          {pinnedCols}
+        </div>
       </div>
-      {pinned && (
+      {top && (
         <div
-          ref={pinnedRef}
           className="sticky z-[25] bg-surface"
           style={{ top: HEAD_H, height: pinnedH, marginBottom: -pinnedH, width: metrics.totalW + HEAD_W, boxShadow: "0 2px 0 var(--border)" }}
         >
           <div className="sticky left-0 z-10" style={{ width: HEAD_W, height: pinnedH }}>
             {pinnedRows}
+            {corner}
           </div>
-          {pinned}
+          {top}
         </div>
       )}
       <div className="sticky left-0 z-20" style={{ width: HEAD_W, height: metrics.totalH }}>
         {rows}
+        {left}
       </div>
     </>
   );
+}
+
+/** Where a stretch of border is drawn, given the edges of its columns and rows. */
+export function runBox(run: BorderRun, edgeX: (i: number) => number, edgeY: (i: number) => number): { x: number; y: number; w: number; h: number } {
+  const thick = BORDER_WIDTH[run.line.style];
+  // Lines lie over the grid lines, which are the last pixel of a cell; heavier ones spread to both sides.
+  const start = -1 - Math.floor((thick - 1) / 2);
+  const flat = run.axis === "row";
+  const [along, across] = flat ? [edgeX, edgeY] : [edgeY, edgeX];
+  const at = Math.max(0, across(run.at) + start);
+  const from = Math.max(0, along(run.from) + start);
+  const length = along(run.to + 1) + start + thick - from;
+  return flat ? { x: from, y: at, w: length, h: thick } : { x: at, y: from, w: thick, h: length };
 }
 
 interface CellLayerProps {
@@ -572,13 +647,12 @@ interface CellLayerProps {
 
 const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup }: CellLayerProps) {
   useTopic(store, "data");
-  const rules = store.rules;
   const filter = store.filter;
   const validations = store.validations;
   const hiddenCols = store.hiddenCols;
   const extras: React.ReactNode[] = [];
   /** A small button at the right edge of a cell that opens the filter of its column or the choices of its list. */
-  const cellButton = (r: number, c: number, kind: PopupTarget["kind"], on: boolean) => (
+  const cellButton = (r: number, c: number, kind: PopupTarget["kind"], on: boolean, right: number, bottom: number) => (
     <button
       key={`${kind}${r},${c}`}
       type="button"
@@ -586,7 +660,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
       tabIndex={-1}
       aria-label={kind === "filter" ? `Filter column ${colToName(c)}` : "Choose a value"}
       className={`absolute z-[1] flex h-[17px] w-[17px] items-center justify-center rounded-sm border border-border bg-surface ${on ? "text-accent" : "text-muted"} hover:text-text`}
-      style={{ left: offsets[c + 1]! - 20, top: rowTop(metrics, r) + 3, cursor: "pointer" }}
+      style={{ left: right - 20, top: bottom - 21, cursor: "pointer" }}
       onMouseDown={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -605,102 +679,149 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
   const r1 = Math.min(view.r1, metrics.rowCount - 1);
   const rows: React.ReactNode[] = [];
 
-  for (let r = view.r0; r <= r1; r++) {
-    if (store.isHidden(r)) continue;
-    let cells: React.ReactNode[] | null = null;
-    for (let c = view.c0; c <= c1; c++) {
-      if (hiddenCols.has(c)) continue;
-      const data = store.getCell(r, c);
-      const value = store.getValue(r, c);
-      if (filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
-        extras.push(cellButton(r, c, "filter", !!filter.hide[String(c)]?.length));
-      } else if (validations.length && !store.readOnly) {
-        const rule = store.validationAt(r, c);
-        if (rule?.kind === "list") extras.push(cellButton(r, c, "list", false));
-        if (rule && store.isInvalid(r, c)) {
-          extras.push(
-            <span
-              key={`bad${r},${c}`}
-              aria-hidden
-              className="pointer-events-none absolute z-[1] border-[4px] border-transparent border-r-danger border-t-danger"
-              style={{ left: offsets[c + 1]! - 9, top: rowTop(metrics, r) }}
-            />,
-          );
-        }
-      }
-      const mark = store.marked?.get(cellKey(store.activeSheet, r, c));
-      if (mark) {
+  /** One cell with what belongs to it. A merged one is drawn over all the cells it takes. */
+  const drawCell = (r: number, c: number, m?: CellRange): React.ReactNode => {
+    const left = offsets[c]!;
+    const right = offsets[Math.min(m?.c2 ?? c, metrics.colCount - 1) + 1]!;
+    const top = metrics.rows.top(r);
+    const bottom = metrics.rows.top((m?.r2 ?? r) + 1);
+    const height = bottom - top;
+    if (m && (right === left || !height)) return null;
+    const data = store.getCell(r, c);
+    const value = store.getValue(r, c);
+    if (filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
+      extras.push(cellButton(r, c, "filter", !!filter.hide[String(c)]?.length, right, bottom));
+    } else if (validations.length && !store.readOnly) {
+      const rule = store.validationAt(r, c);
+      if (rule?.kind === "list") extras.push(cellButton(r, c, "list", false, right, bottom));
+      if (rule && store.isInvalid(r, c)) {
         extras.push(
           <span
-            key={`mark${r},${c}`}
+            key={`bad${r},${c}`}
             aria-hidden
-            className={`gs-marked gs-marked-${mark}`}
-            style={{ left: offsets[c]! - 1, top: rowTop(metrics, r) - 1, width: offsets[c + 1]! - offsets[c]! + 1, height: ROW_H + 1 }}
+            className="pointer-events-none absolute z-[1] border-[4px] border-transparent border-r-danger border-t-danger"
+            style={{ left: right - 9, top }}
           />,
         );
       }
-      let bg = data?.s?.bg;
-      let color = data?.s?.color;
-      let bold = data?.s?.bold;
-      for (const rule of rules) {
-        const q = rule.range;
-        if (r < q.r1 || r > q.r2 || c < q.c1 || c > q.c2 || !matchesRule(rule, value)) continue;
-        if (rule.bg) bg = rule.bg;
-        if (rule.color) color = rule.color;
-        if (rule.bold) bold = true;
-        break;
-      }
-      if (value === null && !bg) continue;
-      const shown: Display =
-        showFormulas && data?.v?.startsWith("=")
-          ? { text: data.v, align: "left", error: false }
-          : store.display(r, c);
-      (cells ??= []).push(
-        <div
-          key={c}
-          role="gridcell"
-          aria-colindex={c + 1}
-          className={shown.error && !color ? "gs-cell text-danger" : "gs-cell"}
-          style={{
-            left: offsets[c]!,
-            top: rowTop(metrics, r),
-            width: offsets[c + 1]! - offsets[c]! - 1,
-            textAlign: shown.align,
-            fontWeight: bold ? 600 : undefined,
-            fontStyle: data?.s?.italic ? "italic" : undefined,
-            textDecoration:
-              [data?.s?.underline && "underline", data?.s?.strike && "line-through"].filter(Boolean).join(" ") || undefined,
-            fontFamily: data?.s?.font,
-            fontSize: data?.s?.size ? `${data.s.size}pt` : undefined,
-            color: color ?? (shown.error ? undefined : inkOn(bg)),
-            background: bg,
-          }}
-        >
-          {shown.text}
-        </div>,
+    }
+    const mark = store.marked?.get(cellKey(store.activeSheet, r, c));
+    if (mark) {
+      extras.push(
+        <span
+          key={`mark${r},${c}`}
+          aria-hidden
+          className={`gs-marked gs-marked-${mark}`}
+          style={{ left: left - 1, top: top - 1, width: right - left + 1, height: height + 1 }}
+        />,
       );
     }
-    if (cells) {
-      rows.push(
-        <div key={r} role="row" aria-rowindex={r + 1} className="contents">
-          {cells}
-        </div>,
-      );
+    const { bg, color, bold } = store.look(r, c);
+    if (value === null && !bg && !m) return null;
+    const shown: Display =
+      showFormulas && data?.v?.startsWith("=")
+        ? { text: data.v, align: "left", error: false }
+        : store.display(r, c);
+    // Text on one line in a row of the usual height is centred by its line. Anything else is a block with its own lines.
+    const s = data?.s;
+    const block = height !== ROW_H || !!s?.wrap || !!s?.valign;
+    const line = block ? lineHeight(s) : 0;
+    return (
+      <div
+        key={c}
+        role="gridcell"
+        aria-colindex={c + 1}
+        aria-colspan={m && m.c2 > m.c1 ? m.c2 - m.c1 + 1 : undefined}
+        aria-rowspan={m && m.r2 > m.r1 ? m.r2 - m.r1 + 1 : undefined}
+        className={cn("gs-cell", block && "gs-cell-block", s?.wrap && typeof value === "string" && "gs-cell-wrap", shown.error && !color && "text-danger")}
+        style={{
+          left,
+          top,
+          width: right - left - 1,
+          textAlign: shown.align,
+          fontWeight: bold ? 600 : undefined,
+          fontStyle: s?.italic ? "italic" : undefined,
+          textDecoration: [s?.underline && "underline", s?.strike && "line-through"].filter(Boolean).join(" ") || undefined,
+          fontFamily: s?.font,
+          fontSize: s?.size ? `${s.size}pt` : undefined,
+          color: color ?? (shown.error ? undefined : inkOn(bg)),
+          // A merged cell hides the grid lines between the cells under it.
+          background: bg ?? (m ? "var(--surface)" : undefined),
+          ...(block
+            ? {
+                height: height - 1,
+                lineHeight: `${line}px`,
+                paddingBlock: Math.max(0, Math.min(2, (height - 1 - line) / 2)),
+                justifyContent: s?.valign === "top" ? "flex-start" : s?.valign === "middle" ? "safe center" : undefined,
+              }
+            : {}),
+        }}
+      >
+        {shown.text}
+      </div>
+    );
+  };
+  const drawRow = (key: string, r: number, cells: React.ReactNode) => (
+    <div key={key} role="row" aria-rowindex={r + 1} className="contents">
+      {cells}
+    </div>
+  );
+
+  // Merged cells are drawn on their own, as one may begin outside the part on show.
+  const merges = store.mergesOf();
+  const merged = r1 < view.r0 || c1 < view.c0 ? [] : merges.touching({ r1: view.r0, c1: view.c0, r2: r1, c2: c1 });
+  for (let r = view.r0; r <= r1; r++) {
+    if (store.isHidden(r)) continue;
+    const cells: React.ReactNode[] = [];
+    for (let c = view.c0; c <= c1; c++) {
+      if (hiddenCols.has(c) || (merged.length && merges.at(r, c))) continue;
+      const cell = drawCell(r, c);
+      if (cell) cells.push(cell);
     }
+    if (cells.length) rows.push(drawRow(String(r), r, cells));
   }
+  for (const m of merged) rows.push(drawRow(`m${m.r1},${m.c1}`, m.r1, drawCell(m.r1, m.c1, m)));
 
   const lines: React.ReactNode[] = [];
-  const top = rowTop(metrics, view.r0);
-  const height = rowTop(metrics, r1 + 1) - top;
+  const top = metrics.rows.top(view.r0);
+  const height = metrics.rows.top(r1 + 1) - top;
   for (let c = view.c0; c <= c1; c++) {
     if (hiddenCols.has(c)) continue;
-    lines.push(<div key={c} className="gs-vline" style={{ left: offsets[c + 1]! - 1, top, height }} />);
+    lines.push(<div key={c} className="gs-line" style={{ left: offsets[c + 1]! - 1, top, height, width: 1 }} />);
   }
+  const left = offsets[view.c0]!;
+  const width = offsets[c1 + 1]! - left;
+  for (let r = view.r0; r <= r1; r++) {
+    if (metrics.rows.height(r)) lines.push(<div key={`r${r}`} className="gs-line" style={{ left, top: metrics.rows.top(r + 1) - 1, width, height: 1 }} />);
+  }
+
+  // One row and column further than is drawn, because the last edge may belong to the cell after it.
+  const shownRows: number[] = [];
+  for (let r = view.r0; r <= Math.min(r1 + 1, metrics.rowCount - 1); r++) if (!store.isHidden(r)) shownRows.push(r);
+  const shownCols: number[] = [];
+  for (let c = view.c0; c <= Math.min(c1 + 1, metrics.colCount - 1); c++) if (!hiddenCols.has(c)) shownCols.push(c);
+  const edgeX = (i: number) => (i < shownCols.length ? offsets[shownCols[i]!]! : offsets[shownCols[i - 1]! + 1]!);
+  const edgeY = (i: number) => (i < shownRows.length ? metrics.rows.top(shownRows[i]!) : metrics.rows.top(shownRows[i - 1]! + 1));
+  const borders = borderRuns(shownRows, shownCols, (r, c) => merges.borderAt(r, c, store.getCell(r, c)?.s?.border)).map((run) => {
+    const { x, y, w, h } = runBox(run, edgeX, edgeY);
+    const flat = run.axis === "row";
+    const { style, color = "var(--text)" } = run.line;
+    const line = `${BORDER_WIDTH[style]}px ${style === "dashed" || style === "dotted" || style === "double" ? style : "solid"} ${color}`;
+    return (
+      <div
+        key={`${run.axis}${run.at},${run.from}`}
+        aria-hidden
+        className="pointer-events-none absolute"
+        style={flat ? { left: x, top: y, width: w, borderTop: line } : { left: x, top: y, height: h, borderLeft: line }}
+      />
+    );
+  });
 
   return (
     <>
       {lines}
       {rows}
+      {borders}
       {extras}
     </>
   );
@@ -740,49 +861,48 @@ function usePeerCells(store: SheetStore): PeerCell[] {
 interface OverlayProps {
   store: SheetStore;
   metrics: Metrics;
+  peers: PeerCell[];
   fillPreview: CellRange | null;
   onFillStart: () => void;
-  /** Drawn over the frozen rows: the selection, and the editor while a frozen cell is being edited. */
-  pinned?: boolean;
 }
 
-function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayProps) {
+/** Where the outline of a range is drawn: over the grid lines around it. */
+function outline({ offsets, colCount, rows }: Metrics, r: CellRange): { left: number; top: number; width: number; height: number } | null {
+  if (r.c1 >= colCount) return null;
+  const c2 = Math.min(r.c2, colCount - 1);
+  return {
+    left: offsets[r.c1]! - 1,
+    top: rows.top(r.r1) - 1,
+    width: offsets[c2 + 1]! - offsets[r.c1]! + 1,
+    height: rows.top(r.r2 + 1) - rows.top(r.r1) + 1,
+  };
+}
+
+/** The range a cell takes up: more than itself when it is merged. */
+const cellRange = (store: SheetStore, p: Pos): CellRange => store.mergesOf().at(p.row, p.col) ?? { r1: p.row, c1: p.col, r2: p.row, c2: p.col };
+
+/** The editor over the cell being edited, in the part of the grid that has the cell: the frozen rows, the frozen columns, both or neither. */
+function EditorAt({ store, metrics, inRows, inCols }: { store: SheetStore; metrics: Metrics; inRows: boolean; inCols: boolean }) {
+  useTopic(store, "edit");
+  const editing = store.editing;
+  if (!editing || editing.sheetId !== store.activeSheet) return null;
+  if (editing.row < metrics.frozen !== inRows || editing.col < metrics.frozenCols !== inCols) return null;
+  const box = outline(metrics, cellRange(store, editing));
+  return box && <CellEditor store={store} left={box.left} top={box.top} minWidth={box.width} minHeight={box.height} still={inCols} />;
+}
+
+function Overlay({ store, metrics, peers, fillPreview, onFillStart }: OverlayProps) {
   useTopic(store, "sel");
   useTopic(store, "edit");
-  const peers = usePeerCells(store);
-  const { offsets, colCount } = metrics;
-
-  const box = (r: CellRange): React.CSSProperties | null => {
-    if (r.c1 >= colCount) return null;
-    const c2 = Math.min(r.c2, colCount - 1);
-    return {
-      left: offsets[r.c1]! - 1,
-      top: rowTop(metrics, r.r1) - 1,
-      width: offsets[c2 + 1]! - offsets[r.c1]! + 1,
-      height: rowTop(metrics, r.r2 + 1) - rowTop(metrics, r.r1) + 1,
-    };
-  };
-  const cellBox = (p: Pos) => box({ r1: p.row, c1: p.col, r2: p.row, c2: p.col });
+  const box = (r: CellRange) => outline(metrics, r);
+  const cellBox = (p: Pos) => box(cellRange(store, p));
 
   const range = store.range;
-  const multi = range.r1 !== range.r2 || range.c1 !== range.c2;
+  const multi = !store.oneCell(range);
   const rangeBox = box(range);
   const activeBox = cellBox(store.anchor);
   const editing = store.editing && store.editing.sheetId === store.activeSheet ? store.editing : null;
-  const editBox = editing ? cellBox(editing) : null;
   const previewBox = fillPreview ? box(fillPreview) : null;
-
-  if (pinned) {
-    return (
-      <>
-        {multi && rangeBox && <div className="pointer-events-none absolute z-[1] border border-accent bg-accent/10" style={rangeBox} />}
-        {activeBox && <div className="pointer-events-none absolute z-[2] border-2 border-accent" style={activeBox} />}
-        {editing && editBox && editing.row < metrics.frozen && (
-          <CellEditor store={store} left={Number(editBox.left)} top={Number(editBox.top)} minWidth={Number(editBox.width)} />
-        )}
-      </>
-    );
-  }
 
   return (
     <>
@@ -792,7 +912,7 @@ function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayPr
       {activeBox && <div className="pointer-events-none absolute z-[2] border-2 border-accent" style={activeBox} />}
       {editing &&
         formulaRefs(editing.text).map((ref, i) => {
-          const refBox = box(ref);
+          const refBox = box(store.mergesOf().expand(ref));
           const color = REF_COLORS[i % REF_COLORS.length]!;
           return refBox ? (
             <div
@@ -809,7 +929,7 @@ function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayPr
           aria-hidden
           title="Drag to fill"
           className="absolute z-[3] h-[7px] w-[7px] cursor-crosshair border border-surface bg-accent"
-          style={{ left: Number(rangeBox.left) + Number(rangeBox.width) - 4, top: Number(rangeBox.top) + Number(rangeBox.height) - 4 }}
+          style={{ left: rangeBox.left + rangeBox.width - 4, top: rangeBox.top + rangeBox.height - 4 }}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
@@ -832,15 +952,12 @@ function Overlay({ store, metrics, fillPreview, onFillStart, pinned }: OverlayPr
           </div>
         );
       })}
-      {editing && editBox && editing.row >= metrics.frozen && (
-        <CellEditor store={store} left={Number(editBox.left)} top={Number(editBox.top)} minWidth={Number(editBox.width)} />
-      )}
     </>
   );
 }
 
 /** Keeps the caret right after a reference that was inserted by clicking cells. */
-export function useRefCaret(store: SheetStore, ref: React.RefObject<HTMLInputElement | null>): void {
+export function useRefCaret(store: SheetStore, ref: React.RefObject<HTMLTextAreaElement | null>): void {
   const pickEnd = store.editing?.pick?.end;
   const text = store.editing?.text;
   React.useLayoutEffect(() => {
@@ -849,8 +966,8 @@ export function useRefCaret(store: SheetStore, ref: React.RefObject<HTMLInputEle
   }, [ref, pickEnd, text]);
 }
 
-function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: number; top: number; minWidth: number }) {
-  const ref = React.useRef<HTMLInputElement>(null);
+function CellEditor({ store, left, top, minWidth, minHeight, still }: { store: SheetStore; left: number; top: number; minWidth: number; minHeight: number; still: boolean }) {
+  const ref = React.useRef<HTMLTextAreaElement>(null);
   const editing = store.editing!;
   const inBar = editing.inBar;
   const [spell] = useSpellcheck();
@@ -863,13 +980,27 @@ function CellEditor({ store, left, top, minWidth }: { store: SheetStore; left: n
     el.setSelectionRange(el.value.length, el.value.length);
   }, [inBar]);
 
+  // The editor widens with what is typed as far as the window goes, then adds lines. A cell that wraps keeps its width.
+  const wraps = !!store.getCell(editing.row, editing.col, editing.sheetId)?.s?.wrap && !editing.text.startsWith("=");
+  const longest = editing.text.split("\n").reduce((n, line) => Math.max(n, line.length), 0);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    const grid = el?.closest<HTMLElement>("[role=grid]");
+    if (!el || !grid) return;
+    const room = (still ? 0 : grid.scrollLeft) + grid.clientWidth - HEAD_W - left - 4;
+    el.style.width = `${wraps ? minWidth : Math.max(minWidth, Math.min(room, longest * 7.6 + 18))}px`;
+    el.style.height = "0";
+    el.style.height = `${Math.max(minHeight, el.scrollHeight + 4)}px`;
+  }, [editing.text, longest, wraps, left, minWidth, minHeight, still]);
+
   return (
-    <input
+    <textarea
       ref={ref}
       data-nogrid
+      rows={1}
       aria-label="Cell editor"
       className="gs-editor"
-      style={{ left, top, width: Math.max(minWidth, editing.text.length * 7.6 + 18), height: ROW_H + 1, pointerEvents: inBar ? "none" : undefined }}
+      style={{ left, top, pointerEvents: inBar ? "none" : undefined }}
       value={editing.text}
       readOnly={inBar}
       tabIndex={-1}

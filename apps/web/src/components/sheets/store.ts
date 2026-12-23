@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, cellKey, newId, parseCellKey, parseCsv, toCsv,
-  type CellData, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type SheetFilter, type SheetPicture, type SheetTab,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_MERGES, SHEETS_PICTURES, SHEETS_ROWS, SHEETS_SETTINGS, SHEETS_TABS, DEFAULT_COL_W, Merges, OPPOSITE, ROW_H, RowLines, bordersBetween, cellKey, isInside, isOneCell, mergeParts, rangesTouch, newId, sameRange, parseCellKey, parseCsv, sidesFor, toCsv,
+  type BorderLine, type BorderPlace, type BorderSide, type CellBorder, type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type MergeWay, type SheetFilter, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
 import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "@gleamsuite/core/formula";
 import type { Collab } from "@/lib/collab";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "./engineHost";
-import { formatValue, type Display, type FormatDefaults, dateKind } from "./format";
+import { formatValue, matchesRule, type Display, type FormatDefaults, dateKind } from "./format";
+import { MAX_ROW_H, MIN_ROW_H, RowFit, forgetMeasures, mayGrow, type FitCell } from "./rowFit";
 
 import { cleanPaper, type Paper } from "@gleamsuite/core";
 
@@ -18,12 +19,13 @@ export interface SheetPage {
   headings: boolean;
   /** Shrink a sheet wider than the paper so every column fits on one page across. */
   fit: boolean;
+  /** Print the faint lines between all cells. Borders are printed either way. */
+  gridlines: boolean;
 }
 
-export const ROW_H = 24;
+export { DEFAULT_COL_W, ROW_H };
 export const HEAD_H = 26;
 export const HEAD_W = 48;
-export const DEFAULT_COL_W = 104;
 export const MIN_COL_W = 32;
 
 const BASE_ROWS = 1000;
@@ -31,9 +33,23 @@ const BASE_COLS = 26;
 const MAX_GRID_ROWS = 500_000;
 const CLIPBOARD_MIME = "application/x-gleamsuite-cells";
 /** Above this many cells, range operations visit only cells that already exist. */
-const DENSE_LIMIT = 20_000;
+export const DENSE_LIMIT = 20_000;
 
-export type Topic = "data" | "sel" | "edit" | "layout" | "charts";
+/** Where a chart or picture is, in pixels from the first cell's corner. */
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The part of the sheet a frozen pane shows, from the first cell's corner. */
+export interface Within {
+  w: number;
+  h: number;
+}
+
+export type Topic = "data" | "sel" | "edit" | "layout" | "charts" | "floating";
 
 export interface Pos {
   row: number;
@@ -73,13 +89,19 @@ interface ClipboardPayload {
   r1: number;
   c1: number;
   cells: (CellData | null)[][];
+  /** Merged cells, counted from the first cell copied. */
+  merges?: CellRange[];
   /** Set when the cells were cut: pasting them is a move, and formulas that pointed at them follow. */
   cut?: string;
 }
 
 const vkey = (row: number, col: number) => row * MAX_COLS + col;
+const shiftRange = (r: CellRange, dRow: number, dCol: number): CellRange => ({ r1: r.r1 + dRow, c1: r.c1 + dCol, r2: r.r2 + dRow, c2: r.c2 + dCol });
 
-const MAX_FROZEN = 20;
+export const MAX_FROZEN = 20;
+/** Frozen rows and columns must leave this much of the window for the rest, or nothing could be scrolled into view. */
+const MIN_SCROLL_H = 72;
+const MIN_SCROLL_W = 96;
 const NO_ROWS: number[] = [];
 
 /** Whether a rule accepts what a cell holds, given as its text and its value. */
@@ -109,6 +131,7 @@ function cleanStyle(style: CellStyle | undefined): CellStyle | undefined {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(style)) {
     if (v === undefined || v === false || v === "" || (k === "format" && v === "auto")) continue;
+    if (k === "border" && !Object.keys(v as CellBorder).length) continue;
     out[k] = v;
   }
   return Object.keys(out).length ? (out as CellStyle) : undefined;
@@ -133,9 +156,12 @@ export class SheetStore {
   readonly tabs: Y.Array<SheetTab>;
   readonly cells: Y.Map<CellData>;
   readonly cols: Y.Map<number>;
+  /** Row heights set by hand. */
+  readonly rows: Y.Map<number>;
   readonly charts: Y.Array<ChartDef>;
   readonly pictures: Y.Array<SheetPicture>;
   readonly dv: Y.Array<DataValidation>;
+  readonly merges: Y.Array<CellMerge>;
   /** Told when typed input is refused by a validation rule. Set by the editor, which can show a message. */
   onReject: (message: string) => void = () => {};
   private hiddenCache: { data: number; layout: number; sheet: string; rows: number[] } | null = null;
@@ -152,15 +178,20 @@ export class SheetStore {
   focusGrid: () => void = () => {};
   pageRows = 20;
   scroll = { left: 0, top: 0 };
+  /** The part of the window that shows cells, and the rows and columns really kept in place in it. Set by the grid. */
+  room: { w: number; h: number } | null = null;
+  pinned = { rows: 0, cols: 0, w: 0, h: 0 };
+  /** The chart or picture being dragged, and where it is now. It can be drawn in more than one part of the grid. */
+  floating: { id: string; box: Box } | null = null;
 
   private readonly undoManager: Y.UndoManager;
   private readonly values = new Map<string, Map<number, Scalar>>();
   private readonly extents = new Map<string, Pos>();
   private readonly grown = new Map<string, { rows: number; cols: number }>();
-  private readonly saved = new Map<string, { anchor: Pos; focus: Pos }>();
-  private readonly versions: Record<Topic, number> = { data: 0, sel: 0, edit: 0, layout: 0, charts: 0 };
+  private readonly saved = new Map<string, { anchor: Pos; focus: Pos; wholeLines: boolean }>();
+  private readonly versions: Record<Topic, number> = { data: 0, sel: 0, edit: 0, layout: 0, charts: 0, floating: 0 };
   private readonly listeners: Record<Topic, Set<() => void>> = {
-    data: new Set(), sel: new Set(), edit: new Set(), layout: new Set(), charts: new Set(),
+    data: new Set(), sel: new Set(), edit: new Set(), layout: new Set(), charts: new Set(), floating: new Set(),
   };
   private widthCache: { version: number; sheet: string; map: Map<number, number> } | null = null;
   private ruleCache: { version: number; sheet: string; rules: ConditionalFormat[] } | null = null;
@@ -178,13 +209,15 @@ export class SheetStore {
     this.tabs = this.doc.getArray<SheetTab>(SHEETS_TABS);
     this.cells = this.doc.getMap<CellData>(SHEETS_CELLS);
     this.cols = this.doc.getMap<number>(SHEETS_COLS);
+    this.rows = this.doc.getMap<number>(SHEETS_ROWS);
     this.charts = this.doc.getArray<ChartDef>(SHEETS_CHARTS);
     this.pictures = this.doc.getArray<SheetPicture>(SHEETS_PICTURES);
     this.cf = this.doc.getArray<ConditionalFormat>(SHEETS_CF);
     this.dv = this.doc.getArray<DataValidation>(SHEETS_DV);
+    this.merges = this.doc.getArray<CellMerge>(SHEETS_MERGES);
     this.settings = this.doc.getMap<string>(SHEETS_SETTINGS);
     this.readDefaults();
-    this.undoManager = new Y.UndoManager([this.cells, this.cols, this.charts, this.pictures, this.cf, this.dv, this.tabs, this.settings], { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
+    this.undoManager = new Y.UndoManager([this.cells, this.cols, this.rows, this.charts, this.pictures, this.cf, this.dv, this.merges, this.tabs, this.settings], { trackedOrigins: new Set<unknown>([this]), captureTimeout: 0 });
 
     if (this.tabs.length === 0 && !this.readOnly) this.tabs.push([{ id: "s1", name: "Sheet1" }]);
     this.activeSheet = this.tabs.length ? this.tabs.get(0).id : "s1";
@@ -201,6 +234,7 @@ export class SheetStore {
         if (!pos) return;
         const raw = this.cells.get(key)?.v || null;
         this.noteLiteral(pos.sheetId, pos.row, pos.col, raw);
+        this.noteFit(pos.sheetId, pos.row, pos.col);
         (batches[pos.sheetId] ??= []).push([pos.row, pos.col, raw]);
       });
       this.post({ type: "set", sheets: batches });
@@ -213,19 +247,41 @@ export class SheetStore {
       if (!this.sheets.some((t) => t.id === this.activeSheet) && this.tabs.length) {
         this.setActiveSheet(this.tabs.get(0).id);
       }
+      // A column may have been hidden or shown, and wrapped text in it counts or no longer does.
+      this.fit.again();
       this.emit("layout");
     };
-    const onCols = () => {
+    const onCols = (event: Y.YMapEvent<number>) => {
+      for (const id of new Set([...event.keysChanged].map((key) => key.slice(0, key.lastIndexOf("!"))))) this.fit.again(id);
       this.emit("layout");
       this.emit("data");
     };
-    const onCf = () => this.emit("data");
+    const onRows = () => {
+      this.handHeights.clear();
+      this.emit("layout");
+      this.emit("data");
+    };
+    const onCf = () => {
+      // Bold text is wider, so a rule can add a line.
+      this.fit.again();
+      this.emit("data");
+    };
+    const onMerges = () => {
+      this.mergeCache.clear();
+      // Text that wraps has the width of the merged cell.
+      this.fit.again();
+      this.emit("layout");
+      this.emit("data");
+      this.emit("sel");
+    };
     const onCharts = () => this.emit("charts");
     this.cells.observe(onCells);
     this.tabs.observe(onTabs);
     this.cols.observe(onCols);
+    this.rows.observe(onRows);
     this.cf.observe(onCf);
     this.dv.observe(onCf);
+    this.merges.observe(onMerges);
     this.charts.observe(onCharts);
     this.pictures.observe(onCharts);
     const onSettings = () => {
@@ -239,11 +295,23 @@ export class SheetStore {
       () => this.cells.unobserve(onCells),
       () => this.tabs.unobserve(onTabs),
       () => this.cols.unobserve(onCols),
+      () => this.rows.unobserve(onRows),
       () => this.cf.unobserve(onCf),
       () => this.dv.unobserve(onCf),
+      () => this.merges.unobserve(onMerges),
       () => this.charts.unobserve(onCharts),
       () => this.pictures.unobserve(onCharts),
+      () => clearTimeout(this.fitTimer),
     );
+    if (typeof document !== "undefined" && document.fonts) {
+      const onFonts = () => {
+        forgetMeasures();
+        this.fit.again();
+        this.emit("layout");
+      };
+      document.fonts.addEventListener("loadingdone", onFonts);
+      this.cleanup.push(() => document.fonts.removeEventListener("loadingdone", onFonts));
+    }
     this.publishCell();
   }
 
@@ -271,6 +339,7 @@ export class SheetStore {
       paper: cleanPaper({ size: s.get("paper"), landscape: s.get("landscape") === "true", margin: s.get("margin") }),
       headings: s.get("printHeadings") !== "false",
       fit: s.get("printFit") !== "false",
+      gridlines: s.get("printGridlines") !== "false",
     };
   }
 
@@ -285,6 +354,7 @@ export class SheetStore {
       }
       if (patch.headings !== undefined) this.settings.set("printHeadings", String(patch.headings));
       if (patch.fit !== undefined) this.settings.set("printFit", String(patch.fit));
+      if (patch.gridlines !== undefined) this.settings.set("printGridlines", String(patch.gridlines));
     });
   }
 
@@ -382,6 +452,7 @@ export class SheetStore {
       const pos = parseCellKey(key);
       if (!pos) return;
       this.noteLiteral(pos.sheetId, pos.row, pos.col, raw);
+      this.noteFit(pos.sheetId, pos.row, pos.col);
       (batches[pos.sheetId] ??= []).push([pos.row, pos.col, raw]);
     });
     this.post({ type: "set", sheets: batches });
@@ -417,6 +488,7 @@ export class SheetStore {
       for (const [row, col, value] of cells) {
         if (value === null) map.delete(vkey(row, col));
         else map.set(vkey(row, col), value);
+        this.noteFit(sheetId, row, col);
       }
     }
     this.emit("data");
@@ -484,6 +556,31 @@ export class SheetStore {
     return r2 < 0 ? null : { r1: 0, c1: 0, r2, c2 };
   }
 
+  /** The part of a sheet to print: every cell with something in it, and empty ones with borders, as in a blank form. */
+  printRange(sheetId = this.activeSheet): CellRange | null {
+    const used = this.usedRange(sheetId);
+    let r2 = -1;
+    let c2 = -1;
+    this.cells.forEach((cell, key) => {
+      if (!cell?.s?.border) return;
+      const pos = parseCellKey(key);
+      if (pos?.sheetId !== sheetId) return;
+      r2 = Math.max(r2, pos.row);
+      c2 = Math.max(c2, pos.col);
+    });
+    // A title across the table reaches as far as its merged cell does.
+    for (const m of this.mergesOf(sheetId).list) {
+      if (m.r1 > Math.max(r2, used?.r2 ?? -1) || m.c1 > Math.max(c2, used?.c2 ?? -1)) continue;
+      r2 = Math.max(r2, m.r2);
+      c2 = Math.max(c2, m.c2);
+    }
+    if (r2 < 0) return used;
+    // Borders on whole columns or rows go on long after the table ends, and are not worth pages of empty lines.
+    const rows = r2 - (used?.r2 ?? 0) <= 200 ? r2 : -1;
+    const cols = c2 - (used?.c2 ?? 0) <= 40 ? c2 : -1;
+    return { r1: 0, c1: 0, r2: Math.max(rows, used?.r2 ?? 0), c2: Math.max(cols, used?.c2 ?? 0) };
+  }
+
   /** Existing cells inside a range. */
   private existing(range: CellRange, sheetId: string): { row: number; col: number; data: CellData }[] {
     const out: { row: number; col: number; data: CellData }[] = [];
@@ -517,6 +614,100 @@ export class SheetStore {
     return this.ruleCache.rules;
   }
 
+  /** A cell's colours and weight as drawn, with the first highlight rule that fits it applied. */
+  look(row: number, col: number, sheetId = this.activeSheet): { bg?: string; color?: string; bold?: boolean } {
+    const s = this.getCell(row, col, sheetId)?.s;
+    const out = { bg: s?.bg, color: s?.color, bold: s?.bold };
+    const rules = sheetId === this.activeSheet ? this.rules : this.cf.toArray().filter((r) => r.sheetId === sheetId);
+    for (const rule of rules) {
+      const q = rule.range;
+      if (row < q.r1 || row > q.r2 || col < q.c1 || col > q.c2 || !matchesRule(rule, this.getValue(row, col, sheetId))) continue;
+      if (rule.bg) out.bg = rule.bg;
+      if (rule.color) out.color = rule.color;
+      if (rule.bold) out.bold = true;
+      break;
+    }
+    return out;
+  }
+
+  /* -------------------------------- row heights ------------------------------- */
+
+  private readonly fit = new RowFit();
+  private fitTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly handHeights = new Map<string, Map<number, number>>();
+  private heightCache: { fit: Map<number, number>; hand: Map<number, number>; all: Map<number, number> } | null = null;
+  private lineCache: { hidden: number[]; tall: Map<number, number>; lines: RowLines } | null = null;
+
+  private noteFit(sheetId: string, row: number, col: number): void {
+    this.fit.note(sheetId, row, col, mayGrow(this.cells.get(cellKey(sheetId, row, col))?.s, this.getValue(row, col, sheetId)));
+  }
+
+  /** The rows of a tab that need more than the usual height for their text. With `all`, measuring is not spread out. */
+  fittedHeights(sheetId = this.activeSheet, all = false): Map<number, number> {
+    const hidden = new Set(this.tab(sheetId)?.hiddenCols);
+    const merges = this.mergesOf(sheetId);
+    const read = (row: number, col: number): FitCell | null => {
+      const value = this.getValue(row, col, sheetId);
+      if (value === null || value === "" || hidden.has(col)) return null;
+      // Merged cells wrap at their full width. Over several rows, no single one of them has to make room.
+      const m = merges.at(row, col);
+      if (m && (m.r1 !== m.r2 || m.c1 !== col)) return null;
+      let width = 0;
+      for (let c = col; c <= (m?.c2 ?? col); c++) if (!hidden.has(c)) width += this.cols.get(`${sheetId}!${c}`) ?? DEFAULT_COL_W;
+      return {
+        text: this.display(row, col, sheetId).text,
+        isText: typeof value === "string",
+        width,
+        style: this.getCell(row, col, sheetId)?.s,
+        bold: !!this.look(row, col, sheetId).bold,
+      };
+    };
+    const later = () => {
+      clearTimeout(this.fitTimer);
+      this.fitTimer = setTimeout(() => this.emit("layout"), 30);
+    };
+    return this.fit.rows(sheetId, read, all ? undefined : later);
+  }
+
+  /** Heights set by hand on a tab. */
+  setHeights(sheetId = this.activeSheet): Map<number, number> {
+    let map = this.handHeights.get(sheetId);
+    if (!map) {
+      map = new Map();
+      const prefix = `${sheetId}!`;
+      for (const [key, height] of this.rows) if (key.startsWith(prefix)) map.set(Number(key.slice(prefix.length)), height);
+      this.handHeights.set(sheetId, map);
+    }
+    return map;
+  }
+
+  /** The rows of the active tab as they are drawn. The same object is returned until a row moves. */
+  get lines(): RowLines {
+    const fit = this.fittedHeights();
+    const hand = this.setHeights();
+    if (this.heightCache?.fit !== fit || this.heightCache.hand !== hand) {
+      this.heightCache = { fit, hand, all: hand.size ? new Map([...fit, ...hand]) : fit };
+    }
+    const tall = this.heightCache!.all;
+    const hidden = this.hiddenRows;
+    const cache = this.lineCache;
+    if (cache && cache.hidden === hidden && cache.tall === tall && cache.lines.count === this.rowCount) return cache.lines;
+    this.lineCache = { hidden, tall, lines: new RowLines(this.rowCount, hidden, tall) };
+    return this.lineCache.lines;
+  }
+
+  /** Gives rows a height, or with null lets them follow their text again. */
+  setRowHeight(first: number, count: number, height: number | null, sheetId = this.activeSheet): void {
+    if (this.readOnly) return;
+    this.transact(() => {
+      for (let row = first; row < Math.min(first + count, MAX_GRID_ROWS); row++) {
+        const key = `${sheetId}!${row}`;
+        if (height !== null) this.rows.set(key, Math.min(MAX_ROW_H, Math.max(MIN_ROW_H, Math.round(height))));
+        else if (this.rows.has(key)) this.rows.delete(key);
+      }
+    });
+  }
+
   /* ---------------------- frozen rows, filter, validation --------------------- */
 
   private tab(id = this.activeSheet): SheetTab | undefined {
@@ -545,9 +736,37 @@ export class SheetStore {
     return Math.max(0, Math.min(MAX_FROZEN, this.tab()?.frozen ?? 0));
   }
 
-  setFrozen(rows: number, sheetId = this.activeSheet): void {
-    const n = Math.max(0, Math.min(MAX_FROZEN, Math.trunc(rows)));
-    this.updateTab(sheetId, { frozen: n || undefined });
+  /** How many columns at the left of the active tab stay in place. */
+  get frozenCols(): number {
+    return Math.max(0, Math.min(MAX_FROZEN, this.tab()?.frozenCols ?? 0));
+  }
+
+  /** Keeps rows at the top or columns at the left in place; what is left out stays as it is. */
+  setFrozen(counts: { rows?: number; cols?: number }, sheetId = this.activeSheet): void {
+    const patch: Partial<SheetTab> = {};
+    const limit = (n: number) => Math.max(0, Math.min(MAX_FROZEN, Math.trunc(n))) || undefined;
+    if (counts.rows !== undefined) patch.frozen = limit(counts.rows);
+    if (counts.cols !== undefined) patch.frozenCols = limit(counts.cols);
+    this.updateTab(sheetId, patch);
+  }
+
+  /** Whether rows or columns of this size can stay in place and leave enough of the window to scroll in. */
+  canPin(axis: "row" | "col", size: number): boolean {
+    if (!this.room) return true;
+    return axis === "row" ? this.room.h - size >= MIN_SCROLL_H : this.room.w - size >= MIN_SCROLL_W;
+  }
+
+  /** Where a column of the active tab begins, counted from the first one. */
+  leftOf(col: number): number {
+    const hidden = this.hiddenCols;
+    let x = 0;
+    for (let c = 0; c < col; c++) if (!hidden.has(c)) x += this.widths.get(c) ?? DEFAULT_COL_W;
+    return x;
+  }
+
+  setFloating(next: { id: string; box: Box } | null): void {
+    this.floating = next;
+    this.emit("floating");
   }
 
   get filter(): SheetFilter | undefined {
@@ -795,10 +1014,125 @@ export class SheetStore {
     this.transact(() => this.cols.set(`${sheetId}!${col}`, Math.max(MIN_COL_W, Math.round(width))));
   }
 
+  /* ------------------------------- merged cells ------------------------------ */
+
+  private readonly mergeCache = new Map<string, Merges>();
+
+  mergesOf(sheetId = this.activeSheet): Merges {
+    let found = this.mergeCache.get(sheetId);
+    if (!found) this.mergeCache.set(sheetId, (found = new Merges(this.merges.toArray().filter((m) => m.sheetId === sheetId).map((m) => m.range))));
+    return found;
+  }
+
+  private dropMerges(sheetId: string, which: (range: CellRange) => boolean): void {
+    for (let i = this.merges.length - 1; i >= 0; i--) {
+      const m = this.merges.get(i);
+      if (m.sheetId === sheetId && which(m.range)) this.merges.delete(i, 1);
+    }
+    this.mergeCache.clear();
+  }
+
+  /** Adds merged cells. */
+  addMerges(ranges: CellRange[], sheetId = this.activeSheet): void {
+    if (!ranges.length) return;
+    this.transact(() => this.merges.push(ranges.map((range) => ({ id: newId(), sheetId, range }))));
+    this.mergeCache.clear();
+  }
+
+  /** Puts merged cells into an area that was written over. One already there stays only if nothing but its first cell was written. */
+  private pasteMerges(area: CellRange, added: CellRange[]): void {
+    const sheetId = this.activeSheet;
+    this.dropMerges(sheetId, (m) => rangesTouch(m, area) && !(Math.min(area.r2, m.r2) === m.r1 && Math.min(area.c2, m.c2) === m.c1));
+    this.addMerges(added.filter((m) => m.c2 < MAX_COLS), sheetId);
+  }
+
+  /** Splits the merged cell that a cell with a value of its own would be hidden under. */
+  private uncover(row: number, col: number, sheetId: string): void {
+    const m = this.mergesOf(sheetId).at(row, col);
+    if (m && (m.r1 !== row || m.c1 !== col)) this.dropMerges(sheetId, (r) => sameRange(r, m));
+  }
+
+  /** What merging a range makes. Hidden rows are left alone: no value may go that is not on screen. */
+  private partsOf(range: CellRange, how: MergeWay): CellRange[] {
+    return mergeParts(range, how).filter((part) => how !== "rows" || !this.isHidden(part.r1));
+  }
+
+  /** How many values merging a range would drop: a merged cell keeps the first one found in it. */
+  valuesLost(range: CellRange, how: MergeWay = "all"): number {
+    return this.partsOf(range, how).reduce((sum, part) => sum + Math.max(0, this.existing(part, this.activeSheet).filter(({ data }) => data.v).length - 1), 0);
+  }
+
+  /** Whether a range can be merged; when not, why. */
+  cannotMerge(range: CellRange, how: MergeWay = "all"): string | null {
+    if (!mergeParts(range, how).length) return isOneCell(range) ? "Select more than one cell to merge." : `There is only one cell in each ${how === "rows" ? "row" : "column"} of the selection.`;
+    if (rangeSize(range) > DENSE_LIMIT) return "The selection is too large to merge. Select only the cells that should become one.";
+    if (this.filter && how !== "rows" && range.r1 !== range.r2 && rangesTouch(range, this.filter.range))
+      return "Rows in a filtered table cannot be merged together. Remove the filter first.";
+    return null;
+  }
+
+  /**
+   * Turns a range into one cell, or each of its rows or columns into one. A merged cell keeps the first value found in
+   * it; returns how many other values were dropped.
+   */
+  mergeCells(range: CellRange, how: MergeWay = "all"): number {
+    if (this.readOnly || this.cannotMerge(range, how)) return 0;
+    const sheetId = this.activeSheet;
+    let dropped = 0;
+    this.transact(() => {
+      const parts = this.partsOf(range, how);
+      this.dropMerges(sheetId, (m) => parts.some((part) => rangesTouch(m, part)));
+      for (const part of parts) {
+        const filled = this.existing(part, sheetId).filter(({ data }) => data.v).sort((a, b) => a.row - b.row || a.col - b.col);
+        const first = filled[0];
+        const s = first?.data.s ?? this.getCell(part.r1, part.c1, sheetId)?.s;
+        dropped += Math.max(0, filled.length - 1);
+        // All of it looks alike, so splitting it again leaves no odd cells. Borders stay where they are.
+        for (let row = part.r1; row <= part.r2; row++) {
+          for (let col = part.c1; col <= part.c2; col++) {
+            const holds = row === part.r1 && col === part.c1;
+            this.put(sheetId, row, col, { v: holds ? first?.data.v : undefined, was: holds ? first?.data.was : undefined, s: { ...s, border: this.getCell(row, col, sheetId)?.s?.border } });
+          }
+        }
+        if (first && (first.row !== part.r1 || first.col !== part.c1)) {
+          this.followMove(sheetId, { r1: first.row, c1: first.col, r2: first.row, c2: first.col }, sheetId, part.r1 - first.row, part.c1 - first.col);
+        }
+      }
+      this.addMerges(parts, sheetId);
+    });
+    return dropped;
+  }
+
+  /** Splits the merged cells that a range touches. Returns how many there were. */
+  unmerge(range = this.range): number {
+    const found = this.mergesOf().touching(range).length;
+    if (found) this.transact(() => this.dropMerges(this.activeSheet, (m) => rangesTouch(m, range)));
+    return found;
+  }
+
   /* -------------------------------- selection ------------------------------- */
 
+  /** Whole rows or columns were picked. They stay as picked: a title merged over the table must not pull in all its columns. */
+  private wholeLines = false;
+
   get range(): CellRange {
-    return normalizeRange(this.anchor, this.focus);
+    const range = normalizeRange(this.anchor, this.focus);
+    return this.wholeLines ? range : this.mergesOf().expand(range);
+  }
+
+  /** The active cell. Under a merged cell this is its first cell, which holds the value. */
+  get cell(): Pos {
+    return this.snap(this.anchor.row, this.anchor.col);
+  }
+
+  private snap(row: number, col: number, sheetId = this.activeSheet): Pos {
+    const m = this.mergesOf(sheetId).at(row, col);
+    return m ? { row: m.r1, col: m.c1 } : { row, col };
+  }
+
+  /** Whether a range is one cell, plain or merged. */
+  oneCell(range = this.range): boolean {
+    return isOneCell(range) || !!this.mergesOf().list.some((m) => sameRange(m, range));
   }
 
   private clamp(row: number, col: number): Pos {
@@ -809,8 +1143,10 @@ export class SheetStore {
   }
 
   select(row: number, col: number, extend = false, reveal = true): void {
-    const pos = this.clamp(row, col);
+    let pos = this.clamp(row, col);
     this.ensureDims(pos.row, pos.col);
+    if (!extend) pos = this.snap(pos.row, pos.col);
+    this.wholeLines = false;
     this.focus = pos;
     if (!extend) this.anchor = pos;
     if (reveal) this.reveal = pos;
@@ -820,6 +1156,7 @@ export class SheetStore {
 
   selectRange(range: CellRange, anchor?: Pos): void {
     const a = anchor ?? { row: range.r1, col: range.c1 };
+    this.wholeLines = (range.r1 === 0 && range.r2 >= this.rowCount - 1) || (range.c1 === 0 && range.c2 >= this.colCount - 1);
     this.anchor = a;
     this.focus = { row: a.row === range.r1 ? range.r2 : range.r1, col: a.col === range.c1 ? range.c2 : range.c1 };
     this.publishCell();
@@ -827,7 +1164,28 @@ export class SheetStore {
   }
 
   move(dRow: number, dCol: number, extend = false): void {
-    const from = extend ? this.focus : this.anchor;
+    if (extend && this.mergesOf().list.length) {
+      // One step may stay within a merged cell, and change nothing.
+      const before = this.range;
+      for (let n = 0; n < 1000; n++) {
+        const { row, col } = this.focus;
+        this.step(dRow, dCol, true);
+        if (!sameRange(before, this.range) || (this.focus.row === row && this.focus.col === col)) return;
+      }
+      return;
+    }
+    this.step(dRow, dCol, extend);
+  }
+
+  /** Where a move starts: from a merged cell, its edge on that side. */
+  private edge(dRow: number, dCol: number, extend: boolean): Pos {
+    if (extend) return this.focus;
+    const m = this.mergesOf().at(this.anchor.row, this.anchor.col);
+    return m ? { row: dRow > 0 ? m.r2 : m.r1, col: dCol > 0 ? m.c2 : m.c1 } : this.anchor;
+  }
+
+  private step(dRow: number, dCol: number, extend: boolean): void {
+    const from = this.edge(dRow, dCol, extend);
     let row = Math.max(0, from.row + dRow);
     // Rows hidden by a filter are stepped over.
     const step = dRow < 0 ? -1 : 1;
@@ -843,10 +1201,13 @@ export class SheetStore {
 
   /** Ctrl/Cmd+arrow: jump to the edge of the current block of data. */
   jump(dRow: number, dCol: number, extend = false): void {
-    const from = extend ? this.focus : this.anchor;
+    const from = this.edge(dRow, dCol, extend);
     const limit = this.extent();
     const inside = (r: number, c: number) => r >= 0 && c >= 0 && r <= limit.row && c <= limit.col;
-    const filled = (r: number, c: number) => !!this.getRaw(r, c);
+    const filled = (r: number, c: number) => {
+      const at = this.snap(r, c);
+      return !!this.getRaw(at.row, at.col);
+    };
     let { row, col } = from;
     if (filled(row, col) && inside(row + dRow, col + dCol) && filled(row + dRow, col + dCol)) {
       while (inside(row + dRow, col + dCol) && filled(row + dRow, col + dCol)) {
@@ -884,7 +1245,7 @@ export class SheetStore {
       if (this.editing.inBar === inBar) return;
       this.editing = { ...this.editing, inBar };
     } else {
-      const { row, col } = this.anchor;
+      const { row, col } = this.cell;
       this.editing = { row, col, sheetId: this.activeSheet, text: text ?? this.getRaw(row, col), inBar };
       this.reveal = { row, col };
       this.emit("sel");
@@ -924,6 +1285,9 @@ export class SheetStore {
     const caret = Math.min(this.editCaret ?? e.text.length, e.text.length);
     const start = e.pick?.start ?? caret;
     const end = e.pick?.end ?? caret;
+    // A merged cell is named by its first cell.
+    range = this.mergesOf().expand(range);
+    if (this.oneCell(range)) range = { ...range, r2: range.r1, c2: range.c1 };
     // A cell picked on another tab is written with that tab's name in front.
     const a1 = (this.activeSheet === e.sheetId ? "" : `${quoteSheetName(this.sheetName())}!`) + rangeToA1(range);
     this.editing = { ...e, text: e.text.slice(0, start) + a1 + e.text.slice(end), pick: { start, end: start + a1.length } };
@@ -937,6 +1301,8 @@ export class SheetStore {
     this.editCaret = null;
     this.editing = null;
     e.text = this.typed(e.text);
+    // Someone may have merged the cell away while it was being typed in.
+    Object.assign(e, this.snap(e.row, e.col, e.sheetId));
     const rule = this.validationAt(e.row, e.col, e.sheetId);
     const refused = !!rule?.strict && e.text !== "" && !isFormula(e.text) && !allows(rule, e.text, parseLiteral(e.text));
     if (refused) this.onReject(`${rangeToA1({ r1: e.row, c1: e.col, r2: e.row, c2: e.col })} only takes ${describeRule(rule!)}.`);
@@ -1007,13 +1373,23 @@ export class SheetStore {
   /** `exact` stores the text as given, for values already written the way cells store them (the assistant's). */
   setRaw(row: number, col: number, raw: string, sheetId = this.activeSheet, exact = false): void {
     const v = exact ? raw : this.typed(raw);
-    if (this.mayEnter(sheetId, row, col, v)) this.transact(() => this.put(sheetId, row, col, { v, s: this.getCell(row, col, sheetId)?.s }));
+    if (this.mayEnter(sheetId, row, col, v))
+      this.transact(() => {
+        if (v) this.uncover(row, col, sheetId);
+        this.put(sheetId, row, col, { v, s: this.getCell(row, col, sheetId)?.s });
+      });
     this.reportRefused();
   }
 
-  /** Writes a block of raw values starting at a cell, keeping existing styles. */
+  /** Writes a block of raw values starting at a cell, keeping existing styles. A merged cell with values for more than its first cell is split. */
   writeBlock(rows: (string | null | undefined)[][], at: Pos = { row: 0, col: 0 }, sheetId = this.activeSheet, exact = false): void {
     this.transact(() => {
+      const merges = this.mergesOf(sheetId);
+      if (merges.list.length) {
+        const split = new Set<CellRange>();
+        rows.forEach((line, r) => line.forEach((raw, c) => raw && merges.covered(at.row + r, at.col + c) && split.add(merges.at(at.row + r, at.col + c)!)));
+        this.dropMerges(sheetId, (m) => split.has(m));
+      }
       rows.forEach((line, r) => {
         line.forEach((raw, c) => {
           const row = at.row + r;
@@ -1050,11 +1426,12 @@ export class SheetStore {
     this.transact(() => {
       const prefix = `${sheetId}!`;
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
+      this.dropMerges(sheetId, () => true);
     });
   }
 
   get activeStyle(): CellStyle {
-    return this.getCell(this.anchor.row, this.anchor.col)?.s ?? {};
+    return this.getCell(this.cell.row, this.cell.col)?.s ?? {};
   }
 
   /** Merges a style into the selection; null removes all formatting. Returns false when only filled cells were styled. */
@@ -1076,6 +1453,66 @@ export class SheetStore {
       }
     });
     return dense;
+  }
+
+  /**
+   * Draws lines on the sides of a range that `place` names, or takes them away when `line` is null. Returns false when
+   * the range was so large that only cells with something in them were reached.
+   */
+  applyBorders(place: BorderPlace, line: BorderLine | null, range = this.range): boolean {
+    if (place === "none") line = null;
+    const sheetId = this.activeSheet;
+    // Rows that a filter hides are left alone, so the edge of the range is its first and last row on screen.
+    let { r1, r2 } = range;
+    while (r1 < r2 && this.isHidden(r1)) r1++;
+    while (r2 > r1 && this.isHidden(r2)) r2--;
+    const area = { ...range, r1, r2 };
+    const inside = place === "all" || place === "none" || place === "inner" || place === "horizontal" || place === "vertical";
+    const size = inside ? rangeSize(area) : 2 * (r2 - r1 + 1 + area.c2 - area.c1 + 1);
+    const dense = size <= DENSE_LIMIT;
+
+    const draw = (row: number, col: number, sides: BorderSide[]) => {
+      if (!sides.length || row < 0 || col < 0) return;
+      const data = this.cells.get(cellKey(sheetId, row, col));
+      const border: CellBorder = { ...data?.s?.border };
+      for (const side of sides) {
+        if (line) border[side] = { ...line };
+        else delete border[side];
+      }
+      this.put(sheetId, row, col, { ...data, s: { ...data?.s, border } });
+    };
+    const visit = (row: number, col: number) => {
+      if (this.isHidden(row)) return;
+      const sides = sidesFor(place, row, col, area);
+      draw(row, col, sides);
+      // A neighbour outside the range that had a line on the shared side gets the same change, or both would show.
+      for (const side of sides) {
+        const next = { top: [row - 1, col], bottom: [row + 1, col], left: [row, col - 1], right: [row, col + 1] }[side] as [number, number];
+        if (next[0] >= area.r1 && next[0] <= area.r2 && next[1] >= area.c1 && next[1] <= area.c2) continue;
+        if (this.getCell(...next, sheetId)?.s?.border?.[OPPOSITE[side]]) draw(...next, [OPPOSITE[side]]);
+      }
+    };
+    this.transact(() => {
+      if (!line || !dense) {
+        for (const { row, col } of this.existing(area, sheetId)) visit(row, col);
+        if (line) return;
+        // The line to take away may belong to the cells around the range alone.
+        const around = { r1: Math.max(0, area.r1 - 1), c1: Math.max(0, area.c1 - 1), r2: area.r2 + 1, c2: area.c2 + 1 };
+        for (const { row, col, data } of this.existing(around, sheetId)) {
+          if (!data.s?.border || (row >= area.r1 && row <= area.r2 && col >= area.c1 && col <= area.c2)) continue;
+          const at = { row: Math.min(area.r2, Math.max(area.r1, row)), col: Math.min(area.c2, Math.max(area.c1, col)) };
+          if (at.row !== row && at.col !== col) continue;
+          const touching: BorderSide = row < at.row ? "bottom" : row > at.row ? "top" : col < at.col ? "right" : "left";
+          if (sidesFor(place, at.row, at.col, area).includes(OPPOSITE[touching])) draw(row, col, [touching]);
+        }
+        return;
+      }
+      for (let row = area.r1; row <= area.r2; row++) {
+        const edge = inside || row === area.r1 || row === area.r2;
+        for (let col = area.c1; col <= area.c2; col += edge ? 1 : Math.max(1, area.c2 - area.c1)) visit(row, col);
+      }
+    });
+    return dense || !line;
   }
 
   /** Formatting copied by paint format, waiting for the next selection. */
@@ -1171,7 +1608,7 @@ export class SheetStore {
     if (this.readOnly) return;
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
-    this.setRaw(this.anchor.row, this.anchor.col, `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
+    this.setRaw(this.cell.row, this.cell.col, `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
   }
 
   toggleStyle(key: "bold" | "italic" | "underline"): boolean {
@@ -1200,8 +1637,22 @@ export class SheetStore {
     };
   }
 
+  /** What a copy takes: the cells with content, and those further on that only have borders or a fill. */
+  private copySelection(): CellRange {
+    const out = this.dataSelection();
+    // A merged cell is copied whole, however far its text reaches.
+    if (!this.wholeLines) Object.assign(out, this.mergesOf().expand(out));
+    if (rangeSize(this.range) > DENSE_LIMIT) return out;
+    for (const { row, col, data } of this.existing(this.range, this.activeSheet)) {
+      if (!data.s?.border && !data.s?.bg) continue;
+      out.r2 = Math.max(out.r2, row);
+      out.c2 = Math.max(out.c2, col);
+    }
+    return out;
+  }
+
   copyTo(clipboard: DataTransfer, cut = false): void {
-    const range = this.dataSelection();
+    const range = this.copySelection();
     const text: string[][] = [];
     const cells: (CellData | null)[][] = [];
     for (let row = range.r1; row <= range.r2; row++) {
@@ -1214,8 +1665,11 @@ export class SheetStore {
       text.push(textRow);
       cells.push(cellRow);
     }
-    clipboard.setData("text/plain", toCsv(text, "\t"));
+    // A merged cell is one value to another app, not a value and some empty cells.
+    clipboard.setData("text/plain", toCsv(this.oneCell(range) ? [[text[0]![0]!]] : text, "\t"));
     const payload: ClipboardPayload = { r1: range.r1, c1: range.c1, cells };
+    const merges = this.mergesOf().touching(range).filter((m) => isInside(m, range));
+    if (merges.length) payload.merges = merges.map((m) => shiftRange(m, -range.r1, -range.c1));
     this.cutSource = cut ? { stamp: newId(), sheetId: this.activeSheet, range } : null;
     if (this.cutSource) payload.cut = this.cutSource.stamp;
     clipboard.setData(CLIPBOARD_MIME, JSON.stringify(payload));
@@ -1243,11 +1697,12 @@ export class SheetStore {
       const moved = src.cut && this.cutSource?.stamp === src.cut ? this.cutSource : null;
       this.cutSource = null;
       const tile = !moved && h === 1 && w === 1;
+      const merges = this.mergesOf();
       const target: CellRange = tile ? sel : { r1: sel.r1, c1: sel.c1, r2: sel.r1 + h - 1, c2: sel.c1 + w - 1 };
       this.transact(() => {
         for (let row = target.r1; row <= target.r2; row++) {
           for (let col = target.c1; col <= target.c2; col++) {
-            if (col >= MAX_COLS) continue;
+            if (col >= MAX_COLS || (tile && merges.covered(row, col))) continue;
             const sr = tile ? 0 : row - target.r1;
             const sc = tile ? 0 : col - target.c1;
             const cell = src.cells[sr]?.[sc] ?? null;
@@ -1256,6 +1711,9 @@ export class SheetStore {
             if (moved || this.mayEnter(sheetId, row, col, v)) this.put(sheetId, row, col, cell ? { v, s: cell.s, was: moved ? cell.was : undefined } : null);
           }
         }
+        if (!tile) this.pasteMerges(target, (src.merges ?? []).map((m) => shiftRange(m, target.r1, target.c1)));
+        // Cut cells leave with their merged cells.
+        if (moved) this.dropMerges(moved.sheetId, (m) => isInside(m, moved.range) && !(moved.sheetId === sheetId && isInside(m, target)));
         if (moved) this.followMove(moved.sheetId, moved.range, sheetId, target.r1 - moved.range.r1, target.c1 - moved.range.c1);
       });
       this.reportRefused();
@@ -1296,11 +1754,20 @@ export class SheetStore {
       return { first: nums[0]!, step };
     };
     const series = new Map<number, { first: number; step: number } | null>();
+    // The merged cells of the selection are repeated as often as they fit; others in the way go.
+    const free = vertical ? { ...target, r1: src.r2 + 1 } : { ...target, c1: src.c2 + 1 };
+    const mine = this.mergesOf().touching(src);
+    const repeated: CellRange[] = [];
+    for (let n = 1; mine.length && n * (vertical ? h : w) <= (vertical ? target.r2 - src.r1 : target.c2 - src.c1); n++) {
+      for (const m of mine) repeated.push(shiftRange(m, vertical ? n * h : 0, vertical ? 0 : n * w));
+    }
 
     this.transact(() => {
+      this.pasteMerges(free, repeated.filter((m) => isInside(m, free)));
+      const kept = this.mergesOf(sheetId);
       for (let row = target.r1; row <= target.r2; row++) {
         for (let col = target.c1; col <= target.c2; col++) {
-          if (row <= src.r2 && col <= src.c2) continue;
+          if ((row <= src.r2 && col <= src.c2) || kept.covered(row, col)) continue;
           const sr = src.r1 + ((row - src.r1) % h);
           const sc = src.c1 + ((col - src.c1) % w);
           const cell = this.getCell(sr, sc);
@@ -1330,11 +1797,12 @@ export class SheetStore {
     // open in the formula bar.
     if (this.editing?.text.startsWith("=") && !this.readOnly) this.editing = { ...this.editing, inBar: true, pick: undefined };
     else this.commitEdit();
-    this.saved.set(this.activeSheet, { anchor: this.anchor, focus: this.focus });
+    this.saved.set(this.activeSheet, { anchor: this.anchor, focus: this.focus, wholeLines: this.wholeLines });
     this.activeSheet = id;
     const saved = this.saved.get(id);
     this.anchor = saved?.anchor ?? { row: 0, col: 0 };
     this.focus = saved?.focus ?? { row: 0, col: 0 };
+    this.wholeLines = saved?.wholeLines ?? false;
     this.reveal = this.anchor;
     this.publishCell();
     this.emit("layout");
@@ -1428,7 +1896,7 @@ export class SheetStore {
   }
 
   /**
-   * Copies a tab with everything on it (cells, column widths, charts, pictures, conditional formatting, dropdowns, frozen rows,
+   * Copies a tab with everything on it (cells, column widths, row heights, charts, pictures, conditional formatting, dropdowns, merged cells, frozen rows and columns,
    * filter, hidden rows and columns, colour) to a new tab right after it, named "Copy of …". Returns its id.
    */
   duplicateSheet(id: string, name?: string, activate = true): string | null {
@@ -1443,11 +1911,12 @@ export class SheetStore {
       const at = this.tabs.toArray().findIndex((t) => t.id === id);
       this.tabs.insert(at + 1, [tab]);
       for (const [key, data] of [...this.cells]) if (key.startsWith(from)) this.cells.set(to + key.slice(from.length), structuredClone(data));
-      for (const [key, width] of [...this.cols]) if (key.startsWith(from)) this.cols.set(to + key.slice(from.length), width);
+      for (const sizes of [this.cols, this.rows]) for (const [key, size] of [...sizes]) if (key.startsWith(from)) sizes.set(to + key.slice(from.length), size);
       for (const chart of this.charts.toArray()) if (chart.sheetId === id) this.charts.push([{ ...structuredClone(chart), id: newId(), sheetId: copyId }]);
       for (const picture of this.pictures.toArray()) if (picture.sheetId === id) this.pictures.push([{ ...picture, id: newId(), sheetId: copyId }]);
       for (const rule of this.cf.toArray()) if (rule.sheetId === id) this.cf.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
       for (const rule of this.dv.toArray()) if (rule.sheetId === id) this.dv.push([{ ...structuredClone(rule), id: newId(), sheetId: copyId }]);
+      for (const m of this.merges.toArray()) if (m.sheetId === id) this.merges.push([{ ...structuredClone(m), id: newId(), sheetId: copyId }]);
     });
     if (activate) this.setActiveSheet(copyId);
     return copyId;
@@ -1463,15 +1932,17 @@ export class SheetStore {
     this.doc.transact(() => {
       this.replaceTab(id, null);
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
-      for (const key of [...this.cols.keys()]) if (key.startsWith(prefix)) this.cols.delete(key);
+      for (const sizes of [this.cols, this.rows]) for (const key of [...sizes.keys()]) if (key.startsWith(prefix)) sizes.delete(key);
       for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);
       for (let i = this.pictures.length - 1; i >= 0; i--) if (this.pictures.get(i).sheetId === id) this.pictures.delete(i, 1);
       for (let i = this.cf.length - 1; i >= 0; i--) if (this.cf.get(i).sheetId === id) this.cf.delete(i, 1);
       for (let i = this.dv.length - 1; i >= 0; i--) if (this.dv.get(i).sheetId === id) this.dv.delete(i, 1);
+      this.dropMerges(id, () => true);
     });
     this.post({ type: "drop", sheetId: id });
     this.values.delete(id);
     this.extents.delete(id);
+    this.fit.drop(id);
   }
 
   /* ------------------------- charts and format rules ------------------------- */
@@ -1489,8 +1960,8 @@ export class SheetStore {
       type,
       title: "",
       range: this.dataSelection(),
-      x: Math.round(this.scroll.left + 120 + n * 24),
-      y: Math.round(this.scroll.top + 60 + n * 24),
+      x: Math.round(this.scroll.left + this.pinned.w + 120 + n * 24),
+      y: this.lines.store(this.scroll.top + this.pinned.h + 60 + n * 24),
       w: 460,
       h: 300,
     };
@@ -1501,8 +1972,7 @@ export class SheetStore {
   addChartFor(type: ChartDef["type"], range: CellRange, title = ""): void {
     if (this.readOnly) return;
     const n = this.sheetCharts.length;
-    let left = 0;
-    for (let c = 0; c <= range.c2; c++) left += this.widths.get(c) ?? DEFAULT_COL_W;
+    const left = this.leftOf(range.c2 + 1);
     const chart: ChartDef = {
       id: newId(),
       sheetId: this.activeSheet,
@@ -1540,16 +2010,14 @@ export class SheetStore {
     return this.pictures.toArray().filter((p) => p.sheetId === sheetId);
   }
 
-  /** Where a cell's top left corner is on the active tab, leaving out what is hidden. */
+  /** Where a chart or picture is stored to sit on a cell of the active tab (see RowLines for how rows count). */
   cornerOf(row: number, col: number): { x: number; y: number } {
-    let x = 0;
-    for (let c = 0; c < col; c++) if (!this.hiddenCols.has(c)) x += this.widths.get(c) ?? DEFAULT_COL_W;
     let hidden = 0;
     for (const r of this.hiddenRows) if (r < row) hidden++;
-    return { x, y: (row - hidden) * ROW_H };
+    return { x: this.leftOf(col), y: (row - hidden) * ROW_H };
   }
 
-  /** The cell of the active tab under a point, for saying where a picture is. */
+  /** The cell of the active tab a stored chart or picture sits on, for saying where it is. */
   cellAt(x: number, y: number): Pos {
     let col = 0;
     for (let left = 0; col < MAX_COLS - 1; col++) {
@@ -1621,10 +2089,15 @@ export class SheetStore {
 
   /**
    * Inserts (count > 0) or deletes (count < 0) whole rows or columns at `index`,
-   * moving cells, column widths, charts and rules, and rewriting formulas that refer to them.
+   * moving cells, column widths, row heights, charts and rules, and rewriting formulas that refer to them.
    */
   restructure(axis: "row" | "col", index: number, count: number): void {
     if (this.readOnly || count === 0) return;
+    // One step to undo: the cells, and the tab's filter, frozen and hidden rows.
+    this.batch(() => this.moveLines(axis, index, count));
+  }
+
+  private moveLines(axis: "row" | "col", index: number, count: number): void {
     const sheetId = this.activeSheet;
     const prefix = `${sheetId}!`;
     const removed = count < 0 ? -count : 0;
@@ -1645,19 +2118,49 @@ export class SheetStore {
 
     const own = this.pointsAt(sheetId, sheetId);
     this.transact(() => {
+      // A merged cell that loses only its first row or column keeps its value: it moves to what is left, and formulas follow.
+      for (const m of removed ? this.mergesOf(sheetId).list : []) {
+        const data = this.getCell(m.r1, m.c1, sheetId);
+        if (!data?.v || move(axis === "row" ? m.r1 : m.c1) !== null || !moveRange(m)) continue;
+        const to = axis === "row" ? { row: index + removed, col: m.c1 } : { row: m.r1, col: index + removed };
+        this.put(sheetId, to.row, to.col, { ...data, s: { ...data.s, border: this.getCell(to.row, to.col, sheetId)?.s?.border } });
+        this.put(sheetId, m.r1, m.c1, { s: data.s });
+        this.followMove(sheetId, { r1: m.r1, c1: m.c1, r2: m.r1, c2: m.c1 }, sheetId, to.row - m.r1, to.col - m.c1);
+      }
       const entries: { row: number; col: number; data: CellData }[] = [];
+      /** Borders just before and just after the place where lines are inserted, by the column (or row) they are in. */
+      const before = new Map<number, CellBorder>();
+      const after = new Map<number, CellBorder>();
       for (const [key, data] of [...this.cells]) {
         if (!key.startsWith(prefix)) continue;
         const pos = parseCellKey(key);
         if (!pos) continue;
         this.cells.delete(key);
-        const n = move(axis === "row" ? pos.row : pos.col);
+        const [line, cross] = axis === "row" ? [pos.row, pos.col] : [pos.col, pos.row];
+        if (count > 0 && data.s?.border && (line === index - 1 || line === index)) (line === index ? after : before).set(cross, data.s.border);
+        const n = move(line);
         if (n === null || n >= limit) continue;
         const v = data.v && isFormula(data.v) ? restructureFormula(data.v, axis, index, count, own) : data.v;
         const was = data.was ?? (v && data.v && v !== data.v && hasBrokenRef(v) && !hasBrokenRef(data.v) ? data.v : undefined);
         entries.push({ row: axis === "row" ? n : pos.row, col: axis === "col" ? n : pos.col, data: { v, s: data.s, was } });
       }
       for (const e of entries) this.put(sheetId, e.row, e.col, e.data);
+      for (let i = this.merges.length - 1; i >= 0; i--) {
+        const own = this.merges.get(i);
+        if (own.sheetId !== sheetId) continue;
+        const range = moveRange(own.range);
+        if (range && sameRange(range, own.range)) continue;
+        this.merges.delete(i, 1);
+        if (range && !isOneCell(range)) this.merges.insert(i, [{ ...own, range }]);
+      }
+      this.mergeCache.clear();
+      // A row put into a ruled table is ruled too.
+      for (const [cross, border] of before) {
+        const ruled = bordersBetween(axis, border, after.get(cross));
+        for (let n = index; ruled && n < Math.min(index + count, limit); n++) {
+          this.put(sheetId, axis === "row" ? n : cross, axis === "row" ? cross : n, { s: { border: ruled } });
+        }
+      }
       // Formulas on other tabs that point into this one move with it too.
       for (const [key, data] of [...this.cells]) {
         if (key.startsWith(prefix) || !data?.v || !isFormula(data.v) || !data.v.includes("!")) continue;
@@ -1665,16 +2168,15 @@ export class SheetStore {
         if (pos) this.rewrite(key, data, restructureFormula(data.v, axis, index, count, this.pointsAt(sheetId, pos.sheetId)));
       }
 
-      if (axis === "col") {
-        const widths: [number, number][] = [];
-        for (const [key, width] of [...this.cols]) {
-          if (!key.startsWith(prefix)) continue;
-          this.cols.delete(key);
-          const n = move(Number(key.slice(prefix.length)));
-          if (n !== null && n < MAX_COLS) widths.push([n, width]);
-        }
-        for (const [col, width] of widths) this.cols.set(`${prefix}${col}`, width);
+      const sizes = axis === "col" ? this.cols : this.rows;
+      const moved: [number, number][] = [];
+      for (const [key, size] of [...sizes]) {
+        if (!key.startsWith(prefix)) continue;
+        sizes.delete(key);
+        const n = move(Number(key.slice(prefix.length)));
+        if (n !== null && n < limit) moved.push([n, size]);
       }
+      for (const [n, size] of moved) sizes.set(`${prefix}${n}`, size);
       for (let i = this.charts.length - 1; i >= 0; i--) {
         const chart = this.charts.get(i);
         if (chart.sheetId !== sheetId) continue;
@@ -1697,7 +2199,7 @@ export class SheetStore {
         if (range) this.dv.insert(i, [{ ...rule, range }]);
       }
     });
-    // The filter and the frozen rows move with the rows and columns they sit on.
+    // The filter and the frozen rows and columns move with the rows and columns they sit on.
     const tab = this.tab(sheetId);
     if (!tab) return;
     const patch: Partial<SheetTab> = {};
@@ -1717,9 +2219,9 @@ export class SheetStore {
       const list = tab[key]!.map(move).filter((n): n is number => n !== null && n < limit);
       patch[key] = list.length ? list : undefined;
     }
-    if (axis === "row" && tab.frozen && index < tab.frozen) {
-      patch.frozen = Math.max(0, count > 0 ? tab.frozen + count : tab.frozen - Math.min(removed, tab.frozen - index)) || undefined;
-    }
+    const pin = axis === "row" ? "frozen" : "frozenCols";
+    const pins = tab[pin] ?? 0;
+    if (index < pins) patch[pin] = Math.max(0, count > 0 ? pins + count : pins - Math.min(removed, pins - index)) || undefined;
     if (Object.keys(patch).length) this.updateTab(sheetId, patch);
   }
 
@@ -1733,9 +2235,7 @@ export class SheetStore {
 
   /** The selection when it spans several cells, otherwise everything with content. */
   dataTarget(): CellRange | null {
-    const r = this.range;
-    if (r.r1 !== r.r2 || r.c1 !== r.c2) return this.dataSelection();
-    return this.usedRange();
+    return this.oneCell() ? this.usedRange() : this.dataSelection();
   }
 
   private readRows(range: CellRange): (CellData | undefined)[][] {
@@ -1748,7 +2248,10 @@ export class SheetStore {
     return rows;
   }
 
-  /** Writes rows back into a range; `from[i]` is the row each line came from, so relative formulas follow. */
+  /**
+   * Writes rows back into a range; `from[i]` is the row each line came from, so relative formulas follow. Borders stay
+   * where they are: they belong to the table, not to the row that happened to be last.
+   */
   private writeRows(range: CellRange, rows: (CellData | undefined)[][], from: number[]): void {
     const sheetId = this.activeSheet;
     this.transact(() => {
@@ -1758,15 +2261,25 @@ export class SheetStore {
         for (let j = 0; j <= range.c2 - range.c1; j++) {
           const data = line?.[j];
           const v = data?.v && isFormula(data.v) ? shiftFormula(data.v, row - from[i]!, 0) : data?.v;
-          this.put(sheetId, row, range.c1 + j, data ? { v, s: data.s } : null);
+          const border = this.getCell(row, range.c1 + j, sheetId)?.s?.border;
+          this.put(sheetId, row, range.c1 + j, { v, s: { ...data?.s, border } });
         }
       }
     });
   }
 
+  /**
+   * Why the rows of a range cannot be moved: a merged cell among them would end up over other cells' values. Null when
+   * there is none.
+   */
+  mergeInWay(range: CellRange, doing = "sorted"): string | null {
+    const m = this.mergesOf().touching(range)[0];
+    return m ? `${rangeToA1(m)} is a merged cell, so these rows cannot be ${doing}. Unmerge it, or select only the rows without merged cells.` : null;
+  }
+
   /** Sorts the rows of a range by one column. Numbers come before text; blanks stay last. */
   sortRange(range: CellRange, col: number, ascending: boolean): void {
-    if (this.readOnly) return;
+    if (this.readOnly || this.mergeInWay(range)) return;
     const rows = this.readRows(range).map((cells, i) => ({ cells, from: range.r1 + i, key: this.getValue(range.r1 + i, col) }));
     const rank = (v: Scalar) => (v === null || v === "" ? 3 : typeof v === "number" ? 0 : typeof v === "string" ? 1 : 2);
     rows.sort((a, b) => {
@@ -1790,7 +2303,7 @@ export class SheetStore {
 
   /** Removes rows that repeat an earlier row of the range and closes the gaps. Returns how many were removed. */
   removeDuplicates(range: CellRange): number {
-    if (this.readOnly) return 0;
+    if (this.readOnly || this.mergeInWay(range)) return 0;
     const seen = new Set<string>();
     const keep: { cells: (CellData | undefined)[]; from: number }[] = [];
     this.readRows(range).forEach((cells, i) => {
@@ -1843,7 +2356,9 @@ export class SheetStore {
         split++;
         parts.forEach((part, i) => {
           const col = range.c1 + i;
-          if (col < MAX_COLS) this.put(sheetId, row, col, { v: part, s: this.getCell(row, col)?.s });
+          if (col >= MAX_COLS) return;
+          this.uncover(row, col, sheetId);
+          this.put(sheetId, row, col, { v: part, s: this.getCell(row, col)?.s });
         });
       }
     });
@@ -1894,6 +2409,15 @@ export class SheetStore {
     if (this.readOnly || index < 0) return;
     this.transact(() => this.cf.delete(index, 1));
   }
+}
+
+/** The live place of a chart or picture while it is dragged, else null. Only the dragged one renders again. */
+export function useFloating(store: SheetStore, id: string): Box | null {
+  return useSyncExternalStore(
+    (listener) => store.subscribe("floating", listener),
+    () => (store.floating?.id === id ? store.floating.box : null),
+    () => null,
+  );
 }
 
 /** Re-renders the calling component whenever the given topic changes. */

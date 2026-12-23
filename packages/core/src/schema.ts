@@ -14,10 +14,14 @@
  *   Array  "pictures"                SheetPicture[]
  *
  * Slides
- *   Array  "slides"                  Y.Map per slide: id, layout, background, notes, elements (Y.Map id -> SlideElement)
+ *   Array  "slides"                  Y.Map per slide: id, layout, background, notes, elements (Y.Map id -> SlideElement).
+ *                                    The formatting of a text box is described in slide-text.ts
  *   Map    "meta"                    theme (string), master (MasterSlide)
  */
 import * as Y from "yjs";
+import { LIST_INDENT, fromMarkdown, pointsFrom, withParas, type TextPara } from "./slide-text";
+import type { LineDash, ShapeKind, SlideLine } from "./slide-shapes";
+import { joinTable, readTableCells, tableTexts, type SlideTable, type VAlign } from "./slide-table";
 import type { FileKind } from "./types";
 
 export const DOC_FRAGMENT = "content";
@@ -26,10 +30,14 @@ export const DOC_PAGE = "page";
 export const SHEETS_TABS = "sheets";
 export const SHEETS_CELLS = "cells";
 export const SHEETS_COLS = "cols";
+/** Row heights set by hand, by "tab!row". Every other row is as high as its text needs. */
+export const SHEETS_ROWS = "rows";
 export const SHEETS_CHARTS = "charts";
 export const SHEETS_CF = "cf";
 export const SHEETS_PICTURES = "pictures";
 export const SHEETS_DV = "dv";
+/** Cells merged into one, for all tabs. Only the first cell of each holds a value. */
+export const SHEETS_MERGES = "merges";
 /** Settings for the whole spreadsheet: "currency" and "dateFormat", the defaults for cells that name neither, and "numbers" ("comma" or "point"), how numbers are typed and shown. */
 export const SHEETS_SETTINGS = "settings";
 export const SLIDES_LIST = "slides";
@@ -49,12 +57,21 @@ export interface SheetTab {
   name: string;
   /** How many rows at the top stay in place while the rest scrolls. */
   frozen?: number;
+  /** How many columns at the left stay in place while the rest scrolls. */
+  frozenCols?: number;
   filter?: SheetFilter;
   /** Rows and columns hidden by hand (Hide row / Hide column), sorted; rows a filter hides are not listed here. */
   hiddenRows?: number[];
   hiddenCols?: number[];
   /** The tab's colour in the tab strip, as #rrggbb. */
   color?: string;
+}
+
+/** A range of cells shown as one. */
+export interface CellMerge {
+  id: string;
+  sheetId: string;
+  range: CellRange;
 }
 
 /** What may be typed into a range of cells: one of a list (shown as a dropdown) or a number within limits. */
@@ -68,6 +85,24 @@ export interface DataValidation {
   max?: number;
   /** Refuse anything else; otherwise other input is kept and marked. */
   strict?: boolean;
+}
+
+/** One line along the side of a cell. */
+export interface BorderLine {
+  style: "thin" | "medium" | "thick" | "dashed" | "dotted" | "double";
+  /** Without one it has the colour of plain text, so it can be seen in the light and the dark theme. */
+  color?: string;
+}
+
+/**
+ * The lines on the sides of a cell. Two cells that touch share a side: it is drawn when either has a line there, and
+ * the heavier one when they differ (see borders.ts).
+ */
+export interface CellBorder {
+  top?: BorderLine;
+  right?: BorderLine;
+  bottom?: BorderLine;
+  left?: BorderLine;
 }
 
 export interface CellStyle {
@@ -84,6 +119,11 @@ export interface CellStyle {
   color?: string;
   bg?: string;
   align?: "left" | "center" | "right";
+  /** Where the text sits in a row higher than it needs. Without one, at the bottom. */
+  valign?: "top" | "middle" | "bottom";
+  /** Breaks long text over several lines, and the row grows to show them. */
+  wrap?: boolean;
+  border?: CellBorder;
   /** Number format. */
   format?: "auto" | "number" | "percent" | "currency" | "text" | "date" | "datetime";
   /** ISO code of the currency a money cell shows, such as "EUR". Without one the spreadsheet's default is used. */
@@ -127,6 +167,7 @@ export interface ChartDef {
   /** First column = labels, remaining columns = series; first row = headers. */
   range: CellRange;
   x: number;
+  /** Counted in rows of the usual height (24), so it stays by the same row when rows above it grow. */
   y: number;
   w: number;
   h: number;
@@ -140,6 +181,7 @@ export interface SheetPicture {
   /** What it shows, for screen readers and for the assistant. */
   alt: string;
   x: number;
+  /** Counted in rows of the usual height, as for a chart. */
   y: number;
   w: number;
   h: number;
@@ -162,7 +204,7 @@ export interface ConditionalFormat {
 export const SLIDE_W = 960;
 export const SLIDE_H = 540;
 
-export type SlideElementType = "text" | "rect" | "ellipse" | "image" | "video" | "audio";
+export type SlideElementType = "text" | "rect" | "ellipse" | "image" | "video" | "audio" | "table" | "line";
 
 export interface SlideElement {
   id: string;
@@ -189,8 +231,23 @@ export interface SlideElement {
   strike?: boolean;
   align?: "left" | "center" | "right";
   color?: string;
+  /** CSS font-family value; without one the theme's font is used. */
+  font?: string;
+  /** The words of `text` again, with lists, links and formatting that only some of them have. Read it with `parasOf`. */
+  rich?: TextPara[];
   fill?: string;
   stroke?: string;
+  /** Width of the border or line, in pixels. */
+  strokeWidth?: number;
+  dash?: LineDash;
+  /** Which shape a "rect" is, when not a plain rectangle. */
+  shape?: ShapeKind;
+  /** For lines: which way they run, their ends, and what they are attached to. */
+  line?: SlideLine;
+  /** Where the text sits in its box. Shapes and table cells have it in the middle, text boxes at the top. */
+  valign?: VAlign;
+  /** Rows and columns of a table. Its cells are stored apart, see slide-table.ts; elements read from a deck have them here. */
+  table?: SlideTable;
 }
 
 export type SlideLayout = "title" | "title-content" | "two-column" | "section" | "blank";
@@ -299,6 +356,9 @@ export function fittingFontSize(text: string, w: number, h: number, max: number,
   return min;
 }
 
+/** Without the keys that are not set, so they are not stored. */
+const dropUnset = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
 /** Builds the Y.Map for a new slide, with its placeholders' text when given. Must be inserted into a document before reading. */
 export function createSlide(layout: SlideLayout, fill?: { title?: string; body?: string; notes?: string }): Y.Map<unknown> {
   const slide = new Y.Map<unknown>();
@@ -309,9 +369,14 @@ export function createSlide(layout: SlideLayout, fill?: { title?: string; body?:
   const elements = new Y.Map<SlideElement>();
   for (const e of layoutElements(layout)) {
     const text = e.role === "title" ? fill?.title : e.role === "body" ? fill?.body : undefined;
+    if (text === undefined) {
+      elements.set(e.id, e);
+      continue;
+    }
+    const filled = withParas(e, e.role === "title" ? fromMarkdown(text, { lists: false }) : pointsFrom(text));
     // Long text is made smaller so all of it shows inside its box.
-    const fontSize = text && e.fontSize ? fittingFontSize(text, e.w, e.h, e.fontSize) : e.fontSize;
-    elements.set(e.id, text === undefined ? e : { ...e, text, fontSize });
+    const fontSize = filled.text && e.fontSize ? fittingFontSize(filled.text, e.w - (filled.rich ? e.fontSize * LIST_INDENT : 0), e.h, e.fontSize) : e.fontSize;
+    elements.set(e.id, dropUnset({ ...filled, fontSize }));
   }
   slide.set("elements", elements);
   return slide;
@@ -380,12 +445,17 @@ export function referenceText(kind: FileKind, doc: Y.Doc, limit = 20_000): { tex
     text = parts.join("\n");
   } else if (kind === "slides") {
     const parts: string[] = [];
-    doc.getArray<Y.Map<unknown>>(SLIDES_LIST).forEach((slide, i) => {
+    const cells = readTableCells(doc);
+    slideMaps(doc).forEach((slide, i) => {
       parts.push(`Slide ${i + 1}:`);
       const elements = slide.get("elements") as Y.Map<SlideElement> | undefined;
       const list: SlideElement[] = [];
       elements?.forEach((e) => list.push(e));
-      for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) if (e.text?.trim()) parts.push(e.text.trim());
+      for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) {
+        const table = joinTable(e, cells.get(e.id));
+        if (table) parts.push(...tableTexts(table).map((row) => row.map((t) => t.replace(/\s+/g, " ").trim()).join(" | ")));
+        else if (e.text?.trim()) parts.push(e.text.trim());
+      }
       const notes = slide.get("notes");
       if (typeof notes === "string" && notes.trim()) parts.push(`Speaker notes: ${notes.trim()}`);
       parts.push("");
@@ -398,6 +468,9 @@ export function referenceText(kind: FileKind, doc: Y.Doc, limit = 20_000): { tex
   return text.length > limit ? { text: text.slice(0, limit), truncated: true } : { text, truncated: false };
 }
 
+/** The slides of a deck. Anything else that got into the list is passed over, as in the editor: one bad entry must not keep a deck from being saved. */
+const slideMaps = (doc: Y.Doc) => doc.getArray<unknown>(SLIDES_LIST).toArray().filter((slide): slide is Y.Map<unknown> => slide instanceof Y.Map);
+
 /** Plain text of a collaborative document, used for full-text search. */
 export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string {
   const out: string[] = [];
@@ -408,10 +481,13 @@ export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string
       if (cell?.v && !cell.v.startsWith("=")) out.push(cell.v, " ");
     });
   } else if (kind === "slides") {
-    doc.getArray<Y.Map<unknown>>(SLIDES_LIST).forEach((slide) => {
+    const cells = readTableCells(doc);
+    slideMaps(doc).forEach((slide) => {
       const elements = slide.get("elements") as Y.Map<SlideElement> | undefined;
       elements?.forEach((e) => {
         if (e.text) out.push(e.text, "\n");
+        const table = joinTable(e, cells.get(e.id));
+        if (table) for (const row of tableTexts(table)) out.push(row.filter(Boolean).join(" "), "\n");
       });
       const notes = slide.get("notes");
       if (typeof notes === "string" && notes) out.push(notes, "\n");

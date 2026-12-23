@@ -73,7 +73,7 @@ async function build(collab: Collab): Promise<{ agent: AgentConfig; close: () =>
       doc,
       () => {
         const slides = readSlides(doc);
-        return { slides, master: readMaster(doc), currentId: slides[0]?.id ?? null, selection: [], title: collab.file.name };
+        return { slides, master: readMaster(doc), currentId: slides[0]?.id ?? null, selection: [], range: null, title: collab.file.name };
       },
       () => {},
     );

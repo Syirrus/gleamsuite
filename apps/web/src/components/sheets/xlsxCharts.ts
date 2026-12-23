@@ -274,27 +274,37 @@ const corner = (node: Element | undefined): Corner => ({
   dy: (Number(childText(node, "rowOff")) || 0) / EMU,
 });
 
+async function loadXml(zip: JSZip, path: string): Promise<Document | null> {
+  const text = await zip.file(path)?.async("string");
+  return text ? new DOMParser().parseFromString(text, "application/xml") : null;
+}
+
+/** What a part of the file points at, by the name it uses for it. */
+async function relationsOf(zip: JSZip, path: string) {
+  const at = path.lastIndexOf("/");
+  const doc = await loadXml(zip, `${path.slice(0, at)}/_rels${path.slice(at)}.rels`);
+  return new Map((doc ? all(doc, "Relationship") : []).map((r) => [r.getAttribute("Id") ?? "", { type: r.getAttribute("Type") ?? "", path: resolve(path, r.getAttribute("Target") ?? "") }]));
+}
+
+/** Where in the file each worksheet is, by its name. */
+export async function sheetPaths(zip: JSZip): Promise<Map<string, string>> {
+  const book = await loadXml(zip, "xl/workbook.xml");
+  const rels = await relationsOf(zip, "xl/workbook.xml");
+  const out = new Map<string, string>();
+  for (const tab of book ? all(book, "sheet") : []) {
+    const path = rels.get(tab.getAttributeNS(NS_REL, "id") || tab.getAttribute("r:id") || "")?.path;
+    if (path) out.set(tab.getAttribute("name") ?? "", path);
+  }
+  return out;
+}
+
 /** The charts of a workbook, by tab name. */
 export async function readCharts(zip: JSZip): Promise<Map<string, SheetCharts>> {
   const out = new Map<string, SheetCharts>();
-  const parser = new DOMParser();
-  const load = async (path: string) => {
-    const text = await zip.file(path)?.async("string");
-    return text ? parser.parseFromString(text, "application/xml") : null;
-  };
-  const relations = async (path: string) => {
-    const at = path.lastIndexOf("/");
-    const doc = await load(`${path.slice(0, at)}/_rels${path.slice(at)}.rels`);
-    return new Map((doc ? all(doc, "Relationship") : []).map((r) => [r.getAttribute("Id") ?? "", { type: r.getAttribute("Type") ?? "", path: resolve(path, r.getAttribute("Target") ?? "") }]));
-  };
+  const load = (path: string) => loadXml(zip, path);
+  const relations = (path: string) => relationsOf(zip, path);
   if (!Object.keys(zip.files).some((path) => path.startsWith("xl/charts/"))) return out;
-  const book = await load("xl/workbook.xml");
-  if (!book) return out;
-  const bookRels = await relations("xl/workbook.xml");
-  for (const tab of all(book, "sheet")) {
-    const name = tab.getAttribute("name") ?? "";
-    const sheetPath = bookRels.get(tab.getAttributeNS(NS_REL, "id") || tab.getAttribute("r:id") || "")?.path;
-    if (!sheetPath) continue;
+  for (const [name, sheetPath] of await sheetPaths(zip)) {
     const found: SheetCharts = { charts: [], skipped: 0, simplified: 0 };
     for (const drawing of [...(await relations(sheetPath)).values()].filter((r) => r.type.endsWith("/drawing"))) {
       const doc = await load(drawing.path);

@@ -2,7 +2,7 @@
 import * as React from "react";
 import type * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type SheetTab,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_MERGES, SHEETS_PICTURES, SHEETS_ROWS, SHEETS_SETTINGS, SHEETS_TABS, parseCellKey, type CellData, type SheetTab,
 } from "@gleamsuite/core";
 import { refToA1 } from "@gleamsuite/core/formula";
 import { cn } from "@gleamsuite/ui";
@@ -49,7 +49,7 @@ function compareSheets(old: Y.Doc, now: Y.Doc): { cells: CellDifference[]; notes
     if (today.name !== tab.name) notes.push(`The tab "${tab.name}" is now called "${today.name}".`);
     const { name: _a, id: _b, ...lookThen } = tab;
     const { name: _c, id: _d, ...lookNow } = today;
-    if (plain(lookThen) !== plain(lookNow)) notes.push(`Frozen rows, filter, hidden rows or columns, or the tab color differ on "${tab.name}".`);
+    if (plain(lookThen) !== plain(lookNow)) notes.push(`Frozen rows or columns, filter, hidden rows or columns, or the tab color differ on "${tab.name}".`);
   });
   for (const tab of tabsNow) if (!tabsThen.some((t) => t.id === tab.id)) notes.push(`The tab "${tab.name}" was added since. Restoring removes it.`);
 
@@ -70,8 +70,10 @@ function compareSheets(old: Y.Doc, now: Y.Doc): { cells: CellDifference[]; notes
     differs(SHEETS_CHARTS) && "charts",
     differs(SHEETS_PICTURES) && "pictures",
     differs(SHEETS_CF) && "highlight rules",
+    differs(SHEETS_MERGES) && "merged cells",
     differs(SHEETS_DV) && "dropdowns and input limits",
     plain(old.getMap(SHEETS_COLS).toJSON()) !== plain(now.getMap(SHEETS_COLS).toJSON()) && "column widths",
+    plain(old.getMap(SHEETS_ROWS).toJSON()) !== plain(now.getMap(SHEETS_ROWS).toJSON()) && "row heights",
     plain(old.getMap(SHEETS_SETTINGS).toJSON()) !== plain(now.getMap(SHEETS_SETTINGS).toJSON()) && "default formats or page setup",
   ].filter((x): x is string => !!x);
   if (other.length) notes.push(`Also different: ${other.join(", ")}.`);

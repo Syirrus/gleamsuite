@@ -3,18 +3,37 @@ import * as React from "react";
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { useRouter } from "next/navigation";
 import * as Y from "yjs";
+import type { Editor } from "@tiptap/core";
 import { ChevronDown, Download, MonitorPlay, Palette, Play, Plus, Printer, SlidersHorizontal, Upload } from "lucide-react";
 import {
   SLIDE_H,
   SLIDE_W,
+  canJoin,
+  copyElements,
   extractJson,
+  facingSides,
+  fromMarkdown,
+  insertRows,
+  joinPoint,
+  moveElements,
   newId,
+  spansIn,
+  styleBox,
+  tableSpans,
+  tableTexts,
+  withParas,
+  withEnds,
+  withText,
   type AITaskDef,
   type MasterSlide,
   type SlideElement,
   type SlideLayout,
+  type SlideLine,
+  type SlideTable,
   type SlideTheme,
+  type ShapeChoice,
   layoutElements,
+  shapeFields,
 } from "@gleamsuite/core";
 import { Button, Menu, useToast } from "@gleamsuite/ui";
 import { EditorChrome } from "@/components/editor/EditorChrome";
@@ -27,6 +46,12 @@ import { Filmstrip, type FilmstripPeer } from "./Filmstrip";
 import { Stage } from "./Stage";
 import { SlidesToolbar, type MediaKind } from "./SlidesToolbar";
 import { MasterDialog, MediaUrlDialog, ThemeDialog } from "./dialogs";
+import { textShortcut, useTextTools } from "./textTools";
+import type { CellMove } from "./SlideTextEditor";
+import { selectedRange, type CellSelection } from "./TableOverlay";
+import { cellId, tableLayout } from "./tableLayout";
+import { newShape } from "./shapeTools";
+import { TableMenu, copiedTable, tableElement } from "./tableTools";
 import { publishSlidePresence, useSlidePeers } from "./presence";
 import {
   DEFAULT_MASTER,
@@ -55,11 +80,16 @@ import {
   setMaster,
   setSlideField,
   slidesArray,
+  boxById,
+  cellsMap,
+  putBoxes,
   type OutlineEntry,
   type SlideData,
   setTransition,
   setSkip,
   hasText,
+  isNoColor,
+  writeText,
   arrangeElements,
 } from "./model";
 import { createSlideAgent, type SlideAgentState } from "./agent";
@@ -75,6 +105,18 @@ const SLIDES_SHORTCUTS: ShortcutRows = [
   ["Duplicate the selection, or the slide", mod("D")],
   ["Bold / italic / underline", `${mod("B")} / ${mod("I")} / ${mod("U")}`],
   ["Strikethrough", mod("Shift + X")],
+  ["Link", mod("K")],
+  ["Open a link while editing text", `Hold ${mod("click")}`],
+  ["Edit the text of the selected box", "Double-click, or Enter"],
+  ["Numbered / bulleted list", `${mod("Shift + 7")} / ${mod("Shift + 8")}`],
+  ["Start a list", "Type - or 1. and a space"],
+  ["List level in / out", "Tab / Shift + Tab"],
+  ["Table: next / previous cell", "Tab / Shift + Tab (Tab in the last cell adds a row)"],
+  ["Table: select several cells", "Drag across them, or Shift + click"],
+  ["New line in the same list item", "Shift + Enter"],
+  ["Join two shapes", "Select both, then pick a line or arrow"],
+  ["Attach a line to a shape", `Drag an end onto it (hold ${alt} to leave it free)`],
+  ["Draw a line level, upright or at 45°", "Hold Shift"],
   ["Skip a slide when presenting", "Right-click it in the slide list"],
   ["Move the selection", "Arrow keys (Shift for bigger steps)"],
   ["Rotate freely while dragging the handle", `Hold ${alt}`],
@@ -138,17 +180,16 @@ function parseLayoutAnswer(text: string): { layout: SlideLayout; elements: Slide
     const content = typeof e.text === "string" ? e.text.slice(0, 2000) : "";
     if (type === "text" && !content.trim()) continue;
     elements.push(
-      clean({
+      clean(withParas({
         id: newId(),
         type,
         z: elements.length + 1,
         ...clampBox({ x: num(e.x, 60), y: num(e.y, 60), w: num(e.w, 320), h: num(e.h, 80) }),
-        text: content || undefined,
         role: type === "text" ? role : undefined,
         fontSize: clamp(Math.round(num(e.fontSize, role === "title" ? 36 : 20)), 8, 120),
         bold: e.bold === true ? true : undefined,
         align,
-      }),
+      } as SlideElement, fromMarkdown(content, { lists: role !== "title" }))),
     );
   }
   if (elements.length === 0) return null;
@@ -202,15 +243,20 @@ export default function SlidesEditor({ id }: { id: string }) {
 
   const slidesY = React.useMemo(() => (doc ? slidesArray(doc) : null), [doc]);
   const metaY = React.useMemo(() => (doc ? metaMap(doc) : null), [doc]);
+  const cellsY = React.useMemo(() => (doc ? cellsMap(doc) : null), [doc]);
   const slidesVersion = useYObserve(slidesY);
   const metaVersion = useYObserve(metaY);
-  const slides = React.useMemo<SlideData[]>(() => (doc ? readSlides(doc) : []), [doc, slidesVersion]);
+  const cellsVersion = useYObserve(cellsY);
+  const slides = React.useMemo<SlideData[]>(() => (doc ? readSlides(doc) : []), [doc, slidesVersion, cellsVersion, metaVersion]);
   const master = React.useMemo<MasterSlide>(() => (doc ? readMaster(doc) : DEFAULT_MASTER), [doc, metaVersion]);
   const themeId = React.useMemo(() => (doc ? readThemeId(doc) : ""), [doc, metaVersion]);
 
   const [currentId, setCurrentId] = React.useState<string | null>(null);
   const [selection, setSelection] = React.useState<string[]>([]);
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [cells, setCells] = React.useState<CellSelection | null>(null);
+  /** The kind of line the next press on the slide draws. */
+  const [drawing, setDrawing] = React.useState<SlideLine | null>(null);
   const [dialog, setDialog] = React.useState<{ kind: "master" } | { kind: "theme" } | { kind: "url"; media: MediaKind } | null>(null);
   const lastIndex = React.useRef(0);
 
@@ -232,16 +278,34 @@ export default function SlidesEditor({ id }: { id: string }) {
     [current, liveSelection],
   );
 
+  /** The table that is selected on its own, and its selected cells: the one being edited, or those marked together. */
+  const table = selected.length === 1 && selected[0]!.table ? selected[0] : undefined;
+  const range = React.useMemo(() => selectedRange(table, editingId && cellId(editingId) ? [editingId, editingId] : cells), [table, cells, editingId]);
+  /** What the text and colour tools work on: boxes, and the cells of tables. */
+  const boxes = React.useMemo(
+    () => selected.flatMap((el) => {
+      if (!el.table) return [el];
+      const within = el === table && range ? new Set(spansIn(el.table, range).map((s) => `${s.r},${s.c}`)) : null;
+      return tableLayout(el, master).cells.filter((c) => !within || within.has(`${c.r},${c.c}`)).map((c) => c.el);
+    }),
+    [selected, table, range, master],
+  );
+  // Whatever was being edited or marked may be taken away by someone else, or by a change to the table.
+  React.useEffect(() => {
+    if (editingId && current && !boxById(current, editingId, master)) setEditingId(null);
+    if (cells && !selectedRange(table, cells)) setCells(null);
+  }, [editingId, cells, current, table, master]);
+
   const undoManager = React.useRef<Y.UndoManager | null>(null);
   React.useEffect(() => {
-    if (!slidesY || !metaY || readOnly) return;
-    const manager = new Y.UndoManager([slidesY, metaY], { trackedOrigins: new Set([LOCAL_ORIGIN]) });
+    if (!slidesY || !metaY || !cellsY || readOnly) return;
+    const manager = new Y.UndoManager([slidesY, metaY, cellsY], { trackedOrigins: new Set([LOCAL_ORIGIN]) });
     undoManager.current = manager;
     return () => {
       manager.destroy();
       undoManager.current = null;
     };
-  }, [slidesY, metaY, readOnly]);
+  }, [slidesY, metaY, cellsY, readOnly]);
 
   const awareness = collab?.awareness ?? null;
   const selectionKey = liveSelection.join(",");
@@ -273,6 +337,7 @@ export default function SlidesEditor({ id }: { id: string }) {
     setCurrentId(slideId);
     setSelection([]);
     setEditingId(null);
+    setDrawing(null);
   };
 
   const step = (delta: number) => {
@@ -281,10 +346,41 @@ export default function SlidesEditor({ id }: { id: string }) {
   };
 
   const commit = (elements: SlideElement[]) => {
-    if (canEdit && current) putElements(doc, current.id, elements);
+    if (canEdit && current) putBoxes(doc, current.id, elements);
   };
 
-  const patchSelected = (patch: Partial<SlideElement>) => commit(selected.map((e) => ({ ...e, ...patch })));
+  const patchSelected = (patch: Partial<SlideElement>) => {
+    // Its own step to undo, also while text is being edited.
+    if (editingId) undoManager.current?.stopCapturing();
+    // The lines of a table belong to all of it, and are written before its cells, which take the rest.
+    if ("stroke" in patch) commit(selected.filter((e) => e.table).map((e) => ({ ...e, stroke: patch.stroke })));
+    const { stroke, strokeWidth, dash, color, ...rest } = patch;
+    const pen = { ...("stroke" in patch ? { stroke } : {}), ...("strokeWidth" in patch ? { strokeWidth } : {}), ...("dash" in patch ? { dash } : {}) };
+    commit(boxes.flatMap((e) => {
+      if (e.type === "line") return Object.keys(pen).length ? [{ ...e, ...pen, ...(isNoColor(pen.stroke ?? e.stroke) ? { stroke: undefined } : {}) }] : [];
+      if (!hasText(e)) return [];
+      // A width or dashes need a border to show on.
+      const edge = cellId(e.id) ? {} : "stroke" in pen || !Object.keys(pen).length || !isNoColor(e.stroke) ? pen : { stroke: master.bodyColor, ...pen };
+      const next = { ...e, ...rest, ...edge };
+      return ["color" in patch ? styleBox(next, { color }) : next];
+    }));
+    if (editingId) undoManager.current?.stopCapturing();
+  };
+
+  const [textEditor, setTextEditor] = React.useState<Editor | null>(null);
+  const text = useTextTools({ editor: textEditor, selected: boxes, master, onCommit: commit });
+  // The words typed into a box from opening to closing it are one step to undo.
+  React.useEffect(() => {
+    const manager = undoManager.current;
+    if (!manager || !editingId) return;
+    const pause = manager.captureTimeout;
+    manager.stopCapturing();
+    manager.captureTimeout = Infinity;
+    return () => {
+      manager.captureTimeout = pause;
+      manager.stopCapturing();
+    };
+  }, [editingId]);
 
   const insertElement = (slideId: string, partial: Omit<SlideElement, "id" | "z">): string | null => {
     if (!canEdit) return null;
@@ -296,16 +392,95 @@ export default function SlidesEditor({ id }: { id: string }) {
     return el.id;
   };
 
-  const insertShape = (type: "text" | "rect" | "ellipse") => {
+  const insertText = () => {
+    const created = current && insertElement(current.id, { type: "text", x: 330, y: 240, w: 300, h: 60, text: "Text", fontSize: 24 });
+    if (created) setEditingId(created);
+  };
+
+  const insertShape = (choice: ShapeChoice) => {
     if (!current) return;
-    if (type === "text") {
-      const created = insertElement(current.id, { type, x: 330, y: 240, w: 300, h: 60, text: "Text", fontSize: 24 });
-      if (created) setEditingId(created);
-    } else if (type === "rect") {
-      insertElement(current.id, { type, x: 380, y: 195, w: 200, h: 150 });
-    } else {
-      insertElement(current.id, { type, x: 390, y: 180, w: 180, h: 180 });
+    const shape = newShape(choice);
+    // Several shapes added one after the other do not hide each other.
+    const taken = (by: number) => current.elements.some((e) => Math.abs(e.x + e.w / 2 - (shape.x + shape.w / 2 + by)) < 8 && Math.abs(e.y + e.h / 2 - (shape.y + shape.h / 2 + by)) < 8);
+    let by = 0;
+    while (by < 160 && taken(by)) by += 24;
+    insertElement(current.id, { ...shape, x: shape.x + by, y: shape.y + by });
+  };
+
+  const changeShape = (choice: ShapeChoice) => commit(selected.map((e) => ({ ...e, ...shapeFields(choice) })));
+
+  /** The two selected elements a line can join, in the order they were selected. */
+  const pair = liveSelection.length === 2 && selected.every(canJoin) ? liveSelection.map((sel) => selected.find((e) => e.id === sel)!) : null;
+  const insertLine = (line: SlideLine) => {
+    if (!current) return;
+    if (!pair) {
+      setSelection([]);
+      setEditingId(null);
+      setDrawing(line);
+      return;
     }
+    const [a, b] = pair as [SlideElement, SlideElement];
+    const { from, to } = facingSides(a, b);
+    const [p, q] = [joinPoint(a, from), joinPoint(b, to)];
+    insertElement(current.id, withEnds(
+      { type: "line", x: 0, y: 0, w: 0, h: 0, line: { ...line, from: { id: a.id, side: from }, to: { id: b.id, side: to } } }, { x1: p.x, y1: p.y, x2: q.x, y2: q.y },
+    ));
+  };
+  const lineDrawn = (drawn: SlideElement | null) => {
+    setDrawing(null);
+    if (!drawn || !current) return;
+    const { id: _id, z: _z, ...line } = drawn;
+    insertElement(current.id, line);
+  };
+  const changeLine = (patch: Partial<SlideLine>) => commit(selected.map((e) => ({ ...e, line: clean({ ...e.line, ...patch }) })));
+
+  const insertTable = (rows: string[][]) => {
+    if (!current) return;
+    const created = insertElement(current.id, tableElement(rows));
+    const made = created ? readSlides(doc!).find((s) => s.id === current.id)?.elements.find((e) => e.id === created) : undefined;
+    // An empty table is there to be typed into.
+    if (made?.table && !rows.flat().some(Boolean)) setEditingId(tableLayout(made, master).cells[0]!.el.id);
+  };
+
+  const changeTable = (next: SlideTable) => {
+    if (table) commit([{ ...table, table: next }]);
+  };
+
+  /** From one cell to the next, as the Tab and arrow keys go. Tab in the last cell adds a row. */
+  const nextCell = (from: string, to: CellMove): string | null => {
+    if (!canEdit || !current || !cellId(from)) return null;
+    // The text of the cell was written a moment ago, so the deck is read again.
+    const el = readSlides(doc).find((s) => s.id === current.id)?.elements.find((e) => e.id === cellId(from)!.element);
+    if (!el?.table) return null;
+    const placed = tableLayout(el, master).cells;
+    const i = placed.findIndex((c) => c.el.id === from);
+    const here = placed[i];
+    if (!here) return null;
+    if (to === "next" && i === placed.length - 1) {
+      const longer = insertRows(el.table, el.table.rows.length, 1, el.table.rows.length - 1);
+      if (longer === el.table) return null;
+      commit([{ ...el, table: longer }]);
+      return `${el.id}/${longer.rows[longer.rows.length - 1]!.id}/${longer.cols[0]!.id}`;
+    }
+    if (to === "next" || to === "previous") return placed[i + (to === "next" ? 1 : -1)]?.el.id ?? null;
+    const row = to === "up" ? here.r - 1 : here.r + here.down;
+    const span = tableSpans(el.table).owner[row]?.[here.c];
+    return placed.find((c) => c.r === span?.r && c.c === span?.c)?.el.id ?? null;
+  };
+
+  /** Writes copied cells into the selected table, from the first marked cell on. Rows are not added unasked. */
+  const fillCells = (rows: string[][]) => {
+    if (!canEdit || !current || !table || !range) return;
+    // The cell being edited was written a moment ago, so the deck is read again.
+    const el = readSlides(doc).find((s) => s.id === current.id)?.elements.find((e) => e.id === table.id);
+    if (!el?.table) return;
+    const placed = tableLayout(el, master).cells;
+    commit(rows.flatMap((row, y) => row.flatMap((value, x) => {
+      const cell = placed.find((c) => c.r === range.r1 + y && c.c === range.c1 + x);
+      return cell ? [withText(cell.el, value)] : [];
+    })));
+    if (rows.length > el.table.rows.length - range.r1 || Math.max(...rows.map((r) => r.length)) > el.table.cols.length - range.c1)
+      toast("The table has fewer cells than were copied, so some were left out. Add rows or columns and paste again.");
   };
 
   const insertMedia = async (kind: MediaKind, src: string, slideId: string, at?: { x: number; y: number }) => {
@@ -342,6 +517,8 @@ export default function SlidesEditor({ id }: { id: string }) {
 
   const deleteSelected = () => {
     if (!canEdit || !current || liveSelection.length === 0) return;
+    // With cells marked, their text goes and the table stays.
+    if (table && range) return commit(boxes.filter((b) => b.text).map((b) => withText(b, "")));
     removeElements(doc, current.id, liveSelection);
     setSelection([]);
   };
@@ -349,9 +526,8 @@ export default function SlidesEditor({ id }: { id: string }) {
   const pasteElements = (elements: SlideElement[], offset: number) => {
     if (!canEdit || !current || elements.length === 0) return;
     let z = nextZ(current);
-    const copies = [...elements]
-      .sort((a, b) => a.z - b.z)
-      .map((e) => ({ ...e, id: newId(), z: z++, ...clampBox({ x: e.x + offset, y: e.y + offset, w: e.w, h: e.h }) }));
+    const copies = copyElements([...elements].sort((a, b) => a.z - b.z), newId)
+      .map((e) => ({ ...e, z: z++, ...(e.type === "line" ? { x: e.x + offset, y: e.y + offset } : clampBox({ x: e.x + offset, y: e.y + offset, w: e.w, h: e.h })) }));
     putElements(doc, current.id, copies);
     setSelection(copies.map((c) => c.id));
   };
@@ -374,8 +550,8 @@ export default function SlidesEditor({ id }: { id: string }) {
     if (copy) goTo(copy);
   };
 
-  const undo = () => undoManager.current?.undo();
-  const redo = () => undoManager.current?.redo();
+  const undo = () => (textEditor ? textEditor.chain().focus().undo().run() : undoManager.current?.undo());
+  const redo = () => (textEditor ? textEditor.chain().focus().redo().run() : undoManager.current?.redo());
 
   /* ----------------------------- Keyboard and clipboard ----------------------------- */
 
@@ -398,17 +574,8 @@ export default function SlidesEditor({ id }: { id: string }) {
         else copySlide(current.id);
         return;
       }
-      // Bold, italic, underline and strikethrough on the selected boxes, as in Google Slides.
-      const textual = selected.filter(hasText);
-      const style = mod && !e.altKey ? ({ b: "bold", i: "italic", u: "underline" } as const)[key as "b" | "i" | "u"] : undefined;
-      const strike = mod && e.shiftKey && key === "x" ? "strike" : (e.altKey && e.shiftKey && e.code === "Digit5" ? "strike" : undefined);
-      const toggle = (!e.shiftKey && style) || strike;
-      if (toggle && canEdit && textual.length) {
-        e.preventDefault();
-        const on = !textual[0]![toggle];
-        commit(textual.map((el) => ({ ...el, [toggle]: on || undefined })));
-        return;
-      }
+      // Bold, lists, links and so on for the whole of the selected boxes, as in Google Slides.
+      if (canEdit && textShortcut(e, text.tools)) return;
       if (mod && key === "a" && canEdit) {
         e.preventDefault();
         setSelection(current.elements.map((el) => el.id));
@@ -427,7 +594,26 @@ export default function SlidesEditor({ id }: { id: string }) {
         return;
       }
       if (key === "escape") {
-        setSelection([]);
+        if (drawing) setDrawing(null);
+        else if (cells) setCells(null);
+        else setSelection([]);
+        return;
+      }
+      if (key === "enter" && drawing) {
+        // Without a pointer, the line goes in the middle and is moved from there.
+        e.preventDefault();
+        lineDrawn(withEnds<SlideElement>({ id: "", type: "line", x: 0, y: 0, w: 0, h: 0, z: 0, line: drawing }, { x1: 380, y1: 270, x2: 580, y2: 270 }));
+        return;
+      }
+      // Not when Enter is pressed on a button that happens to have the focus.
+      if (key === "enter" && canEdit && selected.length === 1 && hasText(selected[0]!) && !(e.target as HTMLElement).closest("button:not([data-slide-thumb]), a, summary")) {
+        e.preventDefault();
+        setEditingId(selected[0]!.id);
+        return;
+      }
+      if (key === "enter" && canEdit && table && !(e.target as HTMLElement).closest("button:not([data-slide-thumb]), a, summary")) {
+        e.preventDefault();
+        setEditingId(boxes[0]?.id ?? null);
         return;
       }
       const arrows: Record<string, [number, number]> = {
@@ -436,9 +622,16 @@ export default function SlidesEditor({ id }: { id: string }) {
       const arrow = arrows[key];
       if (arrow) {
         e.preventDefault();
-        if (selected.length && canEdit) {
+        if (table && cells && canEdit) {
+          // The keys go through the cells; with Shift they mark more of them.
+          const id = cellId(cells[1])!;
+          const at = { r: table.table!.rows.findIndex((r) => r.id === id.row) + arrow[1], c: table.table!.cols.findIndex((c) => c.id === id.col) + arrow[0] };
+          const [row, col] = [table.table!.rows[at.r], table.table!.cols[at.c]];
+          const next = row && col ? `${table.id}/${row.id}/${col.id}` : null;
+          if (next) setCells([e.shiftKey ? cells[0] : next, next]);
+        } else if (selected.length && canEdit) {
           const amount = e.shiftKey ? 10 : 1;
-          commit(selected.map((el) => ({ ...el, x: el.x + arrow[0] * amount, y: el.y + arrow[1] * amount })));
+          commit(moveElements(selected, arrow[0] * amount, arrow[1] * amount));
         } else {
           step(arrow[0] + arrow[1]);
         }
@@ -452,7 +645,19 @@ export default function SlidesEditor({ id }: { id: string }) {
 
     handlers.current.copy = (e) => {
       if (isTypingTarget(e.target) || selected.length === 0) return;
-      const text = selected.map((el) => el.text ?? "").filter(Boolean).join("\n") || "Slide elements";
+      const tsv = (rows: string[][]) => rows.map((r) => r.map((t) => t.replace(/\s+/g, " ")).join("\t")).join("\n");
+      if (table && range) {
+        // Marked cells are copied as a table, for here and for other programs.
+        const rows = tableTexts(table.table!).slice(range.r1, range.r2 + 1).map((r) => r.slice(range.c1, range.c2 + 1));
+        clipboardMemory = null;
+        e.clipboardData?.setData("text/plain", tsv(rows));
+        const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>");
+        e.clipboardData?.setData("text/html", `<table>${rows.map((r) => `<tr>${r.map((t) => `<td>${esc(t)}</td>`).join("")}</tr>`).join("")}</table>`);
+        e.preventDefault();
+        if (e.type === "cut") deleteSelected();
+        return;
+      }
+      const text = selected.map((el) => (el.table ? tsv(tableTexts(el.table)) : (el.text ?? ""))).filter(Boolean).join("\n") || "Slide elements";
       clipboardMemory = { text, elements: selected };
       e.clipboardData?.setData("text/plain", text);
       e.clipboardData?.setData(CLIP_TYPE, JSON.stringify(selected));
@@ -479,6 +684,15 @@ export default function SlidesEditor({ id }: { id: string }) {
       if (elements?.length) {
         e.preventDefault();
         pasteElements(elements, 16);
+        return;
+      }
+      const copied = copiedTable(e.clipboardData.getData("text/html"), text);
+      if (table && range && (copied || text.trim())) {
+        e.preventDefault();
+        fillCells(copied ?? [[text.trim()]]);
+      } else if (copied) {
+        e.preventDefault();
+        insertTable(copied);
       } else if (text.trim()) {
         e.preventDefault();
         insertElement(current.id, { type: "text", x: 180, y: 200, w: 600, h: 140, text: text.slice(0, 5000), fontSize: 20 });
@@ -543,12 +757,12 @@ export default function SlidesEditor({ id }: { id: string }) {
       const result = await importPptx(await file.arrayBuffer(), (image) => uploadMedia(id, image));
       doc.transact(() => {
         const arr = slidesArray(doc);
-        if (replace) arr.delete(0, arr.length);
-        arr.push(result.slides.map((s) => buildSlide(s)));
+        if (replace) for (const s of readSlides(doc)) deleteSlide(doc, s.id);
+        arr.push(result.slides.map((s) => buildSlide(doc, s)));
       }, LOCAL_ORIGIN);
       const n = result.slides.length;
       toast(
-        `Imported ${n} ${n === 1 ? "slide" : "slides"}.${result.skipped.length ? ` Left out: ${result.skipped.join(", ")}.` : ""} Fonts, themes and animations are not carried over.`,
+        `Imported ${n} ${n === 1 ? "slide" : "slides"}.${result.skipped.length ? ` Left out: ${result.skipped.join(", ")}.` : ""} Animations are not carried over.`,
       );
     } catch (err) {
       toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
@@ -620,9 +834,9 @@ export default function SlidesEditor({ id }: { id: string }) {
     }
   };
 
-  const agentState = React.useRef<SlideAgentState>({ slides, master, currentId, selection: liveSelection, title: "" });
+  const agentState = React.useRef<SlideAgentState>({ slides, master, currentId, selection: liveSelection, range, title: "" });
   React.useEffect(() => {
-    agentState.current = { slides, master, currentId: current?.id ?? null, selection: liveSelection, title: collab?.file.name ?? "" };
+    agentState.current = { slides, master, currentId: current?.id ?? null, selection: liveSelection, range, title: collab?.file.name ?? "" };
   });
   const agentApplied = React.useRef<(id: string | null) => void>(() => {});
   React.useEffect(() => {
@@ -697,9 +911,18 @@ export default function SlidesEditor({ id }: { id: string }) {
       slide={current}
       master={master}
       selected={selected}
+      text={text.tools}
       onUndo={undo}
       onRedo={redo}
-      onInsert={insertShape}
+      onInsertText={insertText}
+      onInsertShape={insertShape}
+      onShape={changeShape}
+      onInsertLine={insertLine}
+      drawing={!!drawing}
+      joins={!!pair}
+      onLine={changeLine}
+      onInsertTable={(rows, cols) => insertTable(Array.from({ length: rows }, () => Array<string>(cols).fill("")))}
+      table={table && <TableMenu el={table} master={master} range={range} onChange={changeTable} />}
       onFiles={(files) => void insertFiles(files)}
       onMediaUrl={(media) => setDialog({ kind: "url", media })}
       onPatch={patchSelected}
@@ -779,8 +1002,22 @@ export default function SlidesEditor({ id }: { id: string }) {
                   editingId={editingId}
                   onEdit={setEditingId}
                   onCommit={commit}
+                  onText={(elementId, paras) => (canEdit ? writeText(doc, current.id, elementId, paras) : null)}
+                  onTextEditor={setTextEditor}
+                  onLink={text.openLink}
+                  cells={cells}
+                  range={range}
+                  onCells={setCells}
+                  onCellMove={nextCell}
+                  onPasteCells={(data) => {
+                    const rows = copiedTable(data.getData("text/html"), data.getData("text/plain"));
+                    if (rows) fillCells(rows);
+                    return !!rows;
+                  }}
                   peerSelections={peerSelections}
                   onDropFiles={(files, at) => void insertFiles(files, at)}
+                  drawing={canEdit ? drawing : null}
+                  onDrawn={lineDrawn}
                 />
                 <NotesBox
                   key={current.id}
@@ -806,6 +1043,7 @@ export default function SlidesEditor({ id }: { id: string }) {
             )}
           </div>
 
+          {canEdit && text.dialog}
           {dialog?.kind === "master" && canEdit && (
             <MasterDialog
               master={master}

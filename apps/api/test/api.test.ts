@@ -392,17 +392,24 @@ describe("api", () => {
     expect((await ada.req("POST", `/api/files/${doc.id}/versions/${added.json.versionId}/restore`)).status).toBe(200);
     expect((await stateOf(doc.id)).getXmlFragment(DOC_FRAGMENT).toString()).not.toContain("Lemon cake");
 
+    // The version saved first says what was added, so the history can be read.
+    const labels = async (fileId: string) => (await ada.req("GET", `/api/files/${fileId}/versions`)).json.versions.map((v: { label: string | null }) => v.label);
+    expect(await labels(doc.id)).toContain("Before the assistant added “Lemon cake”");
+
     const sheet = (await ada.req("POST", "/api/files", { name: "Shopping", kind: "sheet" })).json.file;
     await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["Item", "Qty"], ["Flour", "2"]] });
     await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["Eggs", "6"]] });
     const cells = (await stateOf(sheet.id)).getMap<{ v?: string }>(SHEETS_CELLS);
     expect([0, 1, 2].map((r) => cells.get(cellKey("s1", r, 0))?.v)).toEqual(["Item", "Flour", "Eggs"]);
     expect((await ada.req("POST", `/api/files/${sheet.id}/append`, { rows: [["x"]], sheet: "Nope" })).status).toBe(400);
+    // Nothing was added by the last one, so it left no version behind.
+    expect(await labels(sheet.id)).toEqual(["Before the assistant added 1 row: Eggs", "Before the assistant added 2 rows: Item, Flour"]);
 
     const deck = (await ada.req("POST", "/api/files", { name: "Talk", kind: "slides" })).json.file;
     expect((await ada.req("POST", `/api/files/${deck.id}/append`, { slide: { title: "Lemon cake", body: "Zest two lemons" } })).status).toBe(200);
     const slides = (await stateOf(deck.id)).getArray<Y.Map<unknown>>(SLIDES_LIST);
     expect(slides.length).toBe(2);
+    expect(await labels(deck.id)).toEqual(["Before the assistant added the slide “Lemon cake”"]);
     expect(JSON.stringify(slides.get(1).toJSON())).toContain("Zest two lemons");
 
     // The wrong kind of addition, a folder, and someone who may only look are all refused.
@@ -492,6 +499,32 @@ describe("api", () => {
     await until(() => fresh.doc.getText("t").toString() === "hello");
     fresh.ws.close();
     b.ws.close();
+  });
+
+  it("saves automatic versions for someone who works in short sessions", async () => {
+    const doc = (await ada.req("POST", "/api/files", { name: "A little every day", kind: "doc" })).json.file;
+    const session = async (text: string) => {
+      const c = connect(doc.id, (await ada.req("POST", `/api/files/${doc.id}/ticket`)).json.ticket);
+      await c.opened;
+      await new Promise((r) => setTimeout(r, 50));
+      c.doc.getText("t").insert(0, text);
+      await new Promise((r) => setTimeout(r, 50));
+      c.ws.close();
+      await c.closed;
+      await flushAll();
+    };
+    const automatic = async () => (await ada.req("GET", `/api/files/${doc.id}/versions`)).json.versions.filter((v: { label: string | null }) => v.label === null).length;
+    await session("first ");
+    expect(await automatic()).toBe(0);
+    await db.query("update files set created_at = now() - interval '20 minutes' where id = $1", [doc.id]);
+    await session("second ");
+    expect(await automatic()).toBe(1);
+    // The next one waits for ten minutes from that one.
+    await session("third ");
+    expect(await automatic()).toBe(1);
+    await db.query("update file_versions set created_at = now() - interval '11 minutes' where file_id = $1", [doc.id]);
+    await session("fourth ");
+    expect(await automatic()).toBe(2);
   });
 
   it("hands files to a new owner, with what is in them and who can open them", async () => {

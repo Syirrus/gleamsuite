@@ -1,10 +1,17 @@
 "use client";
 import * as React from "react";
-import { useSpellcheck } from "@/lib/spellcheck";
+import type { Editor } from "@tiptap/core";
 import { Play, Square } from "lucide-react";
-import { SLIDE_H, SLIDE_W, type MasterSlide, type SlideElement } from "@gleamsuite/core";
-import { SlideView, boxCss, textCss } from "./SlideView";
-import { TEXT_PAD_X, TEXT_PAD_Y, hasText, isMedia, isShape, type SlideData } from "./model";
+import {
+  SHAPES, SLIDE_H, SLIDE_W, followLines, moveElements, shapeOf, tableTexts,
+  type LineJoin, type MasterSlide, type SlideElement, type SlideLine, type TableRange, type TextPara,
+} from "@gleamsuite/core";
+import { JoinDots, LineGrip, LineHandles, plainLine, pullEnd, startLine, type LineEndName } from "./LineOverlay";
+import { SlideTextEditor, type CellMove } from "./SlideTextEditor";
+import { SlideView, boxCss } from "./SlideView";
+import { TableOverlay, cellNear, type CellSelection } from "./TableOverlay";
+import { boxById, clean, hasText, isMedia, isPlaceholder, type SlideData } from "./model";
+import { cellId, resizeTable, tableLayout } from "./tableLayout";
 
 export interface StageProps {
   slide: SlideData;
@@ -17,9 +24,25 @@ export interface StageProps {
   onEdit: (id: string | null) => void;
   /** Writes changed elements to the shared document. */
   onCommit: (elements: SlideElement[]) => void;
+  /** Writes the text of the box being edited; returns the box as it then is, or null when it is gone. */
+  onText: (id: string, paras: TextPara[]) => SlideElement | null;
+  /** The text editor while it is open, for the toolbar. */
+  onTextEditor: (editor: Editor | null) => void;
+  onLink: () => void;
+  /** The selected cells of the selected table. */
+  cells: CellSelection | null;
+  range: TableRange | null;
+  onCells: (cells: CellSelection | null) => void;
+  /** Goes on from the cell being edited; returns the cell to edit next, if there is one. */
+  onCellMove: (from: string, to: CellMove) => string | null;
+  /** Puts copied cells into the table from the edited cell on; false when nothing that was copied is a table. */
+  onPasteCells: (data: DataTransfer) => boolean;
   /** Elements other people have selected, with their colour. */
   peerSelections: Map<string, string>;
   onDropFiles: (files: File[], at: { x: number; y: number }) => void;
+  /** The kind of line to draw with the next press; null when lines are not being drawn. */
+  drawing: SlideLine | null;
+  onDrawn: (line: SlideElement | null) => void;
 }
 
 type Handle = { hx: -1 | 0 | 1; hy: -1 | 0 | 1; cursor: string; label: string };
@@ -35,8 +58,9 @@ const HANDLES: Handle[] = [
 ];
 
 interface Drag {
-  kind: "move" | "resize" | "rotate";
+  kind: "move" | "resize" | "rotate" | "end";
   handle?: Handle;
+  end?: LineEndName;
   startX: number;
   startY: number;
   originals: SlideElement[];
@@ -50,6 +74,17 @@ interface Guides {
 }
 
 const MIN_SIZE = 10;
+
+/** Whether a line is attached to anything, and so goes where that goes. */
+const attached = (el: SlideElement) => !!el.line && !!(el.line.from || el.line.to);
+
+/** What an element is called for people who cannot see it. */
+function nameOf(el: SlideElement): string {
+  const kind = shapeOf(el);
+  const text = (el.text ?? (el.table ? tableTexts(el.table).flat().filter(Boolean).join(", ") : "")).slice(0, 40);
+  const what = kind ? SHAPES[kind].label : el.type === "rect" ? "Rectangle" : `${el.type[0]!.toUpperCase()}${el.type.slice(1)}`;
+  return text ? `${what}: ${text}` : what;
+}
 
 /** A point given from an element's centre, turned with the element. */
 function around(el: SlideElement, dx: number, dy: number): { x: number; y: number } {
@@ -73,7 +108,7 @@ function snap(points: number[], lines: number[], threshold: number): { delta: nu
 }
 
 export function Stage({
-  slide, master, number, readOnly, selection, onSelect, editingId, onEdit, onCommit, peerSelections, onDropFiles,
+  slide, master, number, readOnly, selection, onSelect, editingId, onEdit, onCommit, onText, onTextEditor, onLink, cells, range, onCells, onCellMove, onPasteCells, peerSelections, onDropFiles, drawing, onDrawn,
 }: StageProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -82,6 +117,8 @@ export function Stage({
   const [guides, setGuides] = React.useState<Guides | null>(null);
   const [playingId, setPlayingId] = React.useState<string | null>(null);
   const drag = React.useRef<Drag | null>(null);
+  /** Where a box was double-clicked, so the cursor starts there. */
+  const pressed = React.useRef<{ id: string; at: { x: number; y: number } | "start" | "end" } | null>(null);
 
   React.useLayoutEffect(() => {
     const el = wrapRef.current!;
@@ -99,9 +136,18 @@ export function Stage({
   const scale = Math.max(0.1, Math.min((size.w - 48) / SLIDE_W, (size.h - 48) / SLIDE_H));
   const px = (n: number) => n / scale;
 
+  /** The line being drawn, and where the pointer is while a line is drawn or an end of one is pulled. */
+  const [draft, setDraft] = React.useState<SlideElement | null>(null);
+  const [pull, setPull] = React.useState<{ at: { x: number; y: number }; join: LineJoin | null; line: string } | null>(null);
+  React.useEffect(() => {
+    if (drawing) return;
+    setDraft(null);
+    setPull(null);
+  }, [drawing]);
+
   const shown = React.useMemo<SlideData>(
-    () => (override ? { ...slide, elements: slide.elements.map((e) => override[e.id] ?? e) } : slide),
-    [slide, override],
+    () => (override || draft ? { ...slide, elements: followLines([...slide.elements.map((e) => override?.[e.id] ?? e), ...(draft ? [draft] : [])]) } : slide),
+    [slide, override, draft],
   );
 
   const toLogical = (e: { clientX: number; clientY: number }) => {
@@ -113,7 +159,7 @@ export function Stage({
     const v = [0, SLIDE_W / 2, SLIDE_W];
     const h = [0, SLIDE_H / 2, SLIDE_H];
     for (const e of slide.elements) {
-      if (moving.has(e.id)) continue;
+      if (moving.has(e.id) || attached(e)) continue;
       v.push(e.x, e.x + e.w / 2, e.x + e.w);
       h.push(e.y, e.y + e.h / 2, e.y + e.h);
     }
@@ -123,7 +169,7 @@ export function Stage({
   /** The angle shown beside an element while it is being turned. */
   const [rotating, setRotating] = React.useState<number | null>(null);
 
-  const startMove = (e: React.PointerEvent<HTMLDivElement>, el: SlideElement) => {
+  const startMove = (e: React.PointerEvent, el: SlideElement) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     let ids = selection;
@@ -151,6 +197,14 @@ export function Stage({
     drag.current = { kind: "resize", handle, startX: p.x, startY: p.y, moved: false, latest: {}, originals: [el] };
   };
 
+  const startEnd = (e: React.PointerEvent, el: SlideElement, end: LineEndName) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = toLogical(e);
+    drag.current = { kind: "end", end, startX: p.x, startY: p.y, moved: false, latest: {}, originals: [el] };
+  };
+
   const startRotate = (e: React.PointerEvent<HTMLDivElement>, el: SlideElement) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -168,6 +222,14 @@ export function Stage({
     if (!d.moved && Math.hypot(dx, dy) < px(3)) return;
     d.moved = true;
 
+    if (d.kind === "end") {
+      const o = d.originals[0]!;
+      const { line, join } = pullEnd(o, d.end!, p, slide.elements, { reach: px(16), free: e.altKey, straight: e.shiftKey });
+      d.latest = { [o.id]: line };
+      setOverride(d.latest);
+      setPull({ at: p, join, line: o.id });
+      return;
+    }
     if (d.kind === "rotate") {
       const o = d.originals[0]!;
       // The angle of the pointer around the element's centre, with 0 pointing up. It snaps to 15° steps unless Alt is held.
@@ -196,10 +258,12 @@ export function Stage({
     const next: Record<string, SlideElement> = {};
 
     if (d.kind === "move") {
-      const left = Math.min(...d.originals.map((o) => o.x));
-      const top = Math.min(...d.originals.map((o) => o.y));
-      const right = Math.max(...d.originals.map((o) => o.x + o.w));
-      const bottom = Math.max(...d.originals.map((o) => o.y + o.h));
+      const loose = d.originals.filter((o) => !attached(o));
+      const outer = loose.length ? loose : d.originals;
+      const left = Math.min(...outer.map((o) => o.x));
+      const top = Math.min(...outer.map((o) => o.y));
+      const right = Math.max(...outer.map((o) => o.x + o.w));
+      const bottom = Math.max(...outer.map((o) => o.y + o.h));
       const sx = snap([left + dx, (left + right) / 2 + dx, right + dx], lines.v, threshold);
       const sy = snap([top + dy, (top + bottom) / 2 + dy, bottom + dy], lines.h, threshold);
       if (sx) {
@@ -210,7 +274,7 @@ export function Stage({
         dy += sy.delta;
         active.h.push(sy.line);
       }
-      for (const o of d.originals) next[o.id] = { ...o, x: Math.round(o.x + dx), y: Math.round(o.y + dy) };
+      for (const o of moveElements(d.originals, dx, dy)) next[o.id] = o;
     } else {
       const o = d.originals[0]!;
       const { hx, hy } = d.handle!;
@@ -275,16 +339,19 @@ export function Stage({
         right = left + w;
         bottom = top + h;
       }
-      next[o.id] = {
-        ...o, x: Math.round(left), y: Math.round(top), w: Math.round(right - left), h: Math.round(bottom - top),
-      };
+      const box = { ...o, x: Math.round(left), y: Math.round(top), w: Math.round(right - left), h: Math.round(bottom - top) };
+      if (o.table) {
+        // A table gets no lower than its text, so the side opposite the handle is what stays put.
+        const table = resizeTable({ ...o, x: box.x, y: box.y }, box.w, box.h, master);
+        next[o.id] = hy === -1 ? { ...table, y: Math.round(bottom - table.h) } : table;
+      } else next[o.id] = box;
     }
     d.latest = next;
     setOverride(next);
     setGuides(active.v.length || active.h.length ? active : null);
   };
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const onPointerUp = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d) return;
     drag.current = null;
@@ -295,13 +362,29 @@ export function Stage({
       const live = new Map(slide.elements.map((el) => [el.id, el]));
       const moved = Object.values(d.latest).flatMap((el) => {
         const now = live.get(el.id);
-        return now ? [{ ...now, x: el.x, y: el.y, w: el.w, h: el.h, rotation: el.rotation }] : [];
+        if (!now) return [];
+        if (now.table) return [el.w === now.w && el.h === now.h ? { ...now, x: el.x, y: el.y } : { ...resizeTable(now, el.w, el.h, master), x: el.x, y: el.y }];
+        if (now.type === "line") {
+          const { flipX, flipY, from, to } = el.line ?? {};
+          return [{ ...now, x: el.x, y: el.y, w: el.w, h: el.h, line: clean({ ...now.line, flipX, flipY, from, to }) }];
+        }
+        return [{ ...now, x: el.x, y: el.y, w: el.w, h: el.h, rotation: el.rotation }];
       });
       if (moved.length) onCommit(moved);
     }
     setOverride(null);
     setGuides(null);
     setRotating(null);
+    setPull(null);
+  };
+
+  const drawTo = (e: React.PointerEvent) => {
+    const p = toLogical(e);
+    const options = { reach: px(16), free: e.altKey, straight: e.shiftKey };
+    if (!draft) return setPull({ at: p, join: startLine({}, p, slide.elements, options.reach, options.free).line!.from ?? null, line: "" });
+    const { line, join } = pullEnd(draft, "to", p, slide.elements, options);
+    setDraft(line);
+    setPull({ at: p, join, line: draft.id });
   };
 
   // An element that someone else deletes while it is being dragged ends the drag.
@@ -312,16 +395,60 @@ export function Stage({
     setOverride(null);
     setGuides(null);
     setRotating(null);
+    setPull(null);
   }, [slide]);
 
   const single = selection.length === 1 ? shown.elements.find((e) => e.id === selection[0]) : undefined;
-  const editing = editingId ? shown.elements.find((e) => e.id === editingId) : undefined;
+  const editing = boxById(shown, editingId, master);
+  const inCell = !!editing && !!cellId(editing.id);
+  /** The selected table, whose cells can be opened and selected. */
+  const table = single?.table ? single : undefined;
+  const cellMaster = (table && inCell && tableLayout(table, master).cells.find((c) => c.el.id === editingId)?.master) || master;
+
+  /** A press on a cell: letting go opens it, and going on to other cells selects them together. */
+  const pressCell = (e: React.PointerEvent, el: SlideElement, inText: boolean) => {
+    if (e.button !== 0) return;
+    if (!inText) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+    const start = cellNear(el, master, toLogical(e)).el.id;
+    const from = !inText && e.shiftKey ? (cells?.[0] ?? null) : null;
+    let ranged = !!from;
+    let last = start;
+    if (from) onCells([from, start]);
+    const move = (ev: PointerEvent) => {
+      const now = cellNear(el, master, toLogical(ev)).el.id;
+      if (now === last) return;
+      last = now;
+      if (!ranged) {
+        ranged = true;
+        onEdit(null);
+        window.getSelection()?.removeAllRanges();
+      }
+      onCells([from ?? start, now]);
+    };
+    const stop = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      if (ranged || inText || ev.type !== "pointerup") return;
+      onCells(null);
+      pressed.current = { id: start, at: { x: ev.clientX, y: ev.clientY } };
+      onEdit(start);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  };
+  const dragging = { onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
 
   return (
     <div
       ref={wrapRef}
       className="relative min-h-0 flex-1 overflow-hidden bg-surface-2"
       onPointerDown={() => {
+        if (drawing) onDrawn(null);
         if (selection.length) onSelect([]);
       }}
       onDragOver={(e) => {
@@ -333,6 +460,11 @@ export function Stage({
         onDropFiles(Array.from(e.dataTransfer.files), toLogical(e));
       }}
     >
+      {drawing && !draft && (
+        <p role="status" className="pointer-events-none absolute inset-x-0 bottom-2 z-10 mx-auto w-fit max-w-[90%] rounded-md bg-black/75 px-3 py-1 text-center text-xs text-white">
+          Drag on the slide to draw the line. Start and end on a shape to attach it. Esc cancels.
+        </p>
+      )}
       <div
         ref={canvasRef}
         className="absolute shadow-lg ring-1 ring-black/10"
@@ -353,6 +485,7 @@ export function Stage({
           media={readOnly ? "playable" : "live"}
           playableId={playingId}
           hideTextId={editingId}
+          links={readOnly}
         />
 
         {!readOnly && (
@@ -361,18 +494,27 @@ export function Stage({
               if (el.id === editingId) return null;
               const selected = selection.includes(el.id);
               const peerColor = peerSelections.get(el.id);
+              if (el.type === "line") {
+                return (
+                  <LineGrip
+                    key={el.id} el={el} elements={shown.elements} selected={selected} peerColor={peerColor} px={px} label={nameOf(el)}
+                    onPointerDown={(e) => startMove(e, el)} {...dragging}
+                  />
+                );
+              }
               return (
                 <div
                   key={el.id}
                   role="button"
-                  aria-label={`${el.type} element${el.text ? `: ${el.text.slice(0, 40)}` : ""}`}
+                  aria-label={nameOf(el)}
                   aria-pressed={selected}
                   onPointerDown={(e) => startMove(e, el)}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
                   onPointerCancel={onPointerUp}
-                  onDoubleClick={() => {
+                  onDoubleClick={(e) => {
                     if (hasText(el)) {
+                      pressed.current = { id: el.id, at: { x: e.clientX, y: e.clientY } };
                       onSelect([el.id]);
                       onEdit(el.id);
                     }
@@ -393,16 +535,43 @@ export function Stage({
               );
             })}
 
+            {table && (
+              <TableOverlay
+                el={table}
+                live={slide.elements.find((e) => e.id === table.id) ?? table}
+                master={master}
+                range={inCell ? null : range}
+                px={px}
+                toLogical={toLogical}
+                onMoveStart={{ onPointerDown: (e) => startMove(e, table), ...dragging }}
+                onCell={(e) => pressCell(e, table, false)}
+                onPreview={(next) => setOverride(next && { [next.id]: next })}
+                onCommit={(next) => onCommit([next])}
+              />
+            )}
+
             {editing && (
-              <TextEditor
+              <div className="contents" onPointerDownCapture={(e) => table && inCell && pressCell(e, table, true)}>
+              <SlideTextEditor
                 key={editing.id}
                 el={editing}
-                master={master}
-                onDone={(text) => {
-                  if (text !== (editing.text ?? "")) onCommit([{ ...editing, text }]);
+                master={inCell ? cellMaster : master}
+                at={pressed.current?.id === editing.id && !isPlaceholder(slide, editing) ? pressed.current.at : null}
+                onEditor={onTextEditor}
+                onCommit={(paras) => onText(editing.id, paras)}
+                onLink={onLink}
+                onMove={inCell ? (to) => {
+                  const next = onCellMove(editing.id, to);
+                  pressed.current = next && (to === "up" || to === "down") ? { id: next, at: to === "up" ? "end" : "start" } : null;
+                  if (next) onEdit(next);
+                } : undefined}
+                onPasteCells={inCell ? onPasteCells : undefined}
+                onDone={() => {
+                  pressed.current = null;
                   onEdit(null);
                 }}
               />
+              </div>
             )}
 
             {single && !editing && isMedia(single) && single.src && (
@@ -423,7 +592,10 @@ export function Stage({
               </button>
             )}
 
-            {single && !editing &&
+            {single?.type === "line" && <LineHandles el={single} px={px} onStart={(e, end) => startEnd(e, single, end)} {...dragging} />}
+            {pull && <JoinDots elements={slide.elements} at={pull.at} join={pull.join} px={px} />}
+
+            {single && single.type !== "line" && (!editing || inCell) &&
               HANDLES.map((handle) => (
                 <div
                   key={handle.label}
@@ -446,7 +618,7 @@ export function Stage({
                 />
               ))}
 
-            {single && !editing && playingId !== single.id && (
+            {single && !single.table && single.type !== "line" && !editing && playingId !== single.id && (
               <div
                 role="presentation"
                 title="Rotate (hold Alt for free rotation)"
@@ -475,6 +647,22 @@ export function Stage({
               </div>
             )}
 
+            {drawing && (
+              <div
+                className="absolute inset-0"
+                style={{ cursor: "crosshair" }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setDraft(startLine(drawing, toLogical(e), slide.elements, px(16), e.altKey));
+                }}
+                onPointerMove={drawTo}
+                onPointerUp={() => draft && onDrawn(draft.line?.to || Math.hypot(draft.w, draft.h) > px(8) ? draft : plainLine(draft))}
+                onPointerCancel={() => onDrawn(null)}
+              />
+            )}
+
             {guides?.v.map((x) => (
               <div key={`v${x}`} className="pointer-events-none absolute top-0 bottom-0" style={{ left: x, width: px(1), background: "#e0218a" }} />
             ))}
@@ -484,56 +672,6 @@ export function Stage({
           </div>
         )}
       </div>
-    </div>
-  );
-}
-
-function TextEditor({ el, master, onDone }: { el: SlideElement; master: MasterSlide; onDone: (text: string) => void }) {
-  const ref = React.useRef<HTMLTextAreaElement>(null);
-  const [spell] = useSpellcheck();
-  const done = React.useRef(false);
-  const shape = isShape(el);
-
-  React.useEffect(() => {
-    const node = ref.current!;
-    node.focus();
-    node.select();
-  }, []);
-
-  const finish = () => {
-    if (done.current) return;
-    done.current = true;
-    onDone(ref.current?.value ?? el.text ?? "");
-  };
-
-  return (
-    <div
-      onPointerDown={(e) => e.stopPropagation()}
-      style={{
-        ...boxCss(el),
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: shape ? "center" : "flex-start",
-        padding: `${TEXT_PAD_Y}px ${TEXT_PAD_X}px`,
-        boxSizing: "border-box",
-        outline: "2px solid var(--accent)",
-        borderRadius: el.type === "ellipse" ? "50%" : undefined,
-      }}
-    >
-      <textarea
-        ref={ref}
-        spellCheck={spell}
-        aria-label="Element text"
-        defaultValue={el.text ?? ""}
-        data-centered={shape}
-        className="slides-text-editor"
-        onBlur={finish}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape") e.currentTarget.blur();
-        }}
-        style={{ ...textCss(el, master), width: "100%", height: "100%", padding: 0 }}
-      />
     </div>
   );
 }

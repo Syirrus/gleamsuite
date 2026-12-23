@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { ArrowDownAZ, ArrowUpAZ } from "lucide-react";
+import { useToast } from "@gleamsuite/ui";
 import type { SheetStore } from "./store";
 
 /** What a small button in a cell opens: the filter of a column, or the choices of a dropdown cell. */
@@ -17,6 +18,7 @@ const BLANK = "(Blanks)";
 
 export function CellPopup({ store, target, onClose }: { store: SheetStore; target: PopupTarget; onClose: () => void }) {
   const box = React.useRef<HTMLDivElement>(null);
+  const toast = useToast();
   const [, redraw] = React.useReducer((n: number) => n + 1, 0);
 
   React.useEffect(() => {
@@ -79,7 +81,9 @@ export function CellPopup({ store, target, onClose }: { store: SheetStore; targe
     redraw();
   };
   const sort = (ascending: boolean) => {
-    if (rows) store.sortRange(rows, target.col, ascending);
+    const why = rows && store.mergeInWay(rows);
+    if (why) toast(why);
+    else if (rows) store.sortRange(rows, target.col, ascending);
     onClose();
     store.focusGrid();
   };

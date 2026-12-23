@@ -22,6 +22,12 @@ export interface Turn {
   media?: WebMedia[];
 }
 
+/** A request without the material handed over from Drive with it, and whether there was any. */
+export function splitRequest(text: string): { request: string; material: boolean } {
+  const cut = text.indexOf("<handoff_material>");
+  return { request: (cut >= 0 ? text.slice(0, cut) : text).trim(), material: cut >= 0 };
+}
+
 /** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */
 const EARLIER_ANSWER_CHARS = 1500;
 const LATEST_ANSWER_CHARS = 16_000;

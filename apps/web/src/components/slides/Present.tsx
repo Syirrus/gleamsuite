@@ -7,7 +7,7 @@ import { SLIDE_H, SLIDE_W, type MasterSlide } from "@gleamsuite/core";
 import { Button, IconButton, Spinner } from "@gleamsuite/ui";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { ScaledSlide, SlideView } from "./SlideView";
-import { DEFAULT_MASTER, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "./model";
+import { DEFAULT_MASTER, cellsMap, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "./model";
 import "./slides.css";
 
 export interface PresentProps {
@@ -211,7 +211,7 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
       onPointerMove={laser ? (e) => setPointer({ x: e.clientX, y: e.clientY }) : undefined}
       onPointerLeave={() => setPointer(null)}
       onClick={(e) => {
-        if ((e.target as HTMLElement).closest("[data-slide-media], [data-present-controls]")) return;
+        if ((e.target as HTMLElement).closest("[data-slide-media], [data-present-controls], a[href]")) return;
         if (blank) setBlank(null);
         else go(index + 1);
       }}
@@ -229,7 +229,7 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
           }}
         >
           <div key={slide.id} className={slide.transition && !back ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
-            <SlideView slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="playable" />
+            <SlideView slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="playable" links />
           </div>
         </div>
       )}
@@ -416,7 +416,7 @@ function PrintView({ id, slides, master, name }: Omit<DeckProps, "numbers"> & { 
       </header>
       {slides.map((slide, i) => (
         <div key={slide.id} className="slides-print-page">
-          <SlideView slide={slide} master={master} number={i + 1} media="static" />
+          <SlideView slide={slide} master={master} number={i + 1} media="static" links />
         </div>
       ))}
     </div>
@@ -430,7 +430,9 @@ export default function Present({ id, mode, startSlide, popup }: PresentProps) {
   const metaY = React.useMemo(() => (doc ? metaMap(doc) : null), [doc]);
   const slidesVersion = useYObserve(slidesY);
   const metaVersion = useYObserve(metaY);
-  const slides = React.useMemo(() => (doc ? readSlides(doc) : []), [doc, slidesVersion]);
+  const cellsY = React.useMemo(() => (doc ? cellsMap(doc) : null), [doc]);
+  const cellsVersion = useYObserve(cellsY);
+  const slides = React.useMemo(() => (doc ? readSlides(doc) : []), [doc, slidesVersion, cellsVersion, metaVersion]);
   const master = React.useMemo(() => (doc ? readMaster(doc) : DEFAULT_MASTER), [doc, metaVersion]);
 
   React.useEffect(() => {

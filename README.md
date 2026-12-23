@@ -15,8 +15,8 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 | --- | --- |
 | **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, starred files, templates, version history, full-text search over names and document contents, filters, per-user storage quotas |
 | **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
-| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, filters, frozen rows, dropdown cells and data validation, charts, pictures, conditional formatting, pivot tables, CSV and XLSX import/export |
-| **Slides** | Drag-and-drop canvas with rotation, layouts, themes and a master slide, images/video/audio, slide transitions, presenter view with notes and timer, PPTX export, print to PDF |
+| **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, merged cells, borders, wrapped text, filters, frozen rows and columns, dropdown cells and data validation, charts, pictures, conditional formatting, pivot tables, CSV and XLSX import/export |
+| **Slides** | Drag-and-drop canvas with rotation, text with lists, links and mixed formatting, tables, shapes and connectors for diagrams, layouts, themes and a master slide, images/video/audio, slide transitions, presenter view with notes and timer, PPTX export, print to PDF |
 | **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
 | **Sharing** | Owner / Editor / Commenter / Viewer roles, inherited from folders; share links with optional password and expiry |
 | **AI** | Anthropic, OpenAI, Ollama or any OpenAI-compatible endpoint, set by environment variable or in Settings; an assistant in Docs, Sheets, Slides and Drive that edits from a plain request and shows its changes before applying them, including finding and fixing broken formulas across tabs and drawing clip art; per-user token usage |
@@ -148,6 +148,15 @@ You can keep typing while the assistant is busy, in Drive, My Search, Docs, Shee
 - The queue holds while changes wait for your approval or the assistant has asked you something, because a new request would replace them. After **Stop** or a failure it is paused until you press **Continue**.
 - The queue carries on when you close the panel or move to another screen. In Docs, Sheets and Slides it comes back with the task after a reload; in Drive and My Search a reload ends the task and its queue.
 
+## My Search
+
+**My Search** answers questions from the web, with its sources, through your own [SearXNG](https://github.com/searxng/searxng) instance. An admin connects it in **Settings > AI**. The assistants in Drive, Docs, Sheets and Slides can search too, when you switch **Web** on in their panel.
+
+- **How much it reads is up to you.** The button with the three bars switches between quick, standard and deep. The deeper the search, the more pages are read before you get an answer, the longer it takes, and the fuller and darker the bars.
+- **It knows what day it is.** Every request carries the date and time, and results come with the day they were published when the search service knows it. The assistant is told to look up newer things rather than say they do not exist. A small model may still get this wrong now and then.
+- **Files and folders can be attached** to a question. The files taken from a folder are listed under it, and each can be removed on its own.
+- **Earlier answers stay at hand.** A follow-up question clears the page; **Earlier in this conversation** above it opens any question asked before, with its answer and sources. Looking back sends nothing to the AI service.
+
 ## Drawings and clip art
 
 Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "create a cat and a mouse and place this on the left side of the slide, underneath the title", "put a cheerful cupcake at the top right of the flyer", "draw a fruit basket next to the table". From Drive you can ask for a new file with a drawing in it.
@@ -164,7 +173,7 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 **Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "which of these photos have cats? Move them into a folder called Cats").
 
 - **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations and plain text files, with their comments and saved versions. It can look at pictures (JPG, PNG, GIF, WebP and others) and say what each one shows, if the AI model can see images: the connection test in **Settings > AI** shows whether it can. PDFs and Office uploads cannot be read.
-- **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
+- **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. A version of the file is saved before anything is added to it, named after what was added, such as *Before the assistant added “GPU options” (214 words)*. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
 - It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
 Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it.
@@ -185,7 +194,7 @@ Uploaded files stay as they are. To work on one, open its menu in Drive and choo
 | `.pdf` | Document | Text only |
 | `.md`, `.txt` | Document | Headings, lists, tables, links, emphasis |
 | `.xlsx`, `.csv` | Spreadsheet | Values, formulas, sheets |
-| `.pptx` | Presentation | Text, titles, rectangles and ellipses, pictures, plain backgrounds, speaker notes. Charts, SmartArt, animations and theme styling are left out. |
+| `.pptx` | Presentation | Text with its formatting, lists and links, titles, tables, shapes, lines and what they connect, pictures, plain backgrounds, speaker notes. Theme colours come over as plain colours. Charts, SmartArt and animations are left out; a shape without a counterpart becomes a rectangle, or is left out when it holds no text. |
 
 Markdown files also open in their own editor (plain text with a live preview); saving adds a version to the file. A Document can be downloaded as Markdown from its File menu.
 
@@ -321,8 +330,8 @@ Honest scope for 0.1, so you know what you are forking:
 - **Docs suggestion mode** tracks text insertions and deletions. Structural changes (new paragraphs, lists, tables, formatting) are applied directly.
 - **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
 - **Docs headers, footers and page numbers** show once on screen (a document is one long page). In print they repeat on every page in Chrome and Edge; other browsers print them once. Word files always carry them.
-- **Sheets**: cells cannot be merged, columns cannot be frozen (rows can), the fill handle drags down and right only and does not continue date series, and undo covers cell edits (not formatting or charts; adding, moving and deleting pictures can be undone). Printing a sheet leaves out charts and pictures. A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Numbers, currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language unless the spreadsheet sets a number style there; with the decimal-comma style a typed `12,50` is a number, while formulas keep the decimal point and comma separators (`=SUM(A1,1.5)`). Month names are English.
-- **Slides**: transitions (fade, slide in) play when presenting and are not written into PowerPoint files; collaborators see a moved element when the drag ends, not during it.
+- **Sheets**: the fill handle drags down and right only and does not continue date series, rows that contain a merged cell cannot be sorted until it is unmerged, and deleting a tab cannot be undone. Printing a sheet leaves out charts and pictures. A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Numbers, currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language unless the spreadsheet sets a number style there; with the decimal-comma style a typed `12,50` is a number, while formulas keep the decimal point and comma separators (`=SUM(A1,1.5)`). Month names are English.
+- **Slides**: transitions (fade, slide in) play when presenting and are not written into PowerPoint files; collaborators see a moved element when the drag ends, not during it. A label beside a line in a diagram is a text box of its own and does not move with the line. In PowerPoint files, titles and footers are ordinary text boxes.
 - **Comment emails** go to people who are mentioned or who took part in a thread, and only when outgoing mail is set up.
 - **Auth** is email and password. There is no SSO, two-step verification or email verification.
 - **Sharing by email** requires the other person to have an account; use a share link otherwise.

@@ -65,7 +65,10 @@ export interface MenuItem {
   danger?: boolean;
   /** Renders a divider above this item. */
   separator?: boolean;
-  shortcut?: string;
+  /** A line under the label that explains the choice. */
+  hint?: string;
+  /** A key combination, or a small picture of the choice, at the end of the line. */
+  shortcut?: React.ReactNode;
   /** Shows a check mark in the icon column. */
   checked?: boolean;
   /** Inline style for the label, for example a font preview. */
@@ -77,10 +80,12 @@ export interface MenuProps {
   trigger: React.ReactElement<{ onClick?: React.MouseEventHandler; "aria-expanded"?: boolean; "aria-haspopup"?: string }>;
   items: MenuItem[];
   align?: "start" | "end";
+  /** Says what the choices are about, above them. */
+  heading?: string;
 }
 
 /** Dropdown menu positioned under its trigger. */
-export function Menu({ trigger, items, align = "start" }: MenuProps) {
+export function Menu({ trigger, items, align = "start", heading }: MenuProps) {
   const [pos, setPos] = React.useState<{ x: number; y: number } | null>(null);
   const anchor = React.useRef<HTMLSpanElement>(null);
 
@@ -98,15 +103,15 @@ export function Menu({ trigger, items, align = "start" }: MenuProps) {
           "aria-haspopup": "menu",
         })}
       </span>
-      {pos && <MenuPopup x={pos.x} y={pos.y} align={align} items={items} onClose={() => setPos(null)} />}
+      {pos && <MenuPopup x={pos.x} y={pos.y} align={align} items={items} heading={heading} onClose={() => setPos(null)} />}
     </>
   );
 }
 
 /** The floating list itself; use directly for context menus. */
 export function MenuPopup({
-  x, y, items, onClose, align = "start",
-}: { x: number; y: number; items: MenuItem[]; onClose: () => void; align?: "start" | "end" }) {
+  x, y, items, onClose, align = "start", heading,
+}: { x: number; y: number; items: MenuItem[]; onClose: () => void; align?: "start" | "end"; heading?: string }) {
   const ref = React.useRef<HTMLDivElement>(null);
   const [style, setStyle] = React.useState<React.CSSProperties>({ left: x, top: y, visibility: "hidden" });
 
@@ -148,9 +153,11 @@ export function MenuPopup({
     <div
       ref={ref}
       role="menu"
+      aria-label={heading}
       style={style}
-      className="no-print fixed z-[100] max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
+      className="no-print fixed z-[100] max-h-[70vh] min-w-44 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-lg border border-border bg-surface py-1 text-sm text-text shadow-xl"
     >
+      {heading && <p className="px-3 pb-1 pt-1.5 text-xs font-medium text-muted">{heading}</p>}
       {items.map((item, i) => (
         <React.Fragment key={i}>
           {item.separator && <div className="my-1 border-t border-border" />}
@@ -171,7 +178,10 @@ export function MenuPopup({
             {(item.icon || item.checked !== undefined) && (
               <span className="flex w-4 shrink-0 justify-center text-muted">{item.checked ? "✓" : item.icon}</span>
             )}
-            <span className="flex-1 whitespace-nowrap" style={item.labelStyle}>{item.label}</span>
+            <span className={cn("flex-1", !item.hint && "whitespace-nowrap")} style={item.labelStyle}>
+              {item.label}
+              {item.hint && <span className="block max-w-64 text-xs text-muted">{item.hint}</span>}
+            </span>
             {item.shortcut && <span className="shrink-0 whitespace-nowrap pl-3 text-xs tabular-nums text-muted">{item.shortcut}</span>}
           </button>
         </React.Fragment>

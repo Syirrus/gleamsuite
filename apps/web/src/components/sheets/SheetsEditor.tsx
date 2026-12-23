@@ -1,7 +1,7 @@
 "use client";
 import { copyText } from "@/lib/clipboard";
 import * as React from "react";
-import { ChartColumn, ChartLine, ChartPie, Download, Globe, ImagePlus, Paintbrush, PanelTop, Printer, Table2, Upload } from "lucide-react";
+import { ChartColumn, ChartLine, ChartPie, Download, ImagePlus, PanelTop, Printer, Table2, Upload } from "lucide-react";
 import { extractFormula, type AITaskDef } from "@gleamsuite/core";
 import { parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -16,11 +16,12 @@ import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
 import { FormulaBar } from "./FormulaBar";
 import { Grid } from "./Grid";
-import { DataToolsMenus, EditViewMenus } from "./Menus";
+import { DataToolsMenus, EditViewMenus, FormatMenu } from "./Menus";
 import { PivotDialog } from "./PivotDialog";
 import { SheetPageSetupDialog } from "./PageSetupDialog";
 import { printSheet } from "./print";
 import { SheetTabs } from "./SheetTabs";
+import { RowHeightDialog } from "./RowHeightDialog";
 import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx, listOf } from "./io";
 import { rangeSize, SheetStore, useTopic } from "./store";
@@ -63,7 +64,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const toast = useToast();
   const { collab, synced } = state;
   const [store, setStore] = React.useState<SheetStore | null>(null);
-  const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | "page" | null>(null);
+  const [dialog, setDialog] = React.useState<"cf" | "pivot" | "formats" | "page" | "height" | null>(null);
   const [pendingCsv, setPendingCsv] = React.useState<{ name: string; text: string } | null>(null);
   const fileInput = React.useRef<HTMLInputElement>(null);
   const pictureInput = React.useRef<HTMLInputElement>(null);
@@ -126,7 +127,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       for (const [r, c] of sheet.percent ?? []) store.applyStyle({ format: "percent" }, false, { r1: r, c1: c, r2: r, c2: c });
       sheet.widths?.forEach((w, col) => store.setColWidth(col, w));
       if (sheet.dropdown) store.setValidation({ r1: 1, c1: sheet.dropdown.col, r2: 200, c2: sheet.dropdown.col }, { kind: "list", values: sheet.dropdown.values, strict: true });
-      store.setFrozen(1);
+      store.setFrozen({ rows: 1 });
     });
   });
 
@@ -154,7 +155,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       const size = await createImageSize(file);
       const src = await uploadMedia(fileId, file);
       const w = Math.min(320, size.w);
-      store.addPicture({ ...store.cornerOf(store.anchor.row, store.anchor.col), src, alt: file.name.replace(/\.[^.]+$/, ""), w, h: Math.max(1, Math.round((w * size.h) / size.w)) });
+      store.addPicture({ ...store.cornerOf(store.cell.row, store.cell.col), src, alt: file.name.replace(/\.[^.]+$/, ""), w, h: Math.max(1, Math.round((w * size.h) / size.w)) });
     } catch (err) {
       toast(`Could not add ${file.name}: ${errorMessage(err)}`, "error");
     }
@@ -163,7 +164,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   const comments: CommentsConfig = {
     getAnchor: () => {
       if (!store) return { anchor: null, quote: null };
-      const { row, col } = store.anchor;
+      const { row, col } = store.cell;
       return { anchor: `${store.sheetName()}!${refToA1(row, col)}`, quote: store.display(row, col).text || null };
     },
     onSelect: (comment) => {
@@ -189,7 +190,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     agent,
     getInput: () => {
       if (!store) return {};
-      const { row, col } = store.anchor;
+      const { row, col } = store.cell;
       aiTarget.current = { sheetId: store.activeSheet, row, col };
       return {
         context: sampleForAI(store),
@@ -271,17 +272,13 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     { label: "Picture", icon: <ImagePlus size={15} />, separator: true, disabled: readOnly, onSelect: () => pictureInput.current?.click() },
     { label: "Pivot table", icon: <Table2 size={15} />, separator: true, onSelect: () => setDialog("pivot") },
   ];
-  const formatItems: MenuItem[] = [
-    { label: "Conditional formatting", icon: <Paintbrush size={15} />, onSelect: () => setDialog("cf") },
-    { label: "Numbers, currency and dates", icon: <Globe size={15} />, disabled: readOnly, onSelect: () => setDialog("formats") },
-  ];
 
   const actions = store && (
     <>
       <Menu trigger={<Button variant="ghost" size="sm">File</Button>} items={fileItems} />
       <EditViewMenus store={store} />
       <Menu trigger={<Button variant="ghost" size="sm">Insert</Button>} items={insertItems} />
-      <Menu trigger={<Button variant="ghost" size="sm">Format</Button>} items={formatItems} />
+      <FormatMenu store={store} onDialog={setDialog} />
       <DataToolsMenus store={store} />
       {fileActions.dialogs}
       <input
@@ -327,6 +324,15 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       </EditorChrome>
 
       {store && dialog === "cf" && <ConditionalFormatDialog store={store} onClose={() => setDialog(null)} />}
+      {store && dialog === "height" && (
+        <RowHeightDialog
+          store={store}
+          onClose={() => {
+            setDialog(null);
+            store.focusGrid();
+          }}
+        />
+      )}
       {store && dialog === "formats" && <FormatDefaultsDialog store={store} onClose={() => setDialog(null)} />}
       {store && dialog === "page" && <SheetPageSetupDialog store={store} onClose={() => setDialog(null)} onPrint={print} />}
       {store && dialog === "pivot" && <PivotDialog store={store} onClose={() => setDialog(null)} />}

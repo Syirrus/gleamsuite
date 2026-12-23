@@ -8,7 +8,7 @@ type Kind = "list" | "number" | "none";
 
 /** Sets what may be typed into a range: one of a list (the cells become dropdowns), a number within limits, or anything. */
 export function ValidationDialog({ store, onClose }: { store: SheetStore; onClose: () => void }) {
-  const current = store.validationAt(store.anchor.row, store.anchor.col);
+  const current = store.validationAt(store.cell.row, store.cell.col);
   const [range, setRange] = React.useState(() => rangeToA1(current?.range ?? store.range));
   const [kind, setKind] = React.useState<Kind>(current?.kind ?? "list");
   const [values, setValues] = React.useState((current?.values ?? []).join("\n"));

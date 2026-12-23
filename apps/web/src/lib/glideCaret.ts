@@ -1,3 +1,5 @@
+import { cursorLook } from "./smoothTyping";
+
 /** Where a text cursor stands, in the window's pixels. */
 export interface CaretSpot {
   x: number;
@@ -9,7 +11,7 @@ export interface CaretSpot {
 /** Width of the layer the cursor is drawn in, only there to learn how far the page around it is zoomed. */
 const RULER = 100;
 /** How wide the cursor is drawn. On a slide shown small it would shrink along with the text, so it is never less than this on screen. */
-const WIDTH = 2;
+const WIDTH = { thin: 1, normal: 2, thick: 3 };
 /** Moves further up or down than this many lines are jumps, to another part of the text: gliding there only distracts. */
 const NEAR_LINES = 3;
 
@@ -44,12 +46,16 @@ export class GlideCaret {
     // On a whole pixel of the screen, so it stays sharp when it stands still.
     const grain = scale * (window.devicePixelRatio || 1);
     const snap = (n: number) => Math.round((n / scale) * grain) / grain;
-    const width = Math.max(WIDTH, WIDTH / scale);
+    const look = cursorLook();
+    const width = Math.max(WIDTH[look.width], WIDTH[look.width] / scale);
     // The browser's cursor is one pixel wide; this one has the same middle.
     const next = { x: snap(spot.x - origin.left + (scale - width * scale) / 2), y: snap(spot.top - origin.top), height: snap(spot.height) };
     const last = this.at;
     const { style, dataset } = this.bar;
-    if (style.backgroundColor !== spot.color) style.backgroundColor = spot.color;
+    const color = look.color === "accent" ? "var(--accent)" : spot.color;
+    if (style.backgroundColor !== color) style.backgroundColor = color;
+    dataset.speed = look.speed;
+    dataset.blink = look.blink;
     style.width = `${width}px`;
     if (last && last.x === next.x && last.y === next.y && last.height === next.height) return;
     dataset.glide = String(glide && !!last && Math.abs(next.y - last.y) <= NEAR_LINES * Math.max(next.height, last.height));

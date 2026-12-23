@@ -685,3 +685,21 @@
     color: #000;
   }
 }
+
+/* Focus mode: only the paragraph, or the point of a list, that is being written stays bright. */
+@media screen {
+  .docs-focusing > *,
+  .docs-focusing li {
+    transition: opacity 180ms ease-out;
+  }
+  .docs-focusing > :not(.docs-lit),
+  .docs-focusing :is(ul, ol).docs-lit > li:not(.docs-lit) {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-focusing > *,
+  .docs-focusing li {
+    transition: none;
+  }
+}

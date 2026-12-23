@@ -11,6 +11,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { MAX_LIST_LEVEL, listMarks, parasOf, type ListKind, type MasterSlide, type SlideElement, type TextPara, type TextRun } from "@gleamsuite/core";
 import { useSpellcheck } from "@/lib/spellcheck";
 import { SmoothCaret } from "../editor/smoothCaret";
+import { LetterFade } from "../editor/letterFade";
 import { linkColor, paraCss, textCss } from "./RichText";
 import { JUSTIFY, boxCss } from "./SlideView";
 import { isShape, resolveText, textPads, verticalAlign, type ResolvedText } from "./model";
@@ -396,6 +397,7 @@ export function SlideTextEditor({
       }),
       SlideParagraph, TextStyle, Color, FontFamily, FontSize, Selection,
       SmoothCaret.configure({ turned: () => (live.current.el.rotation ? frame.current : null) }),
+      LetterFade,
       SlideText.configure({ el: () => live.current.el, look: () => live.current.look, onLink: () => live.current.onLink(), onDone: () => finish.current(),
         onMove: (to) => {
           if (!live.current.onMove) return false;

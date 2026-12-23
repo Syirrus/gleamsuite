@@ -15,7 +15,9 @@ import { DOC_FRAGMENT } from "@gleamsuite/core";
 import type { Collab } from "@/lib/collab";
 import { CommentMark, createSuggestions, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
 import { SmoothCaret } from "../editor/smoothCaret";
+import { LetterFade } from "../editor/letterFade";
 import { Find } from "./find";
+import { FocusMode } from "./focusMode";
 import { PageGaps } from "./pageGaps";
 
 const VIDEO_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"]);
@@ -77,6 +79,6 @@ export function docExtensions(collab: Collab, opts: { mode: { current: Suggestio
     createSuggestions(opts.mode),
     Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
     // The whole user object is published: the header's presence list relies on its id.
-    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret]),
+    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret, LetterFade, FocusMode]),
   ];
 }

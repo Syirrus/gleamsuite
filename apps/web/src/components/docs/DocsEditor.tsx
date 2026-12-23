@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
+import { useFocusMode } from "./focusMode";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import {
   Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
@@ -177,6 +178,7 @@ function DocsActions({
   const shortcuts = useShortcuts(DOCS_SHORTCUTS);
   const [chars, setChars] = React.useState(false);
   const [spell, toggleSpell] = useSpellcheck();
+  const [focus, toggleFocus] = useFocusMode(editor, canEdit);
   const pdf = usePdfDownload();
   React.useEffect(() => {
     if (editor && !editor.isDestroyed) editor.view.dom.spellcheck = spell;
@@ -205,6 +207,7 @@ function DocsActions({
     },
     { label: "Word count", icon: <Hash size={icon} />, onSelect: commands.wordCount, disabled: !ready },
     { label: spellLabel(spell), onSelect: toggleSpell },
+    ...(canEdit ? [{ label: focus ? "Focus mode: on" : "Focus mode: off", onSelect: toggleFocus }] : []),
     ...fileActions.items,
     shortcuts.item,
   ];

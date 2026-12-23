@@ -57,6 +57,8 @@ export const smoothTyping = () => typeof window !== "undefined" && chosen() && !
 
 /** How new letters come in here and now. Browsers from before 2025 may lack what the effects are made with; letters then simply appear. */
 export const letterEffect = (): Letters => (typeof window === "undefined" || !canFade() || window.matchMedia(UNSUITED).matches ? "off" : lettersChosen());
+/** How spoken words come in: like letters where someone chose that, and otherwise with a soft fade, as they land whole. */
+export const wordEffect = (): Letters => (typeof window === "undefined" || !canFade() || !smoothTyping() ? "off" : lettersChosen() === "off" ? "on" : lettersChosen());
 const canFade = () => typeof CSS !== "undefined" && "highlights" in CSS;
 
 /** Calls back when that may have changed. Returns how to stop. */

@@ -3,7 +3,7 @@ import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { letterEffect, onSmoothTyping } from "@/lib/smoothTyping";
+import { letterEffect, onSmoothTyping, wordEffect } from "@/lib/smoothTyping";
 
 /**
  * How new letters come in: for how long, in how many steps, and from which share of their own colour. The rest is
@@ -24,6 +24,21 @@ interface Typed {
   from: number;
   to: number;
   born: number;
+  effect: Effect;
+  lasts: number;
+}
+
+/** Spoken words come in whole, so they take longer than a letter, and when many land at once they follow one another. */
+const [WORD_LASTS, WORD_AFTER_MS, ALL_WORDS_MS] = [2, 26, 900];
+let speaking = false;
+/** Runs a change that writes down spoken words, so that they come in like typed ones. */
+export function spokenChange<T>(change: () => T): T {
+  speaking = true;
+  try {
+    return change();
+  } finally {
+    speaking = false;
+  }
 }
 
 const key = new PluginKey<Typed[]>("letterFade");
@@ -47,6 +62,8 @@ function highlight(effect: Effect, color: string, accent: string, level: number)
       const share = 1 - (1 - first) * left * left;
       sheet.insertRule(`::highlight(${name}-${i}) { color: color-mix(in srgb, ${color} ${(share * 100).toFixed(1)}%, ${rest}); }`);
     }
+    // A word whose turn has not come.
+    sheet.insertRule(`::highlight(${name}--1) { color: transparent; }`);
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   }
   const full = `${name}-${level}`;
@@ -72,6 +89,25 @@ function added(tr: Transaction): { from: number; to: number }[] {
     const later = tr.mapping.slice(i + 1);
     return [{ from: later.map(from, 1), to: later.map(from + text.length, -1) }];
   });
+}
+
+/** The words this change adds, in the order they are read, a few together when there are many. */
+function words(tr: Transaction): { from: number; to: number }[] {
+  const found: { from: number; to: number }[] = [];
+  tr.mapping.maps.forEach((map, i) => {
+    map.forEach((_a, _b, start, stop) => {
+      const later = tr.mapping.slice(i + 1);
+      const [from, to] = [later.map(start, 1), later.map(stop, -1)];
+      if (from < to) tr.doc.nodesBetween(from, to, (node, pos) => {
+        if (!node.isText) return;
+        for (const m of node.text!.matchAll(/\S+\s*/g)) {
+          const [a, b] = [Math.max(from, pos + m.index), Math.min(to, pos + m.index + m[0].length)];
+          if (a < b) found.push({ from: a, to: b });
+        }
+      });
+    });
+  });
+  return found;
 }
 
 class Fader {
@@ -102,13 +138,12 @@ class Fader {
     this.frame = 0;
     this.clear();
     const { view } = this;
-    const effect = letterEffect();
-    if (view.isDestroyed || effect === "off") return;
-    const { lasts, levels } = EFFECTS[effect];
+    if (view.isDestroyed) return;
     const now = performance.now();
     let busy = false;
-    for (const { from, to, born } of key.getState(view.state) ?? []) {
-      const level = Math.max(0, Math.floor(((now - born) / lasts) * levels));
+    for (const { from, to, born, effect, lasts } of key.getState(view.state) ?? []) {
+      const { levels } = EFFECTS[effect];
+      const level = Math.max(-1, Math.floor(((now - born) / lasts) * levels));
       if (level >= levels || from >= to) continue;
       busy = true;
       try {
@@ -144,14 +179,20 @@ export const LetterFade = Extension.create({
           apply(tr, was) {
             if (!tr.docChanged) return was;
             const now = performance.now();
-            const effect = letterEffect();
-            if (effect === "off") return [];
             const still = was
-              .filter((l) => now - l.born < EFFECTS[effect].lasts)
+              .filter((l) => now - l.born < l.lasts)
               .map((l) => ({ ...l, from: tr.mapping.map(l.from, 1), to: tr.mapping.map(l.to, -1) }))
               .filter((l) => l.from < l.to);
-            if (now - pressed > SAME_KEY_MS) return still;
-            return [...still, ...added(tr).map((l) => ({ ...l, born: now }))];
+            if (speaking) {
+              const effect = wordEffect();
+              if (effect === "off") return still;
+              const come = words(tr);
+              const after = Math.min(WORD_AFTER_MS, ALL_WORDS_MS / come.length);
+              return [...still, ...come.map((w, i) => ({ ...w, born: now + i * after, effect, lasts: EFFECTS[effect].lasts * WORD_LASTS }))];
+            }
+            const effect = letterEffect();
+            if (effect === "off" || now - pressed > SAME_KEY_MS) return still;
+            return [...still, ...added(tr).map((l) => ({ ...l, born: now, effect, lasts: EFFECTS[effect].lasts }))];
           },
         },
         props: {

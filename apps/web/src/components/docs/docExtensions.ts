@@ -16,7 +16,10 @@ import type { Collab } from "@/lib/collab";
 import { CommentMark, createSuggestions, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
 import { SmoothCaret } from "../editor/smoothCaret";
 import { LetterFade } from "../editor/letterFade";
+import { SpokenText } from "../editor/spokenText";
+import { insertMatching } from "./agent";
 import { Find } from "./find";
+import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
 import { FocusMode } from "./focusMode";
 import { PageGaps } from "./pageGaps";
 
@@ -79,6 +82,6 @@ export function docExtensions(collab: Collab, opts: { mode: { current: Suggestio
     createSuggestions(opts.mode),
     Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
     // The whole user object is published: the header's presence list relies on its id.
-    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret, LetterFade, FocusMode]),
+    ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret, LetterFade, FocusMode, SpokenText.configure({ write: (editor, tr, from, to, text) => insertMatching(editor, tr, from, to, unwrapSingleParagraph(markdownToHtml(text))) })]),
   ];
 }

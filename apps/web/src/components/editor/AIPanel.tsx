@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Mic, Paperclip, RotateCcw,
+  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
 import { MAX_ATTACHED, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
@@ -23,6 +23,8 @@ import { DrawingThumb, LiveDrawing } from "./DrawingView";
 import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
+import { SpeakButton, SpokenMark, useSpokenField, listening } from "./DictationMark";
+import { useVoice } from "@/lib/dictation";
 import { mod } from "./Shortcuts";
 
 const IMAGES_KEY = "gleamsuite.ai.images";
@@ -653,6 +655,9 @@ function mentionAt(text: string, caret: number): { at: number; q: string } | nul
 /** Lets the user pick other Drive files to give the assistant as reference material. */
 function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string; chosen: string[]; onPick: (file: FileMeta) => void; onClose: () => void }) {
   const [q, setQ] = React.useState("");
+  const field = React.useRef<HTMLInputElement>(null);
+  const { voice } = useVoice();
+  const spoken = useSpokenField(field, { whole: true });
   const [files, setFiles] = React.useState<FileMeta[] | null>(null);
   React.useEffect(() => {
     let live = true;
@@ -671,7 +676,15 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
   }, [q, exclude]);
   return (
     <Dialog open onClose={onClose} title="Attach files as reference" footer={<Button onClick={onClose}>Done</Button>}>
-      <Input autoFocus placeholder="Search your Drive by name or content" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" />
+      <div {...spoken.boxProps} className="gs-speakable rounded-md">
+        <Input ref={field} autoFocus placeholder={spoken.state === "on" ? "Listening…" : "Search your Drive by name or content"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" style={voice ? { paddingRight: 76 } : undefined} />
+        {voice && (
+          <div className="absolute inset-y-0 right-0.5 flex items-center">
+            <SpeakButton spoken={spoken} label="Say what to search for" />
+          </div>
+        )}
+        <SpokenMark spoken={spoken} />
+      </div>
       <p className="mt-2 text-xs text-muted">{q.trim() ? "Search results" : "Recently opened"}. A folder stands for the files directly inside it.</p>
       <ul className="mt-2 max-h-72 overflow-y-auto">
         {files === null && <li className="p-2 text-sm text-muted">Loading…</li>}
@@ -1063,42 +1076,10 @@ export function AIPanel({
       live = false;
     };
   }, [refIds, toast]);
-  const [recording, setRecording] = React.useState<"off" | "on" | "busy">("off");
-  const recorder = React.useRef<MediaRecorder | null>(null);
+  /** Spoken words land in the box first, so they can be checked and corrected before anything runs. */
+  const spoken = useSpokenField(box);
   const settle = (outcome: Turn["outcome"]) => setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, outcome }] : t));
 
-  const toggleRecording = async () => {
-    if (recording === "on") return recorder.current?.stop();
-    if (recording === "busy") return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
-      const parts: Blob[] = [];
-      rec.ondataavailable = (e) => void (e.data.size && parts.push(e.data));
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        setRecording("busy");
-        try {
-          const type = (rec.mimeType || "audio/webm").split(";")[0]!;
-          const res = await fetch("/api/ai/transcribe", { method: "POST", credentials: "same-origin", headers: { "content-type": type }, body: new Blob(parts, { type }) });
-          const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
-          if (!res.ok) throw new Error(data.error ?? `Voice input failed (${res.status})`);
-          // The words land in the box first, so they can be checked and corrected before anything runs.
-          if (data.text) setInstruction((now) => (now.trim() ? `${now.trim()} ${data.text}` : data.text!));
-          else toast("Nothing was heard in the recording", "error");
-        } catch (err) {
-          toast(errorMessage(err), "error");
-        } finally {
-          setRecording("off");
-        }
-      };
-      recorder.current = rec;
-      rec.start();
-      setRecording("on");
-    } catch {
-      toast("The microphone could not be used. Check the browser's permission for this site.", "error");
-    }
-  };
   /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
   const [ended, setEnded] = React.useState<"done" | "stopped" | "failed" | null>(null);
   React.useEffect(() => {
@@ -1601,6 +1582,8 @@ export function AIPanel({
 
   const run = (e: React.FormEvent) => {
     e.preventDefault();
+    // Sending while still speaking first writes down what was said, to be looked over.
+    if (spoken.state === "on") return void spoken.finish();
     if (busy.current) {
       if (mode === "agent") enqueue(instruction, false);
       return;
@@ -2024,6 +2007,7 @@ export function AIPanel({
         onContinue={() => setPaused(false)}
       />
       <div
+        {...spoken.boxProps}
         className={cn(
           "gs-searchbox gs-glass border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
           page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg",
@@ -2049,7 +2033,7 @@ export function AIPanel({
           ref={box}
           rows={hero ? 2 : page ? 1 : 2}
           aria-label={page ? "Search or ask" : "Ask the assistant"}
-          placeholder={placeholder(hero)}
+          placeholder={spoken.state === "on" ? listening() : placeholder(hero)}
           value={instruction}
           aria-autocomplete={mentionsOn ? "list" : undefined}
           aria-expanded={mentionsOn ? mentionOpen : undefined}
@@ -2111,6 +2095,7 @@ export function AIPanel({
             hero && "min-h-20",
           )}
         />
+        <SpokenMark spoken={spoken} />
         {mentionOpen && mentionFiles && (
           <div
             className={cn(
@@ -2153,10 +2138,9 @@ export function AIPanel({
               <Paperclip size={15} />
             </IconButton>
           )}
-          {status?.voice && !running && (
-            <IconButton label={recording === "on" ? "Stop recording" : "Speak your request"} disabled={recording === "busy"} onClick={toggleRecording} className={cn("text-muted hover:text-text", recording === "on" && "text-accent")}>
-              <Mic size={15} />
-            </IconButton>
+          {status?.voice && (!running || spoken.state !== "off") && (
+            // Beside the search choices a narrow row has no room for the clock.
+            <SpeakButton spoken={spoken} label="Speak your request" className={cn((page || webOn) && "@max-[24rem]:[&>span]:hidden")} />
           )}
           {choices.length > 0 && (
             <Menu
@@ -2196,7 +2180,7 @@ export function AIPanel({
           {(page || (webChoice && webOn)) && !status?.simple && (
             <SearchDepthButton depth={depth} contextTokens={status?.contextTokens} disabled={running} page={page} onChange={chooseDepth} />
           )}
-          {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted">{status.model}</span>}
+          {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
           {running && mode === "agent" && instruction.trim() && (
             <button
               key="queue"

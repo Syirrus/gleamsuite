@@ -382,6 +382,12 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
         ) : undefined
       }
       besideAssistant={editor ? translation.button : undefined}
+      dictate={() => {
+        if (!editor?.isEditable) return "Choose Editing or Suggesting first to write in this document.";
+        // On a phone the words go in without calling up the keyboard.
+        if (!window.matchMedia("(pointer: coarse)").matches) editor.commands.focus();
+        return editor.view.dom;
+      }}
       toolbar={editor && collab && !collab.readOnly ? <DocsToolbar editor={editor} commands={commands} /> : undefined}
       comments={comments}
       ai={ai}

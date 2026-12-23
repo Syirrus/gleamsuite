@@ -312,6 +312,13 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
         state={state}
         email={{ attachment: async () => (store ? buildXlsx(store) : null), label: "Excel file" }}
         actions={actions}
+        dictate={async () => {
+          if (!store || store.readOnly) return null;
+          if (!store.editing && store.getRaw(store.cell.row, store.cell.col).startsWith("=")) return "This cell holds a formula. Pick another cell to speak into.";
+          store.startEdit();
+          await new Promise((done) => requestAnimationFrame(done));
+          return document.querySelector(".gs-editor");
+        }}
         toolbar={store && !store.readOnly ? <SheetsToolbar store={store} /> : undefined}
         comments={comments}
         ai={ai}

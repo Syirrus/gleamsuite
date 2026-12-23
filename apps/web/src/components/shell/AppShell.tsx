@@ -12,6 +12,8 @@ import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
 import { WallpaperLayer } from "./Wallpaper";
 import { TasksSection } from "@/components/jobs/TaskList";
+import { SpeakButton, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import { useVoice } from "@/lib/dictation";
 import { UnsentNotice } from "@/components/editor/UnsentEdits";
 import { dropCopies, listCopies } from "@/lib/unsent";
 
@@ -51,6 +53,12 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     document.documentElement.classList.toggle("gs-wall", walled);
     return () => document.documentElement.classList.remove("gs-wall");
   }, [walled]);
+
+  /** What was said replaces what was searched for, and is looked up at once: a search changes nothing. */
+  const searchForm = React.useRef<HTMLFormElement>(null);
+  const searchField = React.useRef<HTMLInputElement>(null);
+  const { voice } = useVoice();
+  const spoken = useSpokenField(searchField, { whole: true, onSaid: () => searchForm.current?.requestSubmit() });
 
   // Uploads and deletes change usage; the Drive browser announces them with this event.
   React.useEffect(() => {
@@ -115,17 +123,25 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
               <WorkspaceLogo showName={false} name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} />
             </span>
           </Link>
-          <form onSubmit={search} role="search" className="relative max-w-2xl flex-1">
+          <form ref={searchForm} onSubmit={search} role="search" {...spoken.boxProps} className="gs-speakable max-w-2xl flex-1 rounded-lg">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               key={params.get("q") ?? ""}
+              ref={searchField}
               name="q"
               type="search"
               defaultValue={params.get("q") ?? ""}
-              placeholder="Search file names and contents"
+              placeholder={spoken.state === "on" ? "Listening…" : "Search file names and contents"}
               aria-label="Search files"
-              className="h-10 w-full rounded-lg border border-transparent bg-surface-2 pl-9 pr-3 text-sm placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              className="h-10 w-full rounded-lg border border-transparent text-ellipsis bg-surface-2 pl-9 text-sm placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              style={{ paddingRight: !voice ? 12 : spoken.state === "on" ? 76 : 44 }}
             />
+            {voice && (
+              <div className="absolute inset-y-0 right-1 flex items-center">
+                <SpeakButton spoken={spoken} label="Say what to search for" />
+              </div>
+            )}
+            <SpokenMark spoken={spoken} />
           </form>
           <div className="ml-auto">
             <Menu

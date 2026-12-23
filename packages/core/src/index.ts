@@ -17,3 +17,4 @@ export * from "./slide-text";
 export * from "./slide-table";
 export * from "./slide-shapes";
 export * from "./slide-diagram";
+export * from "./spoken";

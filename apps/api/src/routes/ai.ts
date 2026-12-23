@@ -26,6 +26,8 @@ const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
 const allowRequest = rateLimiter(30, 60 * 1000);
 // A folder of pictures is looked at one picture per request, so these have room of their own.
 const allowLook = rateLimiter(240, 60 * 1000);
+/** Pieces of speech per person: while someone talks, about one a second. */
+const allowSpeech = rateLimiter(150, 60 * 1000);
 /** Web searches per person: enough for several requests a minute, too few to use the server as a search proxy. */
 const allowSearch = rateLimiter(20, 60 * 1000);
 /** Pictures per person: a page of thumbnails and their full sizes, many times over. */
@@ -57,7 +59,7 @@ interface StoredCaps extends AICapabilities {
 }
 
 /** True when the AI endpoint is on this machine or the local network, so file contents do not leave it. */
-function isLocalEndpoint(c: AIProviderConfig | null): boolean {
+function isLocalEndpoint(c: Pick<AIProviderConfig, "baseUrl"> | null): boolean {
   if (!c?.baseUrl) return false;
   let host: string;
   try {
@@ -235,6 +237,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     discover: (await webSearchOn()) && discoverEngines(await webSearchSetting()).length > 0,
     simple: (await getSetting<boolean>("ai_simple")) === true,
     voice: !!config.stt,
+    voiceLive: isLocalEndpoint(config.stt),
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
     photoLocation: (await getSetting<boolean>("ai_photo_location")) === true,
     refsAllowed: (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint(c),
@@ -565,10 +568,10 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   /** Turns a short recording into text, so a request can be spoken. The audio is passed on and not kept. */
-  app.post("/ai/transcribe", { bodyLimit: 25 * 1024 * 1024 }, async (req) => {
+  app.post("/ai/transcribe", { bodyLimit: 25 * 1024 * 1024 }, async (req, reply) => {
     const user = await requireUser(req);
     if (!config.stt) throw new HttpError(503, "Voice input is not set up for this workspace");
-    if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
+    if (!allowSpeech(user.id)) throw new HttpError(429, "Too much speech at once. Wait a minute and try again.");
     const type = String(req.headers["content-type"] ?? "").split(";")[0]!.trim();
     if (!/^audio\/(webm|ogg|mp4|mpeg|wav|x-wav|x-m4a|aac)$/.test(type)) throw new HttpError(400, "Send the recording as audio");
     if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "The recording is empty");
@@ -577,13 +580,16 @@ export async function aiRoutes(app: FastifyInstance) {
     form.append("file", new Blob([new Uint8Array(req.body)], { type }), `speech.${ext}`);
     form.append("model", config.stt.model);
     form.append("response_format", "json");
+    // When the browser gives up on this reading, the service is let off too, and is free for the next one.
+    const gone = new AbortController();
+    reply.raw.on("close", () => gone.abort());
     let res: Response;
     try {
       res = await fetch(`${config.stt.baseUrl}/v1/audio/transcriptions`, {
         method: "POST",
         headers: config.stt.apiKey ? { authorization: `Bearer ${config.stt.apiKey}` } : {},
         body: form,
-        signal: AbortSignal.timeout(120_000),
+        signal: AbortSignal.any([gone.signal, AbortSignal.timeout(120_000)]),
       });
     } catch {
       throw new HttpError(502, "The speech-to-text service could not be reached");
@@ -619,8 +625,8 @@ export async function aiRoutes(app: FastifyInstance) {
     const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: task.label, model: config.model });
 
     try {
-      for await (const chunk of // Translating is mechanical, so the model is asked not to think about it: much faster on local models.
-      provider.stream({ ...prompt, signal: abort.signal, thinking: task.id === "docs.translate" ? "off" : thinking })) {
+      for await (const chunk of // Translating and summing up speech are mechanical, so the model is asked not to think about them: much faster on local models.
+      provider.stream({ ...prompt, signal: abort.signal, thinking: task.id === "docs.translate" || task.id === "speech.ramble" ? "off" : thinking })) {
         if (chunk.type === "delta" || chunk.type === "thinking") send(chunk);
         else if (chunk.type === "done") {
           await db.query(

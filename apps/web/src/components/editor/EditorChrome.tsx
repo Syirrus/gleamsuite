@@ -10,6 +10,7 @@ import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from
 import { api, errorMessage } from "@/lib/api";
 import { usePeers, type Collab, type CollabState } from "@/lib/collab";
 import { ShareDialog } from "./ShareDialog";
+import { DictateButton, type FindPlace } from "./DictationMark";
 import { CommentsPanel } from "./CommentsPanel";
 import { VersionHistory } from "./VersionHistory";
 import { LostEditsDialog, SaveStatusLabel } from "./UnsentEdits";
@@ -92,6 +93,8 @@ export interface EditorChromeProps {
   actions?: React.ReactNode;
   /** Buttons shown right after the AI assistant button, such as Docs' Translate. */
   besideAssistant?: React.ReactNode;
+  /** Where spoken words go when the cursor is nowhere. Without it the file cannot be dictated into. */
+  dictate?: FindPlace;
   /** Formatting toolbar under the title row. */
   toolbar?: React.ReactNode;
   comments?: CommentsConfig;
@@ -127,7 +130,7 @@ function useBranding(): Branding {
  * Frame shared by Docs, Sheets and Slides: logo, editable title, presence,
  * sharing, comments, version history and the AI panel.
  */
-export function EditorChrome({ state, actions, besideAssistant, toolbar, comments, ai, children, email }: EditorChromeProps) {
+export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar, comments, ai, children, email }: EditorChromeProps) {
   const mailEnabled = useMailEnabled();
   const [emailOpen, setEmailOpen] = React.useState(false);
   const { collab, synced, connected, error, recovered, lost } = state;
@@ -282,6 +285,7 @@ export function EditorChrome({ state, actions, besideAssistant, toolbar, comment
               {uniquePeers.length > 5 && <Avatar name={`+ ${uniquePeers.length - 5}`} color="#6a665d" title={`${uniquePeers.length - 5} more`} />}
             </div>
           )}
+          {dictate && collab && synced && !collab.readOnly && <DictateButton find={dictate} />}
           {ai && (
             <IconButton label="AI assistant" active={panel === "ai"} onClick={() => setPanel(panel === "ai" ? null : "ai")} className="relative">
               <Sparkles size={17} className={panel === "ai" ? "gs-spark" : undefined} />

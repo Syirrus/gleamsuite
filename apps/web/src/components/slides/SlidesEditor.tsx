@@ -368,6 +368,23 @@ export default function SlidesEditor({ id }: { id: string }) {
   };
 
   const [textEditor, setTextEditor] = React.useState<Editor | null>(null);
+  /** Spoken words go into the text being edited, or at the end of the one box that is selected. */
+  const opened = React.useRef<Editor | null>(null);
+  React.useLayoutEffect(() => {
+    opened.current = textEditor;
+  });
+  const placeToSpeak = async () => {
+    if (!opened.current) {
+      const box = boxes.length === 1 ? boxes[0]! : null;
+      if (!box || !hasText(box)) return "Click into a text box first, then press the microphone.";
+      setEditingId(box.id);
+      for (let i = 0; i < 30 && !opened.current; i++) await new Promise((done) => setTimeout(done, 16));
+      // It opens with all of its text selected, which the first word would replace.
+      const now = opened.current as Editor | null;
+      now?.commands.setTextSelection(now.state.doc.content.size - 1);
+    }
+    return (opened.current as Editor | null)?.view.dom ?? null;
+  };
   const text = useTextTools({ editor: textEditor, selected: boxes, master, onCommit: commit });
   // The words typed into a box from opening to closing it are one step to undo.
   React.useEffect(() => {
@@ -950,6 +967,7 @@ export default function SlidesEditor({ id }: { id: string }) {
         label: "PowerPoint file",
       }}
       actions={actions}
+      dictate={placeToSpeak}
       toolbar={toolbar}
       comments={{
         getAnchor: () => ({ anchor: current?.id ?? null, quote: current ? `Slide ${index + 1}` : null }),

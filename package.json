@@ -1,6 +1,6 @@
 {
   "name": "gleamsuite",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "Open-source, self-hostable office suite: Drive, Docs, Sheets and Slides with real-time collaboration and pluggable AI.",
   "license": "MIT",

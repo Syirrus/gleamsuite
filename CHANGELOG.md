@@ -2,6 +2,15 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.6.0
+
+Typing looks smoother everywhere, and Docs has a focus mode.
+
+- The text cursor glides to its next place as you type instead of jumping: in documents, on slides (also in turned text boxes), in cells and the formula bar, and in search boxes and other text fields. It is on for everyone and can be switched off under Settings → Appearance → Typing. Phones, tablets and systems set to show less motion keep their own cursor, and so do password, email and number fields.
+- Choose the cursor's glide speed, blinking, width and colour in the same place.
+- New letters can fade in, or settle like ink from your accent colour, in Docs and Slides. Off until you choose it.
+- Focus mode in Docs (File → Focus mode) dims everything but the paragraph or list point you are writing. Printing is not dimmed, and other people see the document as always.
+
 ## 0.5.0
 
 Edits made offline are no longer lost, spreadsheets and slides can be laid out properly, and My Search and the version history say more clearly what is going on.

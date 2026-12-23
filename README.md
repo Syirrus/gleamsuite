@@ -104,6 +104,8 @@ The same actions sit above the list while items are ticked: **Move to** a folder
 
 Docs, Sheets and Slides underline misspelt words as you type, using the browser's own spelling checker and dictionaries. Switch it off or on under File (Docs), Tools (Sheets) or Deck (Slides); the choice is remembered in that browser. Formulas in Sheets are not checked.
 
+The text cursor glides as you type, in documents, slides, cells and other text fields. Its speed, blinking, width and colour, and how new letters come in (at once, fading in, or like ink), are chosen under Settings → Appearance → Typing and remembered in that browser. It is not used on phones and tablets, or when your system is set to show less motion. In Docs, File → Focus mode dims everything but the paragraph you are writing.
+
 ## Thinking level and context
 
 In **Settings > AI**, an admin sets the **thinking level** for everyone (Model default, Off, Low, Medium, High). What each level does depends on the model: many local models only tell Off from the rest. The assistant panel shows how much of the model's **context** the conversation uses. The size is read from LM Studio when it is the AI service, and is known for Claude models; for other services an admin can type it in. The size itself is set where the model is loaded.
@@ -286,15 +288,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.5.0 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.5.0 .
-docker push registry.example.com/gleamsuite-api:0.5.0
-docker push registry.example.com/gleamsuite-web:0.5.0
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.6.0 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.6.0 .
+docker push registry.example.com/gleamsuite-api:0.6.0
+docker push registry.example.com/gleamsuite-web:0.6.0
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.5.0 \
+  --set image.tag=0.6.0 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

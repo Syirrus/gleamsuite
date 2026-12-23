@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.7.0
+
+Speak instead of typing, almost anywhere, with a speech service that can run on your own machine.
+
+- Dictate into Docs, Slides and Sheets with the microphone at the top. The words are written at the cursor while you talk, and one after another they fade in with your letter effect. Other people's edits and your own typing elsewhere carry on meanwhile.
+- The same microphone is in the assistant's boxes, My Search, the dialog for attaching files, and Drive's search, which looks up what you said as soon as you finish.
+- It is clear when it listens: a small microphone below the cursor moves with your voice, dots show that words are on their way, and it says so when it hears nothing.
+- Ramble, next to that microphone: talk freely, and when you finish the assistant sums it up in place, as a list where that fits. You can keep working while it does. Undo brings back your exact words.
+- New optional speech service with Whisper, for installs with Docker: `docker compose --profile speech up -d --build`, or the `speech` service in `docker-compose.images.yml`. It understands about a hundred languages, has no access to the internet or the database, and keeps no recordings. See "Dictation" in the README.
+- The ready-made images setup can now use a speech-to-text service at all; before, its address was not passed on.
+- On a plain `http://` address the microphone now says why it cannot work there, instead of blaming the browser's permission.
+
 ## 0.6.0
 
 Typing looks smoother everywhere, and Docs has a focus mode.

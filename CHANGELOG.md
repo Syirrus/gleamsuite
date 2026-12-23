@@ -2,6 +2,19 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.8.0
+
+My Search shows videos, places and routes, answers can appear in nine ways, and the website shows what is new.
+
+- Videos in My Search: for something you want to do yourself, the best video stands above the written steps, with up to three more below. YouTube and Vimeo videos play in the page. Until you press play, your browser contacts no video site.
+- Places on a map: ask where something is, what is near you or near a town, or how to get there. The answer has numbered pins, addresses and distances, and the route by car, bike or on foot with its directions. Free, without an account, on OpenStreetMap data.
+- Your location is asked for first, is not saved with answers, and goes to the map services only through your own server, rounded to about a kilometre unless you ask for a route. An admin can switch maps off in Settings → AI, and `MAP_PLACES_URL`, `MAP_ROUTES_URL` and `MAP_TILES_URL` point to services of your own.
+- "Near me" stays near you: when the map has nothing close, it says so. About a hundred kinds of places are known, and sports are also looked up in the languages spoken there.
+- Text effects for the assistant's answers: soft as before, or slot machine, fire, rain, assemble, ember, ripple, scramble and glitch. Choose one under Settings → Appearance. With reduced motion set on the device, answers appear plainly.
+- Words of an attached file no longer go along when a search looks for photos or videos: they are checked like the search itself.
+- A file's icon in Drive keeps its size beside a long name.
+- The website has new clips of dictation with Ramble, clip art and text effects, and lists the tools in each editor.
+
 ## 0.7.0
 
 Speak instead of typing, almost anywhere, with a speech service that can run on your own machine.

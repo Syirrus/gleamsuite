@@ -19,6 +19,9 @@ COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
 RUN npm ci --omit=dev --workspace @gleamsuite/api --workspace @gleamsuite/core
+# Of the PDF library, what is only for browsers stays out.
+RUN cd node_modules/pdfjs-dist && rm -rf build web types image_decoders iccs legacy/web legacy/image_decoders wasm/quickjs* \
+  && find legacy/build -type f ! -name pdf.min.mjs ! -name pdf.worker.mjs -delete
 
 FROM node:24-alpine
 ENV NODE_ENV=production

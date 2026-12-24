@@ -6,7 +6,7 @@
  * It looks for the kinds of detail that identify something, not for shared everyday words:
  * - numbers of three or more characters (amounts, codes, phone numbers), but not years;
  * - names: words the file writes with a capital in the middle of a sentence, or in a table's cells, such as people,
- *   firms and places;
+ *   firms and places, unless it mostly writes them in small letters;
  * - wording: four or more words in a row exactly as the file has them.
  */
 
@@ -19,6 +19,9 @@ const WORD = /[\p{L}\p{N}](?:[\p{L}\p{N}'’.,$%&/-]*[\p{L}\p{N}%])?/gu;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The word or words as whole words, ignoring case and allowing any spacing between them. */
 const wholeWords = (words: string[]) => new RegExp(`(?<![\\p{L}\\p{N}])${words.map(escape).join("\\s+")}(?![\\p{L}\\p{N}])`, "iu");
+
+/** So often in small letters and a word is an everyday one. High, so a name that is also a word (Rose, Mark) stays one. */
+const EVERYDAY = 8;
 
 /** Words the file writes with a capital where a sentence or a cell does not begin, lower-cased. */
 function namesIn(text: string): Set<string> {
@@ -38,6 +41,17 @@ function namesIn(text: string): Set<string> {
       for (const w of cell.matchAll(/\p{Lu}[\p{L}'’-]{2,}/gu)) names.add(w[0].toLowerCase());
     }
   }
+  // A long file has everyday words with a capital somewhere, in headings such as "Standard Deduction". One that it
+  // writes in small letters time and again, and more often than not, is not a name.
+  const small = new Map<string, number>();
+  const large = new Map<string, number>();
+  for (const [w] of text.matchAll(/(?<![\p{L}\p{N}])\p{L}[\p{L}'’-]{2,}/gu)) {
+    const lower = w.toLowerCase();
+    if (!names.has(lower)) continue;
+    const into = w === lower ? small : large;
+    into.set(lower, (into.get(lower) ?? 0) + 1);
+  }
+  for (const [w, n] of small) if (n >= EVERYDAY && n > (large.get(w) ?? 0)) names.delete(w);
   return names;
 }
 

@@ -249,7 +249,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       // One agent for the panel to hold on to, whichever copy of the file does the work underneath.
       const proxy: AgentConfig = {
         getInput: () => target().getInput(),
-        read: (call) => target().read(call),
+        read: (...asked) => target().read(...asked),
         describe: (call) => target().describe(call),
         apply: (calls) => target().apply(calls),
         get alwaysReview() {

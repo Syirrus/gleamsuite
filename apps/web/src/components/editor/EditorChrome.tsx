@@ -49,8 +49,11 @@ export interface AIConfig {
 export interface AgentConfig {
   /** Document context sent with every step. */
   getInput: () => Pick<AITaskInput, "context" | "meta">;
-  /** Runs a read-only tool and returns its result for the model. May throw with a message for the model. */
-  read: (call: AIToolCall) => string | Promise<string>;
+  /**
+   * Runs a read-only tool and returns its result for the model; `request` is what the user asked, and `untilRead` has
+   * the scanned pages of files read and waits for it. May throw with a message for the model.
+   */
+  read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
   /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
   describe: (call: AIToolCall) => string;
   /** Applies approved edits in order, as one undo step. */

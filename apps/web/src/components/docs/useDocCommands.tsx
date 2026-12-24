@@ -104,7 +104,7 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
         html = kind === "docx" ? await docxToHtml(file, (image) => uploadMedia(collab.fileId, image)) : await pdfToHtml(file);
       }
       if (!html.trim()) {
-        toast(kind === "pdf" ? "No text was found in this PDF. Scanned pages cannot be imported." : "This file has no content to import.", "error");
+        toast(kind === "pdf" ? "This PDF is a scan, so it has no text to import. Attach it to the assistant and ask it to write the text into this document." : "This file has no content to import.", "error");
         return;
       }
       if (editor.isEmpty) editor.commands.setContent(html);

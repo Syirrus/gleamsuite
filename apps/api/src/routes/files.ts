@@ -30,6 +30,7 @@ import { db } from "../db";
 import { currentState, editDocument, noteEditor, replaceState, saveVersion } from "../rooms";
 import { fileDetails } from "../details";
 import { readAll, storage } from "../storage";
+import { copyScans, dropScans } from "../scans";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
 
 const PAGE_MAX_BYTES = 5 * 1024 ** 2;
@@ -69,6 +70,7 @@ async function purge(fileId: string): Promise<void> {
   await db.query("delete from files where id = $1", [fileId]);
   const keys = [...tree.map((t) => t.blob_key), ...versions.map((v) => v.blob_key), ...media.map((m) => m.blob_key)];
   await Promise.all(keys.filter(Boolean).map((key) => storage.delete(key!).catch(() => {})));
+  await dropScans(keys.filter((k) => k !== null));
 }
 
 async function assertQuota(userId: string, extra: number): Promise<void> {
@@ -490,6 +492,7 @@ export async function fileRoutes(app: FastifyInstance) {
     await db.query("insert into files (id, owner_id, parent_id, name, kind, mime, size, blob_key) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
       copyId, user.id, parentId, `Copy of ${file.name}`.slice(0, 255), file.kind, file.mime, file.size, blobKey,
     ]);
+    if (file.blob_key && blobKey) await copyScans(file.blob_key, blobKey);
     if (original) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, await ownMedia(original, media, copyId)]);
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [copyId]);
     return { file: toMeta(rows[0]!, "owner") };

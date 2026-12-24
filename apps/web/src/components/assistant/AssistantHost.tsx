@@ -2,9 +2,10 @@
 import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft, X } from "lucide-react";
-import { fileHref, type FileKind } from "@gleamsuite/core";
+import { fileHref, type FileKind, type FileRead } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { useJobs } from "@/components/jobs/JobsHost";
+import { unfinished } from "@/lib/scans";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
 import { AIPanel, type PanelControls, type PanelStatus } from "@/components/editor/AIPanel";
 import { IDLE_STATUS as IDLE } from "@/lib/jobs";
@@ -162,8 +163,15 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
         // Out of the way of what was just opened; the pill shows it is still there.
         setVisible(false);
       },
-      readText: async (ids) =>
-        ids.length ? (await api<{ files: { id: string; readable: boolean; text: string; truncated: boolean }[] }>("/ai/read", { body: { ids } })).files : [],
+      readText: async (ids, about, untilRead) => {
+        if (!ids.length) return [];
+        const read = async () => (await api<{ files: FileRead[] }>("/ai/read", { body: { ids, ...(about ? { about } : {}) } })).files;
+        const files = await read();
+        const scans = files.filter((f) => f.scan?.whole && unfinished(f)).map((f) => f.id);
+        if (!scans.length || !untilRead) return files;
+        await untilRead(scans);
+        return read();
+      },
       search: async (text) => (await api<{ files: { id: string }[] }>(`/files?q=${encodeURIComponent(text)}`)).files.map((f) => f.id),
     });
   }, [session, load, router, jobs]);

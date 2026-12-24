@@ -1,13 +1,39 @@
 "use client";
 import * as React from "react";
 import { Folder, Paperclip, X } from "lucide-react";
-import { fileHref, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type FileMeta } from "@gleamsuite/core";
+import { fileHref, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type FileMeta, type PdfTrouble, type ScanProblem } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
+import { shortTime } from "@/lib/scans";
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function amount(f: AIReferenceInfo): string {
+const TROUBLE: Record<PdfTrouble, string> = {
+  scan: "a scan, not readable",
+  locked: "locked with a password",
+  broken: "damaged, not readable",
+  large: "too large to read",
+  slow: "took too long to read",
+};
+
+const STOPPED: Record<ScanProblem, string> = {
+  blind: "a scan; this model cannot see pictures",
+  away: "a scan; the model did not answer",
+  outside: "a scan; it may not leave this network",
+  none: "a scan; no AI model is set up",
+};
+
+/** What the label of a file says after its name. */
+function amount(f: AIReferenceInfo, reading: boolean): string {
+  if (f.scan && f.scan.state !== "done") {
+    if (f.scan.problem && f.scan.whole) return STOPPED[f.scan.problem];
+    if (reading && f.scan.state === "waiting" && !f.scan.done) return "a scan, waits its turn";
+    // Short, so the file's name keeps its room in a narrow panel.
+    if (reading) return `reading ${Math.min(f.scan.done + 1, f.scan.total)} of ${f.scan.total}${(f.scan.left ?? 0) >= 50 ? `, ${shortTime(f.scan.left!)}` : ""}`;
+  }
+  if (f.scan?.whole && f.scan.state === "done") return f.words ? `${plural(f.pages ?? f.scan.total, "page")} from a scan${f.truncated ? ", the parts that fit" : ""}` : "a scan without text";
+  if (f.why) return TROUBLE[f.why];
   if (!f.readable) return "not readable";
+  if (f.pages) return `${plural(f.pages, "page")}${f.truncated ? ", the parts that fit" : ""}`;
   return f.words === 0 ? "empty" : `${f.words.toLocaleString()} words${f.truncated ? ", first part" : ""}`;
 }
 
@@ -16,14 +42,15 @@ function filesIn(f: AIReferenceFolder): string {
   return f.used < f.total ? `${f.used} of ${plural(f.total, "file")}` : plural(f.total, "file");
 }
 
-function Chip({ icon, name, href, note, label, title, onRemove }: { icon: React.ReactNode; name: string; href: string; note: string; label: string; title: string; onRemove: () => void }) {
+function Chip({ icon, name, href, note, more, label, title, onRemove }: { more?: React.ReactNode; icon: React.ReactNode; name: string; href: string; note: string; label: string; title: string; onRemove: () => void }) {
   return (
     <span className="flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-surface py-0.5 pl-2 pr-1">
       {icon}
-      <a href={href} target="_blank" rel="noreferrer" className="truncate text-text underline-offset-2 hover:underline">
+      <a href={href} target="_blank" rel="noreferrer" className="min-w-16 truncate text-text underline-offset-2 hover:underline">
         {name}
       </a>
-      <span className="shrink-0">{note}</span>
+      <span className="min-w-0 shrink-0 max-w-[70%] truncate" title={note}>{note}</span>
+      {more}
       <button type="button" aria-label={label} title={title} onClick={onRemove} className="flex size-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-surface-2 hover:text-text">
         <X size={11} />
       </button>
@@ -36,11 +63,15 @@ function Chip({ icon, name, href, note, label, title, onRemove }: { icon: React.
  * its own ✕ takes off all of them, a file's ✕ only that file.
  */
 export function AttachedFiles({
-  refs, goesTo, onRemoveFile, onRemoveFolder, onClear,
+  refs, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onClear,
 }: {
   refs: AIReferences;
   /** The model their text is sent to. */
   goesTo: string;
+  /** The files whose scanned pages are being read now. */
+  reading: string[];
+  /** Reads the scanned pages of a file that is mostly text, or tries again. */
+  onRead: (file: AIReferenceInfo) => void;
   onRemoveFile: (id: string) => void;
   onRemoveFolder: (id: string) => void;
   onClear: () => void;
@@ -55,7 +86,14 @@ export function AttachedFiles({
               icon={<Paperclip size={11} className="shrink-0" />}
               name={f.name}
               href={f.kind === "blob" ? `/api/files/${f.id}/download?inline=1` : fileHref({ id: f.id, kind: f.kind } as FileMeta)}
-              note={amount(f)}
+              note={amount(f, reading.includes(f.id))}
+              more={
+                f.scan && f.scan.state !== "done" && !reading.includes(f.id) && (!f.scan.whole || f.scan.problem) ? (
+                  <button type="button" onClick={() => onRead(f)} title={f.scan.whole ? "Read the pages again" : "These pages are pictures or empty. The AI model can read what is on them."} className="shrink-0 rounded-full px-1.5 text-text underline underline-offset-2 hover:text-accent">
+                    {f.scan.problem ? "Try again" : `Read ${plural(f.scan.total - f.scan.done, "scanned page")}`}
+                  </button>
+                ) : null
+              }
               label={`Remove ${f.name}`}
               title="Do not send this file"
               onRemove={() => onRemoveFile(f.id)}
@@ -85,6 +123,7 @@ export function AttachedFiles({
       {chips(refs.files.filter((f) => !refs.folders.some((folder) => folder.id === f.folderId)))}
       <p>
         {refs.files.length > 0 && `Their text goes to ${goesTo} with each request. `}
+        {refs.files.some((f) => f.scan?.done && f.words > 0) && "Text from a scan can have a wrong letter or digit. "}
         {refs.files.length + refs.folders.length > 1 && (
           <button type="button" onClick={onClear} className="text-text underline underline-offset-2 hover:text-accent">
             Remove all

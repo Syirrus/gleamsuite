@@ -4,11 +4,13 @@ import Link from "next/link";
 import {
   ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
   Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+  ScanText,
 } from "lucide-react";
-import { asksWhere, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { asksWhere, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { SCAN_POLL, aboutTime, readScans, together, unfinished } from "@/lib/scans";
 import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
@@ -986,6 +988,15 @@ export function AIPanel({
   refIdsRef.current = refIds;
   const refInfoRef = React.useRef(refInfo);
   refInfoRef.current = refInfo;
+  /** Files that are mostly text, whose scanned pages the user wants read as well. */
+  const [alsoScans, setAlsoScans] = React.useState<string[]>([]);
+  /** Goes up when a scan is finished, to hear anew what is sent of the files. */
+  const [refRound, setRefRound] = React.useState(0);
+  /** A request waiting for scans to be read, and whether the user would rather have an answer now. */
+  const [scanning, setScanning] = React.useState<{ total: number; done: number; left?: number } | null>(null);
+  const enoughScans = React.useRef(false);
+  /** The request had text from a scan to go by. */
+  const [fromScan, setFromScan] = React.useState(false);
   const [picking, setPicking] = React.useState(false);
   /** Typing @ offers files to attach, narrowed by what follows it. */
   const [mention, setMention] = React.useState<{ at: number; q: string } | null>(null);
@@ -1010,14 +1021,42 @@ export function AIPanel({
     setMentions((ms) => (ms.some((m) => !refIds.includes(m.id)) ? ms.filter((m) => refIds.includes(m.id)) : ms));
   }, [refIds]);
   const pills = mentions.length > 0 && mentionParts(instruction, mentions).some((p) => p.file);
-  React.useLayoutEffect(() => {
+  /** The layer that draws the pills lies exactly over the text box: the same size, scrolled as far. */
+  const alignPills = () => {
     const [ta, layer] = [box.current, mirror.current];
-    if (!pills || !ta || !layer) return;
+    if (!ta || !layer) return;
     const cs = getComputedStyle(ta);
     for (const k of MIRRORED) layer.style[k] = cs[k];
     // The text box's scroll bar, when it has one, narrows its text.
     layer.style.width = `${ta.clientWidth}px`;
+    layer.style.height = `${ta.clientHeight}px`;
     layer.scrollTop = ta.scrollTop;
+  };
+  React.useLayoutEffect(() => {
+    const ta = box.current;
+    if (!ta) return;
+    /** As high as its text, between its rows and its largest height, so nothing is written behind the buttons. */
+    const fit = () => {
+      const at = ta.scrollTop;
+      ta.style.height = "auto";
+      const need = ta.scrollHeight;
+      ta.style.height = need ? `${need}px` : "";
+      ta.scrollTop = at;
+    };
+    fit();
+    // A narrower panel breaks the text into more lines.
+    let width = ta.clientWidth;
+    const watch = new ResizeObserver(() => {
+      if (ta.clientWidth === width) return;
+      width = ta.clientWidth;
+      fit();
+      alignPills();
+    });
+    watch.observe(ta);
+    return () => watch.disconnect();
+  }, [instruction, page, turns.length, running]);
+  React.useLayoutEffect(() => {
+    if (pills) alignPills();
   });
   const mentionQuery = mention?.q.trim() ?? null;
   React.useEffect(() => {
@@ -1052,7 +1091,15 @@ export function AIPanel({
   /** Taken off the list at once; the server then says what is sent of the files that are left. */
   const detach = (ids: string[], gone: { file: string } | { folder: string }) => {
     setRefIds(ids);
+    const left = shownWithout(refInfos, gone, ids);
+    dropScans(refInfo.filter((f) => !left.files.some((o) => o.id === f.id)));
     setRefInfos((now) => shownWithout(now, gone, ids));
+  };
+  /** Scans of files that were taken off are not read any further. */
+  const dropScans = (files: AIReferenceInfo[]) => {
+    const ids = files.filter(unfinished).map((f) => f.id);
+    if (ids.length) readScans(ids, true).catch(() => {});
+    setAlsoScans((now) => now.filter((id) => !files.some((f) => f.id === id)));
   };
   /** Puts the file's name where "@…" was typed, as plain words, and attaches the file. */
   const pickMention = (f: FileMeta) => {
@@ -1085,7 +1132,62 @@ export function AIPanel({
     return () => {
       live = false;
     };
-  }, [refIds, toast]);
+  }, [refIds, refRound, toast]);
+  /** Has the scans among the attached files read as soon as they are attached, and shows how far it is on their labels. */
+  const scans = refInfo.filter((f) => unfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id).join(" ");
+  React.useEffect(() => {
+    if (!scans) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      try {
+        const files = await readScans(scans.split(" "));
+        if (!live) return;
+        const now = new Map(files.map((f) => [f.id, f.scan]));
+        setRefInfos((r) => ({ ...r, files: r.files.map((f) => (now.get(f.id) ? { ...f, scan: now.get(f.id)! } : f)) }));
+        if (files.some((f) => f.scan?.state === "done")) setRefRound((n) => n + 1);
+      } catch {
+        /* the next time may do */
+      }
+      if (live) timer = setTimeout(look, SCAN_POLL);
+    };
+    void look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [scans]);
+  /** Reads what is left of a file's scanned pages: those between its text, or the rest after something went wrong. */
+  const readRest = (f: AIReferenceInfo) => {
+    setAlsoScans((now) => [...new Set([...now, f.id])]);
+    setRefInfos((r) => ({ ...r, files: r.files.map((o) => (o.id === f.id && o.scan ? { ...o, scan: { ...o.scan, problem: undefined, state: "waiting" } } : o)) }));
+  };
+  /** Holds a request until the scans it needs are read, or the user wants an answer from what there is. */
+  const untilRead = async (ids: string[], signal: AbortSignal) => {
+    const names = plural(ids.length, "scan");
+    enoughScans.current = false;
+    let last = { total: 0, done: 0 };
+    let began: number | null = null;
+    try {
+      while (!signal.aborted && !enoughScans.current) {
+        const files = await readScans(ids).catch(() => null);
+        if (files) {
+          const known = files.flatMap((f) => (f.scan ? [f.scan] : []));
+          last = together(known);
+          began ??= last.done;
+          if (!known.some((scan) => unfinished({ scan }))) break;
+          setScanning(together(known));
+        }
+        await new Promise((r) => setTimeout(r, SCAN_POLL));
+      }
+    } finally {
+      setScanning(null);
+    }
+    signal.throwIfAborted();
+    const read = last.done - (began ?? 0);
+    const some = last.done < last.total;
+    if (read || some) setActivity((a) => [...a, { kind: some ? "note" : "step", text: `Read ${names}`, detail: some ? `${last.done} of ${plural(last.total, "page")} so far; the answer goes by those` : plural(last.total, "page") }]);
+  };
   /** Spoken words land in the box first, so they can be checked and corrected before anything runs. */
   const spoken = useSpokenField(box);
   const settle = (outcome: Turn["outcome"]) => setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, outcome }] : t));
@@ -1166,6 +1268,17 @@ export function AIPanel({
     await agent.ready?.();
     // The files attached when it started; one attached later joins only with a message sent into this work.
     let refs = refIds;
+    let refInfo = refInfoRef.current;
+    if (refs.length && !from) {
+      // Sent right after attaching, before the list was in.
+      if (!refs.every((id) => refInfo.some((f) => f.id === id || f.folderId === id))) refInfo = await api<AIReferences>("/ai/references", { body: { ids: refs } }).then((r) => r.files).catch(() => refInfo);
+      const scans = refInfo.filter((f) => unfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id);
+      if (scans.length) {
+        await untilRead(scans, signal);
+        refInfo = await api<AIReferences>("/ai/references", { body: { ids: refs } }).then((r) => r.files).catch(() => refInfo);
+      }
+    }
+    setFromScan(refInfo.some((f) => !!f.scan?.done && f.words > 0));
     // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
     let input = agent.getInput();
     if (from) input = from.input;
@@ -1544,7 +1657,8 @@ export function AIPanel({
               setSearched(true);
               let places: Promise<string> | null = null;
               try {
-                const deep = call.arguments.read_pages === true;
+                // A second search means the snippets of the first did not settle it, so from then on the pages are read.
+                const deep = call.arguments.read_pages === true || searches > 1;
                 // The first map of a request stays, unless a later search adds the way there.
                 const wantsMap = status?.maps ? (mapAsk(call.arguments, mediaSubject) ?? nearMeAsk(instruction, query)) : null;
                 if (wantsMap && (!record.map || (wantsMap.route && !record.map.route))) {
@@ -1568,7 +1682,8 @@ export function AIPanel({
                   api<{ results: WebResult[]; media?: WebMedia[]; held?: { id: string; name: string; pieces: string[] } }>("/ai/search", {
                     body: {
                       query,
-                      ...(deep ? { pages: allowance.pages, chars: allowance.chars } : {}),
+                      chars: allowance.chars,
+                      ...(deep ? { pages: allowance.pages } : { pdfs: Math.min(2, allowance.pages) }),
                       ...(asks ?? {}),
                       ...(scope ? { discover: scope } : {}),
                       ...(refs.length ? { references: refs, allowed: [...allowedInSearch.current], said: said.slice(-40_000) } : {}),
@@ -1659,7 +1774,8 @@ export function AIPanel({
             setActivity((a) => [...a, { kind: "step", text: "Checked the result of its changes" }]);
           } else if (isReadTool(call.name)) {
             // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
-            result = HISTORY_TOOLS.includes(call.name) && config.module !== "drive" ? await readHistory(collab.fileId, call) : await agent.read(call);
+            result = HISTORY_TOOLS.includes(call.name) && config.module !== "drive" ? await readHistory(collab.fileId, call) : await agent.read(call, instruction, (files) => untilRead(files, signal));
+            if (call.name === "read_items" && result.includes(SCAN_CARE)) setFromScan(true);
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             const did =
               call.name === "open_item" ? result.replace(" on the user's screen", "")
@@ -1886,9 +2002,10 @@ export function AIPanel({
   }, [queue, hold]);
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-  const phase = waiting ? "Waiting for room" : where || held ? "Waiting for your answer" : searching ? (searching.map ? "Looking on the map" : searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  const reading = scanning ? `Reading the scan, page ${Math.min(scanning.done + 1, scanning.total)} of ${scanning.total}` : null;
+  const phase = reading ? reading : waiting ? "Waiting for room" : where || held ? "Waiting for your answer" : searching ? (searching.map ? "Looking on the map" : searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
-  const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching ? phase : null;
+  const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching || reading ? phase : null;
   const shortPhase = phase;
   const stagedCount = staged.length;
   const asking = !!question;
@@ -2144,7 +2261,7 @@ export function AIPanel({
         )}
       >
         {pills && (
-          <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 max-h-48 overflow-hidden whitespace-pre-wrap break-words text-text">
+          <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words text-text">
             {mentionParts(instruction, mentions).map((p, i) =>
               p.file ? (
                 // The pill's padding is drawn as a shadow, so the letters stay exactly where the text box has them.
@@ -2375,7 +2492,12 @@ export function AIPanel({
         goesTo={`${status?.model ?? "the model"}${status?.baseUrl ? ` at ${status.baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : status?.provider ? ` (${status.provider})` : ""}`}
         onRemoveFile={(id) => detach(withoutFile(refIds, refInfos, id), { file: id })}
         onRemoveFolder={(id) => detach(refIds.filter((x) => x !== id), { folder: id })}
-        onClear={() => setRefIds([])}
+        onClear={() => {
+          dropScans(refInfo);
+          setRefIds([]);
+        }}
+        reading={scans.split(" ")}
+        onRead={readRest}
       />
       {!page && mode === "agent" && (
         <div className="mt-1.5 space-y-1 px-2 text-xs text-muted empty:hidden">
@@ -2476,7 +2598,7 @@ export function AIPanel({
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held || scanning ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
                 </div>
               )}
               {mode === "agent" && !reopened && <AddedMessages items={added} running={running} />}
@@ -2490,12 +2612,26 @@ export function AIPanel({
               {lead ? <LeadVideo key={`lead-${runId}`} media={media} /> : !map && media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
               {found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
               {mode === "agent" && running && !output && !held && !where && (
-                <AnswerComing key={`coming-${runId}`} label={searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
+                <AnswerComing key={`coming-${runId}`} label={reading ? `${reading}${scanning?.left ? `, ${aboutTime(scanning.left)}` : ""}` : searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
+              )}
+              {scanning && (
+                <div className="gs-rise flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted">
+                  <Button size="sm" variant="secondary" onClick={() => (enoughScans.current = true)}>
+                    {scanning.done ? `Answer from the ${plural(scanning.done, "page")} read so far` : "Answer without the scan"}
+                  </Button>
+                  <span>Each page is read once. Reading goes on when you close this.</span>
+                </div>
               )}
               {output && (
                 <div className="gs-rise">
                   <StreamedMarkdown lively text={output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
                 </div>
+              )}
+              {/* The app says this itself: a model does not always. */}
+              {!running && output && !reopened && fromScan && (
+                <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
+                  <ScanText size={13} className="shrink-0" /> This answer uses text read from a scan. Check important names and numbers against the page.
+                </p>
               )}
               {/* Something to do starts with the video, and a place with its map; the photos and the other videos follow the answer. */}
               {!running && output && (lead || map) && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}

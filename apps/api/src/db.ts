@@ -257,6 +257,17 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     alter table ai_jobs add column cleared_at timestamptz;
     update ai_jobs set seen_at = now() where status in ('done', 'failed', 'stopped')`,
   },
+  {
+    // What the AI model read on the pages of scanned PDFs, by the stored file, which never changes.
+    id: "011_scan_pages",
+    sql: `create table scan_pages (
+      blob_key text not null,
+      page integer not null,
+      text text not null,
+      read_at timestamptz not null default now(),
+      primary key (blob_key, page)
+    )`,
+  },
 ];
 
 export let db: Db;

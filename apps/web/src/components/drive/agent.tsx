@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type User } from "@gleamsuite/core";
+import { PDF_CELLS, PDF_TROUBLE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User } from "@gleamsuite/core";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/formula";
 import { handoffText, type Handoff } from "@/lib/handoff";
 import { api } from "@/lib/api";
@@ -592,7 +592,7 @@ export function createDriveAgent(opts: {
   /** Shows a file or folder to the user. */
   onOpen: (item: TreeItem) => void;
   /** The text inside files, by id. */
-  readText: (ids: string[]) => Promise<{ id: string; readable: boolean; text: string; truncated: boolean }[]>;
+  readText: (ids: string[], about?: string, untilRead?: (files: string[]) => Promise<void>) => Promise<FileRead[]>;
   /** Ids of the user's files whose name or contents match the words. */
   search: (text: string) => Promise<string[]>;
 }): AgentConfig {
@@ -613,7 +613,7 @@ export function createDriveAgent(opts: {
   return {
     alwaysReview: true,
     getInput: () => ({ context: listing }),
-    read: async (call) => {
+    read: async (call, request = "", untilRead) => {
       if (call.name === "set_wallpaper") return setWallpaperFrom(call.arguments, numbered);
       if (call.name === "open_item") {
         const i = Number(call.arguments.item);
@@ -627,8 +627,11 @@ export function createDriveAgent(opts: {
         if (!text) return fail("text is empty.");
         const hits = new Set(await opts.search(text));
         const found = numbered.map((item, n) => ({ item, n: n + 1 })).filter((x) => hits.has(x.item.id));
-        if (!found.length) return `None of the listed items has "${text}" in its name or contents.`;
-        return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${base.pathOf(x.item.id)}`).join("\n")}`;
+        // Uploads are found by name only, and the model must not take that for an answer about what is in them.
+        const unseen = numbered.flatMap((item, n) => (/\.pdf$/i.test(item.name) && !hits.has(item.id) ? [`#${n + 1}`] : []));
+        const note = unseen.length ? `\nPDFs are found by their names only. Read them with read_items and about to know whether they mention it: ${unseen.slice(0, 40).join(", ")}${unseen.length > 40 ? " and more" : ""}.` : "";
+        if (!found.length) return `None of the listed items has "${text}" in its name${unseen.length ? ", and no document, spreadsheet or presentation has it in its contents" : " or contents"}.${note}`;
+        return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${base.pathOf(x.item.id)}`).join("\n")}${note}`;
       }
       if (call.name === "read_items") {
         const raw = Array.isArray(call.arguments.items) ? call.arguments.items : [call.arguments.items];
@@ -636,7 +639,9 @@ export function createDriveAgent(opts: {
         if (!picked.length || picked.some((i) => !Number.isInteger(i) || !numbered[i - 1])) return fail(`items must be numbers from 1 to ${numbered.length}.`);
         if (picked.length > 5) return fail("Read at most 5 files in one call.");
         const files = picked.map((i) => numbered[i - 1]!);
-        const read = await opts.readText(files.filter((f) => f.kind !== "folder").map((f) => f.id)).catch((err: unknown) => (err instanceof Error ? err.message : "The files could not be read."));
+        // The parts of a long PDF are picked by what the model looks for, or else by what the user asked.
+        const about = (String(call.arguments.about ?? "").trim() || request.trim()).slice(0, 500);
+        const read = await opts.readText(files.filter((f) => f.kind !== "folder").map((f) => f.id), about, untilRead).catch((err: unknown) => (err instanceof Error ? err.message : "The files could not be read."));
         // The admin can keep file contents away from outside AI services; the model is told, so it can say so.
         if (typeof read === "string") return fail(`${read} Work from names and kinds, or tell the user with cannot_do.`);
         const texts = new Map(read.map((t) => [t.id, t]));
@@ -645,11 +650,14 @@ export function createDriveAgent(opts: {
             const t = texts.get(f.id);
             const head = `#${picked[n]} ${base.pathOf(f.id)}`;
             if (f.kind === "folder") return `${head}: a folder; read the files inside it instead.`;
-            if (!t?.readable) return `${head}: this kind of file cannot be read (only documents, spreadsheets, presentations and plain text can).`;
+            if (t?.why) return `${head}: could not be read: ${PDF_TROUBLE[t.why]}${t.scan?.problem ? `. Reading the pages stopped: ${SCAN_PROBLEM[t.scan.problem]}` : t.scan ? "; they are not read yet" : ""}. No other tool can read it either; tell the user so if the request needs it.`;
+            if (!t?.readable) return `${head}: this kind of file cannot be read (only documents, spreadsheets, presentations, PDFs and plain text can).`;
             if (!t.text.trim()) return `${head}: empty.`;
             // A file cannot close its own block and pose as something else.
             const safe = t.text.replace(/<\/?file_content\b/gi, "<\u200bfile_content");
-            return `${head}${t.truncated ? " (only the first part)" : ""}:\n<file_content>\n${safe}\n</file_content>`;
+            const parts = !t.truncated ? "" : t.pages ? "its opening and the parts that fit what you look for; ask again with other words in about for other parts" : "only the first part";
+            const note = [t.pages ? `a PDF of ${t.pages} ${t.pages === 1 ? "page" : "pages"}` : "", parts, t.pages && t.text.includes(" | ") ? PDF_CELLS : "", t.scan?.done ? `scanned pages, ${SCAN_CARE}: say so when a name, number or amount from it matters, with the page to check` : "", t.unread ? `pages ${t.unread} have no text: pictures or scans that were not read, or empty pages` : ""].filter(Boolean).join("; ");
+            return `${head}${note ? ` (${note})` : ""}:\n<file_content>\n${safe}\n</file_content>`;
           })
           .join("\n\n");
       }

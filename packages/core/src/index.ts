@@ -8,6 +8,8 @@ export * from "./places";
 export * from "./additions";
 export * from "./ai-jobs";
 export * from "./search-privacy";
+export * from "./pdf-text";
+export * from "./scans";
 export * from "./csv";
 export * from "./theme";
 export * from "./wallpaper";

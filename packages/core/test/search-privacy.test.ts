@@ -36,4 +36,11 @@ describe("searches that would carry file details", () => {
   it("passes over short numbers, years and table cells", () => {
     expect(searchLeaks("71 degrees in 2026 on Monday", SHEET + "\n2026", "")).toEqual([]);
   });
+
+  it("does not take a long file's everyday words for names, but keeps the names", () => {
+    const body = "The deduction for this year is set by the law, and a deduction of last year may be carried over by Mark Hollis. ".repeat(12);
+    const file = `Chapter on the Deduction in a Year\n${body}\nPlease mark the box. You may mark it twice.`;
+    expect(searchLeaks("deduction rules each year", file, "")).toEqual([]);
+    expect(searchLeaks("Mark Hollis tax adviser", file, "")).toEqual(["Mark", "Hollis"]);
+  });
 });

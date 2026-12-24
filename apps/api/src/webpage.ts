@@ -4,6 +4,8 @@ import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import type { Readable } from "node:stream";
+import { PDF_CELLS, pdfExcerpt } from "@gleamsuite/core";
+import { readPdf } from "./pdf";
 
 /*
  * Reading a web page for the assistant's research. The server only ever opens public addresses: every name is
@@ -12,6 +14,9 @@ import type { Readable } from "node:stream";
  */
 
 const TIMEOUT_MS = 6000;
+/** A PDF is larger than a page and takes longer; it is only waited for this long once its download has begun. */
+const PDF_TIMEOUT_MS = 14_000;
+const PDF_MAX_BYTES = 25 * 1024 * 1024;
 /** Raw page size read at most, after decompression; the rest of a long page is not needed. */
 const MAX_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
@@ -70,25 +75,41 @@ function allowed(raw: string, base?: URL): URL | null {
 interface Fetched {
   status: number;
   type: string;
+  pdf: boolean;
   location: string | null;
   /** Empty when the answer was a redirect, an error or a type that was not asked for. */
   body: Buffer;
 }
 
-interface Want {
-  accept: string;
-  /** The content types worth reading; anything else is left unread. */
-  types: RegExp;
+interface Limits {
   maxBytes: number;
   /** Over the cap: keep what came (a page's first part is useful) or give up (half a picture is not). */
   keepPartial: boolean;
 }
+interface Want extends Limits {
+  accept: string;
+  /** The content types worth reading; anything else is left unread. */
+  types: RegExp;
+  /** Other limits when the answer turns out to be a PDF, and more time for it. */
+  pdf?: Limits & { timeoutMs: number };
+}
 
-const PAGE: Want = { accept: "text/html,application/xhtml+xml,text/plain;q=0.9", types: /text\/html|application\/xhtml|text\/plain/, maxBytes: MAX_BYTES, keepPartial: true };
+const PAGE: Want = {
+  accept: "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9",
+  types: /text\/html|application\/xhtml|text\/plain/,
+  maxBytes: MAX_BYTES,
+  keepPartial: true,
+  pdf: { maxBytes: PDF_MAX_BYTES, keepPartial: false, timeoutMs: PDF_TIMEOUT_MS },
+};
+
+/** Whether an answer is a PDF. Some sites send one as "any file", and then its address says so. */
+export const isPdf = (type: string, url: URL, disposition = ""): boolean =>
+  /application\/(x-)?pdf/.test(type) || (/^(application|binary)\/(octet-stream|force-download|download|x-download)|^$/.test(type.split(";")[0]!.trim()) && (/\.pdf$/i.test(url.pathname) || /\.pdf\b/i.test(disposition)));
 
 class TooLarge extends Error {}
 
-function request(u: URL, signal: AbortSignal, want: Want): Promise<Fetched> {
+/** `more` gives an answer that is worth waiting for more time. */
+function request(u: URL, signal: AbortSignal, want: Want, more: (ms: number) => void): Promise<Fetched> {
   return new Promise((resolve, reject) => {
     const lib = u.protocol === "https:" ? https : http;
     const req = lib.request(
@@ -108,10 +129,18 @@ function request(u: URL, signal: AbortSignal, want: Want): Promise<Fetched> {
         const status = res.statusCode ?? 0;
         const type = String(res.headers["content-type"] ?? "").toLowerCase();
         const location = typeof res.headers.location === "string" ? res.headers.location : null;
-        if ((status >= 300 && status < 400) || status >= 400 || !want.types.test(type)) {
-          res.resume();
-          return resolve({ status, type, location, body: Buffer.alloc(0) });
+        const pdf = !!want.pdf && isPdf(type, u, String(res.headers["content-disposition"] ?? ""));
+        if ((status >= 300 && status < 400) || status >= 400 || !(pdf || want.types.test(type))) {
+          // Not worth its bytes, which may be many.
+          res.destroy();
+          return resolve({ status, type, pdf, location, body: Buffer.alloc(0) });
         }
+        const limits: Limits = pdf ? want.pdf! : want;
+        if (!limits.keepPartial && Number(res.headers["content-length"] ?? 0) > limits.maxBytes) {
+          req.destroy();
+          return reject(new TooLarge("too large"));
+        }
+        if (pdf) more(want.pdf!.timeoutMs);
         const encoding = String(res.headers["content-encoding"] ?? "").toLowerCase();
         let stream: Readable = res;
         if (encoding === "gzip" || encoding === "x-gzip") stream = res.pipe(createGunzip());
@@ -121,14 +150,14 @@ function request(u: URL, signal: AbortSignal, want: Want): Promise<Fetched> {
         let size = 0;
         stream.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > want.maxBytes) {
+          if (size > limits.maxBytes) {
             req.destroy();
-            if (!want.keepPartial) {
+            if (!limits.keepPartial) {
               done = true;
               return reject(new TooLarge("too large"));
             }
             // Enough of the page: keep what came and stop reading.
-            parts.push(chunk.subarray(0, chunk.length - (size - want.maxBytes)));
+            parts.push(chunk.subarray(0, chunk.length - (size - limits.maxBytes)));
             return finish();
           }
           parts.push(chunk);
@@ -137,10 +166,10 @@ function request(u: URL, signal: AbortSignal, want: Want): Promise<Fetched> {
         const finish = () => {
           if (done) return;
           done = true;
-          resolve({ status, type, location, body: Buffer.concat(parts) });
+          resolve({ status, type, pdf, location, body: Buffer.concat(parts) });
         };
         stream.on("end", finish);
-        stream.on("error", (err) => (parts.length ? finish() : reject(err)));
+        stream.on("error", (err) => (parts.length && limits.keepPartial ? finish() : reject(err)));
       },
     );
     req.on("error", reject);
@@ -204,32 +233,52 @@ export function pageText(html: string, cap: number): string {
 async function open(raw: string, want: Want, timeoutMs: number): Promise<Fetched> {
   let u = allowed(raw);
   if (!u) throw new Error("not a public web address");
-  const signal = AbortSignal.timeout(timeoutMs);
-  for (let hop = 0; ; hop++) {
-    let res: Fetched;
-    try {
-      res = await request(u, signal, want);
-    } catch (err) {
-      if (err instanceof Refused) throw new Error("it points at an address that is not public", { cause: err });
-      if (err instanceof TooLarge) throw new Error("it is too large", { cause: err });
-      throw new Error((err as Error).name === "TimeoutError" || (err as Error).name === "AbortError" ? "the page took too long" : "the page could not be reached", { cause: err });
+  const stop = new AbortController();
+  let timer = setTimeout(() => stop.abort(), timeoutMs);
+  const more = (ms: number) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => stop.abort(), ms);
+  };
+  try {
+    for (let hop = 0; ; hop++) {
+      let res: Fetched;
+      try {
+        res = await request(u, stop.signal, want, more);
+      } catch (err) {
+        if (err instanceof Refused) throw new Error("it points at an address that is not public", { cause: err });
+        if (err instanceof TooLarge) throw new Error("it is too large", { cause: err });
+        throw new Error(stop.signal.aborted ? "the page took too long" : "the page could not be reached", { cause: err });
+      }
+      if (res.status >= 300 && res.status < 400 && res.location) {
+        if (hop >= MAX_REDIRECTS) throw new Error("too many redirects");
+        const next = allowed(res.location, u);
+        if (!next) throw new Error("it redirects to an address that is not public");
+        u = next;
+        continue;
+      }
+      if (res.status >= 400) throw new Error(`the site answered ${res.status}`);
+      return res;
     }
-    if (res.status >= 300 && res.status < 400 && res.location) {
-      if (hop >= MAX_REDIRECTS) throw new Error("too many redirects");
-      const next = allowed(res.location, u);
-      if (!next) throw new Error("it redirects to an address that is not public");
-      u = next;
-      continue;
-    }
-    if (res.status >= 400) throw new Error(`the site answered ${res.status}`);
-    return res;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/** Opens a public web page and returns its readable text, or throws with a short reason for the model. */
-export async function readPage(raw: string, cap: number): Promise<string> {
+/**
+ * Opens a public web page or PDF and returns its readable text, or throws with a short reason for the model. Of a long
+ * PDF come its opening and the parts that have the most to do with `about`, each with its page.
+ */
+export async function readPage(raw: string, cap: number, about = ""): Promise<string> {
   const res = await open(raw, PAGE, TIMEOUT_MS);
-  if (!res.body.length) throw new Error("it is not a web page (a PDF or other file)");
+  if (!res.body.length) throw new Error("it is a file of a kind that cannot be read, not a web page");
+  if (res.pdf) {
+    const pdf = await readPdf(res.body, PDF_TIMEOUT_MS);
+    const { text, cut } = pdfExcerpt(pdf, cap, about);
+    // Results are wrapped in tags for the model; the text of a file must not be able to close them.
+    const parts = cut ? " Only its opening and the parts that fit the search are given." : "";
+    const cite = pdf.total > 1 ? " [page 2] marks where a page begins; to cite one, name the page and add #page=2 to the address in the link." : "";
+    return `(A PDF of ${pdf.total} ${pdf.total === 1 ? "page" : "pages"}.${parts}${text.includes(" | ") ? ` In it, ${PDF_CELLS}.` : ""}${cite})\n${text.replace(/<\/?web_results/gi, "")}`;
+  }
   const charset = /charset=([\w-]+)/.exec(res.type)?.[1] ?? "utf-8";
   let html: string;
   try {

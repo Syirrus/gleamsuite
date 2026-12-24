@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.8.1
+
+The assistant reads PDFs, scanned ones too.
+
+- PDFs in Drive, attached to a request or found on the web are read with their tables and page numbers. Of a long one the assistant takes the opening and the pages that fit the question, and a source in My Search can open the PDF at the right page.
+- Scanned PDFs in Drive, which are pictures of pages, are read by your AI model, if it can see images. That takes some 15 to 60 seconds a page with a model on your own computer. You see how far it is, can have an answer from the pages read so far, and each page is read only once. Up to 150 scanned pages a file.
+- A letter or digit read from a scan can be wrong, rare names most of all. Answers that use a scan say so.
+- Scans on the web, photos of papers attached as a file, and Office uploads are not read yet.
+- "Open as document" on a PDF keeps columns in order, joins words split at the end of a line and keeps paragraphs that run over a page whole. For a scan it points to the assistant.
+- The assistant's text box grows with what you write. A long file name mentioned with @ ran behind the buttons in a narrow panel.
+- Everyday words in a long attached file no longer count as private names when the assistant searches the web.
+
 ## 0.8.0
 
 My Search shows videos, places and routes, answers can appear in nine ways, and the website shows what is new.

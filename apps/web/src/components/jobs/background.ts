@@ -48,7 +48,7 @@ async function build(collab: Collab): Promise<{ agent: AgentConfig; close: () =>
       extensions: docExtensions(collab, { mode: { current: { enabled: false, author: collab.user.name } }, caret: false }),
       editable: true,
     });
-    const agent = createDocAgent(collab.fileId, editor, () => collab.file.name, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) });
+    const agent = createDocAgent(collab, editor, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) });
     return { agent, close: () => editor.destroy() };
   }
   if (kind === "sheet") {

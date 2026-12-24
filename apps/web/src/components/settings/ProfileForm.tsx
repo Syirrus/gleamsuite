@@ -25,7 +25,7 @@ export function ProfileForm({ user }: { user: User }) {
 
   return (
     <div className="space-y-8">
-      <form
+      <form method="post"
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
@@ -43,7 +43,7 @@ export function ProfileForm({ user }: { user: User }) {
         </Button>
       </form>
 
-      <form
+      <form method="post"
         className="space-y-4 border-t border-border pt-6"
         onSubmit={(e) => {
           e.preventDefault();

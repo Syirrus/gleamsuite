@@ -1,7 +1,7 @@
 import type { Turn } from "@/components/editor/contextFit";
 
 /*
- * My Search's recent searches, kept in this browser only: never sent to the server, and cleared when the person
+ * Re:Search's recent searches, kept in this browser only: never sent to the server, and cleared when the person
  * signs out, so the next person on a shared computer does not see them.
  */
 

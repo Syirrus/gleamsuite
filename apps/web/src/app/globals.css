@@ -628,8 +628,16 @@ html[data-tasks-pill] .gs-above-pill {
 /* The tasks' pill sits in the bottom corner, above the bar of Drive's pages on a phone. Where the sidebar shows the
    list, on a wide screen, there is no pill. */
 .gs-pill-spot { bottom: 1rem; }
+.gs-pill-count { display: none; }
 @media (max-width: 767.98px) {
   html[data-tasks-sidebar] .gs-pill-spot { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  /* On My Search the tabs say what is going, and the button would cover the one that sends. */
+  html[data-search-page] .gs-tasks-pill:not([data-needs]) { display: none; }
+  /* One that needs you shows as a dot and a number, beside the line under the box instead of over it. */
+  html[data-search-page] .gs-pill-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html[data-search-page] .gs-pill-count { display: inline; }
+  /* The line keeps its height when there is nothing to say in it, as in a search opened again. */
+  html[data-search-page][data-tasks-pill] .gs-under-box { padding-right: 4rem; min-height: 1.75rem; }
   html[data-tasks-sidebar][data-tasks-pill] .gs-above-pill { bottom: 8.25rem; }
 }
 @media (min-width: 768px) {

@@ -6,7 +6,7 @@ import { TableKit } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { prosemirrorJSONToYXmlFragment } from "@tiptap/y-tiptap";
 import { DOC_FRAGMENT } from "@gleamsuite/core";
-import { markdownToHtml } from "./markdown";
+import { markdownToHtml } from "@gleamsuite/core";
 
 /** The parts of the Docs editor that Markdown can produce; the editor reads the result with its full set. */
 const EXTENSIONS = [StarterKit.configure({ undoRedo: false }), TaskList, TaskItem.configure({ nested: true }), TableKit];

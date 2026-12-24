@@ -41,7 +41,7 @@ function Preview({ wall }: { wall: Wallpaper }) {
   );
 }
 
-/** Choosing the wallpaper behind My Drive and My Search, its softness and its depth. */
+/** Choosing the wallpaper behind My Drive and Re:Search, its softness and its depth. */
 export function WallpaperForm({ initial, locked = false }: { initial: Wallpaper | undefined; /** An admin fixed the look for everyone. */ locked?: boolean }) {
   const toast = useToast();
   const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(initial));
@@ -121,7 +121,7 @@ export function WallpaperForm({ initial, locked = false }: { initial: Wallpaper 
         <h2 id="wallpaper-heading" className="text-sm font-medium">
           Wallpaper
         </h2>
-        <p className="mt-1 text-sm text-muted">A picture behind My Drive and My Search, softened so it never gets in the way. Only you see it, on every device you sign in on.</p>
+        <p className="mt-1 text-sm text-muted">A picture behind My Drive and Re:Search, softened so it never gets in the way. Only you see it, on every device you sign in on.</p>
       </div>
 
       <Preview wall={wall} />

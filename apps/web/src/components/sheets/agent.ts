@@ -765,6 +765,7 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
   /** What a proposed formula would show, by tab, cell and formula. Filled in as formulas are proposed. */
   const trials = new Map<string, string>();
   return {
+    changes: () => ({ fileId: store.collab.fileId, kind: "sheet", doc: store.doc, here: { tab: store.activeSheet } }),
     getInput: () => {
       sheetId = store.activeSheet;
       const input = getInput();

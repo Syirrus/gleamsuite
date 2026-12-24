@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Folder, Paperclip, X } from "lucide-react";
+import { BookOpenText, Folder, Paperclip, X } from "lucide-react";
 import { fileHref, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type FileMeta, type PdfTrouble, type ScanProblem } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 import { shortTime } from "@/lib/scans";
@@ -63,8 +63,11 @@ function Chip({ icon, name, href, note, more, label, title, onRemove }: { more?:
  * its own ✕ takes off all of them, a file's ✕ only that file.
  */
 export function AttachedFiles({
-  refs, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onClear,
+  refs, research, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onRemoveResearch, onClear,
 }: {
+  /** Saved research that goes along. */
+  research: { id: string; title: string; sources: number }[];
+  onRemoveResearch: (id: string) => void;
   refs: AIReferences;
   /** The model their text is sent to. */
   goesTo: string;
@@ -76,7 +79,7 @@ export function AttachedFiles({
   onRemoveFolder: (id: string) => void;
   onClear: () => void;
 }) {
-  if (!refs.files.length && !refs.folders.length) return null;
+  if (!refs.files.length && !refs.folders.length && !research.length) return null;
   const chips = (files: AIReferenceInfo[], inside?: boolean) =>
     files.length > 0 && (
       <ul className={cn("flex min-w-0 flex-wrap gap-1.5", inside && "ml-3 mt-1.5 border-l border-border pl-3")}>
@@ -104,6 +107,23 @@ export function AttachedFiles({
     );
   return (
     <div className="mt-2 space-y-1.5 px-2 text-xs text-muted">
+      {research.length > 0 && (
+        <ul className="flex min-w-0 flex-wrap gap-1.5">
+          {research.map((r) => (
+            <li key={r.id} className="flex min-w-0 max-w-full">
+              <Chip
+                icon={<BookOpenText size={11} className="shrink-0 text-accent" />}
+                name={r.title}
+                href={`/research/${r.id}`}
+                note={`research, ${plural(r.sources, "source")}`}
+                label={`Remove the research ${r.title}`}
+                title="Do not use this research here"
+                onRemove={() => onRemoveResearch(r.id)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       {refs.folders.map((folder) => (
         <div key={folder.id}>
           <div className="flex">
@@ -122,9 +142,9 @@ export function AttachedFiles({
       ))}
       {chips(refs.files.filter((f) => !refs.folders.some((folder) => folder.id === f.folderId)))}
       <p>
-        {refs.files.length > 0 && `Their text goes to ${goesTo} with each request. `}
+        {refs.files.length > 0 ? `Their text goes to ${goesTo} with each request. ` : research.length > 0 && `The parts of it that fit a request go to ${goesTo}. `}
         {refs.files.some((f) => f.scan?.done && f.words > 0) && "Text from a scan can have a wrong letter or digit. "}
-        {refs.files.length + refs.folders.length > 1 && (
+        {refs.files.length + refs.folders.length + research.length > 1 && (
           <button type="button" onClick={onClear} className="text-text underline underline-offset-2 hover:text-accent">
             Remove all
           </button>

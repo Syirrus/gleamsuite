@@ -4,6 +4,7 @@ import {
   LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
   mergeTable, newId, ownLooks, pointsFrom, rewrite, shapeFields, shapeLabel, spansIn, splitTable, styleBox, styleWords, tableOf, tableRange, tableSpans, textOf, toMarkdown, withEnds, withParas,
   type AIToolCall, type LineEnd, type LineJoin, type ListKind, type MasterSlide, type ShapeChoice, type Side, type SlideElement, type SlideLayout, type SlideLine, type SlideTable, type TableRange, type TextPara, type TextStyle, type VAlign,
+  fingerprint,
 } from "@gleamsuite/core";
 import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
@@ -34,7 +35,7 @@ import {
   setSlideField,
   slidesArray,
   type SlideData,
-  isTransition, setTransition, applyLayout,
+  isTransition, setTransition, applyLayout, isStarter,
 } from "./model";
 import { SlideAgentPreview, type SlideChange } from "./AgentPreview";
 import { diagramElements, type Diagram } from "./diagram";
@@ -214,7 +215,7 @@ const ON_NEW_SLIDES = `${ADDERS.slice(0, -1).join(", ")} and ${ADDERS.at(-1)!}`;
 function slideAt(base: Base, value: unknown, what = "slide"): { slide: SlideData; n: number } {
   const n = Number(value);
   if (Number.isInteger(n) && n > base.slides.length) {
-    fail(`The deck as given has slides 1 to ${base.slides.length}. On a slide added in this run only ${ON_NEW_SLIDES} work; its text, layout and notes belong in its add_slide call.`);
+    fail(`The deck as given has slides 1 to ${base.slides.length}. On a slide added in this run only ${ON_NEW_SLIDES} work; its text, layout and notes belong in its add_slide call. A slide that is not needed can go with delete_slide.`);
   }
   if (!Number.isInteger(n) || n < 1 || n > base.slides.length) fail(`${what} must be a slide number from 1 to ${base.slides.length}.`);
   return { slide: base.slides[n - 1]!, n };
@@ -391,6 +392,27 @@ function clearCovered(doc: Y.Doc, slide: SlideData, box: { x: number; y: number;
     return across > 0 && down > 0;
   });
   removeElements(doc, slide.id, covered.map((e) => e.id));
+}
+
+/** The text for a new slide's body. Models that miss the name of the field mean the same by these. */
+const bodyOf = (a: Record<string, unknown>): unknown => {
+  const given = [a.body, a.content, a.text, a.bullets, a.points].find((v) => (Array.isArray(v) ? v.length : typeof v === "string" && v.trim()));
+  return Array.isArray(given) ? given.map((v) => (/^\s*(?:[-*•]|\d+[.)])\s/.test(String(v)) ? String(v) : `- ${String(v)}`)).join("\n") : (given ?? a.body);
+};
+const filled = (v: unknown) => typeof v === "string" && !!v.trim();
+
+/** A slide to be added that has a place for text and is given none. */
+const withoutText = (call: AIToolCall) =>
+  call.name === "add_slide" && ["title-content", "two-column"].includes(String(call.arguments.layout)) && !filled(bodyOf(call.arguments)) && !filled(call.arguments.body_right);
+
+/** Text given for a box the layout does not have would be lost without a word. */
+function checkPlaces(a: Record<string, unknown>) {
+  const layout = String(a.layout);
+  const body = filled(bodyOf(a));
+  if (filled(a.subtitle) && layout !== "title") fail(`Only the title layout has a subtitle, so this text would be lost: ${quote(String(a.subtitle))}. ${layout === "section" ? 'Use "title-content" and put it in body.' : "Put it in body."}`);
+  if (body && layout === "title") fail('The title layout has only a title and a subtitle, so the text in body would be lost. Use "title-content" for a slide with points, or put one short line in subtitle.');
+  if (body && layout === "section") fail('The section layout has only a title, so the text in body would be lost. Use "title-content" for a slide with text.');
+  if (filled(a.body_right) && layout !== "two-column") fail('Only the two-column layout has a right column, so the text in body_right would be lost. Use "two-column", or put all of it in body.');
 }
 
 /** Which slide added in this run a drawing is for, counted from 1, or 0 when it is for a slide the deck has. */
@@ -636,7 +658,7 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const layout = a.layout as SlideLayout;
       const title = optionalText(a.title, "title");
       const subtitle = optionalText(a.subtitle, "subtitle");
-      const bodies = [optionalText(a.body, "body"), optionalText(a.body_right, "body_right")];
+      const bodies = [optionalText(bodyOf(a), "body"), optionalText(a.body_right, "body_right")];
       const notes = optionalText(a.notes, "notes") ?? "";
       if (layout === "blank" && (title || bodies[0])) fail('The blank layout has no text boxes. Use "title-content" for a slide with a title and text.');
       let anchor: string;
@@ -648,7 +670,7 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
         [anchor, where] = [at.slide.id, `after slide ${at.n}`];
       }
       return {
-        summary: `Add a ${layout} slide ${where}${title ? `: ${quote(words(title))}` : ""}`,
+        summary: `Add a ${layout} slide ${where}${title ? `: ${quote(words(title))}` : ""}${withoutText(call) ? ", without text" : ""}`,
         needs: anchor === "end" || anchor === "start" ? [] : [{ slide: anchor }],
         run: (doc, inserted) => {
           let body = 0;
@@ -1193,8 +1215,18 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       };
     }
     case "delete_slide": {
+      const added = newSlide(base, a);
+      if (added) {
+        return {
+          summary: `Delete slide ${base.slides.length + added}, added in this request`,
+          needs: [],
+          run: (doc, inserted) => {
+            const id = inserted.get(`new ${added}`);
+            if (id && slidesArray(doc).length > 1) deleteSlide(doc, id);
+          },
+        };
+      }
       const { slide, n } = slideAt(base, a.slide);
-      if (base.slides.length <= 1) fail("A deck keeps at least one slide, so the only slide cannot be deleted. Clear its content instead.");
       return {
         summary: `Delete slide ${n}`,
         needs: [{ slide: slide.id }],
@@ -1208,6 +1240,9 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       return fail(`Unknown tool "${call.name}".`);
   }
 }
+
+/** Slides are deleted last, so the slides that take the place of a deck's old ones, or go after one of them, are there first. */
+const inOrder = <T extends { name: string }>(calls: T[]): T[] => [...calls.filter((c) => c.name !== "delete_slide"), ...calls.filter((c) => c.name === "delete_slide")];
 
 /** Connects the editing assistant to a deck. `state` returns what the editor shows at the moment it is called. */
 export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideAgentState, onApplied: (newSlideId: string | null) => void): AgentConfig {
@@ -1223,14 +1258,27 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     const before = readSlides(copy);
     const inserted: Inserted = new Map();
     copy.transact(() => {
-      for (const call of calls) plan(base, call).run(copy, inserted);
+      for (const call of inOrder(calls)) plan(base, call).run(copy, inserted);
     });
     const after = readSlides(copy);
     copy.destroy();
     return { before, after };
   };
 
+  const mark = (b: Base) => fingerprint(b.slides.map((_, i) => slideBlock({ ...b, current: -1 }, i, Infinity)).join("\n\n"));
+
   return {
+    basis: () => mark(base),
+    resume: (basis) => {
+      const now = snapshot();
+      if (mark(now) !== basis) return false;
+      base = now;
+      return true;
+    },
+    changes: () => {
+      const s = state();
+      return { fileId, kind: "slides", doc, here: { slide: Math.max(0, s.slides.findIndex((x) => x.id === s.currentId)) + 1 } };
+    },
     getInput: () => {
       base = snapshot();
       const s = state();
@@ -1240,6 +1288,10 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
         "current slide": `${base.current + 1} of ${base.slides.length}`,
         theme: `background ${base.master.background}, title colour ${base.master.titleColor}, text colour ${base.master.bodyColor}, accent ${base.master.accent}`,
       };
+      const only = base.slides.length === 1 ? base.slides[0]! : null;
+      if (only && only.elements.length && only.elements.every((e) => e.role && isStarter(e.text))) {
+        meta["the deck so far"] = "new and empty. Slide 1 only has the words an empty slide starts with: write in it as your first slide, or add your slides and delete it";
+      }
       const selected = current?.elements.flatMap((el, i) => (s.selection.includes(el.id) ? [`e${i + 1}`] : [])) ?? [];
       if (selected.length) meta["selected on the current slide"] = selected.join(", ");
       const marked = current?.elements.find((el) => el.table && s.selection.length === 1 && s.selection[0] === el.id)?.table;
@@ -1256,6 +1308,24 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     validate: (calls) => {
       const added = calls.filter((c) => c.name === "add_slide").length;
       const last = calls.at(-1);
+      if (last?.name === "add_slide") checkPlaces(last.arguments);
+      if (last?.name === "delete_slide" && !newSlide(base, last.arguments)) {
+        const gone = new Set(calls.filter((c) => c.name === "delete_slide").map((c) => Number(c.arguments.slide)));
+        if (!added && base.slides.every((_, i) => gone.has(i + 1))) {
+          fail(`A deck keeps at least one slide. If new slides take its place, add them with add_slide first and then delete slide ${String(last.arguments.slide)}. Otherwise clear its text instead.`);
+        }
+      }
+      if (last && !["add_slide", "move_slide", "delete_slide"].includes(last.name) && calls.slice(0, -1).some((c) => ["set_layout", "delete_element", "delete_slide"].includes(c.name))) {
+        // An earlier step may take away what this one works on. Applied, it would do nothing and nobody would know.
+        const left = tryOut(calls.slice(0, -1)).after;
+        for (const need of plan(base, last).needs) {
+          const slide = left.find((s) => s.id === need.slide);
+          if (slide && (!need.element || slide.elements.some((e) => e.id === need.element))) continue;
+          const at = base.slides.findIndex((s) => s.id === need.slide);
+          const el = base.slides[at]?.elements.findIndex((e) => e.id === need.element) ?? -1;
+          fail(`An earlier step of this request removes ${slide ? `e${el + 1} from slide ${at + 1}` : `slide ${at + 1}`}, so this step would do nothing. ${slide ? "Put its text on the slide with add_element, or in another element." : "Work on another slide, or add a new one."}`);
+        }
+      }
       if (last?.name === "format_text") {
         // The words may be ones an earlier step of this request writes, so the element is looked up as that leaves it.
         const { slide, n } = slideAt(base, last.arguments.slide);
@@ -1299,14 +1369,57 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
         }
         return;
       }
-      if (!last || !ADDERS.includes(last.name) || newSlide(base, last.arguments) <= added) return;
+      if (!last || !(ADDERS.includes(last.name) || last.name === "delete_slide") || newSlide(base, last.arguments) <= added) return;
       const count = base.slides.length;
       fail(`There is no slide ${String(last.arguments.slide)}. The deck has slides 1 to ${count}${added ? `, and the ${added === 1 ? "slide" : "slides"} you added ${added === 1 ? "is" : "are"} ${Array.from({ length: added }, (_, i) => count + i + 1).join(", ")}` : "; call add_slide first to draw on a new one"}.`);
     },
     recorded: (calls) => {
-      if (calls.at(-1)?.name !== "add_slide") return "";
+      const last = calls.at(-1);
+      if (last?.name !== "add_slide") return "";
       const n = base.slides.length + calls.filter((c) => c.name === "add_slide").length;
-      return `This new slide is slide ${n} for ${ON_NEW_SLIDES}.`;
+      return `This new slide is slide ${n} for ${ON_NEW_SLIDES}.${withoutText(last) ? " It has no text yet, as body was empty. Unless a drawing, table or diagram goes on it, call add_slide again with the same title and its points in body: that fills this slide." : ""}`;
+    },
+    replaces: (calls) => {
+      const last = calls.at(-1);
+      if (last?.name !== "add_slide" || withoutText(last)) return -1;
+      const title = (c: AIToolCall) => words(String(c.arguments.title ?? "")).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      const gone = calls.filter((c) => c.name === "delete_slide").map((c) => newSlide(base, c.arguments));
+      let nth = 0;
+      return title(last) ? calls.slice(0, -1).findIndex((c) => c.name === "add_slide" && ++nth && !gone.includes(nth) && withoutText(c) && title(c) === title(last)) : -1;
+    },
+    gaps: (calls) => {
+      const { before, after } = tryOut(calls);
+      const bare: string[] = [];
+      const starters: string[] = [];
+      let added = 0;
+      // Asked only for another layout, an empty slide may stay empty.
+      const writes = calls.some((c) => c.name === "add_slide" || (c.name === "update_element" && filled(c.arguments.text)));
+      after.forEach((slide, i) => {
+        const was = before.find((s) => s.id === slide.id);
+        if (!was) added++;
+        const title = slide.elements.find((e) => e.role === "title")?.text?.trim();
+        const name = `slide ${i + 1}${title ? ` (${quote(title)})` : ""}`;
+        if (!was && (slide.layout === "title-content" || slide.layout === "two-column") && slide.elements.every((e) => e.role && (e.role === "title" || !e.text?.trim()))) bare.push(name);
+        // A box the changes brought in and left as it comes.
+        if (writes && was && slide.elements.some((e) => e.role && isStarter(e.text) && JSON.stringify(was.elements.find((w) => w.id === e.id)?.text) !== JSON.stringify(e.text))) starters.push(name);
+      });
+      // A new deck's own first slide, forgotten while others were added.
+      const first = after.find((s) => s.id === before[0]?.id);
+      if (before.length === 1 && added > 1 && first?.elements.length && first.elements.every((e) => e.role && isStarter(e.text))) starters.push(`slide ${after.indexOf(first) + 1}`);
+      if (!bare.length && !starters.length) return null;
+      const many = (list: string[], one: string, more: string) => `${list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)!}` : list[0]!} ${list.length === 1 ? one : more}`;
+      const start = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+      const what = [
+        ...(bare.length ? [start(many(bare, "has only a title", "have only a title each"))] : []),
+        ...(starters.length ? [start(many(starters, "still shows the words an empty slide starts with", "still show the words an empty slide starts with"))] : []),
+      ].join(". ");
+      return {
+        model: `Your proposed changes are not finished. ${what}.${
+          bare.length ? " Text only in the speaker notes is not on the slide. Call add_slide again for each of these, with the same title and layout and its points in body: that fills the slide you already proposed and adds no other." : ""
+        }${starters.length ? " Write the text of its boxes with update_element, or delete the slide if it is not needed and others are there." : ""} Do all of it now, in one turn.`,
+        user: `${what}.`,
+        did: "Found slides without text and went on",
+      };
     },
     read: (call) => {
       if (call.name === "read_drawing") {
@@ -1339,7 +1452,7 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     },
     apply: async (calls) => {
       const source = hasDrawing(calls) ? await saveDrawings(fileId, calls) : unsaved;
-      const steps = calls.map((call) => plan(base, call, source));
+      const steps = inOrder(calls).map((call) => plan(base, call, source));
       const now = readSlides(doc);
       for (const step of steps) {
         for (const need of step.needs) {

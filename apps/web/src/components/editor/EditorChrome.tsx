@@ -8,6 +8,7 @@ import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } 
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { watchChanges, type Logged } from "@/lib/changeLog";
 import { usePeers, type Collab, type CollabState } from "@/lib/collab";
 import { ShareDialog } from "./ShareDialog";
 import { DictateButton, type FindPlace } from "./DictationMark";
@@ -16,7 +17,8 @@ import { VersionHistory } from "./VersionHistory";
 import { LostEditsDialog, SaveStatusLabel } from "./UnsentEdits";
 import { usePanelPresence } from "./usePanelPresence";
 import { withFileTools } from "./fileTools";
-import { AIPanel } from "./AIPanel";
+import { AIPanel, type Seed } from "./AIPanel";
+import { FromResearch } from "./FromResearch";
 import { AssistantBadge, useJobs } from "@/components/jobs/JobsHost";
 import { takeHandoff } from "@/lib/handoff";
 
@@ -69,6 +71,13 @@ export interface AgentConfig {
   validate?: (calls: AIToolCall[]) => void;
   /** Something the model needs to know about the step just recorded, the last of these, such as a new slide's number. */
   recorded?: (calls: AIToolCall[]) => string;
+  /** Which earlier step the last of these takes the place of, such as a slide that was still without text; -1 for none. */
+  replaces?: (calls: AIToolCall[]) => number;
+  /**
+   * What the proposed edits leave unfinished, told by rule and not by the model: `model` is what it is told once
+   * before it may finish, `user` what the person reads if it is still so in the end, `did` the step in the activity.
+   */
+  gaps?: (calls: AIToolCall[]) => { model: string; user: string; did: string } | null;
   /**
    * The file as it would be with the proposed edits applied, without changing it.
    * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
@@ -79,6 +88,13 @@ export interface AgentConfig {
    * for a spreadsheet, what its new formulas would show.
    */
   check?: (calls: AIToolCall[]) => Promise<string | null>;
+  /**
+   * A mark of the file as the assistant last read it, for editors whose steps count slides or paragraphs. It is kept
+   * with changes that wait: the page may be loaded anew, or the file opened, before they are applied.
+   */
+  basis?: () => string;
+  /** Goes by the file as it is now. False, and nothing changes, when it is no longer the one with this mark. */
+  resume?: (basis: string) => boolean;
   /** Pictures of what the user is looking at, for models that accept images. Data URLs. */
   getImages?: () => Promise<string[]>;
   /** Label of the switch that turns the pictures on or off. */
@@ -88,6 +104,10 @@ export interface AgentConfig {
    * closed, waits here for that copy to open; the assistant calls it before it reads or changes anything.
    */
   ready?: () => Promise<void>;
+  /** What the assistant works on and where the person is in it, for the log of what was changed. */
+  changes?: () => Logged;
+  /** All of the file's text, where the outline shortens it. */
+  wholeText?: () => string;
 }
 
 export interface EditorChromeProps {
@@ -98,6 +118,8 @@ export interface EditorChromeProps {
   besideAssistant?: React.ReactNode;
   /** Where spoken words go when the cursor is nowhere. Without it the file cannot be dictated into. */
   dictate?: FindPlace;
+  /** The file's text as Markdown, for checking it against the research it came from. Without it, its plain text is read. */
+  factText?: () => string | Promise<string>;
   /** Formatting toolbar under the title row. */
   toolbar?: React.ReactNode;
   comments?: CommentsConfig;
@@ -133,7 +155,7 @@ function useBranding(): Branding {
  * Frame shared by Docs, Sheets and Slides: logo, editable title, presence,
  * sharing, comments, version history and the AI panel.
  */
-export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar, comments, ai, children, email }: EditorChromeProps) {
+export function EditorChrome({ state, actions, besideAssistant, dictate, factText, toolbar, comments, ai, children, email }: EditorChromeProps) {
   const mailEnabled = useMailEnabled();
   const [emailOpen, setEmailOpen] = React.useState(false);
   const { collab, synced, connected, error, recovered, lost } = state;
@@ -144,11 +166,13 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar
   const aiDock = usePanelPresence(panel === "ai");
   const commentsDock = usePanelPresence(panel === "comments");
   /** A request another part of the editor hands to the assistant, which opens with it filled in. */
-  const [seed, setSeed] = React.useState<{ text: string; auto?: boolean; review?: boolean } | null>(null);
+  const [seed, setSeed] = React.useState<Seed | null>(null);
   const router = useRouter();
   /** After work the Drive assistant handed to this file, the next file it handed work to. */
   const [next, setNext] = React.useState<{ name: string; href: string } | null>(null);
   const fileId = state.collab?.fileId;
+  // How the file is before it is changed here, so "what did I change?" can be answered later.
+  React.useEffect(() => (collab && synced && !collab.readOnly ? watchChanges(collab.fileId, collab.file.kind, collab.doc) : undefined), [collab, synced]);
   /** How many new files the assistant has proposed in the current request; kept here so it outlives a rebuilt agent. */
   const fileSteps = React.useRef(0);
   const jobs = useJobs();
@@ -180,7 +204,14 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar
   }, [jobs, fileId]);
   // Open from the task list: the assistant is shown with the file.
   React.useEffect(() => {
-    if (jobs && fileId && jobs.takeOpen(fileId)) setPanel("ai");
+    if (!jobs || !fileId) return;
+    const take = () => {
+      if (jobs.takeOpen(fileId)) setPanel("ai");
+    };
+    take();
+    // The file may be open already: going to its page again changes nothing.
+    window.addEventListener("gs:task-open", take);
+    return () => window.removeEventListener("gs:task-open", take);
   }, [jobs, fileId]);
 
   React.useEffect(() => {
@@ -193,10 +224,10 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar
   }, [fileId]);
   React.useEffect(() => {
     const ask = (e: Event) => {
-      const detail = (e as CustomEvent<string | { text: string; auto?: boolean }>).detail;
+      const detail = (e as CustomEvent<string | Seed>).detail;
       const text = typeof detail === "string" ? detail : detail?.text;
       if (typeof text !== "string" || !text) return;
-      setSeed({ text, auto: typeof detail === "object" && detail.auto === true });
+      setSeed({ text, auto: typeof detail === "object" && detail.auto === true, typed: typeof detail === "object" && detail.typed === true });
       setPanel("ai");
     };
     window.addEventListener("gs:ai-ask", ask);
@@ -333,6 +364,8 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, toolbar
           </div>
         )}
       </div>
+
+      {collab && synced && <FromResearch collab={collab} text={factText} />}
 
       <LostEditsDialog lost={lost} denied={!!collab?.readOnly} />
       {collab && emailOpen && (

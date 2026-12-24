@@ -62,6 +62,8 @@ export interface AIReferences {
   folders: AIReferenceFolder[];
   /** Attached things that were deleted or are no longer shared with this person. */
   gone: string[];
+  /** The files' own words, when they were asked for. */
+  texts?: { id: string; name: string; text: string }[];
 }
 
 export const NOTHING_ATTACHED: AIReferences = { files: [], folders: [], gone: [] };

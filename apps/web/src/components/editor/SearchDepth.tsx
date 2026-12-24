@@ -27,7 +27,7 @@ export function SearchDepthButton({
   /** What the model can hold: a small one gets fewer pages than the depth allows. */
   contextTokens?: number | null;
   disabled: boolean;
-  /** On My Search there is room for its name; in a side panel the bars and the colour say it. */
+  /** On Re:Search there is room for its name; in a side panel the bars and the colour say it. */
   page: boolean;
   onChange: (depth: SearchDepth) => void;
 }) {

@@ -4,7 +4,7 @@ import { CLOSE_UNAUTHORIZED, CLOSE_RELOAD, type SyncConnection } from "@gleamsui
 import { getCtx } from "../auth";
 import { liveRole, requireAccess, toMeta } from "../access";
 import { config } from "../config";
-import { currentEpoch, getRoom, noteEditor } from "../rooms";
+import { currentEpoch, getRoom, noteEditor, receive } from "../rooms";
 import { HttpError, id, sign, verify } from "../util";
 
 interface Ticket {
@@ -82,7 +82,7 @@ export async function collabRoutes(app: FastifyInstance) {
       if (queue) queue.push(message);
       else {
         try {
-          room?.room.receive(conn, message);
+          if (room) receive(room, conn, message, ticket.userId);
           if (writable) noteEditor(fileId, ticket.userId);
         } catch {
           socket.close(1003, "bad message");
@@ -129,7 +129,7 @@ export async function collabRoutes(app: FastifyInstance) {
         room.room.connect(conn, writable, ticket.user);
         const pending = queue ?? [];
         queue = null;
-        for (const message of pending) room.room.receive(conn, message);
+        for (const message of pending) receive(room, conn, message, ticket.userId);
       } catch (err) {
         req.log.error(err);
         socket.close(1011, "server error");

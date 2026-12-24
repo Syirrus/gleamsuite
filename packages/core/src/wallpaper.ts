@@ -1,7 +1,7 @@
 import { contrastRatio, isHexColor } from "./theme";
 
 /**
- * A person's wallpaper behind My Drive and My Search: one of the built-in ones or their own picture, softened by a
+ * A person's wallpaper behind My Drive and Re:Search: one of the built-in ones or their own picture, softened by a
  * blur and a shade of the theme's background so the interface stays easy to read on top of it.
  */
 export interface Wallpaper {

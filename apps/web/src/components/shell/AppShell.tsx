@@ -2,11 +2,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Sparkles, Star, Sun, Trash2, Users } from "lucide-react";
+import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Star, Sun, Trash2, Users } from "lucide-react";
 import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
 import { clearRecent } from "@/components/assistant/recentSearches";
+import { clearTabs } from "@/lib/research";
 import { keepWhereabouts } from "@/lib/whereabouts";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
@@ -14,18 +15,22 @@ import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
 import { WallpaperLayer } from "./Wallpaper";
 import { TasksSection } from "@/components/jobs/TaskList";
 import { SpeakButton, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import { useAssistant } from "@/components/assistant/context";
 import { useVoice } from "@/lib/dictation";
 import { UnsentNotice } from "@/components/editor/UnsentEdits";
 import { dropCopies, listCopies } from "@/lib/unsent";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
-  { href: "/search", view: null, label: "My Search", short: "Search", icon: Sparkles },
+  { href: "/search", view: null, label: "Re:Search", short: "Re:Search", icon: BookSearch },
   { href: "/drive?view=shared", view: "shared", label: "Shared with me", short: "Shared", icon: Users },
   { href: "/drive?view=recent", view: "recent", label: "Recent", short: "Recent", icon: Clock },
   { href: "/drive?view=starred", view: "starred", label: "Starred", short: "Starred", icon: Star },
   { href: "/drive?view=trash", view: "trash", label: "Trash", short: "Trash", icon: Trash2 },
 ];
+
+/** Searching and what came of it: one place in the menu, for the search page and the record of each topic. */
+const atSearch = (pathname: string) => pathname.startsWith("/search") || pathname.startsWith("/research");
 
 export const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
@@ -39,8 +44,9 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   const [quota, setQuota] = React.useState({ used: user.usedBytes, total: user.quotaBytes });
   const view = params.get("view");
   const inSettings = pathname.startsWith("/settings");
+  const { home } = useAssistant();
 
-  // The wallpaper shows behind My Drive and My Search; a change anywhere (settings, the assistant) shows at once.
+  // The wallpaper shows behind My Drive and Re:Search; a change anywhere (settings, the assistant) shows at once.
   const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(user.wallpaper));
   React.useEffect(() => setWall(cleanWallpaper(user.wallpaper)), [user.wallpaper]);
   React.useEffect(() => {
@@ -48,8 +54,8 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     window.addEventListener(WALLPAPER_CHANGED, onChange);
     return () => window.removeEventListener(WALLPAPER_CHANGED, onChange);
   }, []);
-  const walled = !!wallpaperFill(wall) && (pathname.startsWith("/drive") || pathname === "/search");
-  // On the page itself, so panels drawn outside the shell (the assistant, My Search) turn to glass too.
+  const walled = !!wallpaperFill(wall) && (pathname.startsWith("/drive") || pathname === "/search" || pathname.startsWith("/research"));
+  // On the page itself, so panels drawn outside the shell (the assistant, Re:Search) turn to glass too.
   React.useEffect(() => {
     document.documentElement.classList.toggle("gs-wall", walled);
     return () => document.documentElement.classList.remove("gs-wall");
@@ -104,6 +110,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     }
     // Recent searches stay in this browser; the next person to sign in here must not see them.
     clearRecent();
+    clearTabs();
     keepWhereabouts(null);
     await api("/auth/logout", { method: "POST" }).catch(() => {});
     window.location.href = "/login";
@@ -114,8 +121,10 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   return (
     <UserContext.Provider value={user}>
       {walled && <WallpaperLayer wall={wall} />}
-      {/* Also on the shell itself, so its glass shows from the first paint, before scripts run. */}
-      <div className={cn("flex h-dvh flex-col", walled && "gs-wall")}>
+      {/* The glass is also on the shell itself, so it shows from the first paint, before scripts run. Clipped, and the
+          frame for hidden labels far down a list: those would make the page longer than the screen, and a link to a
+          place in it would then push the header away. */}
+      <div className={cn("relative flex h-dvh flex-col overflow-clip", walled && "gs-wall")}>
         <header className="gs-glass relative z-10 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 md:gap-4 md:px-4">
           <Link href="/drive" aria-label={branding.workspaceName} className="flex shrink-0 items-center rounded-md py-1 md:w-52">
             <span className="hidden md:contents">
@@ -171,10 +180,10 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Drive" className="gs-glass hidden w-60 shrink-0 flex-col border-r border-border bg-surface p-3 md:flex">
+          <nav aria-label="Drive" className="gs-glass hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface p-3 md:flex">
             <ul className="space-y-0.5">
               {NAV.map((item) => {
-                const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+                const active = item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
                 // Files dragged from the list can be dropped on the Trash.
                 const bin = item.view === "trash";
                 return (
@@ -182,6 +191,8 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
+                      // Already there: back to the search box and the topics. From elsewhere it opens where it was left.
+                      onClick={() => item.href === "/search" && pathname === "/search" && home()}
                       onDragOver={(e) => {
                         if (!bin || !e.dataTransfer.types.includes("application/x-gleamsuite-files")) return;
                         e.preventDefault();
@@ -227,12 +238,13 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         {/* On phones the sidebar is replaced by a bar along the bottom. */}
         <nav aria-label="Drive" className="gs-glass flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
           {NAV.map((item) => {
-            const active = item.href === "/search" ? pathname === "/search" : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
+            const active = item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
             return (
               <Link
                 key={item.label}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
+                onClick={() => item.href === "/search" && pathname === "/search" && home()}
                 className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[11px] font-medium", active ? "text-accent" : "text-muted")}
               >
                 <item.icon size={19} />

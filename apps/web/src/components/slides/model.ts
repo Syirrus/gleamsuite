@@ -403,6 +403,13 @@ export function removeElements(doc: Y.Doc, slideId: string, ids: string[]): void
 }
 
 /** Replaces the placeholders with those of `layout`, carrying over text and its formatting where roles match. */
+/** The words a new slide's boxes show until someone writes in them. */
+const STARTERS = new Set((["title", "title-content", "two-column", "section"] as const).flatMap((l) => layoutElements(l).map((e) => e.text ?? "")));
+export const isStarter = (text: string | undefined) => !!text && STARTERS.has(text.trim());
+
+/** What a box becomes when the new layout has none of its kind: text under a title stays text under a title. */
+const STANDS_IN: Partial<Record<NonNullable<SlideElement["role"]>, SlideElement["role"]>> = { body: "subtitle", subtitle: "body" };
+
 export function applyLayout(doc: Y.Doc, slideId: string, layout: SlideLayout): void {
   const found = findSlide(doc, slideId);
   const map = found && elementsMap(found.slide);
@@ -410,10 +417,17 @@ export function applyLayout(doc: Y.Doc, slideId: string, layout: SlideLayout): v
   const { elements } = reader(doc)(found.slide);
   const existing = elements.filter((e) => e.role);
   const used = new Set<string>();
-  const next = layoutElements(layout).map((placeholder) => {
-    const match = existing.find((e) => e.role === placeholder.role && !used.has(e.id));
+  const places = layoutElements(layout);
+  const take = (role: SlideElement["role"]) => {
+    const found = existing.find((e) => e.role === role && !used.has(e.id));
+    if (found) used.add(found.id);
+    return found;
+  };
+  const same = places.map((p) => take(p.role));
+  const next = places.map((placeholder, i) => {
+    const match = same[i] ?? (placeholder.role ? take(STANDS_IN[placeholder.role]) : undefined);
     if (!match) return placeholder;
-    used.add(match.id);
+    if (isStarter(match.text)) return { ...placeholder, id: match.id };
     return clean({ ...placeholder, id: match.id, text: match.text ?? placeholder.text, rich: match.rich, font: match.font });
   });
   tx(doc, () => {

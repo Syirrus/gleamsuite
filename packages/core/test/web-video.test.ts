@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentTools, joinMedia, MAX_META, MY_SEARCH_PAGE, mediaSubject, videoKey, videoPlayer, youtubeId, type WebMedia } from "../src";
+import { agentTools, joinMedia, MAX_META, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, mediaSubject, videoKey, videoPlayer, youtubeId, type WebMedia } from "../src";
 
 const ID = "snJ8kwcNTqE";
 const PLAYER = `https://www.youtube-nocookie.com/embed/${ID}?autoplay=1&rel=0&playsinline=1`;
@@ -38,8 +38,10 @@ it("a second search adds nothing twice and no second video above the answer", ()
   expect(joinMedia([video("b")], [video("c", true)]).map((m) => !!m.lead)).toEqual([false, true]);
 });
 
-it("the line sent with every request on My Search fits what the server accepts", () => {
+it("the lines sent with every request on Re:Search fit what the server accepts", () => {
   expect(MY_SEARCH_PAGE.length).toBeLessThanOrEqual(MAX_META);
+  expect(QUICK_ANSWER.length).toBeLessThanOrEqual(MAX_META);
+  expect(MY_SEARCH_FOLLOW_UP.length).toBeLessThanOrEqual(MAX_META);
 });
 
 it("a subject that says nothing is not searched for", () => {

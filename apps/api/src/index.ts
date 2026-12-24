@@ -1,6 +1,8 @@
 import { buildApp } from "./app";
+import { sweepChanges } from "./changes";
 import { config } from "./config";
 import { db } from "./db";
+import { sweepQuick } from "./research";
 import { flushAll } from "./rooms";
 import { sweepUploads } from "./routes/files";
 
@@ -23,6 +25,14 @@ async function main() {
   const sweep = setInterval(() => void sweepUploads().catch((err) => app.log.error(err, "upload sweep failed")), 60 * 60 * 1000);
   sweep.unref();
   void sweepUploads().catch(() => {});
+  // The change log keeps a month.
+  const oldLog = setInterval(() => void sweepChanges().catch((err) => app.log.error(err, "change log sweep failed")), 24 * 60 * 60 * 1000);
+  oldLog.unref();
+  void sweepChanges().catch(() => {});
+  // Quick questions are kept for a week.
+  const oldQuick = setInterval(() => void sweepQuick().catch((err) => app.log.error(err, "quick question sweep failed")), 6 * 60 * 60 * 1000);
+  oldQuick.unref();
+  void sweepQuick().catch(() => {});
   if (config.isProd && !config.publicWebUrl.startsWith("https://") && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(config.publicWebUrl)) {
     console.warn(`PUBLIC_WEB_URL is ${config.publicWebUrl}: sign-in cookies are sent without the HTTPS-only flag. Use an https:// address when people reach GleamSuite over a network.`);
   }

@@ -47,7 +47,7 @@ export function ResetForm({ token }: { token?: string }) {
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <form method="post" onSubmit={submit} className="space-y-4">
       <div>
         <h1 className="text-lg font-semibold">{token !== undefined ? "Choose a new password" : "Reset your password"}</h1>
         {token === undefined && <p className="mt-1 text-sm text-muted">Enter the email of your account and we will send you a link.</p>}

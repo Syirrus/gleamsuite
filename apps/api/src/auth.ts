@@ -27,6 +27,8 @@ export async function usedBytes(userId: string, query: Query = db.query): Promis
        coalesce((select sum(size) from files where owner_id = $1), 0)
        + coalesce((select sum(v.size) from file_versions v join files f on f.id = v.file_id where f.owner_id = $1), 0)
        + coalesce((select sum(m.size) from media m join files f on f.id = m.file_id where f.owner_id = $1), 0)
+       + coalesce((select sum(s.size) from research_sources s join research r on r.id = s.research_id where r.user_id = $1), 0)
+       + coalesce((select sum(t.size) from research_turns t join research r on r.id = t.research_id where r.user_id = $1), 0)
      )::float8 as used`,
     [userId],
   );

@@ -7,7 +7,7 @@ import type { WebMedia } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 
 /*
- * Photos found for an answer on My Search; videos are in WebVideos. Every picture comes through the workspace's own
+ * Photos found for an answer on Re:Search; videos are in WebVideos. Every picture comes through the workspace's own
  * server, so the sites they are on never see who is looking. A photo opens full size here.
  */
 

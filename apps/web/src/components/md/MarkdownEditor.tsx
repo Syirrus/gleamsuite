@@ -6,7 +6,7 @@ import { ArrowLeft, Download, FileText, Save } from "lucide-react";
 import { fileHref, type FileMeta } from "@gleamsuite/core";
 import { Button, Spinner, useToast } from "@gleamsuite/ui";
 import { api, downloadBlob, errorMessage } from "@/lib/api";
-import { markdownToHtml } from "@/components/docs/markdown";
+import { markdownToHtml } from "@gleamsuite/core";
 import { uploadFile } from "@/components/drive/upload";
 import "@/components/docs/docs.css";
 

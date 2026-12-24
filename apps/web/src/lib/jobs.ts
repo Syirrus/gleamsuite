@@ -92,7 +92,7 @@ export class Runner {
   private pending: "asking" | "review" | null = null;
   /** Set by the Drive assistant as it makes changes: the steps that take them back, and the one file they made. */
   made: { steps: unknown[] | null; file: AIJobOutcome["file"] } = { steps: null, file: null };
-  /** Where the current task was asked: My Search or a folder. Moving to another page does not rename it. */
+  /** Where the current task was asked: Re:Search or a folder. Moving to another page does not rename it. */
   private askedIn: string | null = null;
   /** What the current task is listed under. A file's task follows the file's name. */
   get title(): string {
@@ -292,6 +292,12 @@ export class Runner {
   private stopBeat() {
     if (this.beat) clearInterval(this.beat);
     this.beat = null;
+  }
+
+  /** Its conversation was closed: the question or changes that waited there wait on nobody any more. */
+  close(): void {
+    if (this.jobId && !this.lost && this.pending) void api(`/ai/jobs/${this.jobId}`, { method: "PATCH", body: { holder: HOLDER, status: "done" } }).catch(() => {});
+    this.forget();
   }
 
   /** Lets go of a task that was dismissed: it is no longer reported or listed. */

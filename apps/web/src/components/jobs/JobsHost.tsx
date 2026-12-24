@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { fileHref, type AIModule, type FileKind } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
-import { AIPanel, type JobSnapshot, type PanelControls } from "@/components/editor/AIPanel";
+import { AIPanel, type JobSnapshot, type PanelControls, type Seed } from "@/components/editor/AIPanel";
 import type { AIConfig, AgentConfig } from "@/components/editor/EditorChrome";
 import { api as request, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
@@ -21,13 +21,16 @@ import { openBackground, type BackgroundAgent } from "./background";
  * assistant carries on in a background copy of the file. Work handed over from Drive starts there at once.
  */
 
+/** What a request on the search page is called in the task list, now and up to version 0.8. */
+const SEARCH_TITLES = ["Re:Search", "My Search"];
+
 /** What an open editor hands its assistant. */
 export interface DockInfo {
   module: AIModule;
   title: string;
   collab: Collab;
   config: AIConfig;
-  seed: { text: string; auto?: boolean; review?: boolean } | null;
+  seed: Seed | null;
   next: { name: string; go: () => void; label?: string } | null;
   onClose: () => void;
 }
@@ -52,7 +55,12 @@ interface Session {
 }
 
 interface DriveControls {
-  show: () => void;
+  /** Shows the assistant; with a task, the conversation that ran it. */
+  show: (task?: string) => void;
+  /** Turns to the tab of Re:Search that ran a task. False when it is not open here. */
+  pick: (task: string) => boolean;
+  /** Puts a question that was cut short back in the box, in the research it was asked in when that is known. */
+  again: (ask: string, research: { id: string; title: string } | null) => void;
   hide: () => void;
   /** Files changed: open lists, and what the assistant knows of the folder, are read again. */
   refresh: () => void;
@@ -65,7 +73,8 @@ interface JobsApi {
   takeOpen: (fileId: string) => boolean;
   /** A new file's own assistant was handed work: it starts in the background, and the person stays where they are. */
   follow: (href: string, live: boolean) => void;
-  startHandoffs: (list: Handoff[]) => void;
+  /** With `show`, the person goes along to the first file and sees its assistant at work. */
+  startHandoffs: (list: Handoff[], show?: boolean) => void;
   /** The Drive assistant draws its own panel; it reports through a runner of its own. */
   runner: (key: string, info: RunnerInfo, controls: React.RefObject<PanelControls | null>) => Runner;
   release: (key: string) => void;
@@ -172,6 +181,13 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
 
   const followRef = React.useRef<JobsApi["follow"]>(() => {});
   const resumeRef = React.useRef<JobsApi["resume"]>(async () => {});
+  /** A question on Re:Search whose page closed: its text goes back in the box, and the line leaves the task list. */
+  const askAgainRef = React.useRef(async (row: TaskRow) => {
+    const { state } = await request<{ state: JobSnapshot | null }>(`/ai/jobs/${row.id}/claim`, { body: { holder: HOLDER } }).catch(() => ({ state: null }));
+    drive.current?.again(state?.instruction || row.request, state?.research ?? null);
+    await request(`/ai/jobs/${row.id}?holder=${encodeURIComponent(HOLDER)}`, { method: "DELETE" }).catch(() => {});
+    poke.current();
+  });
 
   /** Opens the background copy of a session's file, once. */
   const ensureBackground = React.useCallback((s: Session) => {
@@ -258,6 +274,8 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         mustReview: (calls) => maybe()?.mustReview?.(calls) ?? false,
         validate: (calls) => maybe()?.validate?.(calls),
         recorded: (calls) => maybe()?.recorded?.(calls) ?? "",
+        replaces: (calls) => maybe()?.replaces?.(calls) ?? -1,
+        gaps: (calls) => maybe()?.gaps?.(calls) ?? null,
         get preview() {
           const t = maybe();
           return t?.preview ? (calls: Parameters<NonNullable<AgentConfig["preview"]>>[0]) => t.preview!(calls) : undefined;
@@ -273,6 +291,12 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         get imagesLabel() {
           return maybe()?.imagesLabel;
         },
+        get changes() {
+          const t = maybe();
+          return t?.changes ? () => t.changes!() : undefined;
+        },
+        basis: () => maybe()?.basis?.() ?? "",
+        resume: (basis) => maybe()?.resume?.(basis) ?? true,
         ready: async () => {
           if (live()) return;
           await ensureBackground(s);
@@ -306,7 +330,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
 
   const pendingDocks = React.useRef(new Map<string, DockInfo>());
   const host = React.useMemo<JobsApi>(() => {
-    const startHandoffs = (list: Handoff[]) => {
+    const startHandoffs = (list: Handoff[], show = false) => {
       for (const h of list) {
         const s = create(h.id, h.kind, h.name, true);
         s.away = !s.dock;
@@ -318,14 +342,16 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       const first = list[0];
       if (!first) return;
       const href = hrefOfKind(first.id, first.kind);
+      const go = () => {
+        wantOpen.current.add(first.id);
+        router.push(href);
+      };
+      poke.current();
+      if (show) return go();
       toast(list.length === 1 ? `Working on “${first.name}” in the background` : `Working on ${list.length} files in the background`, "info", {
         label: "Open",
-        onClick: () => {
-          wantOpen.current.add(first.id);
-          router.push(href);
-        },
+        onClick: go,
       });
-      poke.current();
     };
     return {
       dock: (fileId, info) => {
@@ -404,9 +430,12 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       },
       open: (row) => {
         if (row.module === "drive") {
-          // A request asked on My Search goes on there, with its sources; others open in Drive's panel.
-          if (row.title === "My Search") return void router.push("/search");
-          return drive.current?.show();
+          // A request asked on Re:Search goes on there, with its sources; others open in Drive's panel.
+          if (SEARCH_TITLES.includes(row.title)) {
+            if (!drive.current?.pick(row.id) && row.status === "paused") void askAgainRef.current(row);
+            return void router.push("/search");
+          }
+          return drive.current?.show(row.id);
         }
         if (!row.href || !row.fileId) return;
         // The file's own assistant holds the question or the changes: Drive's panel would sit on top of it.
@@ -415,6 +444,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         // file opens on them. The other tab hears that the task moved.
         if (!row.local && row.resumable && (row.status === "asking" || row.status === "review")) void resumeRef.current(row);
         wantOpen.current.add(row.fileId);
+        window.dispatchEvent(new Event("gs:task-open"));
         router.push(row.href);
       },
       stop: async (row) => {
@@ -434,7 +464,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         poke.current();
       },
       resume: async (row) => {
-        if (row.module === "drive" || !row.fileId) return void drive.current?.show();
+        if (row.module === "drive" || !row.fileId) return void drive.current?.show(row.id);
         const kind = KIND_OF[row.module] as FileKind;
         const s0 = sessions.current.get(row.fileId);
         if (s0?.runner.busy) {
@@ -573,7 +603,8 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
       if (needs && !watched.has(row.id)) waiting++;
       // Only a change seen while this page is open is news; the first load just takes stock.
       if (before === undefined || before === row.status || watched.has(row.id)) continue;
-      const name = `“${row.title}”`;
+      const search = row.module === "drive" && SEARCH_TITLES.includes(row.title);
+      const name = `“${search ? (row.request.length > 60 ? `${row.request.slice(0, 60).trimEnd()}…` : row.request) : row.title}”`;
       if (row.status === "asking" || row.status === "review") {
         const text = row.status === "asking" ? `The assistant has a question about ${name}` : `${row.live.staged ?? "Some"} ${row.live.staged === 1 ? "change" : "changes"} ready to review in ${name}`;
         toast(text, "info", { label: row.status === "asking" ? "Answer" : "Review", onClick: () => open(row) });
@@ -585,7 +616,7 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
           };
         }
       } else if (row.status === "done" && (before === "running" || before === "queued")) {
-        toast(`${name} is done`, "info", { label: "Open", onClick: () => {
+        toast(`${name} is ${search ? "answered" : "done"}`, "info", { label: "Open", onClick: () => {
           markSeen([row.id]);
           open(row);
         } });

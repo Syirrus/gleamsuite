@@ -14,6 +14,8 @@ import { commentRoutes } from "./routes/comments";
 import { collabRoutes } from "./routes/collab";
 import { aiRoutes } from "./routes/ai";
 import { jobRoutes } from "./routes/jobs";
+import { changeRoutes } from "./routes/changes";
+import { researchRoutes } from "./routes/research";
 import { settingsRoutes } from "./routes/settings";
 import { mailRoutes } from "./routes/mail";
 import { translationRoutes } from "./routes/translations";
@@ -73,6 +75,8 @@ export async function buildApp() {
       await api.register(commentRoutes);
       await api.register(aiRoutes);
       await api.register(jobRoutes);
+      await api.register(changeRoutes);
+      await api.register(researchRoutes);
       await api.register(settingsRoutes);
       await api.register(mailRoutes);
       await api.register(translationRoutes);

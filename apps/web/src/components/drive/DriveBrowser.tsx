@@ -17,7 +17,10 @@ import { VersionHistory } from "@/components/editor/VersionHistory";
 import { useUser } from "@/components/shell/AppShell";
 import { listingPath, type DriveQuery, type Listing } from "./query";
 import { uploadFile } from "./upload";
-import { DRIVE_CHANGED, useAssistant } from "@/components/assistant/AssistantHost";
+import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
+import { useAssistant } from "@/components/assistant/context";
+import { ResearchTrash } from "@/components/research/ResearchTrash";
+import { RESEARCH_CHANGED } from "@/lib/research";
 import { TranslationMark } from "./TranslationMark";
 import { MoveDialog } from "./MoveDialog";
 import { KIND_LABEL, KindIcon } from "./KindIcon";
@@ -131,6 +134,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const [gridRef, gridWidth] = useWidth();
 
   const inTrash = query.view === "trash";
+  /** How much research waits in the trash beside the files. */
+  const [trashedResearch, setTrashedResearch] = React.useState(0);
   const folderId = query.folderId ?? null;
   const isPlainFolder = !query.view && !query.q;
   // New items can be added at the top level or in folders the user can edit.
@@ -692,11 +697,11 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
           )}
         </nav>
 
-        {inTrash && listing.files.length > 0 && (
+        {inTrash && listing.files.length + trashedResearch > 0 && (
           <Button
             variant="danger"
             onClick={() => {
-              if (window.confirm("Delete everything in the trash forever? This cannot be undone.")) act(() => api("/trash", { method: "DELETE" }), "Trash emptied");
+              if (window.confirm("Delete everything in the trash forever? This cannot be undone.")) act(() => api("/trash", { method: "DELETE" }).then(() => window.dispatchEvent(new Event(RESEARCH_CHANGED))), "Trash emptied");
             }}
           >
             Empty trash
@@ -806,6 +811,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </div>
       )}
 
+      {inTrash && <ResearchTrash onCount={setTrashedResearch} />}
+
       <div className="relative flex min-h-0 flex-1">
       <div
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
@@ -911,7 +918,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       {files.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
           <p className="text-base font-medium">
-            {query.q ? "No files match your search" : inTrash ? "Trash is empty" : query.view === "shared" ? "Nothing has been shared with you yet" : "Nothing here yet"}
+            {query.q ? "No files match your search" : inTrash ? (trashedResearch ? "No files in the trash" : "Trash is empty") : query.view === "shared" ? "Nothing has been shared with you yet" : "Nothing here yet"}
           </p>
           {canAdd && <p className="text-sm text-muted">Drop files here to upload them, or use New to create a document, spreadsheet or presentation.</p>}
         </div>

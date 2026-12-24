@@ -51,7 +51,7 @@ export function MailForm({ initial }: { initial: MailConfig }) {
   };
 
   return (
-    <form onSubmit={save} className="max-w-xl space-y-4">
+    <form method="post" onSubmit={save} className="max-w-xl space-y-4">
       <p className="text-sm text-muted">
         With a mail server set up here, people get an email when a file is shared with them, can reset a forgotten password themselves, and can
         email a file from its editor. GleamSuite only sends mail; it does not receive any.

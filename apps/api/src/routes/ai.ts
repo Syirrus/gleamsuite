@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -15,7 +15,8 @@ import { config } from "../config";
 import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
 import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, mapsOn, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting, withLead } from "../websearch";
 import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
-import { fetchImage, readPage } from "../webpage";
+import { fetchImage, openPage } from "../webpage";
+import { ownResearch, researchOn, saveSource } from "../research";
 import { MAX_PDF_BYTES, PdfError, storedPdf } from "../pdf";
 import { stepEnded, stepStarted } from "../jobs";
 import { ScanStop, scanProgress, scansYieldTo, startScan, stopScan, withStoredScans, type PageReader } from "../scans";
@@ -74,6 +75,10 @@ interface StoredCaps extends AICapabilities {
 }
 
 /** True when the AI endpoint is on this machine or the local network, so file contents do not leave it. */
+/** Whether the text of a person's files may go to the AI service: an admin can keep it on this network. */
+export async function filesMayGo(): Promise<boolean> {
+  return (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint((await resolveConfig()).config);
+}
 function isLocalEndpoint(c: Pick<AIProviderConfig, "baseUrl"> | null): boolean {
   if (!c?.baseUrl) return false;
   let host: string;
@@ -93,6 +98,8 @@ function isLocalEndpoint(c: Pick<AIProviderConfig, "baseUrl"> | null): boolean {
 const REF_FILES = MAX_ATTACHED;
 const REF_CHARS_EACH = 20_000;
 const REF_CHARS_ALL = 60_000;
+/** The most of one file's text that is sent to the browser for checking an answer. */
+const CHECK_CHARS = 600_000;
 const TEXT_UPLOAD = /\.(md|markdown|txt|csv|tsv|json|log|xml|html?|ya?ml)$/i;
 
 const isPdfFile = (row: Pick<FileRow, "name" | "mime">) => /\.pdf$/i.test(row.name) || row.mime === "application/pdf";
@@ -174,7 +181,7 @@ async function readReferences(
   ctx: Ctx,
   ids: string[],
   { gone, about }: { gone?: string[]; about?: string } = {},
-): Promise<{ info: AIReferenceInfo[]; folders: AIReferenceFolder[]; block: string; texts: { attached: string; name: string; text: string }[] }> {
+): Promise<{ info: AIReferenceInfo[]; folders: AIReferenceFolder[]; block: string; texts: { id: string; attached: string; name: string; text: string }[] }> {
   const files: { row: FileRow; attached: string }[] = [];
   const folders: AIReferenceFolder[] = [];
   for (const fileId of ids) {
@@ -200,7 +207,7 @@ async function readReferences(
   const info: AIReferenceInfo[] = [];
   const parts: string[] = [];
   /** Each file's text, by the file or folder that was attached, to check web searches against. */
-  const texts: { attached: string; name: string; text: string }[] = [];
+  const texts: { id: string; attached: string; name: string; text: string }[] = [];
   let budget = REF_CHARS_ALL;
   // A file attached by itself and with its folder counts once.
   const each = files.filter((f, i) => files.findIndex((o) => o.row.id === f.row.id) === i).slice(0, REF_FILES);
@@ -221,7 +228,7 @@ async function readReferences(
     info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(why ? { why } : {}), ...(folder ? { folderId: folder.id } : {}) });
     if (readable && text) {
       // A search is checked against all of a PDF: which parts were given differs from one request to the next.
-      texts.push({ attached, name: row.name, text: read.whole ?? text });
+      texts.push({ id: row.id, attached, name: row.name, text: read.whole ?? text });
       // The closing tag cannot be forged from inside a file.
       const safe = text.replace(/<\/?reference\b/gi, "<\u200breference");
       const complete = !truncated ? "yes" : pages ? "no, only its opening and the parts that fit the request best are included" : "no, only the first part is included";
@@ -242,6 +249,9 @@ async function readReferences(
   const block = [given, missing].filter(Boolean).join("\n\n");
   return { info, folders, block, texts };
 }
+
+/** The text of files as they are now, for keeping with research; those that are gone or cannot be read are left out. */
+export const referenceTexts = async (ctx: Ctx, ids: string[]): Promise<{ id: string; name: string; text: string }[]> => (await readReferences(ctx, ids, { gone: [] })).texts;
 
 const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
 
@@ -306,10 +316,34 @@ const thinkingFor = async () => {
   return level === "default" ? undefined : level;
 };
 
-const contextCache = new Map<string, { at: number; tokens: number | null }>();
+/**
+ * What a server other than LM Studio says its model was started with: vLLM and OpenRouter in the list of models,
+ * llama.cpp in its properties, Strata in its health check.
+ */
+async function servedContext(baseUrl: string, model: string, apiKey?: string | null): Promise<number | null> {
+  const ask = async (url: string): Promise<any> => {
+    try {
+      const res = await fetch(url, { headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(2500) });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    }
+  };
+  const { origin } = new URL(baseUrl);
+  const [list, props, health] = await Promise.all([ask(`${baseUrl.replace(/\/+$/, "")}/models`), ask(`${origin}/props`), ask(`${origin}/health`)]);
+  const listed = Array.isArray(list?.data) ? list.data.find((m: any) => m?.id === model) : null;
+  const own = health?.model === undefined || health.model === model ? health?.max_context : null;
+  const sizes = [listed?.max_model_len, listed?.context_length, props?.default_generation_settings?.n_ctx, own].map(Number);
+  return sizes.find((n) => Number.isInteger(n) && n > 0) ?? null;
+}
+
+const contextCache = new Map<string, { until: number; tokens: number | null }>();
+/** What each model was last loaded with: the best guess for one that is put away and comes back with the next request. */
+const lastLoaded = new Map<string, number>();
 /**
  * How many tokens the active model can hold. An admin's number wins; otherwise LM Studio is asked what the loaded
- * model was started with, and Claude models use their published size. Other services do not say, so it stays unknown.
+ * model was started with, then the places where other servers say it, and Claude models use their published size.
+ * When nobody says, it stays unknown.
  */
 async function contextWindow(c: AIProviderConfig | null): Promise<{ tokens: number | null; source: AIPublicConfig["contextSource"] }> {
   const set = Number(await getSetting<number>("ai_context"));
@@ -319,23 +353,28 @@ async function contextWindow(c: AIProviderConfig | null): Promise<{ tokens: numb
   if (!c.baseUrl) return { tokens: null, source: null };
   const key = `${c.baseUrl}|${c.model}`;
   const hit = contextCache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return { tokens: hit.tokens, source: hit.tokens ? "service" : null };
+  if (hit && Date.now() < hit.until) return { tokens: hit.tokens, source: hit.tokens ? "service" : null };
   let tokens: number | null = null;
+  let loaded = true;
   try {
     const res = await fetch(`${new URL(c.baseUrl).origin}/api/v0/models`, {
       headers: c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {},
       signal: AbortSignal.timeout(2500),
     });
     if (res.ok) {
-      const json = (await res.json()) as { data?: { id?: string; loaded_context_length?: number; max_context_length?: number }[] };
+      const json = (await res.json()) as { data?: { id?: string; state?: string; loaded_context_length?: number; max_context_length?: number }[] };
       const model = json.data?.find((m) => m.id === c.model);
-      const n = Number(model?.loaded_context_length ?? model?.max_context_length);
+      // The most a model could hold says nothing about one that is not loaded: it comes back with far less.
+      loaded = model?.state !== "not-loaded";
+      const n = Number(loaded ? (model?.loaded_context_length ?? model?.max_context_length) : lastLoaded.get(key));
       if (Number.isFinite(n) && n > 0) tokens = n;
+      if (loaded && tokens) lastLoaded.set(key, tokens);
     }
   } catch {
-    /* not LM Studio, or not reachable: unknown */
+    /* not LM Studio, or not reachable */
   }
-  contextCache.set(key, { at: Date.now(), tokens });
+  if (loaded) tokens ??= await servedContext(c.baseUrl, c.model, c.apiKey);
+  contextCache.set(key, { until: Date.now() + (loaded ? 60_000 : 3_000), tokens });
   return { tokens, source: tokens ? "service" : null };
 }
 
@@ -358,9 +397,11 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     maps: await mapsOn(),
     discover: (await webSearchOn()) && discoverEngines(await webSearchSetting()).length > 0,
     simple: (await getSetting<boolean>("ai_simple")) === true,
+    research: await researchOn(),
     voice: !!config.stt,
     voiceLive: isLocalEndpoint(config.stt),
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
+    keepEarlier: (await getSetting<boolean>("ai_keep_earlier")) !== false,
     photoLocation: (await getSetting<boolean>("ai_photo_location")) === true,
     refsAllowed: (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint(c),
     configured: !!c,
@@ -448,8 +489,20 @@ function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running
 }
 
 /** The service's address stays with admins: it can name internal hosts or carry credentials. */
-const aiErrorFor = (user: { isAdmin: boolean }, message: string) =>
-  user.isAdmin ? message : message.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"')]+/gi, "the AI service");
+/** What went wrong when the service did not say so itself. */
+const brokeOff = (err: unknown) =>
+  /terminated|socket|closed|reset|network|EPIPE/i.test(`${(err as Error)?.message} ${((err as Error)?.cause as Error | undefined)?.message ?? ""}`)
+    ? "The connection to the model broke off in the middle of the answer. The model may have crashed or run out of memory. Ask again."
+    : "The AI request failed";
+const aiErrorFor = (user: { isAdmin: boolean }, message: string) => {
+  if (/\bcrashed\b/i.test(message)) return `The model crashed in the AI service. ${user.isAdmin ? "Load it there again, then ask once more." : "Ask your admin to load it again."} (${message.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"')]+/gi, "the AI service").slice(0, 200)})`;
+  if (/context (?:length|size|window)|tokens to keep|\bn_ctx\b/i.test(message)) {
+    // The size on record was wrong, so it is asked again for the next request.
+    contextCache.clear();
+    return `This request is longer than what the model was loaded with. ${user.isAdmin ? "Load the model with a larger context length (32,000 or more works well), and make that its default so it stays after a restart. In LM Studio both are in the model's settings." : "Ask your admin to load the model with a larger context length."} Or ask again: a shorter request is sent once the new size is known.`;
+  }
+  return user.isAdmin ? message : message.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"')]+/gi, "the AI service");
+};
 
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/config", async (req) => {
@@ -489,6 +542,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .object({
         simple: z.boolean().optional(),
         refsLocalOnly: z.boolean().optional(),
+        keepEarlier: z.boolean().optional(),
         photoLocation: z.boolean().optional(),
         thinking: z.enum(THINKING).optional(),
         /** The model's context size in tokens; null goes back to what the service reports. */
@@ -501,6 +555,7 @@ export async function aiRoutes(app: FastifyInstance) {
       else await setSetting("ai_context", body.contextTokens);
     }
     if (body.simple !== undefined) await setSetting("ai_simple", body.simple);
+    if (body.keepEarlier !== undefined) await setSetting("ai_keep_earlier", body.keepEarlier);
     if (body.refsLocalOnly !== undefined) await setSetting("ai_refs_local", body.refsLocalOnly);
     if (body.photoLocation !== undefined) await setSetting("ai_photo_location", body.photoLocation);
     return await publicConfig(await resolveConfig());
@@ -546,6 +601,17 @@ export async function aiRoutes(app: FastifyInstance) {
     return { engines: await testDiscoverEngines(s.url) };
   });
 
+  /** The person's own files kept with a research: passages of them go along with follow-ups, so searches are checked against them too. */
+  const keptFiles = async (userId: string, research: string[], skip: string[]): Promise<{ attached: string; name: string; text: string }[]> => {
+    if (!research.length) return [];
+    const rows = await db.query<{ id: string; file_id: string | null; title: string; text: string }>(
+      `select s.id, s.file_id, s.title, s.text from research_sources s join research r on r.id = s.research_id
+       where r.id = any($1::text[]) and r.user_id = $2 and s.kind = 'file' and s.deleted_at is null and s.text <> ''`,
+      [research, userId],
+    );
+    return rows.map((r) => ({ attached: r.file_id ?? r.id, name: r.title, text: r.text })).filter((r) => !skip.includes(r.attached));
+  };
+
   /** One web search for the assistant, through the workspace's SearXNG instance. */
   app.post("/ai/search", async (req) => {
     const user = await requireUser(req);
@@ -568,20 +634,23 @@ export async function aiRoutes(app: FastifyInstance) {
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
         allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
         said: z.string().max(40_000).optional(),
+        // The research this belongs to: what is read is kept with it, whole.
+        research: z.string().max(64).optional(),
+        // Other research the person brought in.
+        with: z.array(z.string().max(64)).max(MAX_BROUGHT).optional(),
       })
       .parse(req.body);
     // A query that would carry details out of an attached file is held back, before anything leaves, until the user
     // allows it. Files the user already allowed are not checked again.
     const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
-    if (checked.length) {
-      const ctx = await getCtx(req);
-      for (const t of (await readReferences(ctx, checked)).texts) {
-        const pieces = searchLeaks(body.query, t.text, body.said ?? "");
-        if (pieces.length) return { results: [], held: { id: t.attached, name: t.name, pieces: pieces.slice(0, 6) } };
-        // What to show pictures of goes to the search engines as well; one that holds such details is left out.
-        if (body.photos && searchLeaks(body.photos, t.text, body.said ?? "").length) delete body.photos;
-        if (body.videos && searchLeaks(body.videos, t.text, body.said ?? "").length) delete body.videos;
-      }
+    const texts: { attached: string; name: string; text: string }[] = checked.length ? (await readReferences(await getCtx(req), checked)).texts : [];
+    texts.push(...(await keptFiles(user.id, [...(body.research ? [body.research] : []), ...(body.with ?? [])], [...checked, ...(body.allowed ?? [])])));
+    for (const t of texts) {
+      const pieces = searchLeaks(body.query, t.text, body.said ?? "");
+      if (pieces.length) return { results: [], held: { id: t.attached, name: t.name, pieces: pieces.slice(0, 6) } };
+      // What to show pictures of goes to the search engines as well; one that holds such details is left out.
+      if (body.photos && searchLeaks(body.photos, t.text, body.said ?? "").length) delete body.photos;
+      if (body.videos && searchLeaks(body.videos, t.text, body.said ?? "").length) delete body.videos;
     }
     const setting = await webSearchSetting();
     if (!setting?.enabled) throw new HttpError(403, "Web search is switched off for this workspace.");
@@ -614,24 +683,55 @@ export async function aiRoutes(app: FastifyInstance) {
       toRead = results.slice(0, body.pages);
     }
     if (!body.pages) toRead = results.filter((r) => looksLikePdf(r.url)).slice(0, body.pdfs);
+    const pages = new Map<WebResult, Awaited<ReturnType<typeof openPage>>>();
     // The top pages are read at the same time; one that fails says why and the rest still count.
-    await Promise.all(
-      toRead.map(async (r) => {
-        try {
-          r.text = await readPage(r.url, body.chars, body.query);
-        } catch (err) {
-          r.unread = (err as Error).message;
-        }
-      }),
-    );
+    const readAllOf = (list: WebResult[]) =>
+      Promise.all(
+        list.map(async (r) => {
+          try {
+            const page = await openPage(r.url, body.chars, body.query);
+            r.text = page.text;
+            pages.set(r, page);
+          } catch (err) {
+            r.unread = (err as Error).message;
+          }
+        }),
+      );
+    await readAllOf(toRead);
+    // The next ones stand in for those that would not open. With a small model that reads one page, that one may be all there is.
+    const missing = body.pages ? toRead.length - pages.size : 0;
+    if (missing) {
+      const more = results.filter((r) => !toRead.includes(r)).slice(0, missing);
+      await readAllOf(more);
+      toRead = [...toRead, ...more];
+    }
     // A report is often on several sites; the same text twice would only fill the model's memory.
     for (const [i, r] of toRead.entries()) {
       const first = r.text && toRead.slice(0, i).find((o) => o.text === r.text);
       if (!first) continue;
       delete r.text;
       r.unread = `it holds the same text as ${first.url}`;
+      pages.delete(r);
     }
-    return { results, media: (await found).flat() };
+    // Kept by the server itself, straight from the site, so nobody can have changed it on the way.
+    let short = false;
+    if (body.research && pages.size && (await researchOn())) {
+      try {
+        const research = await ownResearch(user.id, body.research);
+        for (const [r, page] of pages) {
+          const saved = await saveSource(user.id, research.id, {
+            kind: page.pdf ? "pdf" : "page", title: r.title, url: r.url, date: r.date, text: page.whole,
+            ...(page.pdf ? { pages: page.pdf.pages, file: { body: page.pdf.body, mime: "application/pdf" } } : {}),
+          });
+          r.source = saved.id;
+          if (saved.note === "storage") short = true;
+        }
+      } catch (err) {
+        // The answer matters more than keeping what it was made from.
+        req.log.warn({ err }, "A source could not be kept");
+      }
+    }
+    return { results, media: (await found).flat(), ...(short ? { short } : {}) };
   });
 
   /** Places for the map in an answer: what is asked for, and where to look. Details out of attached files never go along. */
@@ -649,15 +749,18 @@ export async function aiRoutes(app: FastifyInstance) {
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
         allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
         said: z.string().max(40_000).optional(),
+        research: z.string().max(64).optional(),
+        // Other research the person brought in.
+        with: z.array(z.string().max(64)).max(MAX_BROUGHT).optional(),
       })
       .parse(req.body);
     if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
     if (!allowPlaces(user.id)) throw new HttpError(429, "Too many map lookups. Wait a minute and try again.");
     const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
-    if (checked.length) {
-      const words = [body.of, typeof body.near === "string" ? body.near : "", ...(body.also ?? [])].join(" ");
-      for (const t of (await readReferences(await getCtx(req), checked)).texts) if (searchLeaks(words, t.text, body.said ?? "").length) return { map: null, private: true };
-    }
+    const texts: { attached: string; text: string }[] = checked.length ? (await readReferences(await getCtx(req), checked)).texts : [];
+    texts.push(...(await keptFiles(user.id, [...(body.research ? [body.research] : []), ...(body.with ?? [])], [...checked, ...(body.allowed ?? [])])));
+    const words = [body.of, typeof body.near === "string" ? body.near : "", ...(body.also ?? [])].join(" ");
+    for (const t of texts) if (searchLeaks(words, t.text, body.said ?? "").length) return { map: null, private: true };
     return { map: await findPlaces({ of: body.of, near: body.near, one: body.one, hint: body.hint, also: body.also, lang: body.lang, ...(isPlaceKind(body.kind) ? { kind: body.kind } : {}) }) };
   });
 
@@ -829,7 +932,7 @@ export async function aiRoutes(app: FastifyInstance) {
       if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
       else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
-        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : "The AI request failed" });
+        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : brokeOff(err) });
       }
     } finally {
       finish();
@@ -865,10 +968,11 @@ export async function aiRoutes(app: FastifyInstance) {
   app.post("/ai/references", async (req): Promise<AIReferences> => {
     await requireUser(req);
     const ctx = await getCtx(req);
-    const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(REF_FILES) }).parse(req.body);
+    // With `text` the words themselves come along, for the person to check an answer against their own files.
+    const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(REF_FILES), text: z.boolean().optional() }).parse(req.body);
     const gone: string[] = [];
-    const { info, folders } = await readReferences(ctx, body.ids, { gone });
-    return { files: info, folders, gone };
+    const { info, folders, texts } = await readReferences(ctx, body.ids, { gone });
+    return { files: info, folders, gone, ...(body.text ? { texts: texts.map((t) => ({ id: t.id, name: t.name, text: t.text.slice(0, CHECK_CHARS) })) } : {}) };
   });
 
   /** The text inside a few files, for the Drive assistant when a request depends on what files say. */
@@ -1107,6 +1211,10 @@ export async function aiRoutes(app: FastifyInstance) {
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
         /** The person switched on web search for this request. */
         web: z.boolean().optional(),
+        /** The conversation has saved sources, so the assistant may look in them again. */
+        saved: z.boolean().optional(),
+        /** Older answers were left out of the conversation, so it may read one of them again. */
+        earlier: z.boolean().optional(),
         /** How far it may research, scaled below to the model's context. */
         depth: z.enum(["quick", "standard", "deep"]).optional(),
         /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
@@ -1116,7 +1224,8 @@ export async function aiRoutes(app: FastifyInstance) {
             z.union([
               z.object({
                 role: z.literal("user"),
-                content: z.string().max(40_000),
+                // The request itself, and the passages from saved sources that go with it.
+                content: z.string().max(80_000),
                 images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4).optional(),
               }),
               z.object({
@@ -1142,7 +1251,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const { config } = await resolveConfig();
     const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
     const maps = web && (await mapsOn());
-    const tools = agentTools(body.module, simple, web, allowance, maps);
+    const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
     if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const provider = createProvider(config);
@@ -1152,7 +1261,7 @@ export async function aiRoutes(app: FastifyInstance) {
         throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
       }
       // The last two things the user wrote, so "and what does it say about costs?" still finds the right part.
-      const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [m.content] : [])).slice(-2).join("\n").slice(-4000);
+      const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [withoutSaved(m.content)] : [])).slice(-2).join("\n").slice(-4000);
       const refs = await readReferences(ctx, body.references, { about });
       if (refs.block) system += `\n\n${refs.block}`;
       // The app checks every search against these files and asks the user first; this keeps that from being needed.
@@ -1167,7 +1276,12 @@ export async function aiRoutes(app: FastifyInstance) {
     if (job) stepStarted(job);
 
     try {
-      for await (const chunk of provider.stream({ system, messages: body.messages as AIAgentMessage[], tools, signal: abort.signal, thinking })) {
+      // A small model may call a tool that does not exist. It gets the names of those that do.
+      const messages = (body.messages as AIAgentMessage[]).map((m) =>
+        m.role === "tool" && /^Error: Unknown tool\b/.test(m.content) ? { ...m, content: `${m.content} There is no tool with that name, so nothing was done. The tools you have: ${tools.map((t) => t.name).join(", ")}.` } : m,
+      );
+      const cut = new AbortController();
+      for await (const chunk of untilLooping(provider.stream({ system, messages, tools, signal: AbortSignal.any([abort.signal, cut.signal]), thinking }), () => cut.abort())) {
         if (chunk.type !== "done") send(chunk);
         else {
           await db.query(
@@ -1182,7 +1296,7 @@ export async function aiRoutes(app: FastifyInstance) {
       if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
       else if (!abort.signal.aborted) {
         if (!(err instanceof AIError)) req.log.error(err);
-        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : "The AI request failed" });
+        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : brokeOff(err) });
       }
     } finally {
       if (job) stepEnded(job);

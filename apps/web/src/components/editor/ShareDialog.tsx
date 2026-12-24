@@ -66,7 +66,7 @@ function TransferDialog({
 
   return (
     <Dialog open onClose={onClose} title={`Give "${fileName}" to someone else`} width="max-w-md">
-      <form className="space-y-4" onSubmit={give}>
+      <form method="post" className="space-y-4" onSubmit={give}>
         <Field label="New owner" hint="The email of their account here.">
           <Input type="email" required autoFocus list={known} autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
@@ -185,7 +185,7 @@ export function ShareDialog({
           <section>
             <h3 className="mb-2 text-sm font-semibold">People with access</h3>
             {canManage && (
-              <form onSubmit={invite} className="mb-3 flex flex-wrap gap-2">
+              <form method="post" onSubmit={invite} className="mb-3 flex flex-wrap gap-2">
                 {/* On phones the address gets a row to itself, so it is not squeezed by the role and the button. */}
                 <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                   <Input type="email" required placeholder="Add people by email" value={email} onChange={(e) => setEmail(e.target.value)} />

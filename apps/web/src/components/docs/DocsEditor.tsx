@@ -22,7 +22,7 @@ import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPa
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
-import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
+import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
 import { createDocAgent, insertMatching } from "./agent";
@@ -339,7 +339,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const ai = React.useMemo<AIConfig>(
     () => ({
       module: "docs",
-      agent: editor && collab && !collab.readOnly ? createDocAgent(collab.fileId, editor, () => collab.file.name, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
+      agent: editor && collab && !collab.readOnly ? createDocAgent(collab, editor, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
       getInput: (task) => {
         const meta = { title: collab?.file.name ?? "" };
         if (!editor) return { context: "", meta };
@@ -382,6 +382,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
         ) : undefined
       }
       besideAssistant={editor ? translation.button : undefined}
+      factText={editor ? () => import("./exportMarkdown").then((m) => m.docToMarkdown(editor.getJSON())) : undefined}
       dictate={() => {
         if (!editor?.isEditable) return "Choose Editing or Suggesting first to write in this document.";
         // On a phone the words go in without calling up the keyboard.

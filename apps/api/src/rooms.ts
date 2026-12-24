@@ -22,6 +22,10 @@ interface Entry {
   saving: Promise<void> | null;
   lastVersionAt: number;
   lastEditor: string | null;
+  /** Counts the edits, so it can be seen whether a message was one. */
+  edits: number;
+  /** Who edited since the last save, and when last. People without an account are "". */
+  editors: Map<string, Date>;
 }
 
 const rooms = new Map<string, Entry>();
@@ -84,6 +88,8 @@ async function load(fileId: string): Promise<Entry | null> {
     // Counted from the last version, not from now: a file edited in many short sessions gets its versions too.
     lastVersionAt: new Date(row.versioned_at).getTime(),
     lastEditor: null,
+    edits: 0,
+    editors: new Map(),
     room: null as unknown as Room,
   };
   entry.room = new Room(fileId, row.state ? new Uint8Array(row.state) : null, {
@@ -91,6 +97,7 @@ async function load(fileId: string): Promise<Entry | null> {
     onLocalAwareness: (update) => publish(fileId, AWARENESS, update),
     onChange: () => {
       entry.dirty = true;
+      entry.edits++;
       entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
     },
     // With nothing left to store, what the client sent is stored already; otherwise the next save answers.
@@ -142,6 +149,7 @@ export async function editDocument(fileId: string, userId: string, label: (doc: 
   const versionId = await saveVersion(fileId, Buffer.from(entry.room.encodeState()), name, userId);
   entry.room.doc.transact(() => change(entry.room.doc));
   entry.lastEditor = userId;
+  entry.editors.set(userId, new Date());
   await persist(fileId, entry);
   if (entry.room.size === 0) retire(fileId, entry);
   return versionId;
@@ -171,6 +179,26 @@ export function noteEditor(fileId: string, userId: string | null): void {
   if (entry && userId) entry.lastEditor = userId;
 }
 
+/** Hands a message from someone's editor to the document, and notes whether they changed anything with it. */
+export function receive(entry: Entry, conn: Parameters<Room["receive"]>[0], message: Uint8Array, userId: string | null): void {
+  const before = entry.edits;
+  entry.room.receive(conn, message);
+  if (entry.edits !== before) entry.editors.set(userId ?? "", new Date());
+}
+
+/** Notes that someone changed a document in another way than typing in it, such as going back to a version. */
+export async function markEdited(fileId: string, userId: string | null, at = new Date()): Promise<void> {
+  await db.query("insert into file_editors (file_id, user_id, at) values ($1, $2, $3) on conflict (file_id, user_id) do update set at = greatest(file_editors.at, excluded.at)", [fileId, userId ?? "", at]);
+}
+
+/** Whether a person, and whether anyone else, changed a document since a moment, and when that was last. */
+export async function editedSince(fileId: string, userId: string, since: Date): Promise<{ me: boolean; others: boolean; last: Date | null }> {
+  const rows = await db.query<{ user_id: string; at: Date }>("select user_id, at from file_editors where file_id = $1 and at > $2", [fileId, since]);
+  const who = [...rows.map((r): [string, Date] => [r.user_id, new Date(r.at)]), ...[...(rooms.get(fileId)?.editors ?? [])].filter(([, at]) => at > since)];
+  const last = who.length ? new Date(Math.max(...who.map(([, at]) => at.getTime()))) : null;
+  return { me: who.some(([id]) => id === userId), others: who.some(([id]) => id !== userId), last };
+}
+
 /** Stores a document's latest state. One save at a time, so an older state is never written over a newer one. */
 async function persist(fileId: string, entry: Entry): Promise<void> {
   while (entry.saving) await entry.saving;
@@ -197,6 +225,10 @@ async function store(fileId: string, entry: Entry): Promise<void> {
     );
     if (!stored.length) return;
     entry.room.confirm(marks);
+    for (const [who, at] of entry.editors) {
+      await markEdited(fileId, who, at);
+      if (entry.editors.get(who) === at) entry.editors.delete(who);
+    }
     // Asked while this save was under way: covered by it, unless there were edits since.
     if (!entry.dirty) entry.room.confirm(entry.room.takeMarks());
     await db.query("update files set size = $2, search_text = $3, updated_at = now() where id = $1", [

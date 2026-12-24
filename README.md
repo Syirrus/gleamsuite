@@ -145,18 +145,21 @@ GleamSuite only sends mail. It has no inbox.
 
 ## Adding messages while the assistant works
 
-You can keep typing while the assistant is busy, in Drive, My Search, Docs, Sheets and Slides alike.
+You can keep typing while the assistant is busy, in Drive, Re:Search, Docs, Sheets and Slides alike.
 
 - **Enter queues** the message. It waits above the box and starts by itself, as its own request, when the work before it is done. Until then you can edit it, remove it or press **Send now**.
 - **Send now** (or Ctrl + Enter, ⌘ + Enter on a Mac) hands it to the assistant at its next step, without stopping the work. The assistant says how it takes it: worked into what it is doing, or up next as its own request. When it is just finishing an answer, the message starts right after. In simple mode it is always worked in.
 - The queue holds while changes wait for your approval or the assistant has asked you something, because a new request would replace them. After **Stop** or a failure it is paused until you press **Continue**.
-- The queue carries on when you close the panel or move to another screen. In Docs, Sheets and Slides it comes back with the task after a reload; in Drive and My Search a reload ends the task and its queue.
+- The queue carries on when you close the panel or move to another screen. In Docs, Sheets and Slides it comes back with the task after a reload; in Drive and Re:Search a reload ends the task and its queue.
 
-## My Search
+## Re:Search
 
-**My Search** answers questions from the web, with its sources, through your own [SearXNG](https://github.com/searxng/searxng) instance. An admin connects it in **Settings > AI**. The assistants in Drive, Docs, Sheets and Slides can search too, when you switch **Web** on in their panel.
+**Re:Search** answers questions from the web, with its sources, through your own [SearXNG](https://github.com/searxng/searxng) instance. An admin connects it in **Settings > AI**. The assistants in Drive, Docs, Sheets and Slides can search too, when you switch **Web** on in their panel.
 
-- **How much it reads is up to you.** The button with the three bars switches between quick, standard and deep. The deeper the search, the more pages are read before you get an answer, the longer it takes, and the fuller and darker the bars.
+- **Quick or Research.** Quick is for a recipe, a place or a simple fact: a short answer from a page or two. Quick answers are not listed in your topics and are deleted after 7 days. Research reads more pages, more still with **Deep** switched on, and keeps everything. **Research this** under a quick answer turns it into research without starting over.
+- **Your topics are under the search box.** Each is a conversation with the pages, PDFs and files it was answered from. Open one to go on where you left off, with its sources beside it. Make a document, spreadsheet or presentation from it, or download one topic or all of them as a zip that opens without GleamSuite. Only you can see them.
+- **Check the facts** is always over the text box in research. It shows which sentences the sources back up and which need a look. Mark one right or wrong, or add a correction that is sent to the assistant for you, and save the checked answer as a document. It compares wording and figures with the sources; whether a source is right is still yours to judge.
+- **Long conversations keep working,** here and in the assistants of Drive, Docs, Sheets and Slides. When there is more than the model can take at once, it gets what fits your question, and older parts and sources are looked up again when needed. An assistant can also say what changed in a file and when, from a log the app keeps.
 - **It reads PDFs too.** Papers, reports and manuals among the results are read like web pages. Of a long one it takes the opening and the pages that fit the question, with their tables, and the link in the answer can open the PDF at the right page. Scanned PDFs on the web are left out, as reading them takes too long for a search; attach one from Drive instead. PDFs are taken apart on your own server.
 - **It knows what day it is.** Every request carries the date and time, and results come with the day they were published when the search service knows it. The assistant is told to look up newer things rather than say they do not exist. A small model may still get this wrong now and then.
 - **Videos and photos come with the answer when they help.** For something you want to do yourself ("how to paint a wall"), the best video stands above the written steps, with up to three more below. YouTube and Vimeo videos play right in the page; others open on their own site. Until you press play, your browser contacts no video site: the preview pictures come through your GleamSuite server. Once a video plays, its site sees your address and that of your GleamSuite. Which videos turn up depends on the video engines switched on in your SearXNG.
@@ -313,15 +316,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.8.1 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.8.1 .
-docker push registry.example.com/gleamsuite-api:0.8.1
-docker push registry.example.com/gleamsuite-web:0.8.1
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.0 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.0 .
+docker push registry.example.com/gleamsuite-api:0.9.0
+docker push registry.example.com/gleamsuite-web:0.9.0
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.8.1 \
+  --set image.tag=0.9.0 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

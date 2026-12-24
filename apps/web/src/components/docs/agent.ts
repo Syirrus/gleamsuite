@@ -1,5 +1,5 @@
 import { createNodeFromContent, type Editor } from "@tiptap/core";
-import { PAPER_MARGINS, PAPER_SIZES, cleanDrawing, cleanPaper, describePaper } from "@gleamsuite/core";
+import { PAPER_MARGINS, PAPER_SIZES, cleanDrawing, cleanPaper, describePaper, fingerprint } from "@gleamsuite/core";
 import { LINE_SPACINGS, MAX_INDENT } from "./extensions";
 import { CellSelection, TableMap, mergeCells, splitCell } from "@tiptap/pm/tables";
 import { EditorState } from "@tiptap/pm/state";
@@ -7,10 +7,11 @@ import * as React from "react";
 import { DOMSerializer, Fragment, Slice, type Mark, type Node as PMNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import type { AIToolCall } from "@gleamsuite/core";
+import type { Collab } from "@/lib/collab";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
-import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
+import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import type { PageSetup } from "./pageSetup";
 import { DOC_FONTS } from "./fonts";
 
@@ -816,14 +817,33 @@ function diffBlocks(before: PMNode, after: PMNode, html: (node: PMNode) => strin
 }
 
 /** Connects the editing assistant to a document. */
-export function createDocAgent(fileId: string, editor: Editor, title: () => string, page?: PageSetupAccess): AgentConfig {
+export function createDocAgent(collab: Collab, editor: Editor, page?: PageSetupAccess): AgentConfig {
+  const { fileId } = collab;
+  const title = () => collab.file.name;
   const snapshot = (): Base => {
     const { from, to } = editor.state.selection;
     return { doc: editor.state.doc, blocks: blocksOf(editor.state.doc), selection: { from, to } };
   };
   let base = snapshot();
+  const mark = (b: Base) => fingerprint(b.blocks.map((x) => line(x)).join("\n"));
 
   return {
+    basis: () => mark(base),
+    resume: (basis) => {
+      const now = snapshot();
+      if (mark(now) !== basis) return false;
+      base = now;
+      return true;
+    },
+    changes: () => {
+      const { from } = editor.state.selection;
+      let under: string | undefined;
+      editor.state.doc.forEach((node, at) => {
+        if (node.type.name === "heading" && at <= from && node.textContent.trim()) under = node.textContent;
+      });
+      return { fileId, kind: "doc", doc: collab.doc, here: under ? { under } : {} };
+    },
+    wholeText: () => editor.state.doc.textBetween(0, editor.state.doc.content.size, "\n"),
     getInput: () => {
       base = snapshot();
       const { from, to } = base.selection;

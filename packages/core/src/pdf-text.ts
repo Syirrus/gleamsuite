@@ -286,7 +286,7 @@ const COMMON = new Set(
   "the and for are was were with that this these those from into have has had not but what which when where who how why can could would should does did about your you his her its our their than then there here also more most some any all each per such via use used using tell give show find make say says according file document pdf paper report page pages der die das und ist mit les des une est pour que del los las por para con het een van voor dat".split(" "),
 );
 /** The words that say what is looked for, without their endings, so "costs" finds "cost". Chinese and Japanese go by pairs of characters. */
-function terms(text: string): string[] {
+export function searchTerms(text: string): string[] {
   const out: string[] = [];
   for (const [w] of text.toLowerCase().matchAll(/[\p{L}\p{N}]+(?:[.,]\p{N}+)*/gu)) {
     if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(w)) {
@@ -299,7 +299,7 @@ function terms(text: string): string[] {
 const PASSAGE = 700;
 
 /** Paragraphs put together, or a long one cut at its sentences, into parts of about the same size. */
-function passages(pages: string[][]): { page: number; text: string }[] {
+export function passages(pages: string[][]): { page: number; text: string }[] {
   const out: { page: number; text: string }[] = [];
   pages.forEach((paragraphs, i) => {
     let part = "";
@@ -317,6 +317,33 @@ function passages(pages: string[][]): { page: number; text: string }[] {
     push();
   });
   return out;
+}
+
+/**
+ * How well each passage fits the words looked for, each with a weight. How telling a word is depends on how few
+ * passages have it; saying it again adds less each time. `counts` says how often each passage has each word.
+ */
+export function passageScores(texts: string[], wanted: Map<string, number>): { scores: number[]; counts: Map<string, number>[]; rare: Map<string, number> } {
+  const words = [...wanted.keys()];
+  const counts = texts.map((text) => {
+    const n = new Map<string, number>();
+    // A term is always a piece of its word, so most passages of a long file need no closer look.
+    const lower = text.toLowerCase();
+    if (!words.some((w) => lower.includes(w))) return n;
+    for (const t of searchTerms(text)) if (wanted.has(t)) n.set(t, (n.get(t) ?? 0) + 1);
+    return n;
+  });
+  const having = new Map<string, number>();
+  for (const c of counts) for (const t of c.keys()) having.set(t, (having.get(t) ?? 0) + 1);
+  const rare = new Map([...wanted.keys()].map((t) => [t, Math.log(1 + texts.length / (1 + (having.get(t) ?? 0)))]));
+  // The numbers and labels of a chart are many short lines that say little by themselves.
+  const prose = (text: string) => Math.min(1, Math.max(0.3, text.length / text.split("\n").length / 45));
+  const scores = texts.map((text, i) => {
+    let sum = 0;
+    for (const [t, n] of counts[i]!) sum += (wanted.get(t)! * rare.get(t)! * n * 2.2) / (n + 1.2 * (0.4 + (0.6 * text.length) / PASSAGE));
+    return prose(text) * sum;
+  });
+  return { scores, counts, rare };
 }
 
 export interface PdfExcerpt {
@@ -359,25 +386,14 @@ export function pdfExcerpt(pdf: PdfText, cap: number, about = ""): PdfExcerpt {
     room -= cost(i);
     return true;
   };
-  const wanted = [...new Set(terms(about))].slice(0, 60);
+  const wanted = [...new Set(searchTerms(about))].slice(0, 60);
   const opening = wanted.length ? Math.max(cap * 0.2, Math.min(cap, 900)) : cap;
   for (let i = 0; i < all.length && cap - room + cost(i) <= opening; i++) take(i);
   if (wanted.length) {
-    // How telling a word is depends on how few passages have it; saying it again adds less each time.
-    const counts = all.map((p) => {
-      const n = new Map<string, number>();
-      for (const t of terms(p.text)) n.set(t, (n.get(t) ?? 0) + 1);
-      return n;
-    });
-    const rare = new Map(wanted.map((t) => [t, Math.log(1 + all.length / (1 + counts.filter((c) => c.has(t)).length))]));
-    // The numbers and labels of a chart are many short lines that say little by themselves.
-    const prose = (text: string) => Math.min(1, Math.max(0.3, text.length / text.split("\n").length / 45));
-    const own = all.map((p, i) =>
-      prose(p.text) * wanted.reduce((sum, t) => {
-        const n = counts[i]!.get(t) ?? 0;
-        return sum + (rare.get(t)! * n * 2.2) / (n + 1.2 * (0.4 + (0.6 * p.text.length) / PASSAGE));
-      }, 0),
-    );
+    const own = passageScores(
+      all.map((p) => p.text),
+      new Map(wanted.map((w) => [w, 1])),
+    ).scores;
     // What stands beside a good part on the same page often holds the answer: the heading has the words, the line under it the number.
     const beside = (i: number, j: number) => (all[j]?.page === all[i]!.page ? own[j]! : 0);
     const scored = own

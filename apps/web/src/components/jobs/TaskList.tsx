@@ -192,7 +192,7 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
             )}
             {elsewhere && <p className="text-muted">Running in another tab or on another device.</p>}
             {row.status === "review" && live.held && <p className="text-muted">{HELD[live.held]}</p>}
-            {row.status === "paused" && <p className="text-muted">The tab that ran this closed. {row.resumable && row.module !== "drive" ? "Resume carries on from the last step it finished." : "Ask the assistant again to carry on."}</p>}
+            {row.status === "paused" && <p className="text-muted">The tab that ran this closed. {row.resumable && row.module !== "drive" ? "Resume carries on from the last step it finished." : row.title === "Re:Search" ? "Open brings the question back, ready to ask again." : "Ask the assistant again to carry on."}</p>}
             {ask && (
               <div className="space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 p-2">
                 <p className="whitespace-pre-wrap text-[13px] text-text">{ask.text}</p>
@@ -435,7 +435,8 @@ export function TasksSection() {
       </div>
       <div className={cn("gs-collapse", open && "gs-open")}>
         <div>
-          <div className="max-h-[45vh] overflow-y-auto pb-1 pt-1">
+          {/* The places above it and the storage below stay in sight on a low window. */}
+          <div className="max-h-[min(45vh,max(6rem,calc(100dvh-29rem)))] overflow-y-auto pb-1 pt-1">
             <TaskListBody rows={rows} />
           </div>
         </div>
@@ -462,13 +463,18 @@ export function TasksPill() {
   React.useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    const onTask = () => setOpen(false);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("gs:task-open", onTask);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("gs:task-open", onTask);
+    };
   }, [open]);
   if (!shown) return null;
   const label = needs > 0 ? (needs === 1 ? "A task needs you" : `${needs} tasks need you`) : working > 0 ? (working === 1 ? (first?.title ?? "1 task") : `${working} tasks working`) : active === 1 ? "1 task" : `${active} tasks`;
   return (
-    <div className="gs-tasks-pill no-print">
+    <div className="gs-tasks-pill no-print" data-needs={needs > 0 || open ? "" : undefined}>
       {open && (
         <>
           <button type="button" aria-label="Close the task list" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/20 md:bg-transparent" />
@@ -500,7 +506,10 @@ export function TasksPill() {
         )}
       >
         {needs > 0 ? <StatusDot status="asking" /> : working > 0 ? <StatusDot status="running" /> : <Pause size={12} className="shrink-0 text-muted" />}
-        <span className="truncate font-medium">{label}</span>
+        <span className="gs-pill-label truncate font-medium">{label}</span>
+        <span className="gs-pill-count font-medium tabular-nums" aria-hidden>
+          {needs || active}
+        </span>
         {first && working > 0 && !needs && first.live.seconds ? <span className="shrink-0 tabular-nums text-muted">{clock(first.live.seconds)}</span> : null}
       </button>
     </div>

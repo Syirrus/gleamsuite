@@ -3,7 +3,7 @@ import * as React from "react";
 import { PDF_CELLS, PDF_TROUBLE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User } from "@gleamsuite/core";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/formula";
 import { handoffText, type Handoff } from "@/lib/handoff";
-import { api } from "@/lib/api";
+import { api, type ApiOptions } from "@/lib/api";
 import { saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
 import { HISTORY_TOOLS, PICTURE_FILE, describePicture, readHistory } from "@/lib/ai";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
@@ -451,48 +451,50 @@ class Sim {
 }
 
 /** Runs steps against the server in order and returns the steps that take them back, in the order to run them. */
-export async function runDriveOps(ops: DriveOp[], real = new Map<string, string>()): Promise<DriveOp[]> {
+export async function runDriveOps(ops: DriveOp[], real = new Map<string, string>(), by: "assistant" | "hand" = "hand"): Promise<DriveOp[]> {
+  // The server writes down who did it.
+  const send = <T = unknown,>(path: string, opts: ApiOptions = {}) => api<T>(path, by === "assistant" ? { ...opts, headers: { "x-gs-by": by } } : opts);
   const id = (v: string | null) => (v === null ? null : (real.get(v) ?? v));
   const undo: DriveOp[] = [];
   const before = new Map<string, { name: string; parentId: string | null }>();
   const meta = async (fileId: string) => {
     if (!before.has(fileId)) {
-      const { file } = await api<{ file: { name: string; parentId: string | null } }>(`/files/${fileId}`);
+      const { file } = await send<{ file: { name: string; parentId: string | null } }>(`/files/${fileId}`);
       before.set(fileId, { name: file.name, parentId: file.parentId });
     }
     return before.get(fileId)!;
   };
   for (const op of ops) {
     if (op.op === "mkdir") {
-      const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "folder", parentId: id(op.parent) } });
+      const { file } = await send<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "folder", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "create") {
-      const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "doc", parentId: id(op.parent), state: docStateFromMarkdown(op.markdown) } });
+      const { file } = await send<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "doc", parentId: id(op.parent), state: docStateFromMarkdown(op.markdown) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "create_sheet") {
-      const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "sheet", parentId: id(op.parent) } });
+      const { file } = await send<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "sheet", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
-      if (op.rows.length) await api(`/files/${file.id}/append`, { body: { rows: op.rows } });
+      if (op.rows.length) await send(`/files/${file.id}/append`, { body: { rows: op.rows } });
     } else if (op.op === "create_slides") {
-      const { file } = await api<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "slides", parentId: id(op.parent) } });
+      const { file } = await send<{ file: { id: string } }>("/files", { body: { name: op.name, kind: "slides", parentId: id(op.parent) } });
       real.set(op.id, file.id);
       undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "copy") {
-      const { file } = await api<{ file: { id: string } }>(`/files/${id(op.id)}/copy`, { method: "POST" });
+      const { file } = await send<{ file: { id: string } }>(`/files/${id(op.id)}/copy`, { method: "POST" });
       real.set(op.copy, file.id);
-      if (op.parent !== undefined) await api(`/files/${file.id}`, { method: "PATCH", body: { parentId: id(op.parent) } });
+      if (op.parent !== undefined) await send(`/files/${file.id}`, { method: "PATCH", body: { parentId: id(op.parent) } });
       undo.unshift({ op: "trash", id: file.id });
     } else if (op.op === "move") {
       const was = await meta(id(op.id)!);
-      await api(`/files/${id(op.id)}`, { method: "PATCH", body: { parentId: id(op.parent) } });
+      await send(`/files/${id(op.id)}`, { method: "PATCH", body: { parentId: id(op.parent) } });
       undo.unshift({ op: "move", id: id(op.id)!, parent: was.parentId });
       before.delete(id(op.id)!);
     } else if (op.op === "rename") {
       const was = await meta(id(op.id)!);
-      await api(`/files/${id(op.id)}`, { method: "PATCH", body: { name: op.name } });
+      await send(`/files/${id(op.id)}`, { method: "PATCH", body: { name: op.name } });
       undo.unshift({ op: "rename", id: id(op.id)!, name: was.name });
       before.delete(id(op.id)!);
     } else if (op.op === "append") {
@@ -503,15 +505,15 @@ export async function runDriveOps(ops: DriveOp[], real = new Map<string, string>
           : add.kind === "sheet"
             ? { rows: add.rows, ...(add.sheet ? { sheet: add.sheet } : {}) }
             : { slide: { title: add.title, ...(add.body ? { body: add.body } : {}) } };
-      const { versionId } = await api<{ versionId: string }>(`/files/${id(op.id)}/append`, { body });
+      const { versionId } = await send<{ versionId: string }>(`/files/${id(op.id)}/append`, { body });
       undo.unshift({ op: "revert", id: id(op.id)!, version: versionId });
     } else if (op.op === "revert") {
-      await api(`/files/${op.id}/versions/${op.version}/restore`, { method: "POST" });
+      await send(`/files/${op.id}/versions/${op.version}/restore`, { method: "POST" });
     } else if (op.op === "star") {
-      await api(`/files/${id(op.id)}/star`, { method: "PUT", body: { starred: op.on } });
+      await send(`/files/${id(op.id)}/star`, { method: "PUT", body: { starred: op.on } });
       undo.unshift({ op: "star", id: id(op.id)!, on: !op.on });
     } else {
-      await api(`/files/${id(op.id)}`, { method: "PATCH", body: { trashed: op.op === "trash" } });
+      await send(`/files/${id(op.id)}`, { method: "PATCH", body: { trashed: op.op === "trash" } });
       undo.unshift({ op: op.op === "trash" ? "restore" : "trash", id: id(op.id)! });
     }
   }
@@ -575,7 +577,7 @@ async function setWallpaperFrom(a: Record<string, unknown>, numbered: TreeItem[]
   if (depth !== undefined) said.push(`depth ${wall.depth ? "on" : "off"}`);
   if (matchAccent !== undefined) said.push(wall.matchAccent ? "the accent now follows the wallpaper's colour" : "the accent is the theme's own again");
   if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade, depth or match_accent to change.");
-  return `${said.join(", ")}. It shows behind My Drive and My Search; the user can fine-tune it in Settings › Appearance.`;
+  return `${said.join(", ")}. It shows behind My Drive and Re:Search; the user can fine-tune it in Settings › Appearance.`;
 }
 
 export function createDriveAgent(opts: {
@@ -720,6 +722,7 @@ export function createDriveAgent(opts: {
       }
       return fail("There is nothing to read here.");
     },
+    changes: () => "drive",
     // Each step is checked on its own here; the whole plan is checked together before anything is changed.
     validate: (calls) => void replay(calls),
     describe: (call) => {
@@ -730,7 +733,7 @@ export function createDriveAgent(opts: {
     apply: async (calls) => {
       const sim = replay(calls);
       const real = new Map<string, string>();
-      const undo = await runDriveOps(sim.ops, real);
+      const undo = await runDriveOps(sim.ops, real, "assistant");
       await opts.onApplied(undo, calls.length);
       const made = sim.ops.filter((o) => o.op === "create" || o.op === "create_sheet" || o.op === "create_slides");
       if (!sim.handoffs.length && made.length === 1 && real.get(made[0]!.id)) {

@@ -1,33 +1,45 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import {
-  ArrowRight, ArrowUp, Ban, BookOpen, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
-  Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+import { Copy,
+  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
+  Library, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
   ScanText,
 } from "lucide-react";
-import { asksWhere, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { QUICK_ANSWER, answerToKeep, asksForAll, correctionNote, asksWhatWasDone, asksWhere, newFileNames, proposedText, saysItActed, wroteCall, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, MY_SEARCH_FOLLOW_UP, FIND_SAVED_TOOL, MAX_SAVED_LOOKS, savedAnswer, savedBlock, namesSubject, planRequest, planUnknown, savedRoom, shortenResults, stepReserve, tokenScale, EARLIER_TAG, LOOK_BACK_TOOL, lookFurther, newSubject, addStep, tokensOf, asksThisFile, type PlannedConversation, broughtBlock, broughtLine, speaksOfResearch, withSaved, withoutSaved, checkFacts, type ResearchInfo, type SavedPick, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type FactSource, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { SCAN_POLL, aboutTime, readScans, together, unfinished } from "@/lib/scans";
 import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
+import { applyLogged, tellChanges } from "@/lib/changeLog";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
+import { BareNote, PILL, CheckFactsButton, FactCheckButton, FactCheckDialog, correctionsIn, fileSources, gather, webSources, type Verdict } from "./FactCheck";
 import { PhotoStrip } from "./WebMediaView";
 import { LeadVideo, VideoCards, videoPlaying } from "./WebVideos";
-import { answerText, history, latestAnswer, planRequest, splitRequest, type Turn } from "./contextFit";
+import { answerText, history, latestAnswer, planAsBefore, splitRequest, type Turn } from "./contextFit";
+import { HintLine } from "./HintLine";
+import { WorkedFrom, type Given } from "./WorkedFrom";
 import { EarlierTurns } from "./EarlierTurns";
 import { PlaceMap, WhereCard, fetchRoute, type WhereAnswer } from "./PlaceMap";
 import { keepWhereabouts, pageLanguage, rough, startOf, usesMiles, whereabouts } from "@/lib/whereabouts";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
+import { CheckResearch } from "@/components/research/CheckResearch";
+import { ReadForThis, ResearchSources, useSavedResearch } from "@/components/research/ResearchSources";
+import { Topics } from "@/components/research/ResearchList";
+import { TopicTools } from "@/components/research/TopicTools";
+import { SavingChoice } from "@/components/research/RecentResearch";
+import { RESEARCH_CHECKED, fetchResearch, findPassages, linkResearch, listResearch, markSentence, newKey, researchSources, saveChecked, type Checked, type Keeper } from "@/lib/research";
+import { WHICH_RESEARCH, inOrder, useBrought, type Brought } from "./useBrought";
 import { AttachedFiles } from "./AttachedFiles";
 import { DrawingThumb, LiveDrawing } from "./DrawingView";
 import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
+import { DeepButton, SearchModeSwitch, depthOf } from "./SearchMode";
 import { SpeakButton, SpokenMark, useSpokenField, listening } from "./DictationMark";
 import { useVoice } from "@/lib/dictation";
 import { mod } from "./Shortcuts";
@@ -165,7 +177,7 @@ const host = (url: string) => {
 };
 
 /**
- * My Search's source cards, above the answer: one per page found, the pages it read marked, rising in one after
+ * Re:Search's source cards, above the answer: one per page found, the pages it read marked, rising in one after
  * another as the search comes back. Once the answer is written, the pages it cites stand out.
  */
 /** Holds the answer's place while the model works: a live label and lines of light, so a long think never looks stuck. */
@@ -190,7 +202,11 @@ function AnswerComing({ label, page }: { label: string; page: boolean }) {
 
 function SourceCards({ results, reply, max = 6, maxFound = max }: { results: WebResult[]; reply: string; max?: number; maxFound?: number }) {
   const unique = results.filter((r, i) => results.findIndex((o) => o.url === r.url) === i);
-  const main = unique.filter((r) => !r.discovered).slice(0, max);
+  const usual = unique.filter((r) => !r.discovered);
+  // Pages read earlier leave room for what a new search found.
+  const kept = usual.filter((r) => r.kept);
+  const fresh = usual.filter((r) => !r.kept);
+  const main = [...kept.slice(0, Math.max(Math.floor(max / 2), max - fresh.length)), ...fresh].slice(0, max);
   const found = unique.filter((r) => r.discovered).slice(0, maxFound);
   const card = (r: WebResult, i: number, independent: boolean) => {
     const cited = !!reply && reply.includes(r.url);
@@ -200,7 +216,7 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
           href={r.url}
           target="_blank"
           rel="noreferrer noopener"
-          title={r.snippet || r.title}
+          title={r.kept ? `From your sources: ${r.title}` : r.snippet || r.title}
           className={cn(
             "group flex h-full flex-col justify-between gap-2.5 rounded-xl border p-3 transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-md",
             "gs-tile",
@@ -212,7 +228,7 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
             <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-accent/15 text-[9px] font-semibold uppercase text-accent">{host(r.url)[0]}</span>
             <span className="truncate">{host(r.url)}</span>
-            {r.text && <BookOpen size={12} className="ml-auto shrink-0 text-accent" aria-label="Read in full" />}
+            {r.kept ? <Library size={12} className="ml-auto shrink-0 text-accent" aria-label="From your sources" /> : r.text && <BookOpen size={12} className="ml-auto shrink-0 text-accent" aria-label="Read in full" />}
           </span>
         </a>
       </li>
@@ -240,7 +256,14 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
   );
 }
 
+/** How many tokens each model really counts for one that was guessed, as its first answers showed. */
+const tokenScales = new Map<string, number>();
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** Names in a line: the first three, each once. */
+const listed = (names: string[]) => {
+  const each = [...new Set(names)];
+  return each.length > 3 ? `${each.slice(0, 3).join(", ")} and ${each.length - 3} more` : each.length > 1 ? `${each.slice(0, -1).join(", ")} and ${each.at(-1)}` : (each[0] ?? "");
+};
 
 /** How fast the model writes, in tokens per second, on flip tiles. */
 function SpeedBadge({ rate, settled }: { rate: number; settled: boolean }) {
@@ -260,6 +283,16 @@ function SpeedBadge({ rate, settled }: { rate: number; settled: boolean }) {
   );
 }
 
+/** A request put in the box from elsewhere. `auto` sends it too; `typed` treats it as if the person had typed it. */
+export interface Seed {
+  text: string;
+  auto?: boolean;
+  review?: boolean;
+  typed?: boolean;
+}
+/** Sent once, however often the panel is drawn anew. */
+const sentSeeds = new WeakSet<Seed>();
+
 /** One thing the assistant did on the way: a step, a note about what was sent, or a step it got wrong and redid. */
 interface StepLine {
   kind: "step" | "note" | "retry";
@@ -273,7 +306,7 @@ interface Notice {
   text: string;
 }
 
-/** My Search shows the question as the page's heading, the way a results page does. */
+/** Re:Search shows the question as the page's heading, the way a results page does. */
 function RequestHeading({ text, answering, small }: { text: string; answering: string | null; small?: boolean }) {
   const { request, material } = splitRequest(text);
   return (
@@ -572,6 +605,39 @@ function ChangesCard({ items, applied, note, footer, calls }: { items: string[];
   );
 }
 
+/**
+ * What became of the changes behind an answer that was opened again. Proposals do not outlast the page, and "I saved it
+ * to your Drive" is not true of one that was never applied.
+ */
+function Outcome({ turn, onAgain }: { turn: Pick<Turn, "proposed" | "outcome">; onAgain: () => void }) {
+  const lost = turn.outcome !== "applied" && turn.outcome !== "discarded";
+  return (
+    <div className="gs-rise flex items-start gap-1.5 text-xs text-muted">
+      {lost ? <CircleExclamationPoint size={13} className="mt-0.5 shrink-0 text-danger" /> : turn.outcome === "applied" ? <CircleCheck size={13} className="mt-0.5 shrink-0 text-accent" /> : <X size={13} className="mt-0.5 shrink-0" />}
+      <div className="min-w-0">
+        <p>
+          {lost ? `Whatever the answer says: ${turn.proposed.length === 1 ? "this change was" : "these changes were"} only proposed and never applied.` : turn.outcome === "applied" ? "Changes made:" : "Changes you discarded:"}
+          {lost && (
+            <>
+              {" "}
+              <button type="button" onClick={onAgain} className="font-medium text-accent underline-offset-2 hover:underline">
+                Do it again
+              </button>
+            </>
+          )}
+        </p>
+        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+          {turn.proposed.map((p, i) => (
+            <li key={i} className="break-words">
+              {p}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
 /** What one run gathered for the conversation and the checks after it. */
 interface Run {
   said: string;
@@ -586,6 +652,16 @@ interface Run {
   searched?: boolean;
   /** What its searches found, so the answer keeps its sources. */
   found?: WebResult[];
+  /** The saved sources it was given passages from, by id; set (perhaps empty) when there are any. */
+  kept?: string[];
+  /** Research the person brought in, when something of it went along. */
+  with?: { id: string; title: string }[];
+  /** The earlier answers it was given something of, or read again, by their key. */
+  back?: string[];
+  /** Those passages were only a guess: they count when the answer names one of their pages. */
+  guess?: boolean;
+  /** It read files of the person's own, or looked something up in Drive. */
+  read?: boolean;
   media?: WebMedia[];
   /** Its places on a map; only here with the person's own position, which is never saved. */
   map?: MapView;
@@ -597,6 +673,24 @@ function sourcesOf(said: string, found: WebResult[]): { title: string; url: stri
   const cited = unique.filter((r) => said.includes(r.url));
   return (cited.length ? cited : unique.filter((r) => r.text)).slice(0, 8).map((r) => ({ title: r.title, url: r.url, ...(r.discovered ? { discovered: true } : {}) }));
 }
+
+/** Passages of saved pages as results, so they are shown, cited and checked like those of a search. Files have no address. */
+const keptResults = (pick: SavedPick): WebResult[] => pick.found.flatMap((s) => (s.url ? [{ title: s.title, url: s.url, snippet: "", text: s.text, ...(s.brought ? {} : { source: s.id }), kept: true, ...(s.date ? { date: s.date } : {}) }] : []));
+
+/** The sources kept with the conversation itself; those of research that was brought in are listed there. */
+const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.brought ? [] : s.id));
+
+/** Words of a sentence about the conversation itself, such as "Your second question was…". */
+const OF_THE_TALK = /\b(?:you asked|your (?:\w+ )?(?:question|request)s?|i (?:said|answered|told)|(?:my|no) (?:\w+ )?answers?|(?:this|our) conversation|if you'?d like|(?:deine|ihre) (?:\w+ )?frage|(?:meine|unser(?:em)?) (?:\w+ )?(?:antwort|gespräch)|ta question|votre question|ma réponse|tu pregunta|mi respuesta)\b/i;
+/**
+ * Whether an answer states something that is neither from a source, nor in the list the model was given, nor said
+ * before in this conversation by an answer that had something to go by.
+ */
+const unbacked = (said: string, outline = "", turns: Turn[] = []) => {
+  const known = [outline, ...turns.filter((t) => !t.bare).map((t) => `${t.ask}\n\n${t.said}`)].filter(Boolean).map((text) => ({ title: "", text }));
+  // "As I said in answer to question 9" is no figure.
+  return checkFacts(turns.length ? said.replace(/\b(?:requests?|questions?|answers?|fragen?|antwort(?:en)?|demandes?|réponses?|preguntas?|respuestas?) \d+/gi, "it") : said, known).lines.some((l) => l.figures.some((f) => !f.found) || (l.state === "none" && !(turns.length && OF_THE_TALK.test(l.text))));
+};
 
 /** Passages the user put in quotation marks, long enough to be meant as wording rather than a name. */
 const quoted = (text: string) =>
@@ -649,6 +743,10 @@ const MIRRORED = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", 
 
 /** How many files the @ list offers at once. */
 const MENTION_ROWS = 6;
+/** What @ and the paperclip offer: a file, or a subject from Research. */
+type Pickable = { file: FileMeta } | { research: ResearchInfo };
+/** Whether a name has every word of what was typed, as far as it was typed. */
+const matches = (name: string, typed: string) => typed.toLowerCase().split(/\s+/).every((w) => name.toLowerCase().includes(w));
 
 /** The "@name" being typed just before the caret, if any: an @ at the start or after a space, then up to 40 characters on one line. */
 function mentionAt(text: string, caret: number): { at: number; q: string } | null {
@@ -661,7 +759,19 @@ function mentionAt(text: string, caret: number): { at: number; q: string } | nul
 }
 
 /** Lets the user pick other Drive files to give the assistant as reference material. */
-function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string; chosen: string[]; onPick: (file: FileMeta) => void; onClose: () => void }) {
+function ReferencePicker({ exclude, without, chosen, onPick, onBring, onClose }: {
+  exclude: string;
+  /** The conversation's own research, which goes along anyway. */
+  without?: string | null;
+  chosen: string[];
+  onPick: (file: FileMeta) => void;
+  onBring: (research: ResearchInfo) => void;
+  onClose: () => void;
+}) {
+  const [research, setResearch] = React.useState<ResearchInfo[]>([]);
+  React.useEffect(() => {
+    listResearch().then((r) => setResearch(inOrder(r.research)), () => {});
+  }, []);
   const [q, setQ] = React.useState("");
   const field = React.useRef<HTMLInputElement>(null);
   const { voice } = useVoice();
@@ -682,10 +792,12 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
       clearTimeout(timer);
     };
   }, [q, exclude]);
+  const subjects = research.filter((r) => r.id !== without && matches(r.title, q.trim())).slice(0, q.trim() ? 8 : 4);
+  const row = "flex w-full items-center gap-2.5 rounded px-2 py-1.5 text-left text-sm hover:bg-surface-2 disabled:opacity-60";
   return (
     <Dialog open onClose={onClose} title="Attach files as reference" footer={<Button onClick={onClose}>Done</Button>}>
       <div {...spoken.boxProps} className="gs-speakable rounded-md">
-        <Input ref={field} autoFocus placeholder={spoken.state === "on" ? "Listening…" : "Search your Drive by name or content"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" style={voice ? { paddingRight: 76 } : undefined} />
+        <Input ref={field} autoFocus placeholder={spoken.state === "on" ? "Listening…" : "Search your Drive and your research"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" style={voice ? { paddingRight: 76 } : undefined} />
         {voice && (
           <div className="absolute inset-y-0 right-0.5 flex items-center">
             <SpeakButton spoken={spoken} label="Say what to search for" />
@@ -693,8 +805,24 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
         )}
         <SpokenMark spoken={spoken} />
       </div>
-      <p className="mt-2 text-xs text-muted">{q.trim() ? "Search results" : "Recently opened"}. A folder stands for the files directly inside it.</p>
-      <ul className="mt-2 max-h-72 overflow-y-auto">
+      {subjects.length > 0 && (
+        <>
+          <p className="mt-3 text-xs text-muted">Research. Its answers and the parts of its sources that fit go along.</p>
+          <ul className="mt-1 max-h-40 overflow-y-auto">
+            {subjects.map((r) => (
+              <li key={r.id}>
+                <button type="button" disabled={chosen.includes(r.id)} onClick={() => onBring(r)} className={row}>
+                  <BookOpenText size={16} className="shrink-0 text-accent" />
+                  <span className="min-w-0 flex-1 truncate">{r.title}</span>
+                  <span className="shrink-0 text-xs text-muted">{chosen.includes(r.id) ? "Attached" : plural(r.sources, "source")}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="mt-3 text-xs text-muted">{q.trim() ? "Files found" : "Recently opened"}. A folder stands for the files directly inside it.</p>
+      <ul className="mt-1 max-h-72 overflow-y-auto">
         {files === null && <li className="p-2 text-sm text-muted">Loading…</li>}
         {files?.length === 0 && <li className="p-2 text-sm text-muted">No files found.</li>}
         {files?.map((f) => {
@@ -705,9 +833,10 @@ function ReferencePicker({ exclude, chosen, onPick, onClose }: { exclude: string
                 type="button"
                 disabled={on}
                 onClick={() => onPick(f)}
-                className="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-sm hover:bg-surface-2 disabled:opacity-60"
+                className={row}
               >
-                <span className="min-w-0 truncate">{f.name}</span>
+                <KindIcon file={f} size={16} />
+                <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <span className="shrink-0 text-xs text-muted">{on ? "Attached" : { doc: "Document", sheet: "Spreadsheet", slides: "Presentation", folder: "Folder", blob: "File" }[f.kind]}</span>
               </button>
             </li>
@@ -756,7 +885,11 @@ export interface PanelControls {
   stop: () => void;
   /** Sends a message as if it was typed: the answer to the assistant's question, or a new request. */
   send: (text: string) => void;
+  /** The research that was brought into the conversation, to go with what is made from it. */
+  brought: () => { id: string; title: string }[];
 }
+
+const NO_ROOM = "Your storage is full, so some of the pages read for this answer are not kept, only their addresses. Delete files or old research to make room.";
 
 /** What a background task saves for Resume: before each step, where to pick up from; once ended, how it ended. */
 export interface JobSnapshot {
@@ -765,6 +898,8 @@ export interface JobSnapshot {
   instruction: string;
   answering: string | null;
   input: Pick<AITaskInput, "context" | "meta">;
+  /** The mark of the file the proposed changes were made for (see `AgentConfig.basis`). */
+  basis?: string;
   refIds: string[];
   web: boolean;
   depth: SearchDepth;
@@ -788,7 +923,16 @@ export interface JobSnapshot {
   /** Messages waiting their turn, and those that went into this request. */
   queue?: QueuedMessage[];
   added?: AddedMessage[];
+  /** The saved research it was asked in. */
+  research?: { id: string; title: string } | null;
+  /** Its request came with passages from saved sources: those used, by id. */
+  kept?: string[];
+  /** Research that was brought in. */
+  brought?: Brought[];
 }
+
+/** How a question goes to a tab of its own: with its own sources or all of them as a copy, or moved there. */
+export type Branch = "own" | "all" | "move";
 
 /** How the panel takes part in background tasks: it waits for room before it starts, and saves as it goes. */
 export interface PanelJob {
@@ -816,13 +960,25 @@ function nowLine(): string {
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo,
+  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind,
 }: {
+  /** Saves this conversation in Research; null keeps nothing. A file's assistant has one of its own. */
+  keeper?: Keeper | null;
+  /** Research opened again: its conversation so far, and what was marked while checking it. */
+  start?: { turns: Turn[]; checks: ReadonlyMap<string, Verdict> } | null;
+  /** Starts another conversation beside this one, where the page has tabs for that. */
+  onNew?: () => void;
+  /** Goes on from one question in a tab of its own. */
+  onBranch?: (key: string, how: Branch) => Promise<void>;
+  /** Before the first question: whether this one is kept, and the choice not to. */
+  saving?: { on: boolean; choose: (on: boolean) => void } | null;
+  /** On the search page: a quick question, which wants only its answer, or research with all that goes with it. */
+  kind?: { quick: boolean; choose: (quick: boolean) => Promise<boolean> } | null;
   /** Takes part in background tasks: waits for room in the pool and saves for Resume. */
   job?: PanelJob;
   /** A saved task to show again, and carry on with when it stopped mid-way. `key` changes for each restore. */
   restore?: { key: number; snapshot: JobSnapshot } | null;
-  /** "page" draws the assistant as My Search: a full page with the search box in front, researching on the web. */
+  /** "page" draws the assistant as Re:Search: a full page with the search box in front, researching on the web. */
   layout?: "panel" | "page";
   /** Told about every change of the run's state. */
   onStatus?: (status: PanelStatus) => void;
@@ -834,7 +990,7 @@ export function AIPanel({
   config: AIConfig;
   onClose: () => void;
   /** A request filled in by another part of the editor. With `auto` it is sent at once and its changes are applied. */
-  seed?: { text: string; auto?: boolean; review?: boolean } | null;
+  seed?: Seed | null;
   /** A file the Drive assistant handed more work to, after this one: offered once this run is done. */
   next?: { name: string; go: () => void; label?: string } | null;
 }) {
@@ -842,6 +998,11 @@ export function AIPanel({
   const page = layout === "page";
   const tasks = React.useMemo(() => tasksFor(config.module), [config.module]);
   const agent = collab.readOnly ? undefined : config.agent;
+  /** The research at hand: what the file was made from, and what the person brought in. */
+  const brought = useBrought(collab.fileId, given, (checks) => setVerdicts((now) => new Map([...checks, ...now])));
+  const { keeper } = brought;
+  /** What a file's assistant looked up is kept; what it was asked about the file itself is not research. */
+  const ofFile = !!keeper?.fileId;
   const [task, setTask] = React.useState<AITaskDef>(tasks[0]!);
   /** "agent" = the assistant that proposes edits; otherwise one of the single-answer tasks. */
   const [mode, setMode] = React.useState<"agent" | "task">(agent ? "agent" : "task");
@@ -853,7 +1014,7 @@ export function AIPanel({
   /** The request on screen, and how many finished ones came before it. */
   const [asked, setAsked] = React.useState<{ text: string; answering: string | null; before: number } | null>(null);
   /** Changes applied or thrown away from this run, so the outcome stays in view. */
-  const [settled, setSettled] = React.useState<{ kind: "applied" | "discarded"; items: string[] } | null>(null);
+  const [settled, setSettled] = React.useState<{ kind: "applied" | "discarded"; items: string[]; /** What went into the file. */ text?: string } | null>(null);
   const [staged, setStaged] = React.useState<{ call: AIToolCall; summary: string }[]>([]);
   const [instruction, setInstruction] = React.useState("");
   const form = React.useRef<HTMLFormElement>(null);
@@ -863,14 +1024,21 @@ export function AIPanel({
    */
   const handoff = React.useRef<"apply" | "review" | null>(null);
   const busy = React.useRef(false);
+  const seeded = React.useRef<typeof seed>(null);
   React.useEffect(() => {
-    if (!seed) return;
+    if (!seed || sentSeeds.has(seed)) return;
+    // Text that only waits in the box is put there once: whatever the person makes of it stays.
+    if (!seed.auto && seeded.current === seed) return;
+    seeded.current = seed;
     if (agent) setMode("agent");
     setInstruction(seed.text);
     if (!seed.auto || !agent || busy.current) return;
-    // A request handed over from Drive starts at once but still waits for approval.
-    handoff.current = seed.review ? "review" : "apply";
-    const timer = setTimeout(() => form.current?.requestSubmit(), 50);
+    // A request handed over from Drive starts at once but still waits for approval; one sent with a button counts as typed.
+    handoff.current = seed.typed ? null : seed.review ? "review" : "apply";
+    const timer = setTimeout(() => {
+      if (seed.typed) sentSeeds.add(seed);
+      form.current?.requestSubmit();
+    }, 50);
     return () => clearTimeout(timer);
   }, [seed, agent]);
   const [output, setOutput] = React.useState("");
@@ -914,7 +1082,23 @@ export function AIPanel({
   const [paused, setPaused] = React.useState(false);
   /** What the current task last saved, so a change of the queue alone is saved too. */
   const lastSaved = React.useRef<JobSnapshot | null>(null);
-  const saveJob = (snapshot: JobSnapshot) => {
+  /** The mark of the file that the proposed changes count slides or paragraphs in. */
+  const madeFor = React.useRef("");
+  /** Changes must land in the file they were made for: loaded anew, it may have been edited in the meantime. */
+  const onSameFile = () => {
+    const agent = config.agent;
+    if (!agent?.basis || agent.basis() === madeFor.current) return;
+    // Saved before marks were kept: the file as it is now is the best there is to go by.
+    if (!madeFor.current) return void agent.getInput();
+    if (agent.resume?.(madeFor.current)) return;
+    throw new Error("The file was edited after these changes were proposed, so they could land in the wrong place. Discard them and ask again.");
+  };
+  const saveJob = (asked: JobSnapshot) => {
+    const snapshot: JobSnapshot = {
+      ...asked,
+      ...(keeper?.id ? { research: { id: keeper.id, title: keeper.title || "Research" } } : {}),
+      ...(brought.now.current.length ? { brought: brought.now.current } : {}),
+    };
     lastSaved.current = snapshot;
     job?.save(snapshot);
   };
@@ -930,10 +1114,19 @@ export function AIPanel({
   const [waitsWhy, setWaitsWhy] = React.useState<AIHeldReason | null>(null);
   /** The person lets the assistant search the web; only offered when an admin connected a search service. */
   const [webOn, setWebOn] = React.useState(false);
-  /** Discover on My Search: also ask independent engines, for the sites big search engines tend to miss. Kept in this browser. */
+  /** Discover on Re:Search: also ask independent engines, for the sites big search engines tend to miss. Kept in this browser. */
   const [discoverOn, setDiscoverOn] = React.useState(false);
   /** How far a request may research, kept in this browser; what that allows is sized to the model's context. */
   const [depth, setDepth] = React.useState<SearchDepth>(DEFAULT_SEARCH_DEPTH);
+  const quickly = page && !!kind?.quick;
+  const studying = page && !quickly;
+  /** The run after which a quick question was made research, for a word about it. */
+  const [promoted, setPromoted] = React.useState<number | null>(null);
+  /** The topic as it is saved: its sources stand beside the conversation, or open over it. */
+  const topic = useSavedResearch(studying ? (keeper?.id ?? null) : null);
+  const [sourcesOpen, setSourcesOpen] = React.useState(false);
+  const [source, setSource] = React.useState<{ id: string } | null>(null);
+  const aside = React.useRef<HTMLElement>(null);
   const chooseDepth = (d: SearchDepth) => {
     setDepth(d);
     try {
@@ -962,24 +1155,63 @@ export function AIPanel({
     });
   /** What this run found on the web, so the reply's sources can be shown, and whether it searched at all. */
   const [found, setFound] = React.useState<WebResult[]>([]);
+  /** The texts read in this conversation, for checking answers against them. */
+  const [readSoFar, setEvidence] = React.useState<FactSource[]>([]);
+  /** What the last request was given of a conversation too long to go along whole; null when all of it did. */
+  const [workedFrom, setWorkedFrom] = React.useState<Given | null>(null);
+  const [closedHints, setClosedHints] = React.useState<ReadonlySet<string>>(new Set());
+  /** The person came back to a file's conversation after a day or more. */
+  const [away, setAway] = React.useState(false);
+  /** An answer about what was changed, or about what the file says, is checked against the file too. Any other is not: what stands in the file may be wrong itself. */
+  const [aboutFile, setAboutFile] = React.useState<FactSource | null>(null);
+  /** Every address the model was shown: in the file, in what was asked, and in what its tools brought back. */
+  const [shownLinks, setShownLinks] = React.useState("");
+  const evidence = React.useMemo(() => {
+    const read = aboutFile ? [...readSoFar, aboutFile] : readSoFar;
+    // An answer may repeat what the person asked, or the name of a file it proposes. That is no claim; what the model said before proves nothing.
+    const named = newFileNames([...turns.flatMap((t) => t.proposed), ...staged.map((s) => s.summary), ...(settled?.items ?? [])]);
+    const own = read.length ? [...turns.map((t) => splitRequest(t.ask).request), asked?.text ?? "", ...named, shownLinks].filter(Boolean).join("\n\n") : "";
+    return own ? [...read, { title: "What you asked in this conversation", text: own, own: true }] : read;
+  }, [readSoFar, aboutFile, turns, asked, shownLinks, staged, settled]);
+  /** The answer on screen has no source behind it: the app says so. */
+  const [bare, setBare] = React.useState<Turn["bare"] | null>(null);
+  /** The attached files the answer on screen had. */
+  const [answeredFrom, setAnsweredFrom] = React.useState<string[]>([]);
+  /** The answer whose facts are being checked. */
+  const [checking, setChecking] = React.useState<string | null>(null);
+  /** The check of the whole conversation, as Research shows it. */
+  const [checkingAll, setCheckingAll] = React.useState(false);
+  /** What the person said about sentences they checked, by the sentence. */
+  const [verdicts, setVerdicts] = React.useState<ReadonlyMap<string, Verdict>>(new Map());
+  // The same research may be checked on its own page while this conversation is open.
+  const heard = React.useRef<string[]>([]);
+  heard.current = [...(keeper?.id ? [keeper.id] : []), ...brought.list.map((b) => b.id)];
+  React.useEffect(() => {
+    const take = (e: Event) => {
+      const { id, text, verdict } = (e as CustomEvent<Checked>).detail;
+      if (!heard.current.includes(id)) return;
+      setVerdicts((now) => {
+        const next = new Map(now);
+        next.delete(text);
+        if (verdict) next.set(text, verdict);
+        return next;
+      });
+    };
+    window.addEventListener(RESEARCH_CHECKED, take);
+    return () => window.removeEventListener(RESEARCH_CHECKED, take);
+  }, []);
   const [media, setMedia] = React.useState<WebMedia[]>([]);
   const lead = media.some((m) => m.lead);
   const [searched, setSearched] = React.useState(false);
   /** A search on its way, so the live line can say so; `deep` when it also reads the top pages. */
   const [searching, setSearching] = React.useState<{ deep: boolean; map?: boolean } | null>(null);
-  /** My Search's recent searches, kept in this browser; which one this conversation is; and whether it was reopened from the list. */
+  /** Re:Search's recent searches, kept in this browser; which one this conversation is; and whether it was reopened from the list. */
   const [recent, setRecent] = React.useState<RecentSearch[]>([]);
   const searchId = React.useRef<string | null>(null);
   const [reopened, setReopened] = React.useState(false);
   React.useEffect(() => {
     if (page) setRecent(readRecent());
   }, [page]);
-  // Each finished request on My Search updates the conversation in the list.
-  React.useEffect(() => {
-    if (!page || !turns.length) return;
-    searchId.current ??= `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    setRecent(saveRecent({ id: searchId.current, title: splitRequest(turns[0]!.ask).request, at: Date.now(), turns }));
-  }, [page, turns]);
   /** Other Drive files attached as reference material: the ids the user picked, and what each stands for. */
   const [refIds, setRefIds] = React.useState<string[]>([]);
   const [refInfos, setRefInfos] = React.useState<AIReferences>(NOTHING_ATTACHED);
@@ -1000,7 +1232,7 @@ export function AIPanel({
   const [picking, setPicking] = React.useState(false);
   /** Typing @ offers files to attach, narrowed by what follows it. */
   const [mention, setMention] = React.useState<{ at: number; q: string } | null>(null);
-  const [mentionFiles, setMentionFiles] = React.useState<FileMeta[] | null>(null);
+  const [mentionFiles, setMentionFiles] = React.useState<Pickable[] | null>(null);
   const [mentionRow, setMentionRow] = React.useState(0);
   const box = React.useRef<HTMLTextAreaElement | null>(null);
   /** A search waiting for the user's permission, and the attached files the user allowed in searches this conversation. */
@@ -1018,8 +1250,9 @@ export function AIPanel({
   }, [instruction]);
   // A file taken off with its chip's ✕ is no longer a pill either.
   React.useEffect(() => {
-    setMentions((ms) => (ms.some((m) => !refIds.includes(m.id)) ? ms.filter((m) => refIds.includes(m.id)) : ms));
-  }, [refIds]);
+    const there = (m: { id: string }) => refIds.includes(m.id) || brought.now.current.some((b) => b.id === m.id);
+    setMentions((ms) => (ms.every(there) ? ms : ms.filter(there)));
+  }, [refIds, brought.list, brought.now]);
   const pills = mentions.length > 0 && mentionParts(instruction, mentions).some((p) => p.file);
   /** The layer that draws the pills lies exactly over the text box: the same size, scrolled as far. */
   const alignPills = () => {
@@ -1064,17 +1297,22 @@ export function AIPanel({
     let live = true;
     const timer = setTimeout(
       () => {
-        api<{ files: FileMeta[] }>(mentionQuery ? `/files?q=${encodeURIComponent(mentionQuery)}` : "/files?view=recent")
-          .then((r) => {
-            if (!live) return;
-            // Files whose name holds what was typed come before those that only mention it inside.
-            const q = mentionQuery.toLowerCase();
-            const named = (f: FileMeta) => (q && f.name.toLowerCase().includes(q) ? 0 : 1);
-            const files = r.files.filter((f) => f.id !== collab.fileId);
-            setMentionFiles(files.map((f, i) => ({ f, i })).sort((a, b) => named(a.f) - named(b.f) || a.i - b.i).map((x) => x.f).slice(0, MENTION_ROWS));
-            setMentionRow(0);
-          })
-          .catch(() => live && setMentionFiles([]));
+        void Promise.all([
+          api<{ files: FileMeta[] }>(mentionQuery ? `/files?q=${encodeURIComponent(mentionQuery)}` : "/files?view=recent").then((r) => r.files, () => []),
+          listResearch().then((r) => r.research, () => []),
+        ]).then(([all, research]) => {
+          if (!live) return;
+          // Files whose name holds what was typed come before those that only mention it inside.
+          const q = mentionQuery.toLowerCase();
+          const named = (f: FileMeta) => (q && f.name.toLowerCase().includes(q) ? 0 : 1);
+          const files = all.filter((f) => f.id !== collab.fileId);
+          const subjects = inOrder(research.filter((r) => r.id !== keeper?.id && matches(r.title, q))).slice(0, q ? MENTION_ROWS - 1 : 3);
+          setMentionFiles([
+            ...subjects.map((research) => ({ research })),
+            ...files.map((f, i) => ({ f, i })).sort((a, b) => named(a.f) - named(b.f) || a.i - b.i).map((x) => ({ file: x.f })),
+          ].slice(0, MENTION_ROWS + Math.min(subjects.length, 2)));
+          setMentionRow(0);
+        });
       },
       mentionQuery ? 150 : 0,
     );
@@ -1082,11 +1320,14 @@ export function AIPanel({
       live = false;
       clearTimeout(timer);
     };
-  }, [mentionQuery, collab.fileId]);
+  }, [mentionQuery, collab.fileId, keeper]);
   const attach = (f: FileMeta) => {
     if (refIds.includes(f.id)) return;
     if (refIds.length >= MAX_ATTACHED) return toast(`Up to ${MAX_ATTACHED} files or folders can be attached`, "error");
     setRefIds((ids) => (ids.includes(f.id) ? ids : [...ids, f.id]));
+  };
+  const bring = (r: ResearchInfo) => {
+    if (brought.add(r) === "full") toast(`Up to ${MAX_BROUGHT} subjects can go along`, "error");
   };
   /** Taken off the list at once; the server then says what is sent of the files that are left. */
   const detach = (ids: string[], gone: { file: string } | { folder: string }) => {
@@ -1102,14 +1343,16 @@ export function AIPanel({
     setAlsoScans((now) => now.filter((id) => !files.some((f) => f.id === id)));
   };
   /** Puts the file's name where "@…" was typed, as plain words, and attaches the file. */
-  const pickMention = (f: FileMeta) => {
+  const pickMention = (row: Pickable) => {
     if (!mention) return;
+    const f = "research" in row ? { id: row.research.id, name: row.research.title } : row.file;
     const end = mention.at + 1 + mention.q.length;
     const rest = instruction.slice(end);
     const name = `${f.name}${/^\s/.test(rest) ? "" : " "}`;
     setInstruction(instruction.slice(0, mention.at) + name + rest);
     setMention(null);
-    attach(f);
+    if ("research" in row) bring(row.research);
+    else attach(row.file);
     setMentions((ms) => (ms.some((m) => m.id === f.id) ? ms : [...ms, { id: f.id, name: f.name }]));
     const caret = mention.at + name.length;
     requestAnimationFrame(() => {
@@ -1207,6 +1450,31 @@ export function AIPanel({
     if (localStorage.getItem(WEB_KEY) === "on") setWebOn(true);
   }, []);
   const [status, setStatus] = React.useState<AIPublicConfig | null>(null);
+  // Each finished request, and what came of the last one, is saved in Research.
+  React.useEffect(() => {
+    const kept = keeper?.fileId ? turns.filter((t) => t.from?.length || t.seen?.length || t.sources?.length) : turns;
+    if (kept.length && (page || keeper?.id)) keeper?.sync(kept);
+  }, [page, turns, keeper]);
+  // A file stays open for days. Whoever comes back to it may well want something else than when they left.
+  React.useEffect(() => {
+    setAway(false);
+    if (page || !turns.length) return;
+    const since = Date.now();
+    const look = () => document.visibilityState === "visible" && Date.now() - since > 20 * 3_600_000 && setAway(true);
+    document.addEventListener("visibilitychange", look);
+    window.addEventListener("focus", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("focus", look);
+    };
+  }, [page, turns]);
+  // Where no research is kept, each finished request on Re:Search updates the conversation in this browser's list.
+  const inBrowser = page && !!status && !status.research;
+  React.useEffect(() => {
+    if (!inBrowser || !turns.length) return;
+    searchId.current ??= `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    setRecent(saveRecent({ id: searchId.current, title: splitRequest(turns[0]!.ask).request, at: Date.now(), turns }));
+  }, [inBrowser, turns]);
   /** Tokens the conversation filled as of the last model turn. */
   const [used, setUsed] = React.useState(0);
   /** While a run streams: what it has used so far, estimated from what was sent and what the model has written. */
@@ -1253,6 +1521,12 @@ export function AIPanel({
     api<AIPublicConfig>("/ai/config").then(setStatus).catch(() => setStatus(null));
     return () => abort.current?.abort();
   }, []);
+  /** The settings as they are now: a model may have been loaded again with another context since the panel opened. */
+  const freshStatus = async (): Promise<AIPublicConfig | null> => {
+    const now = await api<AIPublicConfig>("/ai/config", { signal: AbortSignal.timeout(4_000) }).catch(() => null);
+    if (now) setStatus(now);
+    return now ?? status;
+  };
 
   /** The timeline and the hand-off as of the last render, for what a task saves mid-run. */
   const activityRef = React.useRef<StepLine[]>([]);
@@ -1262,10 +1536,35 @@ export function AIPanel({
   const pendingResume = React.useRef<JobSnapshot | null>(null);
   const [resumeTick, setResumeTick] = React.useState(0);
 
+  /** Passages from saved sources join what was found: shown as cards, cited, and there for the fact check. */
+  const useSaved = (record: Run, pick: SavedPick) => {
+    const pages = keptResults(pick);
+    setEvidence((e) => gather(e, pick.found.map((s) => ({ title: s.title, text: s.text, ...(s.url ? { url: s.url } : {}), ...(s.fileId ? { fileId: s.fileId } : {}), ...(s.date ? { date: s.date } : {}) }))));
+    if (!pages.length) return;
+    record.found = [...(record.found ?? []), ...pages];
+    setFound((f) => [...f, ...pages]);
+    // Text from the web is in the request again, so changes wait for a person like after a search.
+    record.searched = true;
+    setSearched(true);
+  };
+
   const runAgent = async (signal: AbortSignal, record: Run, instruction: string, answering: string | null, from?: JobSnapshot) => {
     if (!agent) return;
+    const status = await freshStatus();
     // A task that moved to a background copy of the file waits for that copy to open.
     await agent.ready?.();
+    // Research the file goes with, and any the request speaks of by name.
+    await brought.ready.current;
+    if (!from) {
+      const { found: one, which } = await brought.byName(splitRequest(instruction).request, page, answering === WHICH_RESEARCH);
+      if (which) {
+        record.question = WHICH_RESEARCH;
+        record.options = which;
+        setQuestion({ text: WHICH_RESEARCH, options: which });
+        return;
+      }
+      if (one) setActivity((a) => [...a, { kind: "note", text: `Brought in your research “${one.title}”`, detail: "Take it off below the box if you did not mean it" }]);
+    }
     // The files attached when it started; one attached later joins only with a message sent into this work.
     let refs = refIds;
     let refInfo = refInfoRef.current;
@@ -1279,37 +1578,155 @@ export function AIPanel({
       }
     }
     setFromScan(refInfo.some((f) => !!f.scan?.done && f.words > 0));
+    setAnsweredFrom(refs);
+    if (page || ofFile || keeper?.id) keeper?.read(refs);
     // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
     let input = agent.getInput();
+    madeFor.current = from?.basis || agent.basis?.() || "";
     if (from) input = from.input;
     // The model has no clock: each request says when it is, from this browser's clock and time zone.
     else input = { ...input, meta: { ...input.meta, Now: nowLine() } };
-    // My Search is a search page: questions about the world are looked up there, not answered from memory.
-    if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE } };
+    // Re:Search is a search page: questions about the world are looked up there, not answered from memory.
+    if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE, ...(quickly ? { Length: QUICK_ANSWER } : {}) } };
+    // Asked to search with the web switched off: the way to switch it on is one click away.
+    else if (webChoice && !webOn && !from) input = { ...input, meta: { ...input.meta, "Web search": "switched off; the user can switch it on with the Web button under the box" } };
+    // What was changed lately, as the app wrote it down: "what did I change on the previous slide?" is answered from it.
+    const told = from ? null : await tellChanges(agent.changes?.(), { ask: splitRequest(instruction).request, contextTokens: status?.contextTokens ?? undefined, page });
+    if (told?.about && told.shown) setActivity((a) => [...a, { kind: "step", text: "Looked at what was changed", detail: `${plural(told.shown, "change")} the app wrote down` }]);
+    if (told?.own) {
+      // The app's own record is what this answer goes by.
+      record.read = true;
+      setAboutFile({ title: config.module === "drive" ? "Your Drive and what was changed in it" : "This file and what was changed in it", text: `${input.context ?? ""}\n\n${told.text}` });
+    } else if (!from && !page && config.module !== "drive" && asksThisFile(splitRequest(instruction).request)) {
+      // Asked what the file says, the file is what the answer has to match.
+      setAboutFile({ title: "This file", text: agent.wholeText?.() ?? input.context ?? "" });
+    }
+    const past: Turn[] = turns.map((t) => {
+      const since = told && t.outcome === "applied" ? told.fate(t.ask, t.proposed) : null;
+      return since ? { ...t, since } : t;
+    });
+    /** What stands in front of the request: the older part of a long conversation, what was changed, and passages from the sources kept so far. */
+    let earlierPart = "";
+    let savedPart = "";
+    const compose = () => {
+      const front = [earlierPart, told?.text ?? "", savedPart].filter(Boolean).join("\n\n");
+      return front ? withSaved(front, instruction) : instruction;
+    };
+    /** Whether there are sources to look in, and how much of them one look may bring. */
+    let looksIn = !!from?.kept;
+    let lookChars = 4_000;
+    // What the person marked as wrong while checking the facts must not come back in the next answer.
+    const wrong = [...verdicts].filter(([, v]) => v === "wrong").slice(-5);
+    const corrected = correctionsIn(verdicts).slice(-5);
+    if (corrected.length && !from) input = { ...input, meta: { ...input.meta, ...Object.fromEntries(corrected.map((c, i) => [`Corrected by the user, so write it this way (${i + 1})`, correctionNote(c)])) } };
+    if (wrong.length && !from) input = { ...input, meta: { ...input.meta, ...Object.fromEntries(wrong.map(([s], i) => [`Checked by the user and wrong, so do not repeat it (${i + 1})`, `"${s.length > 300 ? `${s.slice(0, 300)}…` : s}"`])) } };
     let images: string[] = [];
     if (agent.getImages && sendImages && !blind && !from) images = await agent.getImages().catch(() => []);
-    let earlier = history(turns);
-    // My Search is for research, so it always may search; in a side panel it is the person's choice.
+    // Older answers that were left out can be read again, by the number of their request.
+    let looksBack = !!from && !status?.simple && from.messages.some((m) => m.role === "user" && m.content.startsWith(`<${EARLIER_TAG}>`));
+    const keepEarlier = status?.keepEarlier !== false;
+    const own = splitRequest(instruction).request;
+    let conversation: PlannedConversation | null = null;
+    let earlier = history(past);
+    // Re:Search is for research, so it always may search; in a side panel it is the person's choice.
     const web = from ? from.web : (page || webOn) && !!status?.webSearch && !status.simple;
-    const searchDepth = from?.depth ?? depth;
+    const searchDepth = from?.depth ?? (page && kind ? depthOf(kind.quick, depth) : depth);
     const allowance = searchAllowance(searchDepth, status?.contextTokens);
     // What the assistant's own part of the request takes, for the live token count.
     let estimate = 0;
-    // With a small context the request is fitted in: a shorter outline, fewer earlier turns, fewer pictures.
-    if (status?.contextTokens && !from) {
-      const fit = planRequest({
-        contextTokens: status.contextTokens,
+    const scale = status?.model ? tokenScales.get(status.model) : undefined;
+    const plan = () => {
+      const parts = {
+        contextTokens: status!.contextTokens!,
         module: config.module,
-        simple: !!status.simple,
+        simple: !!status!.simple,
         web,
-        maps: !!status.maps,
+        maps: !!status!.maps,
+        saved: looksIn,
         outline: input.context ?? "",
         meta: input.meta,
-        request: instruction,
+        request: compose(),
+        ask: own,
         referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
-        turns,
+        turns: past,
         pictures: images.length,
-      });
+        scale,
+      };
+      if (keepEarlier) return planRequest(parts);
+      const { earlier, keptTurns, ...fit } = { earlier: [], keptTurns: 0, ...planAsBefore(parts) };
+      const kept: PlannedConversation = { messages: earlier, block: "", whole: keptTurns, older: turns.slice(-6).slice(0, turns.slice(-6).length - keptTurns).map((_, i) => i + 1), recalled: [], left: false };
+      return { ...fit, conversation: kept } as ReturnType<typeof planRequest>;
+    };
+    // A follow-up gets the passages that fit it from everything read so far, and a request with research brought in
+    // gets what fits from that. The app looks them up itself, so it does not depend on the model thinking of it.
+    if (from?.brought?.length) record.with = from.brought.filter((b) => !b.fresh).map(({ id, title }) => ({ id, title }));
+    const ownSources = keeper?.id && (turns.length || ofFile) ? keeper.id : null;
+    const books = brought.now.current;
+    if ((ownSources || books.length) && !from) {
+      const titles = books.map((b) => b.title);
+      const first = status?.contextTokens ? plan() : null;
+      const { request: words, material } = splitRequest(instruction);
+      const fresh = books.some((b) => b.fresh) || (books.length > 0 && (speaksOfResearch(words) || titles.some((t) => words.toLowerCase().includes(t.toLowerCase()))));
+      // "What did I change on the previous slide?" is about the file, whatever research it was made from.
+      const beside = !!told?.own && !fresh && (told.shown > 0 || !namesSubject(words));
+      if (beside && !status?.simple) {
+        looksIn = true;
+        input = { ...input, meta: { ...input.meta, "Saved research that goes with this": broughtLine(titles.length ? titles : [keeper?.title || "Research"], true) } };
+      }
+      const chars = beside || (first && !first.fits) ? 0 : savedRoom(first?.fits ? first.free : null, searchDepth, books.length > 0, asksForAll(words));
+      const pick = chars
+        ? await findPassages(
+            {
+              ...(ownSources ? { own: ownSources } : {}), with: books.map((b) => b.id), ask: words, chars, before: turns.slice(-4).map((t) => splitRequest(t.ask).request), answer: turns.at(-1)?.said,
+              // Research nobody asked anything with yet is wanted for all it has; in a conversation, so are its own sources.
+              whole: books.length ? fresh : !ofFile, skip: refInfo.map((f) => f.id).slice(0, 200),
+            },
+            signal,
+          )
+        : null;
+      for (const id of pick?.gone ?? []) {
+        brought.drop(id);
+        setNotices((n) => [...n, { kind: "warn", text: `The research “${books.find((b) => b.id === id)?.title}” was deleted, so it is no longer used here.` }]);
+      }
+      const there = books.filter((b) => !pick?.gone?.includes(b.id));
+      const some = !!pick && (pick.found.length > 0 || !!pick.answers?.length);
+      if (pick && (some || pick.others.length)) {
+        looksIn = !status?.simple && pick.found.length + pick.others.length > 0;
+        lookChars = Math.min(8_000, Math.max(1_500, Math.round(chars / 2)));
+        const names = there.map((b) => b.title);
+        if (some && there.length) savedPart = broughtBlock(pick, { titles: names, module: config.module, web, tool: looksIn });
+        else if (some || !(ofFile || there.length)) savedPart = savedBlock(pick, { web, tool: looksIn });
+        // Most changes to a file have nothing to do with where its facts came from.
+        else input = { ...input, meta: { ...input.meta, "Saved research that goes with this": broughtLine(names.length ? names : [keeper?.title || "Research"], looksIn) } };
+        record.kept = ownIds(pick);
+        record.guess = !pick.fits && !pick.answers?.length;
+        if (some && there.length) {
+          record.with = there.map(({ id, title }) => ({ id, title }));
+          // Its answers were written from the web as well, so changes wait for a person.
+          record.searched = true;
+          setSearched(true);
+          brought.used(there.map((b) => b.id));
+        }
+        useSaved(record, pick);
+        if (page && (some || pick.language)) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_FOLLOW_UP } };
+        const where = listed(pick.found.map((s) => (s.url ? host(s.url) : s.title)));
+        if (some || !(ofFile || material)) {
+          setActivity((a) => [
+            ...a,
+            some && there.length
+              ? { kind: "step", text: `Used your research ${listed(names.map((n) => `“${n}”`))}`, detail: [pick.answers?.length && plural(pick.answers.length, "answer"), pick.found.length && `passages from ${where}`].filter(Boolean).join(", and ") }
+              : pick.found.length && !pick.fits && pick.found.every((s) => s.kind === "file")
+                ? { kind: "step", text: "Kept your file at hand", detail: where }
+                : pick.found.length
+                  ? { kind: "step", text: "Looked in your sources", detail: `${pick.fits ? "Found something in" : `In ${pick.language}, so only the parts the last answer went by:`} ${where}` }
+                  : { kind: "note", text: "Nothing in your sources about this", detail: pick.language ? `${pick.others.every((s) => s.language) ? "They" : "Some"} are in ${pick.language}, so it may look again with other words` : undefined },
+          ]);
+        }
+      }
+    }
+    // The request is fitted into what the model holds: a shorter outline, the older part of the conversation as what fits of it, fewer pictures.
+    if (status?.contextTokens && !from) {
+      const fit = plan();
       estimate = fit.fixed;
       if (!fit.fits) {
         throw new Error(
@@ -1323,24 +1740,44 @@ export function AIPanel({
         input = { ...input, context: fit.outline.text };
         setActivity((a) => [...a, { kind: "note", text: config.module === "drive" ? "Listed part of the folder" : "Sent part of the file", detail: "The model's context is small, so it reads the rest when it needs it" }]);
       }
-      const dropped = turns.slice(-6).length - fit.keptTurns;
-      if (dropped > 0) {
-        earlier = fit.earlier;
-        setActivity((a) => [...a, { kind: "note", text: fit.keptTurns ? `Sent ${plural(fit.keptTurns, "earlier request")} of ${turns.slice(-6).length}` : "Left out the earlier requests", detail: "To fit the model's context" }]);
-      }
+      conversation = fit.conversation;
       const pictures = images.length;
       if (fit.pictures < pictures) {
         images = images.slice(0, fit.pictures);
         setActivity((a) => [...a, { kind: "note", text: fit.pictures ? `Sent ${fit.pictures} of ${pictures} pictures` : "Left out the pictures", detail: "To fit the model's context" }]);
       }
     }
-    const messages: AIAgentMessage[] = from ? [...from.messages] : [...earlier, { role: "user", content: instruction, ...(images.length ? { images } : {}) }];
+    if (!from) {
+      if (!conversation && keepEarlier) conversation = planUnknown(past, own, !!status?.simple);
+      if (conversation) {
+        earlier = conversation.messages;
+        earlierPart = conversation.block;
+        looksBack = conversation.left && !!conversation.block && !status?.simple;
+        const { recalled } = conversation;
+        record.back = recalled.flatMap((n) => turns[n - 1]?.key ?? []);
+        if (recalled.length) setActivity((a) => [...a, { kind: "step", text: "Looked back in this conversation", detail: `At ${recalled.length === 1 ? "the answer to question" : "the answers to questions"} ${listed(recalled.map(String))}` }]);
+      }
+      const older = conversation?.older.length ?? 0;
+      setWorkedFrom(older ? { whole: conversation!.whole, older, recalled: conversation!.recalled, text: conversation!.block, changes: told?.shown ?? 0 } : null);
+    }
+    /** The request as sent. */
+    const request = compose();
+    const messages: AIAgentMessage[] = from ? [...from.messages] : [...earlier, { role: "user", content: request, ...(images.length ? { images } : {}) }];
     if (images.length) setActivity((a) => [...a, { kind: "note", text: images.length === 1 ? "Sent a picture of the file" : `Sent ${images.length} pictures` }]);
     const sent = refInfo.filter((r) => r.readable && r.words > 0);
     if (sent.length && !from) setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${sent.map((r) => r.name).join(", ")}` }]);
     const proposed = record.proposed;
     let said = from?.said ?? "";
     let verified = from?.verified ?? false;
+    /** Told once what its changes leave unfinished; if it stays so, the person is told. */
+    let gapsTold = false;
+    const gaps = () => {
+      try {
+        return (proposed.length && agent.gaps?.(proposed.map((p) => p.call))) || null;
+      } catch {
+        return null;
+      }
+    };
     let limit = from?.limit ?? MAX_AGENT_ROUNDS;
     const written = { tokens: 0, seconds: 0 };
     let searches = from?.searches ?? 0;
@@ -1375,6 +1812,9 @@ export function AIPanel({
       }
       return (start = null);
     };
+    /** What the person wrote themselves, without passages from their files: those never count as said. */
+    const saidByUser = () => messages.flatMap((m) => (m.role === "user" ? [withoutSaved(m.content)] : [])).join("\n").slice(-40_000);
+    let looks = 0;
     /** Looks up what a search wants on a map and shows it. Returns what the model should know about it; it never fails. */
     const showPlaces = async (ask: MapAsk, hint: string): Promise<string> => {
       try {
@@ -1389,7 +1829,10 @@ export function AIPanel({
             hint,
             ...(ask.also ? { also: ask.also } : {}),
             lang: pageLanguage(),
-            ...(refs.length ? { references: refs, allowed: [...allowedInSearch.current], said: messages.flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n").slice(-40_000) } : {}),
+            ...(refs.length ? { references: refs } : {}),
+            ...(keeper?.id ? { research: keeper.id } : {}),
+            ...(books.length ? { with: books.map((b) => b.id) } : {}),
+            ...(refs.length || keeper?.id || books.length ? { allowed: [...allowedInSearch.current], said: saidByUser() } : {}),
           },
           signal,
         });
@@ -1441,10 +1884,10 @@ export function AIPanel({
     // The live count starts from an estimate of what is sent; each step's real count replaces it when the step ends.
     let known = 0;
     let sentAt = messages.length;
-    // The estimate already counts this request; before it, only the earlier turns are added.
-    const earlierChars = messages.slice(0, -1).reduce((n, m) => n + m.content.length, 0);
+    // The estimate already counts this request; the file and the conversation come on top, as they were fitted in.
+    const planned = estimate ? estimate + tokensOf(input.context ?? "") + tokensOf(earlierPart) + messages.slice(0, earlier.length).reduce((n, m) => n + tokensOf(m.content), 0) : 0;
     // Earlier answers may be shortened to fit, so the last count is not where this run starts.
-    let guess = from ? from.context : estimate ? estimate + Math.round(earlierChars / 4.5) : used + Math.round((messages.at(-1)?.content.length ?? 0) / 4);
+    let guess = from ? from.context : planned ? Math.round(planned * (scale ?? 1)) : used + Math.round((messages.at(-1)?.content.length ?? 0) / 4);
     if (from) known = guess;
     // In the server's pool, a task waits its turn before the first step.
     if (job) {
@@ -1473,6 +1916,7 @@ export function AIPanel({
       }
       // What it adds is checked like the rest, and gets steps of its own.
       verified = false;
+      gapsTold = false;
       limit = Math.max(limit, Math.min(round + 1 + MAX_AGENT_ROUNDS, MAX_ROUNDS_WITH_ADDED));
       record.offered = undefined;
       setNextSteps([]);
@@ -1484,27 +1928,41 @@ export function AIPanel({
     };
     const first = from?.round ?? 0;
     for (let round = first; round < limit; round++) {
-      const before = said ? `${said}\n\n` : "";
+      const before = said;
       // Tool results are mostly links and page text, which pack more characters into a token than plain prose.
-      if (round > first) guess = known + Math.round(messages.slice(sentAt).reduce((n, m) => n + m.content.length + ("toolCalls" in m ? JSON.stringify(m.toolCalls ?? "").length : 0), 0) / 5.5);
+      const fresh = round > first ? messages.slice(sentAt).reduce((n, m) => n + m.content.length + ("toolCalls" in m ? JSON.stringify(m.toolCalls ?? "").length : 0), 0) : 0;
+      if (round > first) guess = known + Math.round(fresh / 5.5);
+      // What was read earlier in this request is shortened when the next step would not fit any more.
+      if (status?.contextTokens && round > first) {
+        // Tables, figures and languages with long words take more; that is what has to fit.
+        const over = known + Math.round((fresh / 4) * Math.max(1, scale ?? 1)) - (status.contextTokens - stepReserve(status.contextTokens));
+        const freed = over > 0 ? Math.round(shortenResults(messages, earlier.length + 1, Math.ceil(over / (scale ?? 1))) * (scale ?? 1)) : 0;
+        if (freed) {
+          guess = Math.max(0, guess - freed);
+          setActivity((a) => [...a, { kind: "note", text: "Made room", detail: "What it read first in this request is shortened, so it can go on" }]);
+        }
+      }
       sentAt = messages.length;
       const startAt = guess;
       // Without the provider's count, the estimate stands in for it.
       known = guess;
       // Saved before each step: a Resume runs this step again from here.
       saveJob({
-        v: 1, phase: "running", instruction, answering, input, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
+        v: 1, phase: "running", instruction, answering, input, basis: madeFor.current, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
         proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: activityRef.current, turns, handed: handedRef.current,
-        searched: !!record.searched, found: record.found ?? [], queue: queueRef.current, added: addedRef.current,
+        searched: !!record.searched, found: record.found ?? [], ...(record.kept ? { kept: record.kept } : {}), queue: queueRef.current, added: addedRef.current,
       });
       setLiveUsed(startAt);
       setLive((l) => ({ step: round + 1, thinking: l?.thinking ?? "", edit: null }));
+      // Its own earlier answers do not count: an address made up once is not real the second time.
+      const shown = JSON.stringify([input, ...messages.map((m) => (m.role === "assistant" ? "" : withoutSaved(m.content)))]).match(/https?:\/\/[^\s"\\<>]+/g) ?? [];
+      setShownLinks((now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
           {
             signal,
-            onDelta: (t) => setOutput(before + t),
+            onDelta: (t) => setOutput(addStep(before, t)),
             onThinking: (t) => setLive((l) => (l ? { ...l, thinking: t } : l)),
             onEditing: (name, text) => setLive((l) => (l ? { ...l, edit: { name, text } } : l)),
             onRate: (r) => setRate(r),
@@ -1520,7 +1978,7 @@ export function AIPanel({
       } catch (err) {
         if (round > 0 || !images.length || (err as Error).name === "AbortError") throw err;
         // Models without vision reject the request; carry on from the text outline alone.
-        messages[earlier.length] = { role: "user", content: instruction };
+        messages[earlier.length] = { role: "user", content: request };
         images = [];
         setOutput("");
         setActivity((a) => [...a, { kind: "note", text: "Continued without the picture", detail: `The model did not accept it: ${errorMessage(err)}` }]);
@@ -1529,6 +1987,11 @@ export function AIPanel({
       await agent.ready?.();
       if (step.usage) {
         known = step.usage.inputTokens + step.usage.outputTokens;
+        // How this model counts, for planning the next request. Pictures and attached files cannot be guessed well enough to learn from.
+        if (round === first && !from && status?.model && planned && !images.length && !refs.length) {
+          const s = tokenScale(planned, step.usage.inputTokens);
+          if (s) tokenScales.set(status.model, s);
+        }
         setUsed(known);
         setLiveUsed(known);
       }
@@ -1537,11 +2000,16 @@ export function AIPanel({
         written.seconds += step.generation.seconds;
         setRate(written.tokens / written.seconds);
       }
-      if (step.text.trim()) said = before + step.text.trim();
+      said = addStep(before, step.text);
       record.said = said;
       setOutput(said);
+      if (step.looped) {
+        setNotices((n) => [...n, { kind: "warn", text: "The model only repeated itself, so it was stopped. Ask again in other words. If it happens often, a larger model does better." }]);
+        return;
+      }
       if (!step.toolCalls.length) {
         settleAdded();
+        if (wroteCall(step.text)) setNotices((n) => [...n, { kind: "warn", text: "The model wrote a command as text instead of carrying it out, so nothing was done. It may be too small to work with tools, or its settings in the AI service do not fit it." }]);
         if (queueRef.current.some((q) => q.now)) {
           // With changes proposed, the message still shapes them. After a plain answer there is nothing left to shape:
           // it starts right away as the next request, with this answer in the conversation.
@@ -1549,13 +2017,23 @@ export function AIPanel({
           takeAdded(step.text.trim() || "The changes so far are proposed.", round);
           continue;
         }
-        if (!proposed.length && said && !record.offered && !status?.simple) {
+        if (!proposed.length && said && !record.offered && !status?.simple && !quickly) {
           // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
           // is the same one with a line added, so the model reuses what it has already read.
           const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), messages: thread };
+          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
           record.askNext = async (s) => cleanSteps((await runAgentStep(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
         }
+        const open = gaps();
+        if (open && !gapsTold) {
+          gapsTold = true;
+          limit = Math.max(limit, round + 4);
+          messages.push({ role: "assistant", content: step.text.trim() || "The edits are proposed." });
+          messages.push({ role: "user", content: `${open.model} Then reply with one or two sentences for the user on what you proposed in all.` });
+          setActivity((a) => [...a, { kind: "step", text: open.did, detail: open.user }]);
+          continue;
+        }
+        if (open) setNotices((n) => [...n, { kind: "warn", text: `Not finished: ${open.user[0]!.toLowerCase()}${open.user.slice(1)} Ask the assistant to fill it, or do it yourself after applying.` }]);
         if (verified || !proposed.length) return;
         // A file that can work out its own result, such as a spreadsheet's formulas, is checked from that.
         if (agent.check) {
@@ -1599,6 +2077,8 @@ export function AIPanel({
         continue;
       }
       messages.push({ role: "assistant", content: step.text, toolCalls: step.toolCalls, providerData: step.providerData });
+      // The file may have been opened, or closed, since it was read: whoever holds it now has to count from the same state.
+      if (madeFor.current && agent.basis?.() !== madeFor.current) agent.resume?.(madeFor.current);
       for (const call of step.toolCalls) {
         let result = "";
         try {
@@ -1641,6 +2121,32 @@ export function AIPanel({
             const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
             setCannot((c) => [...c, reason]);
             result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
+          } else if (call.name === LOOK_BACK_TOOL) {
+            const n = Number(call.arguments.request);
+            const older = conversation?.older.length ?? turns.length;
+            const t = Number.isInteger(n) && n >= 1 && n <= older ? turns[n - 1] : undefined;
+            if (!t) throw new Error(`request must be a number from 1 to ${older}.`);
+            record.back = [...new Set([...(record.back ?? []), ...(t.key ? [t.key] : [])])];
+            // As much as a look into the sources may bring.
+            const room = status?.contextTokens ? Math.min(12_000, Math.max(2_000, Math.round(status.contextTokens * 0.4))) : 8_000;
+            result = `Request ${n}, in the user's words: ${splitRequest(t.ask).request.slice(0, 1_000)}\n\nYour answer then${t.said.length > room ? " (its first part)" : ""}, word for word:\n${t.said.trim().slice(0, room) || "(No written answer.)"}`;
+            setActivity((a) => [...a, { kind: "step", text: "Looked back in this conversation", detail: `Read the answer to question ${n} again` }]);
+          } else if (call.name === FIND_SAVED_TOOL) {
+            const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+            if (!query) throw new Error("query is empty.");
+            const pick = !looksIn || looks >= MAX_SAVED_LOOKS ? null : await findPassages({ ...(keeper?.id ? { own: keeper.id } : {}), with: books.map((b) => b.id), looking: true, ask: query, chars: lookChars, ...(call.arguments.source ? { source: String(call.arguments.source).slice(0, 500) } : {}) }, signal);
+            looks++;
+            if (!pick) result = looks > MAX_SAVED_LOOKS ? "You have looked often enough. Answer with what you have, and say what the sources do not say." : "The kept sources cannot be reached right now. Answer without them, and say so.";
+            else {
+              result = savedAnswer(pick, query, web);
+              if (pick.found.length) {
+                record.guess = false;
+                if (books.length) record.with = books.map(({ id, title }) => ({ id, title }));
+              }
+              record.kept = [...new Set([...(record.kept ?? []), ...ownIds(pick)])];
+              useSaved(record, pick);
+              setActivity((a) => [...a, { kind: "step", text: `Looked in your sources for "${query}"`, detail: pick.found.length ? `Found something in ${listed(pick.found.map((s) => (s.url ? host(s.url) : s.title)))}` : "Nothing found" }]);
+            }
           } else if (call.name === SEARCH_WEB_TOOL) {
             const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
             if (!query) throw new Error("query is empty.");
@@ -1650,15 +2156,13 @@ export function AIPanel({
                 `That is the most searches one request may make at this search depth (${allowance.searches}). Answer with what you found; do not search again. ` +
                 (searchDepth === "deep"
                   ? "If something could not be found, say what, in one sentence."
-                  : "If more research would have helped, say so in one sentence, and that a deeper search can be chosen with the Search depth button beside the search box.");
+                  : `If more research would have helped, say so in one sentence, and that ${!page ? "a deeper search can be chosen with the Search depth button beside the search box" : quickly ? "\"Research this\" under the answer looks further" : "Deep under the search box reads more"}.`);
             } else {
               searches++;
               record.searched = true;
               setSearched(true);
               let places: Promise<string> | null = null;
               try {
-                // A second search means the snippets of the first did not settle it, so from then on the pages are read.
-                const deep = call.arguments.read_pages === true || searches > 1;
                 // The first map of a request stays, unless a later search adds the way there.
                 const wantsMap = status?.maps ? (mapAsk(call.arguments, mediaSubject) ?? nearMeAsk(instruction, query)) : null;
                 if (wantsMap && (!record.map || (wantsMap.route && !record.map.route))) {
@@ -1666,6 +2170,9 @@ export function AIPanel({
                   if (wantsMap.near === "me") await findStart(wantsMap);
                   places = showPlaces(wantsMap, query);
                 }
+                // A second search means the snippets of the first did not settle it, so from then on the pages are read.
+                // A quick question gets one or two searches, so its pages are read at once: an answer from snippets alone is half a guess.
+                const deep = call.arguments.read_pages === true || searches > 1 || (quickly && !wantsMap);
                 // One search of a request finds enough videos; the next ones need not bother the video sites again.
                 const enough = (record.media ?? []).filter((m) => m.kind === "video").length >= MAX_WEB_VIDEOS;
                 const wanted = { photos: mediaSubject(call.arguments.photos_of), videos: enough ? "" : mediaSubject(call.arguments.videos_of) };
@@ -1674,19 +2181,24 @@ export function AIPanel({
                     ? { ...(wanted.photos ? { photos: wanted.photos } : {}), ...(wanted.videos ? { videos: wanted.videos, howTo: call.arguments.how_to === true } : {}) }
                     : null;
                 setSearching({ deep });
+                // What the search reads is kept by the server with this research, so it has to exist by now.
+                const kept = await keeper?.ensure(splitRequest(turns[0]?.ask ?? instruction).request);
                 // Independent engines only when the person asked for that in words; alongside the rest when Discover is on.
-                const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page || webOn) && discoverOn ? "also" : undefined;
-                // With files attached, the query is checked against them first; what the user wrote never counts.
-                const said = messages.flatMap((m) => (m.role === "user" ? [m.content] : [])).join("\n");
+                const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page ? studying : webOn) && discoverOn ? "also" : undefined;
+                // With files attached or kept, the query is checked against them first; what the user wrote never counts.
+                const said = saidByUser();
                 const ask = () =>
-                  api<{ results: WebResult[]; media?: WebMedia[]; held?: { id: string; name: string; pieces: string[] } }>("/ai/search", {
+                  api<{ results: WebResult[]; media?: WebMedia[]; held?: { id: string; name: string; pieces: string[] }; short?: boolean }>("/ai/search", {
                     body: {
                       query,
                       chars: allowance.chars,
                       ...(deep ? { pages: allowance.pages } : { pdfs: Math.min(2, allowance.pages) }),
                       ...(asks ?? {}),
                       ...(scope ? { discover: scope } : {}),
-                      ...(refs.length ? { references: refs, allowed: [...allowedInSearch.current], said: said.slice(-40_000) } : {}),
+                      ...(kept ? { research: kept } : {}),
+                      ...(books.length ? { with: books.map((b) => b.id) } : {}),
+                      ...(refs.length ? { references: refs } : {}),
+                      ...(refs.length || kept || books.length ? { allowed: [...allowedInSearch.current], said } : {}),
                     },
                   });
                 let res = await ask().catch((err) => {
@@ -1725,8 +2237,10 @@ export function AIPanel({
                 setSearching(null);
                 if (choice === null || choice === "with") {
                 const { results } = res;
+                if (res.short) setNotices((n) => (n.some((x) => x.text === NO_ROOM) ? n : [...n, { kind: "warn", text: NO_ROOM }]));
                 const shown = res.media ?? [];
                 setFound((f) => [...f, ...results]);
+                setEvidence((e) => gather(e, webSources(results)));
                 record.found = [...(record.found ?? []), ...results];
                 if (shown.length) {
                   setMedia((m) => joinMedia(m, shown));
@@ -1775,7 +2289,9 @@ export function AIPanel({
           } else if (isReadTool(call.name)) {
             // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
             result = HISTORY_TOOLS.includes(call.name) && config.module !== "drive" ? await readHistory(collab.fileId, call) : await agent.read(call, instruction, (files) => untilRead(files, signal));
+            record.read = true;
             if (call.name === "read_items" && result.includes(SCAN_CARE)) setFromScan(true);
+            if (call.name === "read_items") setEvidence((e) => gather(e, fileSources(result)));
             const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
             const did =
               call.name === "open_item" ? result.replace(" on the user's screen", "")
@@ -1799,9 +2315,14 @@ export function AIPanel({
             const summary = agent.describe(filled.call);
             // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.
             agent.validate?.([...proposed.map((p) => p.call), filled.call]);
+            let instead = -1;
             const again = proposed.findIndex((p) => JSON.stringify([p.call.name, p.call.arguments]) === JSON.stringify([filled.call.name, filled.call.arguments]));
             if (again >= 0) {
               result = `This exact edit is already recorded as step ${again + 1}; it was not added again. If everything the user asked for is proposed, reply with a short summary and call no more tools.`;
+            } else if ((instead = agent.replaces?.([...proposed.map((p) => p.call), filled.call]) ?? -1) >= 0) {
+              proposed[instead] = { call: filled.call, summary };
+              setStaged([...proposed]);
+              result = `Step ${instead + 1}, which was still without text, is now this one. Nothing was added twice, and slide numbers stay as they were.`;
             } else {
               if (filled.used) setActivity((a) => [...a, { kind: "note", text: "Used the previous answer as it was written", detail: "With its sources" }]);
               proposed.push({ call: filled.call, summary });
@@ -1817,6 +2338,8 @@ export function AIPanel({
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
       }
       settleAdded(step.text);
+      // Next steps come with the finished answer. Another round would only bring the same answer again, in other words.
+      if (!proposed.length && step.toolCalls.every((c) => c.name === SUGGEST_NEXT_TOOL) && record.offered && step.text.trim().length >= 60 && !/[:：]$/.test(step.text.trim()) && !queueRef.current.some((q) => q.now)) return;
       takeAdded("A new message from the user has come in. I will read it before I go on.", round);
     }
     if (verified) setActivity((a) => [...a, { kind: "step", text: "Finished checking the result" }]);
@@ -1863,9 +2386,11 @@ export function AIPanel({
     setLive(null);
     setEnded(null);
     setCannot([]);
+    if (!from) setAboutFile(null);
     setRate(null);
     setMedia([]);
     setMap(null);
+    setBare(null);
     // A follow-up in a reopened search is new work, with its own progress.
     setReopened(false);
     if (mode === "agent" || from) {
@@ -1880,7 +2405,7 @@ export function AIPanel({
     setNextSteps([]);
     follow.current = true;
     abort.current = new AbortController();
-    const record: Run = { said: from?.said ?? "", proposed: from ? [...from.proposed] : [], searched: from?.searched || undefined, found: from?.found };
+    const record: Run = { said: from?.said ?? "", proposed: from ? [...from.proposed] : [], searched: from?.searched || undefined, found: from?.found, kept: from?.kept };
     const asked = instruction;
     const agentMode = mode === "agent" || !!from;
     let outcome: Turn["outcome"] = "none";
@@ -1889,7 +2414,8 @@ export function AIPanel({
         await runAgent(abort.current.signal, record, instruction, answering, from);
         setEnded("done");
         // Wording the user put in quotation marks must arrive unchanged.
-        const written = flat(JSON.stringify(record.proposed.map((p) => p.call.arguments)).replace(/\\"/g, '"'));
+        // A change names what it is made to, such as the file that gets another name.
+        const written = flat(JSON.stringify(record.proposed.map((p) => [p.call.arguments, p.summary])).replace(/\\"/g, '"'));
         // A handed-over request quotes the text it is about, not text to write, so there is nothing to check.
         const changed = record.proposed.length && !handed ? quoted(asked).filter((q) => !written.includes(flat(q))) : [];
         if (changed.length) {
@@ -1907,14 +2433,16 @@ export function AIPanel({
         if (wanted && !review && record.proposed.length && !changed.length && agent) {
           try {
             await agent.ready?.();
-            await agent.apply(record.proposed.map((p) => p.call));
+            onSameFile();
+            await applyLogged(agent.changes?.(), { ask: asked, did: record.proposed.map((p) => p.summary) }, () => agent.apply(record.proposed.map((p) => p.call)));
             appliedNow = true;
+            tie(record.with);
             job?.applied(record.proposed.map((p) => p.summary));
             window.dispatchEvent(new Event("gs:ai-applied"));
             outcome = "applied";
             setStaged([]);
             setEnded(null);
-            setSettled({ kind: "applied", items: record.proposed.map((p) => p.summary) });
+            setSettled({ kind: "applied", items: record.proposed.map((p) => p.summary), text: proposedText(record.proposed.map((p) => p.call)) });
           } catch (err) {
             toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
           }
@@ -1951,8 +2479,20 @@ export function AIPanel({
       let nextTurns = turns;
       if (agentMode && (record.said || record.proposed.length || record.question || record.offered?.length)) {
         if (outcome === "none" && record.proposed.length) outcome = "pending";
+        if (record.guess && !record.found?.some((r) => r.kept && record.said.includes(r.url))) {
+          record.kept = [];
+          record.found = record.found?.filter((r) => !r.kept);
+        }
         const sources = record.found?.length ? sourcesOf(record.said, record.found) : [];
-        const turn: Turn = { ask: asked, ...(taken.length ? { added: taken } : {}), said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}), ...(record.map ? { map: mapToKeep(record.map) } : {}) };
+        const key = newKey();
+        keeper?.settle(key);
+        const from = [...new Set([...(record.kept ?? []), ...(record.found ?? []).flatMap((r) => r.source ?? [])])];
+        // Said by the app itself, since a model does not always admit it.
+        const nothingRead = (page || (!ofFile && !!keeper?.id)) && !record.with && endedAs === "done" && !from.length && !record.found?.length && !record.map && !record.read && !refIdsRef.current.length;
+        const alone = nothingRead && !record.proposed.length && !record.question && unbacked(record.said, agent?.getInput().context, turns) ? (record.kept ? "nothing" : "none") : undefined;
+        setBare(alone ?? null);
+        const seen = (record.found ?? []).filter((r, i, all) => !r.source && r.snippet && all.findIndex((o) => o.url === r.url) === i).slice(0, 20).map((r) => ({ title: r.title, url: r.url, snippet: r.snippet.slice(0, 500), ...(r.date ? { date: r.date } : {}) }));
+        const turn: Turn = { key, ...(from.length ? { from } : {}), ...(seen.length ? { seen } : {}), ...(alone ? { bare: alone } : {}), ...(record.with ? { with: record.with } : {}), ...(record.back?.length ? { back: record.back.slice(0, 500) } : {}), ask: asked, ...(taken.length ? { added: taken } : {}), said: record.said, proposed: record.proposed.map((p) => p.summary), outcome, question: record.question, ...(record.offered?.length ? { offered: record.offered } : {}), ...(sources.length ? { sources } : {}), ...(record.media?.length ? { media: record.media } : {}), ...(record.map ? { map: mapToKeep(record.map) } : {}) };
         nextTurns = [...turns, turn];
         setTurns((t) => [...t, turn]);
       }
@@ -1962,9 +2502,10 @@ export function AIPanel({
         // Messages that start right after this go on with their own task; only a queue that is held stays with this one.
         const holds = endedAs !== "done" || !!record.question || pending.length > 0;
         saveJob({
-          v: 1, phase: "ended", instruction: asked, answering, input: {}, refIds, web: false, depth, messages: [], proposed: pending, said: record.said,
+          v: 1, phase: "ended", instruction: asked, answering, input: {}, basis: madeFor.current, refIds, web: false, depth, messages: [], proposed: pending, said: record.said,
           round: 0, limit: 0, verified: false, searches: 0, context: used, activity: activityRef.current, turns: nextTurns, handed,
-          searched: !!record.searched, found: record.found ?? [], question: record.question ? { text: record.question, options: record.options ?? [] } : null, ended: endedAs,
+          // What is kept in Research needs no second copy of its pages in the task.
+          searched: !!record.searched, found: (record.found ?? []).map(({ text, ...r }) => (text && !r.source ? { ...r, text } : r)), question: record.question ? { text: record.question, options: record.options ?? [] } : null, ended: endedAs,
           held: pending.length ? heldNow : null, queue: holds ? queueRef.current : [], added: addedRef.current,
         });
       }
@@ -2027,11 +2568,12 @@ export function AIPanel({
         // Sent once the box holds the text, as a picked answer is.
         setTimeout(() => form.current?.requestSubmit(), 0);
       },
+      brought: () => brought.now.current,
     };
     return () => {
       controls.current = null;
     };
-  }, [controls]);
+  }, [controls, brought.now]);
 
   // A saved task is shown as it was left. One that stopped mid-way carries on once that is on screen.
   React.useEffect(() => {
@@ -2041,13 +2583,17 @@ export function AIPanel({
     setMode("agent");
     setTurns(s.turns);
     setRefIds(s.refIds);
+    if (s.brought) brought.put(s.brought);
     // An ended task has its own request at the end of the list, unless it stopped before it said anything.
     setAsked({ text: s.instruction, answering: s.answering, before: s.turns.length - (s.phase === "ended" && s.turns.at(-1)?.ask === s.instruction ? 1 : 0) });
     setOutput(s.said);
     setActivity(s.activity);
     setFound(s.found);
+    setEvidence(webSources(s.found));
+    setAnsweredFrom(s.refIds);
     setSearched(s.searched);
     setStaged(s.proposed);
+    madeFor.current = s.basis ?? "";
     changeQueue(() => (s.queue ?? []).map((m) => ({ ...m, now: false })));
     changeAdded(() => s.added ?? []);
     if (s.phase === "ended") {
@@ -2091,20 +2637,32 @@ export function AIPanel({
     setFound([]);
     setMedia([]);
     setMap(null);
+    setBare(null);
     setSearched(false);
   };
   const newConversation = () => {
+    if (onNew) return onNew();
     reset();
+    setEvidence([]);
+    setAboutFile(null);
+    setWorkedFrom(null);
+    setClosedHints(new Set());
+    setVerdicts(new Map());
     allowedInSearch.current.clear();
     setTurns([]);
     setUsed(0);
     searchId.current = null;
   };
   /** Opens a recent search as it was left: its last answer in front with its sources, the rest folded above. */
-  const reopen = (entry: RecentSearch) => {
+  const reopen = (entry: Pick<RecentSearch, "id" | "turns">, checks: ReadonlyMap<string, Verdict> = new Map()) => {
     const last = entry.turns.at(-1);
     if (!last) return;
     reset();
+    setEvidence([]);
+    setAboutFile(null);
+    setWorkedFrom(null);
+    setClosedHints(new Set());
+    setVerdicts(checks);
     setUsed(0);
     setTurns(entry.turns);
     searchId.current = entry.id;
@@ -2113,10 +2671,22 @@ export function AIPanel({
     setFound((last.sources ?? []).map((src) => ({ ...src, snippet: "" })));
     setMedia(last.media ?? []);
     setMap(last.map ?? null);
+    setBare(last.bare ?? null);
     setReopened(true);
     setRunId((n) => n + 1);
   };
+  // Research opened again, once, as it was left.
+  const started = React.useRef(false);
+  React.useEffect(() => {
+    if (!start?.turns.length || started.current) return;
+    started.current = true;
+    reopen({ id: "", turns: start.turns }, start.checks);
+  }, [start]);
   const applying = React.useRef(false);
+  /** Something from this research is in the file now, so each leads to the other. */
+  const tie = (research: Turn["with"]) => {
+    if (research?.length && collab.fileId) void linkResearch(research.map((r) => r.id), collab.fileId, true);
+  };
   const applyStaged = async () => {
     // Saving a drawing takes a moment: a second click meanwhile must not add it twice.
     if (!agent || applying.current) return;
@@ -2124,11 +2694,13 @@ export function AIPanel({
     const items = staged.map((s) => s.summary);
     try {
       await agent.ready?.();
-      await agent.apply(staged.map((s) => s.call));
+      onSameFile();
+      await applyLogged(agent.changes?.(), { ask: turns.at(-1)?.ask ?? "", did: items }, () => agent.apply(staged.map((s) => s.call)));
       window.dispatchEvent(new Event("gs:ai-applied"));
+      tie(turns.at(-1)?.with);
       job?.applied(items);
       setStaged([]);
-      setSettled({ kind: "applied", items });
+      setSettled({ kind: "applied", items, text: proposedText(staged.map((s) => s.call)) });
       settle("applied");
     } catch (err) {
       toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
@@ -2143,6 +2715,10 @@ export function AIPanel({
     settle("discarded");
   };
   const earlier = turns.slice(0, asked?.before);
+  const goesIn = React.useMemo(() => (staged.length ? proposedText(staged.map((s) => s.call)) : ""), [staged]) || (settled?.kind === "applied" ? settled.text : "");
+  /** The answer says it did something. Asked about earlier changes, that is what it should say. */
+  const claims = !!asked && !asksWhatWasDone(splitRequest(asked.text).request) && saysItActed(output);
+  const toCheck = goesIn ? `${output}\n\n### What goes into the file\n\n${goesIn}` : answerToKeep(asked?.text ?? "", output);
   const nothing = config.module === "drive" ? "Nothing has changed." : "Nothing in the file has changed.";
 
   const unavailable = status && !status.configured;
@@ -2230,7 +2806,7 @@ export function AIPanel({
   const webChoice = !page && mode === "agent" && !!status?.webSearch && !status.simple;
 
   /**
-   * The box to ask in, the same on My Search and in the side panels: one field where Enter sends, with the few
+   * The box to ask in, the same on Re:Search and in the side panels: one field where Enter sends, with the few
    * choices it needs along its bottom edge.
    */
   const mentionsOn = mode === "agent" && status?.refsAllowed !== false;
@@ -2296,6 +2872,7 @@ export function AIPanel({
               const gone = mentions.filter((m) => !kept.has(m.id));
               if (gone.length) {
                 setMentions(mentions.filter((m) => kept.has(m.id)));
+                for (const m of gone) if (brought.list.some((b) => b.id === m.id)) brought.drop(m.id);
                 setRefIds((ids) => ids.filter((id) => !gone.some((m) => m.id === id)));
               }
             }
@@ -2351,28 +2928,37 @@ export function AIPanel({
               page && "max-w-md",
             )}
           >
-            <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">{mention?.q.trim() ? "Attach a file" : "Recently opened"}</p>
-            <ul id="gs-mention-list" role="listbox" aria-label="Files to attach">
-              {mentionFiles.map((f, i) => {
-                const on = refIds.includes(f.id);
+            <ul id="gs-mention-list" role="listbox" aria-label="Research and files to attach" className="max-h-80 overflow-y-auto">
+              {mentionFiles.map((row, i) => {
+                const research = "research" in row ? row.research : null;
+                const id = research?.id ?? (row as { file: FileMeta }).file.id;
+                const on = research ? brought.list.some((b) => b.id === id) : refIds.includes(id);
+                // Each kind has a heading above its first row.
+                const head = i === 0 || !!research !== "research" in mentionFiles[i - 1]! ? (research ? "Research" : mention?.q.trim() ? "Files" : "Recently opened") : null;
                 return (
-                  <li
-                    key={f.id}
-                    id={`gs-mention-${i}`}
-                    role="option"
-                    aria-selected={i === mentionRow}
-                    // Picking keeps the caret in the box.
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      pickMention(f);
-                    }}
-                    onMouseEnter={() => setMentionRow(i)}
-                    className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors duration-100", i === mentionRow && "bg-surface-2")}
-                  >
-                    <KindIcon file={f} size={16} />
-                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                    <span className="shrink-0 text-xs text-muted">{on ? "Attached" : KIND_LABEL[f.kind]}</span>
-                  </li>
+                  <React.Fragment key={id}>
+                    {head && (
+                      <li role="presentation" className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">
+                        {head}
+                      </li>
+                    )}
+                    <li
+                      id={`gs-mention-${i}`}
+                      role="option"
+                      aria-selected={i === mentionRow}
+                      // Picking keeps the caret in the box.
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickMention(row);
+                      }}
+                      onMouseEnter={() => setMentionRow(i)}
+                      className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors duration-100", i === mentionRow && "bg-surface-2")}
+                    >
+                      {"research" in row ? <BookOpenText size={16} className="shrink-0 text-accent" /> : <KindIcon file={row.file} size={16} />}
+                      <span className="min-w-0 flex-1 truncate">{"research" in row ? row.research.title : row.file.name}</span>
+                      <span className="shrink-0 text-xs text-muted">{on ? "Attached" : "research" in row ? plural(row.research.sources, "source") : KIND_LABEL[row.file.kind]}</span>
+                    </li>
+                  </React.Fragment>
                 );
               })}
             </ul>
@@ -2419,12 +3005,14 @@ export function AIPanel({
               <Globe size={13} className="shrink-0" /> <span className="@max-[18rem]:sr-only">Web</span>
             </button>
           )}
-          {status?.discover && (page || (webChoice && webOn)) && (
+          {hero && kind && <SearchModeSwitch quick={kind.quick} disabled={running} onChange={(quick) => void kind.choose(quick)} />}
+          {status?.discover && (studying || (webChoice && webOn)) && (
             <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={chip(discoverOn)}>
               <Compass size={13} className={cn("shrink-0 transition-transform duration-500", discoverOn && "rotate-45")} /> <span className="@max-[22rem]:sr-only">Discover</span>
             </button>
           )}
-          {(page || (webChoice && webOn)) && !status?.simple && (
+          {studying && kind && !status?.simple && <DeepButton depth={depth} contextTokens={status?.contextTokens} disabled={running} className={chip(depth === "deep")} onChange={chooseDepth} />}
+          {((page && !kind) || (webChoice && webOn)) && !status?.simple && (
             <SearchDepthButton depth={depth} contextTokens={status?.contextTokens} disabled={running} page={page} onChange={chooseDepth} />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
@@ -2488,6 +3076,8 @@ export function AIPanel({
         </div>
       </div>
       <AttachedFiles
+        research={brought.list}
+        onRemoveResearch={brought.drop}
         refs={refInfos}
         goesTo={`${status?.model ?? "the model"}${status?.baseUrl ? ` at ${status.baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : status?.provider ? ` (${status.provider})` : ""}`}
         onRemoveFile={(id) => detach(withoutFile(refIds, refInfos, id), { file: id })}
@@ -2495,6 +3085,7 @@ export function AIPanel({
         onClear={() => {
           dropScans(refInfo);
           setRefIds([]);
+          for (const b of brought.list) brought.drop(b.id);
         }}
         reading={scans.split(" ")}
         onRead={readRest}
@@ -2509,35 +3100,55 @@ export function AIPanel({
     </form>
   );
 
+  // One gentle hint at a time, once an answer is there; closed, it stays away for this conversation.
+  const lastKey = turns.at(-1)?.key;
+  const otherSubject = React.useMemo(() => !!onBranch && newSubject(turns), [onBranch, turns]);
+  const goOn = page ? "Start a new search" : "Start new";
+  const startNew = { label: goOn, go: newConversation };
+  const hints: { id: string; text: string; actions: { label: string; go: () => void | Promise<void> }[] }[] =
+    mode !== "agent" || running || !asked || question || staged.length || held || queue.length
+      ? []
+      : [
+          ...(away ? [{ id: "away", text: "Your last request here was a while ago.", actions: [{ label: "Continue", go: () => setAway(false) }, { ...startNew, label: "start new" }] }] : []),
+          ...(promoted === runId && studying
+            ? [{ id: "promoted", text: keeper ? "This is research now, saved in your topics." : "This is research now.", actions: [{ label: "Look further into it", go: () => sendNow(lookFurther(asked.text)) }] }]
+            : []),
+          ...(page && next && output ? [{ id: "saved", text: "Saved to Drive.", actions: [startNew] }] : []),
+          ...(otherSubject && lastKey && keeper?.id ? [{ id: "subject", text: "New subject?", actions: [{ label: "Open in a new tab", go: () => onBranch!(lastKey, "move") }] }] : []),
+          ...(workedFrom && !otherSubject ? [{ id: "long", text: page ? "This is a long conversation. Your sources are kept when you" : "This is a long conversation. Your sources and changes are kept when you", actions: [{ ...startNew, label: "start new" }] }] : []),
+        ];
+  const hint = hints.find((h) => !closedHints.has(h.id));
+  const hintLine = hint && <HintLine key={`${hint.id}-${runId}`} text={hint.text} actions={hint.actions} onClose={() => setClosedHints((c) => new Set([...c, hint.id]))} />;
+
   /** How full the model's context is, under the box; it follows a run live. */
   const meter = (end: React.ReactNode) => (
-    <div className="@container flex items-center justify-between gap-3 px-2 text-xs text-muted">
+    <div className={cn("@container flex items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted", page && "gs-under-box flex-wrap")}>
       {shownUsed === 0 ? (
         <span />
       ) : (
         <span
-          className={cn("flex shrink-0 items-center gap-2 tabular-nums", full >= 80 && "text-danger")}
+          className="flex shrink-0 items-center gap-2 tabular-nums"
           title={
             page
-              ? "How much of what the model can hold this search uses: your requests, the pages it read and its answers. Start a new search to empty it."
-              : "How much of what the model can hold this conversation uses: the file outline, attached files, your requests and its answers. Start a new conversation to empty it."
+              ? "How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves."
+              : "How much of what the model can hold the last request used: the file outline, attached files, your requests and its answers. When it gets too much, older answers are shortened by themselves."
           }
         >
           {status?.contextTokens ? (
             <span className={cn("h-1 shrink-0 overflow-hidden rounded-full bg-surface-2", page ? "w-24" : "w-14")} aria-hidden>
-              <span className={cn("block h-full rounded-full transition-[width] duration-500 ease-out", full >= 80 ? "bg-danger" : "bg-accent")} style={{ width: `${Math.max(2, full)}%` }} />
+              <span className="block h-full rounded-full bg-accent transition-[width] duration-500 ease-out" style={{ width: `${Math.max(2, full)}%` }} />
             </span>
           ) : null}
           <span className="truncate tabular-nums">
             {/* Where the line is narrow, as in a side panel, the figures shorten so the speed tiles fit beside them. */}
             <span className="@max-[24rem]:hidden">
               {status?.contextTokens
-                ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens${full >= 80 ? (page ? ": nearly full, start a new search" : ": nearly full") : ""}`
+                ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens`
                 : `${exact(shownUsed)} tokens used`}
             </span>
             <span className="@min-[24rem]:hidden">
               {status?.contextTokens
-                ? `${compact(shownUsed)} of ${compact(status.contextTokens)} tokens${full >= 80 ? ": nearly full" : ""}`
+                ? `${compact(shownUsed)} of ${compact(status.contextTokens)} tokens`
                 : `${compact(shownUsed)} tokens used`}
             </span>
           </span>
@@ -2549,13 +3160,60 @@ export function AIPanel({
           )}
         </span>
       )}
+      {page && workedFrom && !running && <WorkedFrom given={workedFrom} file={false} />}
       {end}
     </div>
+  );
+
+  const savedSources = React.useMemo(() => new Map((topic?.sources ?? []).map((x) => [x.id, x])), [topic]);
+  const sendNow = (text: string) => {
+    // What was being typed stays in the box.
+    const draft = instruction;
+    setInstruction(text);
+    setTimeout(() => {
+      form.current?.requestSubmit();
+      if (draft.trim()) setInstruction(draft);
+    }, 0);
+  };
+
+  const broughtIds = brought.list.map((b) => b.id).join(" ");
+  const loadKept = React.useCallback(
+    async () => (await Promise.all([keeper?.sources() ?? [], ...broughtIds.split(" ").filter(Boolean).map((id) => fetchResearch(id).then(researchSources).catch(() => []))])).flat(),
+    [keeper, broughtIds],
+  );
+  const checkButton = mode === "agent" && !running && !!output && (goesIn ? true : !question && ((!staged.length && !settled) || found.length > 0)) && (readSoFar.length > 0 || answeredFrom.length > 0 || (reopened && !!keeper?.id)) && (
+    <FactCheckButton short={page} answer={toCheck} sources={evidence} files={answeredFrom.length > 0} load={keeper?.id || brought.list.length ? loadKept : undefined} verdicts={verdicts} onClick={() => setChecking(toCheck)} />
+  );
+  const factCheck = checking !== null && (
+    <FactCheckDialog
+      answer={checking}
+      sources={evidence}
+      refIds={answeredFrom}
+      load={keeper?.id || brought.list.length ? loadKept : undefined}
+      verdicts={verdicts}
+      save={page && keeper?.id ? { title: keeper.title ?? "Research", run: (name, markdown) => saveChecked(keeper.id!, name, markdown) } : undefined}
+      onVerdict={(sentence, verdict) => {
+        keeper?.check(sentence, verdict);
+        for (const b of brought.list) markSentence(b.id, sentence, verdict);
+        setVerdicts((now) => {
+          const next = new Map(now);
+          if (verdict) next.set(sentence, verdict);
+          else next.delete(sentence);
+          return next;
+        });
+      }}
+      onAsk={(text) => {
+        setChecking(null);
+        sendNow(text);
+      }}
+      onClose={() => setChecking(null)}
+    />
   );
 
   /** The conversation, scrolling with soft edges; it follows new text until the reader scrolls up. */
   const feedBox = (inner: string) => (
           <div className="gs-edges flex min-h-0 flex-1 flex-col">
+          {factCheck}
           <div
             ref={feed}
             // Only the reader lets go, never the panel's own scrolling: a scroll event can arrive after more content
@@ -2592,6 +3250,8 @@ export function AIPanel({
                   onLook={() => {
                     follow.current = false;
                   }}
+                  onCheck={keeper?.id ? setChecking : undefined}
+                  onBranch={!running && keeper?.id ? onBranch : undefined}
                 />
               )}
               {mode === "agent" && asked && <RequestHeading key={`ask-${runId}`} text={asked.text} answering={asked.answering} small={!page} />}
@@ -2610,7 +3270,7 @@ export function AIPanel({
               )}
               {map && <PlaceMap key={`map-${runId}-${map.title}-${map.route ? "way" : ""}`} map={map} page={page} />}
               {lead ? <LeadVideo key={`lead-${runId}`} media={media} /> : !map && media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
-              {found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
+              {!quickly && found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
               {mode === "agent" && running && !output && !held && !where && (
                 <AnswerComing key={`coming-${runId}`} label={reading ? `${reading}${scanning?.left ? `, ${aboutTime(scanning.left)}` : ""}` : searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
               )}
@@ -2627,10 +3287,54 @@ export function AIPanel({
                   <StreamedMarkdown lively text={output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
                 </div>
               )}
+              {mode === "agent" && !running && output && bare && (
+                <BareNote
+                  why={bare}
+                  onLookUp={
+                    !!status?.webSearch && !status.simple && (page || webOn)
+                      ? () => {
+                          setInstruction("Look that up on the web, and correct your answer where it was wrong");
+                          setTimeout(() => form.current?.requestSubmit(), 0);
+                        }
+                      : undefined
+                  }
+                />
+              )}
               {/* The app says this itself: a model does not always. */}
               {!running && output && !reopened && fromScan && (
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
                   <ScanText size={13} className="shrink-0" /> This answer uses text read from a scan. Check important names and numbers against the page.
+                </p>
+              )}
+              {!page && !staged.length && !settled && checkButton}
+              {page && mode === "agent" && !running && output && !question && (
+                <div className="gs-rise space-y-3">
+                  {topic && turns.length > 0 && (
+                    <ReadForThis
+                      turn={turns.at(-1)!}
+                      sources={savedSources}
+                      onSource={(id) => {
+                        setSource({ id });
+                        if (!aside.current?.getClientRects().length) setSourcesOpen(true);
+                      }}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const last = turns.at(-1);
+                      const done = await copyText(last ? answerText(last) : output);
+                      toast(done ? "Copied" : "Could not copy", done ? undefined : "error");
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text"
+                  >
+                    <Copy size={13} /> Copy
+                  </button>
+                </div>
+              )}
+              {mode === "agent" && !running && keeper?.problem && (
+                <p className="gs-rise flex items-center gap-1.5 text-xs text-danger">
+                  <CircleExclamationPoint size={13} className="shrink-0" /> {keeper.problem}
                 </p>
               )}
               {/* Something to do starts with the video, and a place with its map; the photos and the other videos follow the answer. */}
@@ -2662,6 +3366,17 @@ export function AIPanel({
                   <X size={13} className="shrink-0" /> Discarded {plural(settled.items.length, "proposed change")}. {nothing}
                 </p>
               )}
+              {mode === "agent" && !running && reopened && !!turns.at(-1)?.proposed.length && (
+                <Outcome
+                  turn={turns.at(-1)!}
+                  onAgain={() => {
+                    setInstruction(turns.at(-1)!.ask);
+                    setTimeout(() => form.current?.requestSubmit(), 0);
+                  }}
+                />
+              )}
+              {/* What a change would put into the file is best checked before it is there. */}
+              {!page && (staged.length > 0 || settled?.kind === "applied") && checkButton}
               {held && <HeldSearchCard key={`h-${held.query}`} held={held} />}
               {where && <WhereCard key={`w-${where.problem ?? ""}`} what={where.what} exact={where.exact} problem={where.problem} onAnswer={where.answer} />}
               {mode === "agent" && question && !running && (
@@ -2676,9 +3391,17 @@ export function AIPanel({
                   }}
                 />
               )}
-              {mode === "agent" && !running && ended && !reopened && !staged.length && !settled && !question && !notices.length && !cannot.length && (
+              {/* On Re:Search an answer is all there is to expect; elsewhere a request that changed nothing says so. */}
+              {mode === "agent" && !running && ended && !(page && output) && !reopened && !staged.length && !settled && !question && !notices.length && !cannot.length && (
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
-                  <CircleCheck size={13} className="shrink-0" /> No changes proposed. {nothing}
+                  {claims ? <CircleExclamationPoint size={13} className="shrink-0 text-danger" /> : <CircleCheck size={13} className="shrink-0" />}
+                  {claims ? "Whatever the answer says: no changes were proposed." : "No changes proposed."} {nothing}
+                </p>
+              )}
+              {/* "Done, I deleted it" is not true when nothing was proposed. */}
+              {mode === "agent" && !running && page && ended === "done" && !handedRef.current && !reopened && !staged.length && !settled && !question && claims && (
+                <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
+                  <CircleExclamationPoint size={13} className="shrink-0 text-danger" /> Whatever the answer says: nothing was made, changed or deleted in Drive.
                 </p>
               )}
               {mode === "agent" && !running && nextSteps.length > 0 && !question && (
@@ -2729,7 +3452,7 @@ export function AIPanel({
   if (page) {
     const fresh = !asked && !output && !running && turns.length === 0;
     return (
-      <section className="gs-clear relative flex h-full w-full flex-col overflow-hidden bg-bg text-text" aria-label="My Search">
+      <section className="gs-clear relative flex h-full w-full flex-col overflow-hidden bg-bg text-text" aria-label="Re:Search">
         {unavailable ? (
           <div className="m-auto max-w-md p-6 text-center text-sm text-muted">
             <p className="font-medium text-text">No AI provider is configured for this workspace.</p>
@@ -2742,23 +3465,22 @@ export function AIPanel({
             </p>
           </div>
         ) : fresh ? (
-          <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-5 pb-[14vh]">
+          <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-16">
             <div className="gs-aurora" aria-hidden />
-            <div className="gs-arrive relative w-full max-w-2xl">
-              <div className="mb-7 flex flex-col items-center text-center">
-                <span className="gs-orb flex size-14 items-center justify-center rounded-2xl bg-accent/10 text-accent">
-                  <Sparkles size={26} className="gs-spark" />
-                </span>
-                <h1 className="mt-5 text-3xl font-semibold tracking-tight">What do you want to know?</h1>
+            <div className="gs-arrive relative w-full max-w-2xl pt-[clamp(1.5rem,9vh,6rem)]">
+              <div className="mb-6 flex flex-col items-center text-center">
+                <h1 className="text-4xl font-semibold tracking-tight">
+                  <span className="text-accent">Re:</span>Search
+                </h1>
                 <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
-                  {status?.webSearch && !status.simple
-                    ? "The assistant searches the web through this workspace's own search service, reads the top pages and answers with its sources. No sign-in, nothing kept anywhere else."
-                    : "The assistant answers from what the model knows and from your files."}
+                  {status?.webSearch && !status.simple ? "Ask once, or search again and again until you are sure." : "The assistant answers from what the model knows and from your files."}
                 </p>
               </div>
               {composer(true)}
               <p className="mt-4 text-center text-xs text-muted">
-                {status?.webSearch && !status.simple ? "Afterwards, ask it to put the answer in a document, a spreadsheet or a presentation." : (
+                {status?.webSearch && !status.simple ? (
+                  quickly ? "Quick: a short answer from a page or two. You can turn it into research afterwards." : "Research: reads more pages, keeps every source beside the answer, and lets you check the facts."
+                ) : (
                   <>
                     Web search is not connected. An admin can connect a SearXNG instance in{" "}
                     <Link href="/settings/ai" className="font-medium text-accent hover:underline">
@@ -2768,7 +3490,9 @@ export function AIPanel({
                   </>
                 )}
               </p>
-              {recent.length > 0 && (
+              {saving && status?.research && <SavingChoice saving={saving} quick={quickly} />}
+              {status && <Topics />}
+              {inBrowser && recent.length > 0 && (
                 <section aria-label="Recent searches" className="gs-rise mt-10">
                   <div className="mb-2 flex items-center justify-between px-1 text-xs text-muted">
                     <span className="font-medium">Recent searches</span>
@@ -2807,7 +3531,8 @@ export function AIPanel({
             </div>
           </div>
         ) : (
-          <>
+          <div className="@container flex min-h-0 flex-1">
+            <div className="flex min-w-0 flex-1 flex-col">
             {feedBox("@container mx-auto w-full max-w-3xl space-y-5 px-5 pb-10 pt-8")}
             <div className="gs-glass relative border-t border-border bg-bg">
               <div className="mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
@@ -2826,9 +3551,51 @@ export function AIPanel({
                     <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} className="shrink-0" />
                   </Button>
                 )}
+                {hintLine}
+                {quickly && kind && !running && output && !question && !staged.length && (
+                  <div className="flex min-w-0 items-center gap-3 text-xs text-muted">
+                    <button
+                      type="button"
+                      title="Keeps this in your topics with its sources, and lets you check the facts"
+                      onClick={() => void kind.choose(false).then((done) => done && setPromoted(runId))}
+                      className={PILL}
+                    >
+                      <BookOpenText size={14} className="text-accent" /> Research this
+                    </button>
+                    {!!turns.at(-1)?.sources?.length && (
+                      <span className="min-w-0 truncate">
+                        From{" "}
+                        {turns.at(-1)!.sources!.slice(0, 3).map((s, i) => (
+                          <React.Fragment key={s.url}>
+                            {i > 0 && ", "}
+                            <a href={s.url} target="_blank" rel="noreferrer noopener" title={s.title} className="text-text underline-offset-2 hover:underline">
+                              {host(s.url)}
+                            </a>
+                          </React.Fragment>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {/* Always at hand here: a conversation is checked when the person thinks it has arrived, not only after its last answer. */}
+                {studying && (
+                  <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                    {checkButton || (keeper?.id && turns.some((t) => t.from?.length) && <CheckFactsButton onClick={() => setCheckingAll(true)} />)}
+                    {topic && topic.turns.length > 0 && (
+                      <TopicTools
+                        data={topic}
+                        onSources={() => {
+                          setSource(null);
+                          setSourcesOpen(true);
+                        }}
+                      />
+                    )}
+                  </div>
+                )}
+                {checkingAll && keeper?.id && <CheckResearch id={keeper.id} onClose={() => setCheckingAll(false)} />}
                 {composer(false)}
                 {meter(
-                  !running && (
+                  !running && !onNew && (
                     <button type="button" onClick={newConversation} className="inline-flex shrink-0 items-center gap-1 transition-colors hover:text-text">
                       <SquarePen size={12} /> New search
                     </button>
@@ -2836,14 +3603,29 @@ export function AIPanel({
                 )}
               </div>
             </div>
-          </>
+            </div>
+            {topic && topic.turns.length > 0 && (
+              <aside ref={aside} aria-label="Sources of this topic" className="gs-glass hidden w-80 shrink-0 overflow-y-auto border-l border-border px-4 pb-10 pt-6 @4xl:block">
+                <ResearchSources data={topic} show={source} />
+              </aside>
+            )}
+            {topic && sourcesOpen && (
+              <Dialog open onClose={() => setSourcesOpen(false)} title="Sources of this topic" width="max-w-xl">
+                <div className="max-h-[70vh] overflow-y-auto">
+                  <ResearchSources data={topic} show={source} />
+                </div>
+              </Dialog>
+            )}
+          </div>
         )}
         {picking && (
           <ReferencePicker
             exclude={collab.fileId}
-            chosen={refIds}
+            chosen={[...refIds, ...brought.list.map((b) => b.id)]}
+            without={keeper?.id}
             onClose={() => setPicking(false)}
             onPick={attach}
+            onBring={bring}
           />
         )}
         <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">
@@ -2861,9 +3643,9 @@ export function AIPanel({
         </h2>
         <div className="flex items-center gap-0.5">
           {mode === "agent" && (turns.length > 0 || asked) && !running && (
-            <IconButton label="New conversation" onClick={newConversation} className="gs-rise text-muted hover:text-text">
-              <SquarePen size={15} />
-            </IconButton>
+            <button type="button" onClick={newConversation} className="gs-rise inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-surface-2 hover:text-text">
+              <SquarePen size={13} /> New conversation
+            </button>
           )}
           <IconButton label="Close AI assistant" onClick={onClose}>
             <X size={16} />
@@ -2896,6 +3678,7 @@ export function AIPanel({
                     className="px-3"
                     onClick={() => {
                       try {
+                        onSameFile();
                         setPreview(agent.preview!(staged.map((s) => s.call)).view);
                       } catch (err) {
                         toast(`Could not build the preview: ${errorMessage(err)}`, "error");
@@ -2918,7 +3701,7 @@ export function AIPanel({
             {mode === "task" && output && !running && (
               <div className="gs-rise flex flex-wrap gap-2">
                 {config.onApply && !collab.readOnly && (
-                  <Button variant="primary" onClick={() => config.onApply!(task, output)}>
+                  <Button variant="primary" onClick={() => void applyLogged(agent?.changes?.(), { ask: task.label, did: [] }, () => config.onApply!(task, output))}>
                     {config.applyLabel?.(task) ?? "Insert"}
                   </Button>
                 )}
@@ -2932,15 +3715,23 @@ export function AIPanel({
                 </Button>
               </div>
             )}
+            {hintLine}
             {composer(false)}
+            {workedFrom && !running && (
+              <div className="flex px-2 text-xs text-muted">
+                <WorkedFrom given={workedFrom} file />
+              </div>
+            )}
             {meter(status?.model ? <span className="min-w-0 truncate" title={status.model}>{status.model}</span> : null)}
           </div>
           {picking && (
             <ReferencePicker
               exclude={collab.fileId}
-              chosen={refIds}
+              chosen={[...refIds, ...brought.list.map((b) => b.id)]}
+              without={keeper?.id}
               onClose={() => setPicking(false)}
               onPick={attach}
+              onBring={bring}
             />
           )}
           <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">

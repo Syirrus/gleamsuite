@@ -47,7 +47,28 @@ describe("page text", () => {
     expect(pageText(html, 5000)).not.toContain("</web_results");
   });
 
+  it("reads special characters written as names, and leaves unknown ones", () => {
+    expect(pageText("<article><p>Above 38&deg;C the f&uuml;nfte caf&eacute; costs &pound;5 &plusmn; 1&frac12; &le; &Ouml;l and so&shy;me &madeup; words.</p></article>", 500)).toContain("Above 38°C the fünfte café costs £5 ± 1½ ≤ Öl and some &madeup; words.");
+  });
+
   it("stays within the cap", () => {
     expect(pageText(html, 300).length).toBeLessThanOrEqual(301);
+  });
+
+  it("leaves out what stands in attributes, comments and scripts, whatever is in them", () => {
+    const data = `{"wt":"\\n<!--\\n | latd = 48.8 | the hidden part -->"},"date":{"wt":"<ref name=Bachman>{{cite book |title=The secret book here}}</ref>"}`;
+    const text = pageText(
+      `<!-- a "note that never ends --><table data-mw='${data}'><tr><td title="more > than one word">The tower is 330 m high today.</td></tr></table>
+      <script>if (a < b) document.write("<p class='x'>Written by a script here</p>")</script><p id=plain>It's the tallest building in Paris.</p><p>5 < 6 and 7 > 6 are both true.</p>`,
+      5000,
+    );
+    expect(text).toContain("The tower is 330 m high today.");
+    expect(text).toContain("It's the tallest building in Paris.");
+    expect(text).not.toMatch(/latd|hidden|secret|than one word|Written by|never ends/);
+    const long = "<p title='".repeat(60_000);
+    const t = performance.now();
+    pageText(long, 5000);
+    pageText("<script>".repeat(60_000), 5000);
+    expect(performance.now() - t).toBeLessThan(1500);
   });
 });

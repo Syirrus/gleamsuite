@@ -114,6 +114,30 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           <input
             type="checkbox"
             className="mt-1"
+            checked={status.research}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                await api("/settings/research", { method: "PUT", body: { on: e.target.checked } });
+                setStatus(await api<AIPublicConfig>("/ai/config"));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Save research</span>
+            <span className="block text-muted">
+              Questions asked in Re:Search are kept with their answers and the pages they came from, so people can go on later and check
+              the facts. Each person sees only their own, and it counts towards their storage. With this off, recent searches stay in the
+              browser only. What was saved before stays until its owner deletes it.
+            </span>
+          </span>
+        </label>
+      )}
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
             checked={status.photoLocation}
             disabled={busy}
             onChange={(e) =>
@@ -166,7 +190,7 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
                     : "The AI service does not say how much the model can hold. Type the model's context size so people can see how much room a conversation has left."
             }
           >
-            <form
+            <form method="post"
               className="flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -198,6 +222,29 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           <input
             type="checkbox"
             className="mt-1"
+            checked={status.keepEarlier}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { keepEarlier: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Remember the early part of long conversations</span>
+            <span className="block text-muted">
+              When a conversation gets longer than the model can hold, the newest questions and answers go along in full, together with all
+              earlier questions and the parts of earlier answers that fit what is asked. With this off, the model only gets the last six
+              questions and answers, however long the conversation is.
+            </span>
+          </span>
+        </label>
+      )}
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
             checked={status.simple}
             disabled={busy}
             onChange={(e) =>
@@ -221,7 +268,7 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
       {isAdmin && status.configured && <TasksPoolForm />}
 
       {isAdmin && (
-        <form onSubmit={save} className="space-y-4">
+        <form method="post" onSubmit={save} className="space-y-4">
           <Field label="Provider">
             <Select className="w-full" value={provider} onChange={(e) => setProvider(e.target.value as AIProviderId)}>
               {(Object.keys(PROVIDERS) as AIProviderId[]).map((id) => (
@@ -328,7 +375,7 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
   const engines: EngineCheck[] = checked ?? saved?.discover.map((name) => ({ name })) ?? [];
   if (!saved) return null;
   return (
-    <form
+    <form method="post"
       className="space-y-3 rounded-lg border border-border bg-surface p-4 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
@@ -400,7 +447,7 @@ function WebSearchForm({ onChange }: { onChange: () => Promise<void> }) {
           <div>
             <div className="font-medium">Discover</div>
             <p className="mt-1 text-muted">
-              On My Search, people can switch on Discover to also see independent sites that the big search engines tend to miss. It asks
+              On Re:Search, people can switch on Discover to also see independent sites that the big search engines tend to miss. It asks
               these small web engines, which keep their own indexes, and shows only the sites the usual results did not include. They work
               even if the instance has them switched off for ordinary searches.
             </p>

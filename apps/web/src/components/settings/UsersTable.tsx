@@ -116,7 +116,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
                 {formatBytes(u.usedBytes)} of {formatBytes(u.quotaBytes)}
               </div>
             </div>
-            <form
+            <form method="post"
               className="flex items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
@@ -201,7 +201,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
 
       {adding && (
         <Dialog open onClose={() => setAdding(false)} title="Add a person" width="max-w-sm">
-          <form className="space-y-4" onSubmit={addPerson}>
+          <form method="post" className="space-y-4" onSubmit={addPerson}>
             <Field label="Name">
               <Input name="name" required maxLength={80} autoFocus autoComplete="off" />
             </Field>
@@ -227,7 +227,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
       )}
       {setting && (
         <Dialog open onClose={() => setSetting(null)} title={`Set a new password for ${setting.name}`} width="max-w-sm">
-          <form
+          <form method="post"
             className="space-y-4"
             onSubmit={async (e) => {
               e.preventDefault();
@@ -254,7 +254,7 @@ export function UsersTable({ initial, meId, mail, signupOpen }: { initial: User[
       )}
       {giving && (
         <Dialog open onClose={() => setGiving(null)} title={`Hand over the files of ${giving.name}`} width="max-w-md">
-          <form className="space-y-4" onSubmit={handOver}>
+          <form method="post" className="space-y-4" onSubmit={handOver}>
             <Field label="New owner">
               <Select required autoFocus value={heir} onChange={(e) => setHeir(e.target.value)}>
                 <option value="" disabled>

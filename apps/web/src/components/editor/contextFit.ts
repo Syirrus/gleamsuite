@@ -1,33 +1,31 @@
-import { agentTools, buildAgentSystem, type AIAgentMessage, type AIModule, type MapView, type WebMedia } from "@gleamsuite/core";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AIAgentMessage, type AIModule, type Exchange, type MapView, type WebMedia } from "@gleamsuite/core";
+
+export { splitRequest };
 
 /*
- * Fitting an assistant request into the model's context: when the model holds little, the file outline, earlier
- * turns and pictures are cut down so a small local model still gets a request it can take.
+ * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
+ * kept their early part (packages/core/src/conversation.ts): the last six exchanges, for whoever switches that off.
  */
 
 /** One finished exchange with the assistant, kept so the next request can build on it. */
-export interface Turn {
-  ask: string;
-  said: string;
-  proposed: string[];
-  outcome: "applied" | "discarded" | "pending" | "none";
-  /** Messages the person added while the assistant worked, which it took into this request. */
-  added?: string[];
-  question?: string;
-  /** What the assistant offered to do next, as buttons under its reply. */
-  offered?: string[];
+export interface Turn extends Exchange {
+  /** What it is saved under in Research. */
+  key?: string;
   /** Web pages the answer drew on, so it can go into a file with its sources. */
   sources?: { title: string; url: string; discovered?: boolean }[];
-  /** Photos and videos shown with the answer on My Search, so a reopened search shows them again. */
+  /** Photos and videos shown with the answer on Re:Search, so a reopened search shows them again. */
   media?: WebMedia[];
   /** Places shown on a map with the answer, without where the person was. */
   map?: MapView;
-}
-
-/** A request without the material handed over from Drive with it, and whether there was any. */
-export function splitRequest(text: string): { request: string; material: boolean } {
-  const cut = text.indexOf("<handoff_material>");
-  return { request: (cut >= 0 ? text.slice(0, cut) : text).trim(), material: cut >= 0 };
+  /** The sources kept in Research that were read for it, and what the search found but nobody opened. */
+  from?: string[];
+  seen?: { title: string; url: string; snippet: string; date?: string }[];
+  /** The model had nothing to go by: no source yet, or none of those kept says anything about it. */
+  bare?: "none" | "nothing";
+  /** Research the person brought in for it. */
+  with?: { id: string; title: string }[];
+  /** The earlier answers it went back to, by the key of their exchange. */
+  back?: string[];
 }
 
 /** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */
@@ -61,13 +59,13 @@ export function answerText(t: Turn): string {
 }
 
 /**
- * Earlier turns as plain messages. The file itself is sent fresh each time, so this only carries what was asked and
- * done. With a token budget, the newest turns that fit are kept and older ones left out.
+ * The way before: the last six turns as plain messages, older answers cut. With a token budget, the newest turns that
+ * fit are kept and older ones left out.
  */
 export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
   const recent = turns.slice(-6);
   const answer = latestAnswer(recent);
-  const all = recent.map((t) => turnMessages(t, t === answer));
+  const all = recent.map((t, i) => exchangeMessages(t, t === answer ? LATEST_ANSWER_CHARS : EARLIER_ANSWER_CHARS, i === recent.length - 1));
   const kept: AIAgentMessage[][] = [];
   let used = 0;
   for (let i = all.length - 1; i >= 0; i--) {
@@ -79,62 +77,16 @@ export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
   return kept.flat();
 }
 
-function turnMessages(t: Turn, latest = false): AIAgentMessage[] {
-  return [
-    { role: "user", content: [t.ask.slice(0, 3000), ...(t.added ?? []).map((a) => `Added while you worked: ${a.slice(0, 1000)}`)].join("\n\n") },
-    {
-      role: "assistant",
-      content: [
-        t.said.slice(0, latest ? LATEST_ANSWER_CHARS : EARLIER_ANSWER_CHARS),
-        t.question ? `I asked the user: ${t.question}` : "",
-        t.offered?.length ? `I offered to do next: ${t.offered.join("; ")}` : "",
-        t.proposed.length
-          ? `Edits I proposed (${t.outcome === "applied" ? "the user applied them; they are in the file now" : t.outcome === "discarded" ? "the user discarded them; they are not in the file" : "not applied; they are not in the file"}):\n${t.proposed.map((p) => `- ${p}`).join("\n")}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n") || "(No reply.)",
-    },
-  ];
-}
-
-/**
- * Rough token count: about 4 characters a token, which is near what providers count for English prose, outlines and
- * the tools' JSON. It only has to keep a request inside the model's context, not match the provider's count.
- */
-export const tokensOf = (text: string) => Math.ceil(text.length / 4);
-/** What one picture costs a vision model, about. */
-const IMAGE_TOKENS = 1200;
-
-/** Where the model finds what a shortened outline leaves out. */
-const MORE: Record<AIModule, string> = {
-  docs: "call read_document to see the blocks after this",
-  sheets: "call read_range or read_workbook for what is not shown",
-  slides: "call read_slide to see the slides after this",
-  drive: "use find_items to find items that are not listed",
-};
-
-/** The file outline cut to a size at a line break, with a note on how to read the rest. */
-export function fitOutline(text: string, budget: number, module: AIModule): { text: string; cut: boolean } {
-  if (tokensOf(text) <= budget) return { text, cut: false };
-  const note = `\n(Shortened because the model's context is small: ${MORE[module]}.)`;
-  const room = Math.max(0, budget * 4 - note.length);
-  const end = text.lastIndexOf("\n", room);
-  return { text: `${text.slice(0, end > room / 2 ? end : room)}${note}`, cut: true };
-}
-
-/**
- * How a request is fitted into the model's context. Fixed costs come first: the tools and rules (measured from what
- * the server sends), the request, attached files, and room for the answer and the model's thinking. What is left goes
- * to the file outline first, then earlier turns, then pictures: the file is what the request is about.
- */
-export function planRequest(o: {
+/** A request fitted into the model's context with the last six exchanges at most. */
+export function planAsBefore(o: {
   contextTokens: number;
   module: AIModule;
   simple: boolean;
   web: boolean;
   /** Whether searches may show a map, which takes a few more lines of the tools. */
   maps: boolean;
+  /** Whether it may look in saved sources again, which is one more tool. */
+  saved?: boolean;
   outline: string;
   meta: Record<string, string> | undefined;
   request: string;
@@ -143,12 +95,12 @@ export function planRequest(o: {
   pictures: number;
 }) {
   const fixed =
-    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
+    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4);
   // The answer, the thinking and what the tools return as the run goes on all need room too.
-  const reserve = Math.min(16_000, Math.max(1_500, Math.round(o.contextTokens * 0.2)));
+  const reserve = reserveOf(o.contextTokens);
   // Only a request whose fixed part leaves no room at all is refused; a tight one goes with the least it needs.
   if (fixed + 1_000 > o.contextTokens) return { fits: false as const, fixed, reserve };
   const tight = o.contextTokens - fixed - reserve < 400;
@@ -162,5 +114,5 @@ export function planRequest(o: {
   const earlier = history(o.turns, Math.max(0, left));
   left -= earlier.reduce((n, m) => n + tokensOf(m.content), 0);
   const pictures = Math.max(0, Math.min(o.pictures, Math.floor(left / IMAGE_TOKENS)));
-  return { fits: true as const, tight, outline, earlier, pictures, keptTurns: earlier.length / 2, fixed, reserve };
+  return { fits: true as const, tight, outline, earlier, pictures, keptTurns: earlier.length / 2, fixed, reserve, free };
 }

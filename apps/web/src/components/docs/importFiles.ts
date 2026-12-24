@@ -1,5 +1,5 @@
 import { pdfParagraphs, pdfPiece, type PdfPiece } from "@gleamsuite/core";
-import { escapeHtml } from "./markdown";
+import { escapeHtml } from "@gleamsuite/core";
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": "png",

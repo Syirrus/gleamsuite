@@ -56,6 +56,8 @@ export interface AgentStep {
   providerData?: unknown;
   /** Tokens this turn read and wrote: together, how much of the model's context the conversation now fills. */
   usage?: { inputTokens: number; outputTokens: number };
+  /** The model only repeated itself and was stopped; `text` ends before that. */
+  looped?: boolean;
   /** What the model wrote in this step and how long the writing took, from its first token to its last. */
   generation?: { tokens: number; seconds: number };
 }
@@ -65,7 +67,7 @@ export interface AgentStep {
  * tool calls and calls again with their results until no tool calls come back.
  */
 export async function runAgentStep(
-  body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; references?: string[]; web?: boolean; messages: AIAgentMessage[] },
+  body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; references?: string[]; web?: boolean; saved?: boolean; earlier?: boolean; messages: AIAgentMessage[] },
   opts: {
     onDelta?: (text: string) => void;
     /** The model's reasoning so far in this step, when the provider exposes it. */
@@ -146,6 +148,11 @@ export async function runAgentStep(
       } else if (event.type === "tool_call") {
         step.toolCalls.push(event.call);
         [editingName, editing] = ["", ""];
+      }
+      else if (event.type === "looping") {
+        step.text = step.text.slice(0, event.keep).trimEnd();
+        step.looped = true;
+        opts.onDelta?.(step.text);
       }
       else if (event.type === "done") {
         step.providerData = event.providerData;

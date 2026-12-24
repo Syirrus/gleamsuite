@@ -268,6 +268,103 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       primary key (blob_key, page)
     )`,
   },
+  {
+    // Research kept from Re:Search: a subject, its questions and answers, and what they were answered from. In tables
+    // of its own rather than among the files, so nothing that changes a file can ever reach it.
+    id: "012_research",
+    sql: `create table research (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      title text not null,
+      checks jsonb not null default '[]'::jsonb,
+      trashed_at timestamptz,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index research_user on research(user_id, updated_at desc);
+    create table research_turns (
+      id text primary key,
+      research_id text not null references research(id) on delete cascade,
+      key text not null,
+      n integer not null,
+      turn jsonb not null,
+      size integer not null,
+      created_at timestamptz not null default now(),
+      unique (research_id, key)
+    );
+    create table research_sources (
+      id text primary key,
+      research_id text not null references research(id) on delete cascade,
+      kind text not null,
+      title text not null,
+      url text,
+      file_id text,
+      date text,
+      pages integer,
+      text text not null default '',
+      hash text not null,
+      blob_key text,
+      mime text,
+      size bigint not null default 0,
+      note text,
+      deleted_at timestamptz,
+      read_at timestamptz not null default now()
+    );
+    create index research_sources_of on research_sources(research_id, read_at);
+    create table research_made (
+      research_id text not null references research(id) on delete cascade,
+      file_id text not null references files(id) on delete cascade,
+      created_at timestamptz not null default now(),
+      primary key (research_id, file_id)
+    );
+    create index research_made_file on research_made(file_id)`,
+  },
+  {
+    // Research of a file's own, from what its assistant looked up; and whether something from research went into a file.
+    id: "013_research_files",
+    sql: `alter table research add column file_id text references files(id) on delete set null;
+    create index research_file on research(file_id);
+    alter table research_made add column written boolean not null default false;
+    update research_made set written = true`,
+  },
+  {
+    // What each person changed, or had changed, kept for a month. A file's state at the last look is what the next is compared with.
+    // Entries about Drive outlive their item, so "deleted" can be told; the others go with the file.
+    id: "014_change_log",
+    sql: `create table change_log (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      file_id text not null,
+      drive boolean not null default false,
+      by text not null,
+      ask text,
+      since timestamptz,
+      body jsonb not null,
+      at timestamptz not null default now()
+    );
+    create index change_log_of on change_log(user_id, file_id, at);
+    create index change_log_drive on change_log(user_id, at) where drive;
+    create table change_base (
+      user_id text not null references users(id) on delete cascade,
+      file_id text not null references files(id) on delete cascade,
+      shape text not null,
+      since timestamptz not null default now(),
+      at timestamptz not null default now(),
+      primary key (user_id, file_id)
+    );
+    create table file_editors (
+      file_id text not null references files(id) on delete cascade,
+      user_id text not null default '',
+      at timestamptz not null default now(),
+      primary key (file_id, user_id)
+    )`,
+  },
+  {
+    // A quick question is kept for a week, out of every list, so it can still be turned into research with its sources.
+    id: "015_quick_questions",
+    sql: `alter table research add column quick boolean not null default false;
+    create index research_quick on research(updated_at) where quick`,
+  },
 ];
 
 export let db: Db;

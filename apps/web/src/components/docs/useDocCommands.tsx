@@ -89,10 +89,10 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     try {
       let html: string;
       if (kind === "md") {
-        const { markdownToHtml } = await import("./markdown");
+        const { markdownToHtml } = await import("@gleamsuite/core");
         html = markdownToHtml(await file.text());
       } else if (kind === "txt") {
-        const { escapeHtml } = await import("./markdown");
+        const { escapeHtml } = await import("@gleamsuite/core");
         html = (await file.text())
           .replace(/\r\n?/g, "\n")
           .split(/\n{2,}/)

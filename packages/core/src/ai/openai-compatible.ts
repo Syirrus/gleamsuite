@@ -2,6 +2,7 @@ import type { AIProviderId } from "../ai-tasks";
 import type { AIAgentMessage, AIMessage, AIToolCall } from "../ai-tasks";
 import type { AIChunk, AICompletionRequest, AIProvider } from "./index";
 import { AIError } from "./index";
+import { serviceDetail } from "../model-faults";
 
 /**
  * Chat Completions provider for OpenAI and anything that mirrors its API:
@@ -60,7 +61,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       throw new AIError(`Could not reach the AI endpoint at ${this.baseUrl}.`, 502);
     }
     if (!res.ok || !res.body) {
-      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      const detail = serviceDetail(await res.text().catch(() => ""));
       if (res.status === 401) throw new AIError("The AI endpoint rejected the API key.", 401);
       if (request.tools?.length && res.status === 400 && /tool|function/i.test(detail)) {
         throw new AIError("This model or endpoint does not support tool calling, which the assistant needs to edit files.", 400);

@@ -40,7 +40,8 @@ export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }:
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
+    // "post" matters when the page's code has not loaded: the browser then sends the form itself, and would put the password into the address.
+    <form method="post" onSubmit={submit} className="space-y-4">
       <div>
         <h1 className="text-lg font-semibold">{mode === "login" ? "Sign in" : firstUser ? "Set up your workspace" : "Create your account"}</h1>
         {mode === "register" && firstUser && <p className="mt-1 text-sm text-muted">The first account becomes the workspace admin.</p>}

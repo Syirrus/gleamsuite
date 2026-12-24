@@ -2,7 +2,7 @@
 import * as React from "react";
 import { dropEmptyLine, dropHalfTable, settleLink, wholeWords, type TextEffect } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
-import { markdownToHtml } from "@/components/docs/markdown";
+import { markdownToHtml } from "@gleamsuite/core";
 import { useTextEffect } from "@/lib/textEffect";
 import { LetterShow } from "./letterEffects";
 

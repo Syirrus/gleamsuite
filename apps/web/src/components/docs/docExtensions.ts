@@ -19,7 +19,7 @@ import { LetterFade } from "../editor/letterFade";
 import { SpokenText } from "../editor/spokenText";
 import { insertMatching } from "./agent";
 import { Find } from "./find";
-import { markdownToHtml, unwrapSingleParagraph } from "./markdown";
+import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import { FocusMode } from "./focusMode";
 import { PageGaps } from "./pageGaps";
 

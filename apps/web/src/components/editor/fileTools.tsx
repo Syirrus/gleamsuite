@@ -78,6 +78,8 @@ export function withFileTools(
           const parentId = collab.role === "owner" ? collab.file.parentId : null;
           ({ file: { id } } = await api<{ file: { id: string } }>("/files", { body: { name, kind, parentId } }));
         }
+        // What this file was made from is behind the new one too. A copy takes that along by itself.
+        if (from === "blank") await api(`/files/${id}/research`, { body: { from: collab.fileId } }).catch(() => {});
         if (!request) return fileHref({ id, kind });
         return startHandoffs([{ id, kind, name, text: handoffText(request, material) }]) ?? fileHref({ id, kind });
       },

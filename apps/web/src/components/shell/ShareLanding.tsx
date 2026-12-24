@@ -66,7 +66,7 @@ export function ShareLanding({ token }: { token: string }) {
           </>
         )}
         {state === "password" && (
-          <form onSubmit={submit} className="space-y-4 text-left">
+          <form method="post" onSubmit={submit} className="space-y-4 text-left">
             <h1 className="text-lg font-semibold">This file is password protected</h1>
             <Field label="Password">
               <Input name="password" type="password" required autoFocus autoComplete="off" />

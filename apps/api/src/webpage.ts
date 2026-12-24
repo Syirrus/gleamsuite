@@ -4,7 +4,7 @@ import https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import type { Readable } from "node:stream";
-import { PDF_CELLS, pdfExcerpt } from "@gleamsuite/core";
+import { PDF_CELLS, SOURCE_CHARS, pdfExcerpt } from "@gleamsuite/core";
 import { readPdf } from "./pdf";
 
 /*
@@ -177,16 +177,66 @@ function request(u: URL, signal: AbortSignal, want: Want, more: (ms: number) => 
   });
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©", reg: "®", eacute: "é" };
+/** The named characters of Latin text, in the order of their codes from 160 on. */
+const LATIN = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" ");
+const ENTITIES: Record<string, string> = {
+  ...Object.fromEntries(LATIN.map((name, i) => [name, String.fromCharCode(160 + i)])),
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", shy: "", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", sbquo: "‚", rdquo: "”", ldquo: "“", bdquo: "„", bull: "•", euro: "€", trade: "™", dagger: "†", permil: "‰", prime: "′",
+  minus: "−", le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞", radic: "√", sum: "∑", rarr: "→", larr: "←", uarr: "↑", darr: "↓", harr: "↔", thinsp: " ", ensp: " ", emsp: " ", zwnj: "", zwj: "",
+  alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ", epsilon: "ε", lambda: "λ", mu: "μ", pi: "π", sigma: "σ", tau: "τ", omega: "ω", Omega: "Ω", OElig: "Œ", oelig: "œ", Scaron: "Š", scaron: "š",
+};
 
 function decode(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const code = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(code) && code > 31 && code < 0x110000 ? String.fromCodePoint(code) : " ";
     }
-    return ENTITIES[e.toLowerCase()] ?? m;
+    return ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? m;
   });
+}
+
+/**
+ * A page without comments, scripts and styles, and with every tag bare. Attributes can hold anything, a ">" or a
+ * comment included, as Wikipedia's do, so quotes are followed the way a browser does.
+ */
+function bareTags(html: string): string {
+  const start = /<!--|<([a-z][a-z0-9-]*)/gi;
+  const ends = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi };
+  let out = "";
+  let at = 0;
+  for (let m = start.exec(html); m; m = start.exec(html)) {
+    out += html.slice(at, m.index);
+    let i = start.lastIndex;
+    if (!m[1]) {
+      const end = html.indexOf("-->", i);
+      if (end < 0) return out;
+      at = end + 3;
+      out += " ";
+    } else {
+      while (i < html.length && html[i] !== ">") {
+        if (html[i] === "=") {
+          let q = i + 1;
+          while (/\s/.test(html[q] ?? "")) q++;
+          const end = html[q] === '"' || html[q] === "'" ? html.indexOf(html[q]!, q + 1) : -1;
+          if (end > 0) i = end;
+        }
+        i++;
+      }
+      const name = m[1].toLowerCase();
+      at = i + 1;
+      const close = name === "script" || name === "style" ? ends[name] : null;
+      if (close) {
+        close.lastIndex = at;
+        // Without an end the rest of the page is script.
+        if (!close.exec(html)) return out;
+        at = close.lastIndex;
+        out += " ";
+      } else out += `<${name}>`;
+    }
+    start.lastIndex = at;
+  }
+  return out + html.slice(at);
 }
 
 /**
@@ -194,9 +244,8 @@ function decode(text: string): string {
  * and footers. Lines of one or two words (menu items, buttons) are dropped. Plain text, cut to `cap` characters.
  */
 export function pageText(html: string, cap: number): string {
-  let s = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|head|nav|footer|header|aside|form|button|select|figure)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  let s = bareTags(html)
+    .replace(/<(noscript|svg|template|iframe|head|nav|footer|header|aside|form|button|select|figure)\b[\s\S]*?<\/\1\s*>/gi, " ");
   const part = (tag: string) => {
     const m = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}\\s*>`, "i").exec(s);
     return m && m[1]!.replace(/<[^>]*>/g, "").trim().length > 500 ? m[1]! : null;
@@ -264,20 +313,36 @@ async function open(raw: string, want: Want, timeoutMs: number): Promise<Fetched
   }
 }
 
+/** A page or PDF that was read. */
+export interface ReadPage {
+  /** What the model gets: at most `cap` characters. */
+  text: string;
+  /** All of its readable text, for keeping. */
+  whole: string;
+  /** The PDF itself, and how many pages it has. */
+  pdf?: { body: Buffer; pages: number };
+}
+
+/** The text of a file in a results block must not be able to close that block. */
+const harmless = (text: string) => text.replace(/<\/?web_results/gi, "");
+
 /**
  * Opens a public web page or PDF and returns its readable text, or throws with a short reason for the model. Of a long
  * PDF come its opening and the parts that have the most to do with `about`, each with its page.
  */
-export async function readPage(raw: string, cap: number, about = ""): Promise<string> {
+export async function openPage(raw: string, cap: number, about = ""): Promise<ReadPage> {
   const res = await open(raw, PAGE, TIMEOUT_MS);
   if (!res.body.length) throw new Error("it is a file of a kind that cannot be read, not a web page");
   if (res.pdf) {
     const pdf = await readPdf(res.body, PDF_TIMEOUT_MS);
     const { text, cut } = pdfExcerpt(pdf, cap, about);
-    // Results are wrapped in tags for the model; the text of a file must not be able to close them.
     const parts = cut ? " Only its opening and the parts that fit the search are given." : "";
     const cite = pdf.total > 1 ? " [page 2] marks where a page begins; to cite one, name the page and add #page=2 to the address in the link." : "";
-    return `(A PDF of ${pdf.total} ${pdf.total === 1 ? "page" : "pages"}.${parts}${text.includes(" | ") ? ` In it, ${PDF_CELLS}.` : ""}${cite})\n${text.replace(/<\/?web_results/gi, "")}`;
+    return {
+      text: `(A PDF of ${pdf.total} ${pdf.total === 1 ? "page" : "pages"}.${parts}${text.includes(" | ") ? ` In it, ${PDF_CELLS}.` : ""}${cite})\n${harmless(text)}`,
+      whole: harmless(pdfExcerpt(pdf, SOURCE_CHARS).text),
+      pdf: { body: res.body, pages: pdf.total },
+    };
   }
   const charset = /charset=([\w-]+)/.exec(res.type)?.[1] ?? "utf-8";
   let html: string;
@@ -286,10 +351,14 @@ export async function readPage(raw: string, cap: number, about = ""): Promise<st
   } catch {
     html = res.body.toString("utf8");
   }
-  const text = /text\/plain/.test(res.type) ? pageText(html.replace(/</g, " "), cap) : pageText(html, cap);
+  if (/text\/plain/.test(res.type)) html = html.replace(/</g, " ");
+  const text = pageText(html, cap);
   if (text.length < 200) throw new Error("no readable text (the page may need JavaScript)");
-  return text;
+  return { text, whole: pageText(html, SOURCE_CHARS) };
 }
+
+/** The part of a page or PDF the model gets. */
+export const readPage = async (raw: string, cap: number, about = ""): Promise<string> => (await openPage(raw, cap, about)).text;
 
 /** Picture types a browser shows safely as an image. SVG is left out: it can carry scripts. */
 const IMAGE_TYPES = /^image\/(jpeg|png|gif|webp|avif)\b/;

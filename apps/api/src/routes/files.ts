@@ -27,8 +27,10 @@ import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
 import { db } from "../db";
-import { currentState, editDocument, noteEditor, replaceState, saveVersion } from "../rooms";
+import { folderName, noteDrive } from "../changes";
+import { currentState, editDocument, markEdited, noteEditor, replaceState, saveVersion } from "../rooms";
 import { fileDetails } from "../details";
+import { passOnResearch, purgeResearch } from "../research";
 import { readAll, storage } from "../storage";
 import { copyScans, dropScans } from "../scans";
 import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
@@ -71,6 +73,15 @@ async function purge(fileId: string): Promise<void> {
   const keys = [...tree.map((t) => t.blob_key), ...versions.map((v) => v.blob_key), ...media.map((m) => m.blob_key)];
   await Promise.all(keys.filter(Boolean).map((key) => storage.delete(key!).catch(() => {})));
   await dropScans(keys.filter((k) => k !== null));
+}
+
+/** The words of a document's state, for the change log. */
+function extractedFrom(state: string): string {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, new Uint8Array(Buffer.from(state, "base64")));
+  const text = extractText("doc", doc, 400);
+  doc.destroy();
+  return text;
 }
 
 async function assertQuota(userId: string, extra: number): Promise<void> {
@@ -321,6 +332,7 @@ export async function fileRoutes(app: FastifyInstance) {
     ]);
     const initial = state ?? createInitialState(body.kind as FileKind);
     if (initial) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [fileId, Buffer.from(initial)]);
+    await noteDrive(req, user.id, { id: fileId, name: body.name, kind: body.kind }, { did: "added", how: "made", to: parent?.name ?? "My Drive" });
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
     return { file: toMeta(rows[0]!, "owner") };
   });
@@ -412,7 +424,12 @@ export async function fileRoutes(app: FastifyInstance) {
       .parse(req.body);
     const { file, role } = await requireAccess(ctx, fileId, "editor");
 
+    /** For the change log of whoever does it. */
+    const note = async (change: Parameters<typeof noteDrive>[3]) => {
+      if (ctx.user) await noteDrive(req, ctx.user.id, { id: fileId, name: body.name ?? file.name, kind: file.kind }, change);
+    };
     if (body.name !== undefined) await db.query("update files set name = $2, updated_at = now() where id = $1", [fileId, body.name]);
+    if (body.name !== undefined && body.name !== file.name) await note({ did: "changed", from: file.name, to: body.name, was: file.name, is: body.name });
 
     if (body.parentId !== undefined && body.parentId !== file.parent_id) {
       if (role !== "owner") throw forbidden("Only the owner can move this item");
@@ -422,6 +439,7 @@ export async function fileRoutes(app: FastifyInstance) {
         if (tree.some((t) => t.id === target!.id)) throw new HttpError(400, "A folder cannot be moved into itself");
       }
       await db.query("update files set parent_id = $2, updated_at = now() where id = $1", [fileId, body.parentId]);
+      await note({ did: "moved", from: await folderName(file.parent_id), to: await folderName(body.parentId), was: file.parent_id ?? "", is: body.parentId ?? "" });
     }
 
     if (body.trashed !== undefined) {
@@ -437,6 +455,7 @@ export async function fileRoutes(app: FastifyInstance) {
           await db.query("update files set parent_id = null where id = $1", [fileId]);
         }
       }
+      if (body.trashed !== !!file.trashed_at) await note(body.trashed ? { did: "removed", how: "trash" } : { did: "added", how: "restored" });
     }
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
     return { file: toMeta(rows[0]!, role) };
@@ -462,14 +481,20 @@ export async function fileRoutes(app: FastifyInstance) {
     if (role !== "owner") throw forbidden();
     if (!file.trashed_at) throw new HttpError(400, "Move the item to the trash first");
     await purge(fileId);
+    if (ctx.user) await noteDrive(req, ctx.user.id, file, { did: "removed", how: "gone" });
     return { ok: true };
   });
 
   app.delete("/trash", async (req) => {
     const user = await requireUser(req);
-    const roots = await db.query<{ id: string }>("select id from files where owner_id = $1 and trashed_root = id", [user.id]);
-    for (const r of roots) await purge(r.id);
-    return { deleted: roots.length };
+    const roots = await db.query<FileRow>(`select ${FILE_COLUMNS} from files f where f.owner_id = $1 and f.trashed_root = f.id`, [user.id]);
+    for (const r of roots) {
+      await purge(r.id);
+      await noteDrive(req, user.id, r, { did: "removed", how: "gone" });
+    }
+    const research = await db.query<{ id: string }>("select id from research where user_id = $1 and trashed_at is not null", [user.id]);
+    for (const r of research) await purgeResearch(r.id);
+    return { deleted: roots.length + research.length };
   });
 
   app.post("/files/:id/copy", async (req) => {
@@ -494,6 +519,8 @@ export async function fileRoutes(app: FastifyInstance) {
     ]);
     if (file.blob_key && blobKey) await copyScans(file.blob_key, blobKey);
     if (original) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, await ownMedia(original, media, copyId)]);
+    await passOnResearch(user.id, fileId, copyId);
+    await noteDrive(req, user.id, { id: copyId, name: `Copy of ${file.name}`.slice(0, 255), kind: file.kind }, { did: "added", how: "copied", to: await folderName(parentId) });
     const rows = await db.query<FileRow>(`${SELECT} where f.id = $1`, [copyId]);
     return { file: toMeta(rows[0]!, "owner") };
   });
@@ -925,6 +952,8 @@ export async function fileRoutes(app: FastifyInstance) {
     } else {
       throw new HttpError(400, "Only documents, spreadsheets and presentations can be added to");
     }
+    const what = body.state ? extractedFrom(body.state) : body.rows ? body.rows.slice(0, 4).map((r) => r.join(" | ")).join(" / ") : (body.slide?.title ?? "");
+    await noteDrive(req, user.id, file, { did: "changed", how: "text", to: what.replace(/\s+/g, " ").slice(0, 200) });
     return { ok: true, versionId, added };
   });
 
@@ -940,6 +969,7 @@ export async function fileRoutes(app: FastifyInstance) {
       const before = await currentState(fileId);
       if (before) await saveVersion(fileId, before, "Before restore", ctx.user?.id ?? null);
       await replaceState(fileId, Buffer.from(version.snapshot));
+      await markEdited(fileId, ctx.user?.id ?? null);
     } else if (version.blob_key && file.blob_key) {
       // Swap: the current upload becomes a version, the chosen version becomes current.
       await db.query("insert into file_versions (id, file_id, label, size, blob_key, created_by) values ($1,$2,$3,$4,$5,$6)", [
@@ -1080,6 +1110,7 @@ export async function fileRoutes(app: FastifyInstance) {
       await db.query("insert into files (id, owner_id, parent_id, name, kind, mime, size, blob_key) values ($1,$2,$3,$4,'blob',$5,$6,$7)", [
         fileId, user.id, upload.parent_id, upload.name, upload.mime, upload.size, blobKey,
       ]);
+      await noteDrive(req, user.id, { id: fileId, name: upload.name, kind: "blob" }, { did: "added", how: "uploaded", to: await folderName(upload.parent_id) });
     }
     const out = await db.query<FileRow>(`${SELECT} where f.id = $1`, [fileId]);
     return { file: toMeta(out[0]!, "owner"), newVersion: !!existing[0] };

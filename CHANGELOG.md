@@ -2,6 +2,10 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.9.1
+
+- Photos you attach are now shown to the AI model, in Re:Search and in the assistants of Drive, Docs, Sheets and Slides. Ask what something is, for a description, or for the text in the picture. Before, only the file's name went along. If the model cannot see pictures, you are told.
+
 ## 0.9.0
 
 Research you can check: My Search is now Re:Search, with your topics and their sources kept together, a fact check, and conversations that can go on for as long as you like.

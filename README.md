@@ -185,6 +185,7 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 
 - **Looking happens at once.** It can open a file, find files by what they say, and read documents, spreadsheets, presentations, PDFs and plain text files, with their comments and saved versions. Of a long PDF it reads the opening and the pages that fit your question, and it says which page something is on. It can look at pictures (JPG, PNG, GIF, WebP and others) and say what each one shows, if the AI model can see images: the connection test in **Settings > AI** shows whether it can. Office uploads cannot be read; it says so.
 - **It reads scans.** A scanned PDF is pictures of pages. The AI model looks at each page and writes out what is on it, tables included, so it has to be a model that can see images. Reading starts when you attach the file or ask about it, takes some 15 to 60 seconds a page with a model on your own computer, and goes on when you close the tab. Its label shows how far it is, and you can have an answer from the pages read so far. Every page is read once and its text is kept with the file, up to 150 pages a file. A letter or digit can be wrong, rare names most of all, so check what matters against the page.
+- **It sees photos you attach.** Attach a photo in Re:Search or in any assistant and ask what it shows, what something is, or for the text in it. Up to four photos go with one request, fewer when the model has little room, and they are sent again with each follow-up while they stay attached. The model has to be able to see images; if it cannot, you are told and the photo is not sent. How well it recognises things and reads small print depends on the model, so check part numbers and names yourself.
 - **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. A version of the file is saved before anything is added to it, named after what was added, such as *Before the assistant added “GPU options” (214 words)*. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
 - It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
@@ -316,15 +317,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.0 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.0 .
-docker push registry.example.com/gleamsuite-api:0.9.0
-docker push registry.example.com/gleamsuite-web:0.9.0
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.1 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.1 .
+docker push registry.example.com/gleamsuite-api:0.9.1
+docker push registry.example.com/gleamsuite-web:0.9.1
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.9.0 \
+  --set image.tag=0.9.1 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

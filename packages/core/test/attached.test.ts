@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shownWithout, withoutFile, type AIReferences } from "../src/index";
+import { PICTURE_FILE, photoNote, photoPlan, shownWithout, withoutFile, type AIReferences } from "../src/index";
 
 const file = (id: string, folderId?: string) => ({ id, name: id, kind: "doc", readable: true, words: 1, truncated: false, ...(folderId ? { folderId } : {}) });
 const folder = (id: string, total: number) => ({ id, name: id, total, used: total });
@@ -32,5 +32,30 @@ describe("attached files", () => {
     const r = refs([file("a", "F"), file("b", "F"), file("x")], [folder("F", 2), folder("empty", 0)]);
     expect(shownWithout(r, { folder: "F" }, ["b", "x", "empty"])).toEqual(refs([file("b"), file("x")].map((f) => ({ ...f, folderId: undefined })), [folder("empty", 0)]));
     expect(shownWithout(r, { folder: "empty" }, ["F", "x"]).folders.map((f) => f.id)).toEqual(["F"]);
+  });
+});
+
+describe("attached photos", () => {
+  it("sends them large enough to read small print where the model has the room", () => {
+    expect(photoPlan(1, 100_000)).toEqual({ count: 1, side: 2048, tokens: 3200 });
+    expect(photoPlan(4, 100_000)).toMatchObject({ count: 4, side: 2048 });
+    expect(photoPlan(1, 8_192)).toMatchObject({ count: 1, side: 1536 });
+    expect(photoPlan(3, 8_192)).toMatchObject({ count: 1 });
+    expect(photoPlan(1, 4_096)).toMatchObject({ count: 1, side: 1024 });
+    expect(photoPlan(9, null).count).toBe(4);
+    expect(photoPlan(0, 100_000)).toMatchObject({ count: 0, tokens: 0 });
+  });
+
+  it("names them in order, and only speaks of the web when it may search", () => {
+    const note = photoNote(["front.jpg", 'the "back".png'], true);
+    expect(note.indexOf("front.jpg")).toBeLessThan(note.indexOf("back"));
+    expect(note).toContain("Never search for private details");
+    expect(photoNote(["a.jpg"], false)).not.toContain("search");
+    expect(photoNote([], true)).toBe("");
+  });
+
+  it("knows a picture by its name", () => {
+    expect(["computer.jpeg", "IMG_1.HEIC", "a.b.png"].every((n) => PICTURE_FILE.test(n))).toBe(true);
+    expect(["scan.pdf", "png", "drawing.svg"].some((n) => PICTURE_FILE.test(n))).toBe(false);
   });
 });

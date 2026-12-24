@@ -179,9 +179,6 @@ export async function readHistory(fileId: string, call: AIToolCall): Promise<str
   return text;
 }
 
-/** Image files the assistant can look at: what browsers can open. */
-export const PICTURE_FILE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
-
 /**
  * The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. Reading text
  * exactly, as on a receipt, needs more.
@@ -190,7 +187,7 @@ const PICTURE_SIDE = 1024;
 const TEXT_SIDE = 2048;
 
 /** Shrinks a picture in the browser and returns it as a JPEG data URL. */
-async function shrinkPicture(blob: Blob, side = PICTURE_SIDE): Promise<string> {
+async function shrinkPicture(blob: Blob, side = PICTURE_SIDE, most = 1_900_000): Promise<string> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(blob);
@@ -208,20 +205,25 @@ async function shrinkPicture(blob: Blob, side = PICTURE_SIDE): Promise<string> {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  for (const quality of [0.85, 0.7, 0.5]) {
+  for (const quality of [0.85, 0.7, 0.5, 0.35]) {
     const url = canvas.toDataURL("image/jpeg", quality);
-    if (url.length < 1_900_000) return url;
+    if (url.length < most) return url;
   }
   throw new Error("the picture is too detailed to send.");
 }
 
-/** Asks the model what a picture in Drive shows, or with `transcribe` to write out its text; `question` adds something to check. */
-export async function describePicture(fileId: string, question?: string, transcribe = false): Promise<string> {
+/** A picture from Drive, made ready to send. */
+export async function drivePicture(fileId: string, side = PICTURE_SIDE, most?: number): Promise<string> {
   const res = await fetch(`/api/files/${fileId}/download`, { credentials: "same-origin" });
   if (!res.ok) throw new Error(`the picture could not be downloaded (${res.status}).`);
   const blob = await res.blob();
   if (blob.size > 60 * 1024 ** 2) throw new Error("the picture is too large to look at.");
-  const image = await shrinkPicture(blob, transcribe ? TEXT_SIDE : PICTURE_SIDE);
+  return shrinkPicture(blob, side, most);
+}
+
+/** Asks the model what a picture in Drive shows, or with `transcribe` to write out its text; `question` adds something to check. */
+export async function describePicture(fileId: string, question?: string, transcribe = false): Promise<string> {
+  const image = await drivePicture(fileId, transcribe ? TEXT_SIDE : PICTURE_SIDE);
   const { text } = await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } });
   return text;
 }

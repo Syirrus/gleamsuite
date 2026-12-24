@@ -1,11 +1,11 @@
 "use client";
 import * as React from "react";
-import { PDF_CELLS, PDF_TROUBLE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User } from "@gleamsuite/core";
+import { PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User } from "@gleamsuite/core";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/formula";
 import { handoffText, type Handoff } from "@/lib/handoff";
 import { api, type ApiOptions } from "@/lib/api";
 import { saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
-import { HISTORY_TOOLS, PICTURE_FILE, describePicture, readHistory } from "@/lib/ai";
+import { HISTORY_TOOLS, describePicture, readHistory } from "@/lib/ai";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { docStateFromMarkdown } from "@/components/docs/newDocState";

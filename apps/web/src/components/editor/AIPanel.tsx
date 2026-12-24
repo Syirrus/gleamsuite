@@ -6,12 +6,12 @@ import { Copy,
   Library, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
   ScanText,
 } from "lucide-react";
-import { QUICK_ANSWER, answerToKeep, asksForAll, correctionNote, asksWhatWasDone, asksWhere, newFileNames, proposedText, saysItActed, wroteCall, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, MY_SEARCH_FOLLOW_UP, FIND_SAVED_TOOL, MAX_SAVED_LOOKS, savedAnswer, savedBlock, namesSubject, planRequest, planUnknown, savedRoom, shortenResults, stepReserve, tokenScale, EARLIER_TAG, LOOK_BACK_TOOL, lookFurther, newSubject, addStep, tokensOf, asksThisFile, type PlannedConversation, broughtBlock, broughtLine, speaksOfResearch, withSaved, withoutSaved, checkFacts, type ResearchInfo, type SavedPick, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type FactSource, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { QUICK_ANSWER, answerToKeep, asksForAll, correctionNote, asksWhatWasDone, asksWhere, newFileNames, proposedText, saysItActed, wroteCall, distance, duration, kmBetween, mapAsk, mapNote, mapToKeep, nearMeAsk, onlyKind, type MapAsk, type MapView, MAX_ATTACHED, MAX_PHOTOS, photoPlan, MAX_BROUGHT, MAX_WEB_VIDEOS, MY_SEARCH_PAGE, MY_SEARCH_FOLLOW_UP, FIND_SAVED_TOOL, MAX_SAVED_LOOKS, savedAnswer, savedBlock, namesSubject, planRequest, planUnknown, savedRoom, shortenResults, stepReserve, tokenScale, EARLIER_TAG, LOOK_BACK_TOOL, lookFurther, newSubject, addStep, tokensOf, asksThisFile, type PlannedConversation, broughtBlock, broughtLine, speaksOfResearch, withSaved, withoutSaved, checkFacts, type ResearchInfo, type SavedPick, joinMedia, mediaSubject, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, READ_DRAWING_TOOL, ASK_USER_TOOL, TAKE_MESSAGE_TOOL, addedMessage, SUGGEST_NEXT_TOOL, CANNOT_DO_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, searchAllowance, type SearchDepth, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, isReadTool, type WebMedia, type FactSource, type WebResult, tasksFor, type AIAgentMessage, type AITaskInput, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { SCAN_POLL, aboutTime, readScans, together, unfinished } from "@/lib/scans";
-import { HISTORY_TOOLS, readHistory, runAgentStep, runAI } from "@/lib/ai";
+import { HISTORY_TOOLS, drivePicture, readHistory, runAgentStep, runAI } from "@/lib/ai";
 import { applyLogged, tellChanges } from "@/lib/changeLog";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
@@ -1620,6 +1620,36 @@ export function AIPanel({
     const corrected = correctionsIn(verdicts).slice(-5);
     if (corrected.length && !from) input = { ...input, meta: { ...input.meta, ...Object.fromEntries(corrected.map((c, i) => [`Corrected by the user, so write it this way (${i + 1})`, correctionNote(c)])) } };
     if (wrong.length && !from) input = { ...input, meta: { ...input.meta, ...Object.fromEntries(wrong.map(([s], i) => [`Checked by the user and wrong, so do not repeat it (${i + 1})`, `"${s.length > 300 ? `${s.slice(0, 300)}…` : s}"`])) } };
+    // Attached photos go along as pictures: they have no text to give.
+    const photos: { id: string; url: string }[] = [];
+    let photoTokens = 0;
+    /** Makes attached photos ready to send, as many as there is room for, and says which could not go along. */
+    const takePhotos = async (list: AIReferenceInfo[]): Promise<string[]> => {
+      const wanted = list.filter((f) => f.picture && !photos.some((p) => p.id === f.id));
+      if (!wanted.length) return [];
+      if (blind) {
+        setNotices((n) => [...n, { kind: "warn", text: `The AI model in use cannot see pictures, so ${wanted.length === 1 ? `“${wanted[0]!.name}” was` : "the attached photos were"} not sent. An admin can choose one that can in Settings › AI.` }]);
+        return [];
+      }
+      const fit = photoPlan(photos.length + wanted.length, status?.contextTokens);
+      const room = Math.max(0, fit.count - photos.length);
+      const urls: string[] = [];
+      for (const f of wanted.slice(0, room)) {
+        if (signal?.aborted) break;
+        try {
+          const url = await drivePicture(f.id, fit.side, Math.min(1_900_000, Math.floor(4_000_000 / MAX_PHOTOS / (fit.count > 2 ? 1 : 0.5))));
+          photos.push({ id: f.id, url });
+          urls.push(url);
+          photoTokens += fit.tokens / fit.count;
+        } catch (err) {
+          setNotices((n) => [...n, { kind: "warn", text: `“${f.name}” was not sent: ${errorMessage(err)}` }]);
+        }
+      }
+      if (wanted.length > room) setNotices((n) => [...n, { kind: "warn", text: `Only ${plural(fit.count, "photo")} can go with one request here, so ${wanted.slice(room).map((f) => `“${f.name}”`).join(", ")} ${wanted.length - room === 1 ? "was" : "were"} not sent.` }]);
+      if (urls.length) setActivity((a) => [...a, { kind: "note", text: `Sent ${urls.length === 1 ? "the photo" : `${urls.length} photos`}: ${list.filter((f) => photos.some((p) => p.id === f.id)).map((f) => f.name).join(", ")}` }]);
+      return urls;
+    };
+    const asPhotos = await takePhotos(refInfo);
     let images: string[] = [];
     if (agent.getImages && sendImages && !blind && !from) images = await agent.getImages().catch(() => []);
     // Older answers that were left out can be read again, by the number of their request.
@@ -1650,6 +1680,7 @@ export function AIPanel({
         referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
         turns: past,
         pictures: images.length,
+        photoTokens,
         scale,
       };
       if (keepEarlier) return planRequest(parts);
@@ -1762,7 +1793,10 @@ export function AIPanel({
     }
     /** The request as sent. */
     const request = compose();
-    const messages: AIAgentMessage[] = from ? [...from.messages] : [...earlier, { role: "user", content: request, ...(images.length ? { images } : {}) }];
+    const messages: AIAgentMessage[] = from ? [...from.messages] : [...earlier, { role: "user", content: request, ...(images.length || asPhotos.length ? { images: [...images, ...asPhotos] } : {}) }];
+    // Pictures are not saved with a task, so a resumed one gets the photos again.
+    const withPhotos = from ? messages.findLastIndex((m) => m.role === "user") : earlier.length;
+    if (from && asPhotos.length && withPhotos >= 0) messages[withPhotos] = { role: "user", content: messages[withPhotos]!.content, images: asPhotos };
     if (images.length) setActivity((a) => [...a, { kind: "note", text: images.length === 1 ? "Sent a picture of the file" : `Sent ${images.length} pictures` }]);
     const sent = refInfo.filter((r) => r.readable && r.words > 0);
     if (sent.length && !from) setActivity((a) => [...a, { kind: "note", text: `Sent as reference: ${sent.map((r) => r.name).join(", ")}` }]);
@@ -1902,13 +1936,14 @@ export function AIPanel({
      * Puts the next message sent "now" into this request, between two steps. Models and services want turns to
      * alternate, so a line from the assistant comes before it.
      */
-    const takeAdded = (bridge: string, round: number): boolean => {
+    const takeAdded = async (bridge: string, round: number): Promise<boolean> => {
       const item = queueRef.current.find((q) => q.now);
       if (!item) return false;
       changeQueue((q) => q.filter((x) => x.id !== item.id));
-      messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple) });
-      changeAdded((a) => [...a, { id: item.id, text: item.text, when: null, reply: "" }]);
       const fresh = refIdsRef.current.filter((id) => !refs.includes(id));
+      const more = await takePhotos(refInfoRef.current.filter((r) => fresh.includes(r.id) || (r.folderId && fresh.includes(r.folderId))));
+      messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple), ...(more.length ? { images: more } : {}) });
+      changeAdded((a) => [...a, { id: item.id, text: item.text, when: null, reply: "" }]);
       if (fresh.length) {
         refs = [...refs, ...fresh];
         const names = refInfoRef.current.filter((r) => fresh.includes(r.id) || (r.folderId && fresh.includes(r.folderId))).map((r) => r.name);
@@ -1959,7 +1994,7 @@ export function AIPanel({
       setShownLinks((now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
       const ask = () =>
         runAgentStep(
-          { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
+          { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
           {
             signal,
             onDelta: (t) => setOutput(addStep(before, t)),
@@ -1976,10 +2011,12 @@ export function AIPanel({
       try {
         step = await ask();
       } catch (err) {
-        if (round > 0 || !images.length || (err as Error).name === "AbortError") throw err;
+        if (round > first || !(images.length || photos.length) || (err as Error).name === "AbortError") throw err;
         // Models without vision reject the request; carry on from the text outline alone.
-        messages[earlier.length] = { role: "user", content: request };
+        messages[withPhotos] = { role: "user", content: messages[withPhotos]!.content };
         images = [];
+        if (photos.length) setNotices((n) => [...n, { kind: "warn", text: `The AI model did not accept the ${photos.length === 1 ? "photo" : "photos"}, so this answer was written without ${photos.length === 1 ? "it" : "them"}. It may not be able to see pictures.` }]);
+        photos.length = 0;
         setOutput("");
         setActivity((a) => [...a, { kind: "note", text: "Continued without the picture", detail: `The model did not accept it: ${errorMessage(err)}` }]);
         step = await ask();
@@ -2014,14 +2051,14 @@ export function AIPanel({
           // With changes proposed, the message still shapes them. After a plain answer there is nothing left to shape:
           // it starts right away as the next request, with this answer in the conversation.
           if (!proposed.length) return;
-          takeAdded(step.text.trim() || "The changes so far are proposed.", round);
+          await takeAdded(step.text.trim() || "The changes so far are proposed.", round);
           continue;
         }
         if (!proposed.length && said && !record.offered && !status?.simple && !quickly) {
           // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
           // is the same one with a line added, so the model reuses what it has already read.
           const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
+          const body = { module: config.module, fileId: collab.fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
           record.askNext = async (s) => cleanSteps((await runAgentStep(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
         }
         const open = gaps();
@@ -2340,7 +2377,7 @@ export function AIPanel({
       settleAdded(step.text);
       // Next steps come with the finished answer. Another round would only bring the same answer again, in other words.
       if (!proposed.length && step.toolCalls.every((c) => c.name === SUGGEST_NEXT_TOOL) && record.offered && step.text.trim().length >= 60 && !/[:：]$/.test(step.text.trim()) && !queueRef.current.some((q) => q.now)) return;
-      takeAdded("A new message from the user has come in. I will read it before I go on.", round);
+      await takeAdded("A new message from the user has come in. I will read it before I go on.", round);
     }
     if (verified) setActivity((a) => [...a, { kind: "step", text: "Finished checking the result" }]);
     else setNotices((n) => [...n, { kind: "warn", text: "The assistant stopped after the most steps one request may take. Ask again to carry on." }]);
@@ -3079,6 +3116,7 @@ export function AIPanel({
         research={brought.list}
         onRemoveResearch={brought.drop}
         refs={refInfos}
+        blind={blind}
         goesTo={`${status?.model ?? "the model"}${status?.baseUrl ? ` at ${status.baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : status?.provider ? ` (${status.provider})` : ""}`}
         onRemoveFile={(id) => detach(withoutFile(refIds, refInfos, id), { file: id })}
         onRemoveFolder={(id) => detach(refIds.filter((x) => x !== id), { folder: id })}

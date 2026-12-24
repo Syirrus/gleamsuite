@@ -70,6 +70,8 @@ export interface RequestParts {
   referenceWords: number;
   turns: Exchange[];
   pictures: number;
+  /** What the photos the user attached take. They always go along, so they come before the rest. */
+  photoTokens?: number;
   /** How many tokens the model really counts for each guessed one, once that was seen. */
   scale?: number;
 }
@@ -101,7 +103,8 @@ export function planRequest(o: RequestParts): RequestPlan {
     tokensOf(buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
-    Math.ceil(o.referenceWords * 1.4);
+    Math.ceil(o.referenceWords * 1.4) +
+    (o.photoTokens ?? 0);
   const reserve = reserveOf(holds);
   // Only a request whose fixed part leaves no room at all is refused; a tight one goes with the least it needs.
   if (fixed + 1_000 > holds) return { fits: false, fixed, reserve };

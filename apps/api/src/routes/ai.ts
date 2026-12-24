@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
@@ -176,11 +176,12 @@ const READ_CHARS_EACH = 6_000;
  * Reads the files a user attached as reference material. Folders stand for the files directly inside them. One that
  * was deleted or is no longer shared stops the request, so nothing is answered without it unnoticed; with `gone` it
  * is listed there instead. `about` is what the user asks, to pick the parts of a long PDF by.
+ * `photos` are the pictures among them that the model is shown.
  */
 async function readReferences(
   ctx: Ctx,
   ids: string[],
-  { gone, about }: { gone?: string[]; about?: string } = {},
+  { gone, about, photos = [] }: { gone?: string[]; about?: string; photos?: string[] } = {},
 ): Promise<{ info: AIReferenceInfo[]; folders: AIReferenceFolder[]; block: string; texts: { id: string; attached: string; name: string; text: string }[] }> {
   const files: { row: FileRow; attached: string }[] = [];
   const folders: AIReferenceFolder[] = [];
@@ -225,7 +226,7 @@ async function readReferences(
     }
     budget -= text.length;
     const words = text.match(/\S+/g)?.length ?? 0;
-    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(why ? { why } : {}), ...(folder ? { folderId: folder.id } : {}) });
+    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(row.kind === "blob" && PICTURE_FILE.test(row.name) ? { picture: true } : {}), ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(why ? { why } : {}), ...(folder ? { folderId: folder.id } : {}) });
     if (readable && text) {
       // A search is checked against all of a PDF: which parts were given differs from one request to the next.
       texts.push({ id: row.id, attached, name: row.name, text: read.whole ?? text });
@@ -236,9 +237,9 @@ async function readReferences(
     }
   }
   // The model is told of what it did not get, so it says so instead of guessing what is in it.
-  const unread = info.filter((f) => !f.readable);
+  const unread = info.filter((f) => !f.readable && !photos.includes(f.id));
   const missing = unread.length
-    ? `The user also attached ${unread.length === 1 ? "a file" : "files"} whose content cannot be read, so you have not seen it: ${unread.map((f) => `${JSON.stringify(f.name)}${f.why ? ` (${PDF_TROUBLE[f.why]}${scanNote(f.scan)})` : ""}`).join(", ")}. If the request needs it, tell the user you could not read it and why; never guess what it says.`
+    ? `The user also attached ${unread.length === 1 ? "a file" : "files"} whose content cannot be read, so you have not seen it: ${unread.map((f) => `${JSON.stringify(f.name)}${f.picture ? " (a picture that was not shown to you: the AI model in use cannot see pictures, the picture could not be opened, or there were too many)" : f.why ? ` (${PDF_TROUBLE[f.why]}${scanNote(f.scan)})` : ""}`).join(", ")}. If the request needs it, tell the user you could not read it and why; never guess what it says.`
     : "";
   const given = parts.length
     ? [
@@ -270,6 +271,17 @@ const seesPictures = async (config: AIProviderConfig): Promise<boolean> => {
 
 /** Models that were found to see pictures, or not, when the connection test in the settings has not said so. */
 const sees = new Map<string, boolean>();
+/** Whether the model sees pictures. One without eyes may well make up what is in them, so it is asked something with a known answer first. */
+async function canSee(config: AIProviderConfig): Promise<boolean> {
+  const key = capsKey(config);
+  const caps = await getSetting<StoredCaps>("ai_caps");
+  if (caps?.key === key) return caps.vision;
+  const known = sees.get(key);
+  if (known !== undefined) return known;
+  const seen = await seesPictures(config);
+  sees.set(key, seen);
+  return seen;
+}
 /** The most a page can say. A model with a small context gets less. */
 const SCAN_TOKENS = 6000;
 
@@ -279,12 +291,9 @@ function pageReader(userId: string): PageReader {
     const { config } = await resolveConfig();
     if (!config) throw new ScanStop("none");
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) throw new ScanStop("outside");
-    const key = capsKey(config);
-    const caps = await getSetting<StoredCaps>("ai_caps");
     const image = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
     try {
-      // A model without eyes may well make a page up, so it is asked something with a known answer first.
-      if (caps?.key === key ? !caps.vision : !(sees.get(key) ?? (sees.set(key, await seesPictures(config)), sees.get(key)))) throw new ScanStop("blind");
+      if (!(await canSee(config))) throw new ScanStop("blind");
       const window = (await contextWindow(config)).tokens;
       const maxTokens = Math.min(SCAN_TOKENS, window ? Math.max(1000, Math.floor(window / 2)) : SCAN_TOKENS);
       const provider = createProvider(config);
@@ -1198,7 +1207,7 @@ export async function aiRoutes(app: FastifyInstance) {
     };
   });
 
-  app.post("/ai/agent", { bodyLimit: 6 * 1024 * 1024 }, async (req, reply) => {
+  app.post("/ai/agent", { bodyLimit: 9 * 1024 * 1024 }, async (req, reply) => {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
     const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
@@ -1209,6 +1218,8 @@ export async function aiRoutes(app: FastifyInstance) {
         context: z.string().max(60_000).optional(),
         meta: z.record(z.string(), z.string().max(MAX_META)).optional(),
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        /** The attached pictures that are given with the messages, in their order. */
+        photos: z.array(z.string().max(64)).max(MAX_PHOTOS).optional(),
         /** The person switched on web search for this request. */
         web: z.boolean().optional(),
         /** The conversation has saved sources, so the assistant may look in them again. */
@@ -1226,7 +1237,7 @@ export async function aiRoutes(app: FastifyInstance) {
                 role: z.literal("user"),
                 // The request itself, and the passages from saved sources that go with it.
                 content: z.string().max(80_000),
-                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4).optional(),
+                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4 + MAX_PHOTOS).optional(),
               }),
               z.object({
                 role: z.literal("assistant"),
@@ -1262,7 +1273,11 @@ export async function aiRoutes(app: FastifyInstance) {
       }
       // The last two things the user wrote, so "and what does it say about costs?" still finds the right part.
       const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [withoutSaved(m.content)] : [])).slice(-2).join("\n").slice(-4000);
-      const refs = await readReferences(ctx, body.references, { about });
+      const refs = await readReferences(ctx, body.references, { about, photos: body.photos });
+      const shown = (body.photos ?? []).flatMap((p) => refs.info.find((f) => f.id === p && f.picture)?.name ?? []);
+      // Refused before anything is written, so the browser can go on without the photos and tell the person.
+      if (shown.length && !(await canSee(config).catch(() => false))) throw new HttpError(400, "The AI model in use cannot see pictures.");
+      if (shown.length) system += `\n\n${photoNote(shown, web)}`;
       if (refs.block) system += `\n\n${refs.block}`;
       // The app checks every search against these files and asks the user first; this keeps that from being needed.
       if (refs.texts.length && web) {

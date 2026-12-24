@@ -23,7 +23,8 @@ const STOPPED: Record<ScanProblem, string> = {
 };
 
 /** What the label of a file says after its name. */
-function amount(f: AIReferenceInfo, reading: boolean): string {
+function amount(f: AIReferenceInfo, reading: boolean, blind: boolean): string {
+  if (f.picture) return blind ? "this model cannot see pictures" : "photo";
   if (f.scan && f.scan.state !== "done") {
     if (f.scan.problem && f.scan.whole) return STOPPED[f.scan.problem];
     if (reading && f.scan.state === "waiting" && !f.scan.done) return "a scan, waits its turn";
@@ -63,12 +64,14 @@ function Chip({ icon, name, href, note, more, label, title, onRemove }: { more?:
  * its own ✕ takes off all of them, a file's ✕ only that file.
  */
 export function AttachedFiles({
-  refs, research, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onRemoveResearch, onClear,
+  refs, blind, research, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onRemoveResearch, onClear,
 }: {
   /** Saved research that goes along. */
   research: { id: string; title: string; sources: number }[];
   onRemoveResearch: (id: string) => void;
   refs: AIReferences;
+  /** The model cannot see pictures, so attached photos do not go along. */
+  blind: boolean;
   /** The model their text is sent to. */
   goesTo: string;
   /** The files whose scanned pages are being read now. */
@@ -89,7 +92,7 @@ export function AttachedFiles({
               icon={<Paperclip size={11} className="shrink-0" />}
               name={f.name}
               href={f.kind === "blob" ? `/api/files/${f.id}/download?inline=1` : fileHref({ id: f.id, kind: f.kind } as FileMeta)}
-              note={amount(f, reading.includes(f.id))}
+              note={amount(f, reading.includes(f.id), blind)}
               more={
                 f.scan && f.scan.state !== "done" && !reading.includes(f.id) && (!f.scan.whole || f.scan.problem) ? (
                   <button type="button" onClick={() => onRead(f)} title={f.scan.whole ? "Read the pages again" : "These pages are pictures or empty. The AI model can read what is on them."} className="shrink-0 rounded-full px-1.5 text-text underline underline-offset-2 hover:text-accent">
@@ -142,7 +145,7 @@ export function AttachedFiles({
       ))}
       {chips(refs.files.filter((f) => !refs.folders.some((folder) => folder.id === f.folderId)))}
       <p>
-        {refs.files.length > 0 ? `Their text goes to ${goesTo} with each request. ` : research.length > 0 && `The parts of it that fit a request go to ${goesTo}. `}
+        {refs.files.length > 0 ? `${refs.files.some((f) => f.picture && !blind) ? (refs.files.length === 1 ? "The photo goes" : refs.files.every((f) => f.picture) ? "The photos go" : "Their text, and the photos, go") : "Their text goes"} to ${goesTo} with each request. ` : research.length > 0 && `The parts of it that fit a request go to ${goesTo}. `}
         {refs.files.some((f) => f.scan?.done && f.words > 0) && "Text from a scan can have a wrong letter or digit. "}
         {refs.files.length + refs.folders.length + research.length > 1 && (
           <button type="button" onClick={onClear} className="text-text underline underline-offset-2 hover:text-accent">

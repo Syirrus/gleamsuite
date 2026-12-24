@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    setupFiles: ["./test/own-data.ts"],
     env: {
       DATA_DIR: mkdtempSync(path.join(tmpdir(), "gleamsuite-test-")),
       DATABASE_URL: "",

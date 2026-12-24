@@ -1,20 +1,13 @@
 name: Release images
 
 # Builds the images people install from and puts them in GitHub's registry (ghcr.io):
-#   ghcr.io/<owner>/gleamsuite-api, -web and, when asked for, -converter and -speech.
+#   ghcr.io/<owner>/gleamsuite-api, -web, -converter and -speech, for Intel/AMD (amd64) and ARM (arm64).
 # Runs when a version tag (v0.1.0) is pushed, or by hand from the Actions tab.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      platforms:
-        description: "Processor types to build for"
-        type: choice
-        default: linux/amd64
-        options:
-          - linux/amd64
-          - linux/amd64,linux/arm64
       converter:
         description: "Also build the optional converter (large)"
         type: boolean
@@ -23,56 +16,110 @@ on:
         description: "Also build the optional speech service (large)"
         type: boolean
         default: false
+      publish:
+        description: "Publish the images (untick to only test that they build)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
   packages: write
 
+env:
+  PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+
 jobs:
-  publish:
-    name: ${{ matrix.app }}
-    runs-on: ubuntu-latest
+  # Each processor type is built on a machine of its own kind. Building ARM on an Intel machine works
+  # by imitation, which is many times slower and has hung for over an hour.
+  build:
+    name: ${{ matrix.app }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { app: api, context: ., file: apps/api/Dockerfile }
-          - { app: web, context: ., file: apps/web/Dockerfile }
-          - { app: converter, context: infra/converter, file: infra/converter/Dockerfile }
-          - { app: speech, context: infra/speech, file: infra/speech/Dockerfile }
+        # A version tag builds everything; a run by hand builds the converter and the speech service only when ticked.
+        app: ${{ fromJSON(format('["api","web"{0}{1}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '')) }}
+        arch: [amd64, arm64]
     steps:
-      # A version tag builds everything; a run by hand builds the converter and the speech service only when ticked.
-      - id: want
-        run: echo "build=${{ github.event_name == 'push' || (matrix.app == 'converter' && inputs.converter) || (matrix.app == 'speech' && inputs.speech) || matrix.app == 'api' || matrix.app == 'web' }}" >> "$GITHUB_OUTPUT"
-      - if: steps.want.outputs.build == 'true'
-        uses: actions/checkout@v4
-      - if: steps.want.outputs.build == 'true'
-        uses: docker/setup-qemu-action@v3
-      - if: steps.want.outputs.build == 'true'
-        uses: docker/setup-buildx-action@v3
-      - if: steps.want.outputs.build == 'true'
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: env.PUBLISH == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.want.outputs.build == 'true'
-        id: meta
+      - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/gleamsuite-${{ matrix.app }}
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
-      - if: steps.want.outputs.build == 'true'
+      # Registry names are lower case only.
+      - id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gleamsuite-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+      # Uploaded without a tag: nobody gets it until "publish" below has both processor types.
+      - id: build
         uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          # A version tag builds for Intel/AMD (amd64) only; for ARM too, run it by hand and choose both.
-          platforms: ${{ github.event_name == 'push' && 'linux/amd64' || inputs.platforms }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          context: ${{ contains(fromJSON('["converter","speech"]'), matrix.app) && format('infra/{0}', matrix.app) || '.' }}
+          file: ${{ format(contains(fromJSON('["converter","speech"]'), matrix.app) && 'infra/{0}/Dockerfile' || 'apps/{0}/Dockerfile', matrix.app) }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.image.outputs.name) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=release-${{ matrix.app }}
-          cache-to: type=gha,scope=release-${{ matrix.app }},mode=max
+          cache-from: type=gha,scope=release-${{ matrix.app }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=release-${{ matrix.app }}-${{ matrix.arch }},mode=max
+      - if: env.PUBLISH == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "${{ steps.build.outputs.digest }}" > "$RUNNER_TEMP/digests/${{ matrix.arch }}"
+      - if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.app }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # Puts both processor types under one tag. Runs only when every build above succeeded, so a release
+  # never has some images on the new version and others on the old one.
+  publish:
+    name: Publish ${{ matrix.app }}
+    needs: build
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(format('["api","web"{0}{1}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '')) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-${{ matrix.app }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/gleamsuite-${{ matrix.app }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+      - env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gleamsuite-${{ matrix.app }}"
+          args=()
+          while read -r tag; do args+=(-t "$tag"); done <<< "$TAGS"
+          for arch in amd64 arm64; do args+=("$image@$(cat "$RUNNER_TEMP/digests/$arch")"); done
+          docker buildx imagetools create "${args[@]}"
+          docker buildx imagetools inspect "$image:latest"

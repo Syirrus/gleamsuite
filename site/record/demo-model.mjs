@@ -119,22 +119,63 @@ const GREY_CAT = CAT.replace(/#F57C00|#FF9800|#FFB74D|#E65100/g, (c) => GREY[c])
 const ESSAY =
   "Every town needs a community garden. Fresh vegetables cost a lot, and one raised bed can give a family salad all summer. But the food isn't even the main thing. It's the people. At our garden I met neighbors I'd lived next to for ten years and never talked to. If your town has an empty lot, start small. Four beds, a hose, and a sign that says everyone is welcome.";
 
+/** The answer of the check clip, before and after its correction. */
+const CHECKED = (weeks) =>
+  [
+    "Keep the first bed small, and let quick crops lead the way.\n\n",
+    `- **Size:** an open-bottom bed of 4 by 4 feet, divided into sixteen one-foot squares ([Square foot gardening](${WIKI("Square_foot_gardening")})).\n`,
+    `- **Radishes** are ready to pull ${weeks} after sowing ([Radish](${WIKI("Radish")})).\n`,
+    `- **Lettuce** grows best at 16 to 18 °C, and heat makes it bolt ([Lettuce](${WIKI("Lettuce")})).\n`,
+    `- **Per square:** one tomato plant, 4 lettuces or up to 16 radishes ([Square foot gardening](${WIKI("Square_foot_gardening")})).\n`,
+    "- **Cherry tomatoes** keep giving until autumn, which makes them fun for children.",
+  ].join("");
+
 /** Each scripted request: words that pick it, the thinking shown while it works, its tool calls, and its last reply. */
 const SCRIPTS = [
   {
+    // The app's own words, when a quick question becomes research and goes on at once. It quotes the question, so it
+    // comes before that one.
+    id: "further",
+    match: /Look further into this/i,
+    think: ["**Reading more**\n", "How big the bed should be, ", "how many plants fit, ", "and what grows well together.\n"],
+    steps: [[{ name: "search_web", arguments: { query: "square foot gardening raised bed companion plants", read_pages: true } }]],
+    reply: [
+      "The sources agree on the main points.\n\n",
+      "## What is certain\n\n",
+      `- **Size:** an open-bottom bed of 4 by 4 feet, divided into sixteen one-foot squares ([Square foot gardening](${WIKI("Square_foot_gardening")})).\n`,
+      `- **How many:** a tomato takes a full square, lettuce goes 4 to a square, and radishes up to 16 ([Square foot gardening](${WIKI("Square_foot_gardening")})).\n`,
+      `- **When:** radishes mature in 3 to 4 weeks, or 6 to 7 weeks in colder weather ([Radish](${WIKI("Radish")})).\n`,
+      `- **Keep lettuce cool:** 16 to 18 °C suits it best, and heat makes it bolt ([Lettuce](${WIKI("Lettuce")})).\n\n`,
+      "## What is less certain\n\n",
+      `Marigolds protect tomatoes against whitefly, but with many crops together the effects are complex and may not raise the harvest ([Companion planting](${WIKI("Companion_planting")})).`,
+    ],
+  },
+  {
+    // Asked first as a quick question.
     id: "research",
     match: /grow in a raised bed/i,
-    think: ["**Planning the search**\n", "A beginner wants easy crops for a raised bed. ", "I'll look for fast, forgiving vegetables ", "and what makes raised beds easier.\n"],
+    think: ["**Planning the search**\n", "A beginner wants quick, easy crops.\n"],
     steps: [[{ name: "search_web", arguments: { query: "easy vegetables raised bed beginners" } }]],
     reply: [
-      "Start with fast, forgiving crops, and let the bed do some of the work.\n\n",
-      `- **Radishes** are ready in about four weeks, so you see results quickly ([Radish](${WIKI("Radish")})).\n`,
-      `- **Lettuce and salad greens** like cool weather and can be picked leaf by leaf ([Lettuce](${WIKI("Lettuce")})).\n`,
-      "- **Bush beans, zucchini and cherry tomatoes** give a lot from a small space.\n",
-      `- **Basil beside tomatoes** is a classic pairing ([Companion planting](${WIKI("Companion_planting")})).\n\n`,
-      `Raised beds warm up earlier in spring and drain well, which makes them easier than open ground ([Raised-bed gardening](${WIKI("Raised-bed_gardening")})). `,
-      `Splitting each bed into one-foot squares keeps planting simple ([Square foot gardening](${WIKI("Square_foot_gardening")})).`,
+      `Start with **radishes** and **lettuce**. Small radishes are ready within a month ([Radish](${WIKI("Radish")})), `,
+      `and lettuce does best in cool weather, so both suit a spring bed ([Lettuce](${WIKI("Lettuce")})).`,
     ],
+  },
+  {
+    // Not recorded: the answer that is checked in the check clip. Two weeks for radishes is wrong on purpose.
+    id: "checked",
+    match: /plan a raised bed for spring/i,
+    think: [],
+    steps: [[{ name: "search_web", arguments: { query: "square foot gardening raised bed spring", read_pages: true } }]],
+    reply: [CHECKED("2 weeks")],
+  },
+  {
+    // The app's request after a correction in the fact check.
+    id: "corrected",
+    match: /In your answer[\s\S]*not right|Radishes[\s\S]*My correction/i,
+    think: ["**Correcting the answer**\n", "Radishes take 3 to 4 weeks. ", "Everything else stays as it is.\n"],
+    steps: [],
+    reply: [CHECKED("3 to 4 weeks")],
   },
   {
     id: "save",
@@ -292,14 +333,7 @@ const SCRIPTS = [
     reply: ["Done."],
   },
   {
-    id: "draw",
-    match: /draw an orange cat/i,
-    think: ["**Drawing**\n", "A cat with a watering can, a sunflower in a pot, ", "in the empty space on the right.\n"],
-    steps: [[{ name: "add_drawing", arguments: { description: "An orange cat watering a sunflower", slide: 1, place: "right", svg: CAT } }]],
-    pieces: 60,
-    reply: ["I drew an orange cat with a watering can beside a sunflower, on the right of the slide."],
-  },
-  {
+    // Before the first drawing: a request can carry the one before it along.
     id: "grey",
     match: /make the cat gr[ea]y/i,
     think: ["**Changing the drawing**\n", "Only the cat's colours.\n"],
@@ -309,6 +343,14 @@ const SCRIPTS = [
     ],
     pieces: 30,
     reply: ["The cat is grey now. Everything else is as it was."],
+  },
+  {
+    id: "draw",
+    match: /draw an orange cat/i,
+    think: ["**Drawing**\n", "A cat with a watering can, a sunflower in a pot, ", "in the empty space on the right.\n"],
+    steps: [[{ name: "add_drawing", arguments: { description: "An orange cat watering a sunflower", slide: 1, place: "right", svg: CAT } }]],
+    pieces: 60,
+    reply: ["I drew an orange cat with a watering can beside a sunflower, on the right of the slide."],
   },
   {
     id: "effects",
@@ -387,7 +429,7 @@ http
   .createServer(async (req, res) => {
     if (req.url.includes("/models")) {
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ data: [{ id: "local-model", loaded_context_length: 32768 }] }));
+      return res.end(JSON.stringify({ data: [{ id: "local-model", loaded_context_length: 131072 }] }));
     }
     let raw = "";
     for await (const c of req) raw += c;

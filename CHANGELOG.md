@@ -2,6 +2,23 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.9.0
+
+Research you can check: My Search is now Re:Search, with your topics and their sources kept together, a fact check, and conversations that can go on for as long as you like.
+
+- Re:Search is one place for asking the web and for everything you researched. Your topics are listed under the search box. Open one to go on where you left off, with its sources beside it.
+- Quick or Research: a quick question gets a short answer from a page or two, is not listed, and is deleted after 7 days. Research reads more and keeps everything. "Research this" turns the first into the second without starting over.
+- Check the facts shows which sentences the sources back up and which need a look, with the passage beside each. A bar shows how far you are. Mark a sentence right or wrong, or add a correction, and have the answer written again. No AI takes part in the check: it compares words, figures and quotes, and cannot tell whether a source is right.
+- Save the checked answer as a document, with your verdicts, corrections and sources at its end. Files made from research link back to it and can be checked too.
+- Make a document, spreadsheet or presentation from a topic. Its assistant can look things up in the same sources.
+- Download one topic or all of them as a zip with the conversation, the PDFs and the texts that were read. It opens without GleamSuite. Only you can see your topics. An admin can switch saving off in Settings → AI.
+- Long conversations keep working in Drive, Docs, Sheets, Slides and Re:Search. The assistant gets what fits your question, and older parts are looked up again when needed.
+- "What did I change on the previous slide?" is answered from a log the app keeps, so also for changes made by hand, and it notices when something was undone.
+- The ready-made images now also run on 64-bit ARM machines, such as an Apple silicon Mac.
+- The website shows Re:Search and the fact check, and all clips but one are recorded again.
+
+This version adds tables to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
+
 ## 0.8.1
 
 The assistant reads PDFs, scanned ones too.

@@ -18,6 +18,10 @@ const MATERIALS = [
   { title: "Sowing", url: WIKI("Sowing"), content: "Sowing is the planting of seeds. Many vegetables, such as radishes and lettuce, are sown directly where they will grow." },
   RESULTS[0],
 ];
+/** For the search that goes further: how to lay out the bed, and what grows well together. */
+const LAYOUT = [RESULTS[4], RESULTS[3], RESULTS[1], RESULTS[2], RESULTS[0]];
+
+const forQuery = (q) => (/price|lumber/i.test(q) ? MATERIALS : /spring/i.test(q) ? [RESULTS[4], RESULTS[1], RESULTS[2], RESULTS[0]] : /square foot/i.test(q) ? LAYOUT : RESULTS);
 
 http
   .createServer((req, res) => {
@@ -25,6 +29,6 @@ http
     res.writeHead(200, { "content-type": "application/json" });
     if (url.pathname === "/config") return res.end(JSON.stringify({ engines: [] }));
     const images = url.searchParams.get("categories") === "images" || url.searchParams.get("categories") === "videos";
-    res.end(JSON.stringify({ query: url.searchParams.get("q"), results: images ? [] : (/price|lumber/i.test(url.searchParams.get("q") ?? "") ? MATERIALS : RESULTS).map((r) => ({ ...r, engine: "wikipedia" })) }));
+    res.end(JSON.stringify({ query: url.searchParams.get("q"), results: images ? [] : forQuery(url.searchParams.get("q") ?? "").map((r) => ({ ...r, engine: "wikipedia" })) }));
   })
   .listen(PORT, "127.0.0.1", () => console.log(`demo search on ${PORT}`));

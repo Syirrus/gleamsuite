@@ -194,22 +194,69 @@ async function ready(page, url, visible) {
 const CLIPS = {
   async research({ page }) {
     const a = actor(page);
-    await ready(page, "/search", "text=What do you want to know?");
+    await ready(page, "/search", "text=Ask once, or search again");
     await record(page, "research", async () => {
+      await a.wait(700);
       await a.click(page.getByPlaceholder(/Ask anything/));
       await a.type("What should a beginner grow in a raised bed?");
       await a.wait(300);
       await a.press("Enter");
-      await page.getByText("Square foot gardening", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await page.getByText("suit a spring bed", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await a.wait(2200);
+      // The quick answer becomes research, and goes on from there.
+      await a.click(page.getByRole("button", { name: "Research this" }));
+      await a.wait(900);
+      await a.click(page.getByRole("button", { name: "Look further into it" }));
+      await page.getByText("may not raise the harvest", { exact: false }).last().waitFor({ timeout: 90_000 });
+      await a.wait(900);
+      // The answer, with its sources beside it.
+      await a.moveTo(page.getByText("The sources agree on the main points", { exact: false }).last());
+      for (let i = 0; i < 12; i++) {
+        await page.mouse.wheel(0, 60);
+        await a.wait(40);
+      }
+      await a.wait(3600);
+    });
+  },
+
+  async check({ ctx, page }) {
+    await topics(ctx, ["How do I plan a raised bed for spring?"], "fun for children");
+    const a = actor(page);
+    await ready(page, "/search", "text=Your topics");
+    await record(page, "check", async () => {
+      await a.wait(700);
+      await a.click(page.getByRole("region", { name: "Your topics" }).getByText("How do I plan a raised bed", { exact: false }).first());
+      await page.getByText("fun for children", { exact: false }).last().waitFor({ timeout: 30_000 });
+      await a.wait(1600);
+      await a.click(page.getByRole("button", { name: /^Check the facts/ }).last());
+      const check = page.locator("dialog[open]");
+      await check.getByRole("progressbar").waitFor({ timeout: 30_000 });
       await a.wait(2600);
-      await a.click(page.getByPlaceholder(/Ask a follow-up/));
-      await a.type("Save this as a document");
-      await a.press("Enter");
-      await review(page, a);
+      // The wrong figure, put right with what the source says.
+      await a.click(check.getByRole("button", { name: /^Sentence 3,/ }));
+      await a.wait(2400);
+      await a.click(check.getByRole("button", { name: "Add a correction" }).last());
+      await a.click(check.getByRole("textbox").first());
+      await a.type("Radishes mature in 3 to 4 weeks.");
+      await a.wait(500);
+      await a.click(check.getByRole("button", { name: "Save and check more" }).last());
+      await a.wait(1100);
+      // A still of the check for the page, on the sentence that was put right.
+      await a.click(check.getByRole("button", { name: /^Sentence 3,/ }));
       await a.wait(1200);
-      await a.click(page.getByRole("button", { name: /^Open Raised bed starter guide/ }));
-      await page.waitForURL(/\/docs\//);
-      await a.wait(3500);
+      const still = await check.screenshot();
+      await sharp(still).resize(1600).webp({ quality: 84 }).toFile(path.join(OUT, `check-still-${THEME}.webp`));
+      for (let i = 0; i < 6 && !(await check.getByText(/All \d+ done/).count()); i++) {
+        await a.click(check.getByRole("button", { name: "Next" }));
+        await a.wait(1100);
+        await a.click(check.getByRole("button", { name: "It is right" }).last());
+        await a.wait(900);
+      }
+      await a.wait(900);
+      await a.click(check.getByRole("button", { name: "Rewrite the answer" }).first());
+      await page.getByText("3 to 4 weeks after sowing", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await page.getByText("fun for children", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await a.wait(3200);
     });
   },
 
@@ -304,7 +351,7 @@ const CLIPS = {
         await a.wait(3000);
       }
       // And in a real answer, with the effect chosen last.
-      await a.click(page.getByRole("link", { name: "My Search" }).first());
+      await a.click(page.getByRole("link", { name: "Re:Search" }).first());
       await a.click(page.getByPlaceholder(/Ask anything/));
       await a.type("Which plants attract bees?");
       await a.press("Enter");
@@ -347,7 +394,7 @@ const CLIPS = {
   async attach({ ctx, page, req }) {
     await seed(ctx, req);
     const a = actor(page);
-    await ready(page, "/search", "text=What do you want to know?");
+    await ready(page, "/search", "text=Ask once, or search again");
     await record(page, "attach", async () => {
       await a.click(page.getByPlaceholder(/Ask anything/));
       await a.type("Are the costs in @Gar");
@@ -482,6 +529,24 @@ async function seed(ctx, req) {
   await page.close();
   for (const job of (await must(req.get(`${BASE}/api/ai/jobs`))).jobs) await req.delete(`${BASE}/api/ai/jobs/${job.id}`);
   return ids;
+}
+
+/** Research that is there already, asked in a tab that is not recorded. The tasks are removed afterwards. */
+async function topics(ctx, questions, last) {
+  const page = await ctx.newPage();
+  for (const q of questions) {
+    await ready(page, "/search", "text=Ask once, or search again");
+    await page.getByRole("button", { name: "Research", exact: true }).click();
+    await page.getByPlaceholder(/Ask anything/).fill(q);
+    await page.keyboard.press("Enter");
+    await page.getByText(last, { exact: false }).last().waitFor({ timeout: 90_000 });
+    // Until it is saved: the topic is listed then.
+    await sleep(3000);
+  }
+  await page.getByRole("button", { name: "Topics", exact: true }).click();
+  await page.getByRole("region", { name: "Your topics" }).getByText(questions.at(-1).replace("?", ""), { exact: false }).first().waitFor({ timeout: 30_000 });
+  await page.close();
+  for (const job of (await must(ctx.request.get(`${BASE}/api/ai/jobs`))).jobs) await ctx.request.delete(`${BASE}/api/ai/jobs/${job.id}`);
 }
 
 /** From Drive: New, a name, and the file's own assistant fills it. */

@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GleamSuite: your office suite, on your own server</title>
-  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short clips of research, dictation, docs, sheets, slides, clip art, attaching files, translation, work across files, file sorting, text effects and theme choices, see a rambled essay before and after, read the features and the tools in each editor, and copy the install commands. Light and dark looks, like a product landing page.">
-  <meta name="description" content="Open-source, self-hosted Docs, Sheets, Slides and Drive. Type, or just talk: the AI assistant works with any model and asks before it changes anything.">
+  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short clips of research, checking facts against their sources, dictation, docs, sheets, slides, clip art, attaching files, translation, work across files, file sorting, text effects and theme choices, see how an answer is checked sentence by sentence and a rambled essay before and after, read the features and the tools in each editor, and copy the install commands. Light and dark looks, like a product landing page.">
+  <meta name="description" content="Open-source, self-hosted Docs, Sheets, Slides and Drive, with research you can check against its sources. The AI assistant works with any model and asks before it changes anything.">
   <meta property="og:title" content="GleamSuite">
-  <meta property="og:description" content="Your office suite, on your own server. Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
+  <meta property="og:description" content="Your office suite, on your own server. Research you can check, Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
   <meta property="og:image" content="https://gleamsuite.cloud/media/research-dark.webp">
   <meta property="og:url" content="https://gleamsuite.cloud/">
   <link rel="canonical" href="https://gleamsuite.cloud/">
@@ -38,7 +38,7 @@
       --shadow: 0 30px 90px -30px rgba(0, 0, 0, .8);
     }
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; scroll-padding-top: 32px; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; transition: background .3s, color .3s; }
     a { color: inherit; }
     .wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
@@ -88,7 +88,7 @@
     /* Centred while the tabs fit, and scrollable from the first one when they do not. */
     .tab:first-child { margin-left: auto; } .tab:last-child { margin-right: auto; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 9px 15px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
+    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 9px 12px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
     .tab:hover { color: var(--text); }
     .tab[aria-selected="true"] { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--surface); }
     .tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
@@ -115,6 +115,15 @@
     .card .ic svg { width: 22px; height: 22px; }
     .card h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -.01em; }
     .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+    /* Research: the way from a question to a checked document */
+    .study { padding-top: 56px; }
+    .path { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px 24px; margin: 40px 0 0; padding: 0; color: var(--muted); font-size: 15.5px; }
+    .path li { display: flex; gap: 12px; }
+    .path b { display: block; color: var(--text); }
+    .shot { margin: 36px 0 0; border-radius: 18px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+    .shot img { display: block; width: 100%; height: auto; }
+    [data-theme="dark"] .for-light, [data-theme="light"] .for-dark { display: none; }
 
     /* Speaking: before and after */
     .speak { padding-top: 56px; }
@@ -178,11 +187,14 @@
       .talk { grid-template-columns: 1fr; }
       .turns { transform: rotate(90deg); }
       .points { grid-template-columns: 1fr; }
+      .path { grid-template-columns: 1fr 1fr; }
     }
     @media (max-width: 620px) {
       nav .hide-sm { display: none; }
       .hero { padding-top: 56px; }
-      .grid { grid-template-columns: 1fr; }
+      .grid, .path { grid-template-columns: 1fr; }
+      /* The half with the sentences, large enough to read. */
+      .shot img { aspect-ratio: 10 / 13; object-fit: cover; object-position: left top; }
       section { padding: 64px 0; }
       .chrome span { display: none; }
     }
@@ -203,6 +215,7 @@
     <div class="wrap">
       <a class="brand" href="#top" aria-label="GleamSuite, to the top"><svg><use href="#mark"/></svg>GleamSuite</a>
       <nav aria-label="Main">
+        <a class="hide-sm" href="#research">Research</a>
         <a class="hide-sm" href="#features">Features</a>
         <a class="hide-sm" href="#editors">Editors</a>
         <a class="hide-sm" href="#install">Install</a>
@@ -219,9 +232,9 @@
     <div class="hero">
       <div class="glow" aria-hidden="true"><span></span><span></span><span></span></div>
       <div class="wrap">
-        <span class="pill"><span class="dot"></span><b>0.8.1</b> Open source · self-hosted · MIT</span>
+        <span class="pill"><span class="dot"></span><b>0.9.0</b> Open source · self-hosted · MIT</span>
         <h1>Your office suite, <span class="shine">on your own server.</span></h1>
-        <p class="lede">Docs, Sheets, Slides and Drive. Type, or just talk: the AI assistant works with any model and asks before it changes anything.</p>
+        <p class="lede">Docs, Sheets, Slides and Drive, and research you can check. Type, or just talk: the AI assistant works with any model and asks before it changes anything.</p>
         <div class="ctas">
           <a class="btn primary" href="https://github.com/Syirrus/gleamsuite"><svg><use href="#github"/></svg>Get it on GitHub</a>
           <a class="btn ghost support" href="" target="_blank" rel="noopener"><svg><use href="#coffee"/></svg>Buy me a coffee</a>
@@ -229,7 +242,8 @@
 
         <div class="demo">
           <div class="tabs" role="tablist" aria-label="What it looks like">
-            <button class="tab" role="tab" data-clip="research" data-text="<b>Research.</b> Ask a question, get an answer with its sources, and save it as a document.">Research<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="research" data-text="<b>Re:Search.</b> A quick question gets a short answer. One click turns it into research that reads more, with every source beside it.">Research<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="check" data-text="<b>Check the facts.</b> Each sentence is compared with its sources. The wrong one is put right, and the answer is written again.">Check<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="speak" data-text="<b>Speak.</b> Ramble out an essay, ums and all. The words appear as you talk, and become clean text when you finish.">Speak<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="doc" data-text="<b>Docs.</b> Make a document and ask for a first draft. You see the changes before they go in.">Docs<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="sheet" data-text="<b>Sheets.</b> A budget with real formulas, totals and a chart, from one sentence.">Sheets<span class="bar"></span></button>
@@ -247,10 +261,33 @@
             <div class="screen"><video id="clip" muted playsinline preload="auto" aria-label="GleamSuite in use"></video></div>
           </div>
           <p class="caption" id="caption" aria-live="polite"></p>
-          <p class="note">Recorded in GleamSuite, with sample files and a scripted stand-in for the AI model. The orange cat and the tidied essay it uses came from a real model on a home computer.</p>
+          <p class="note">Recorded in GleamSuite, with sample files and a scripted stand-in for the AI model. The mistake in the Check clip was put there on purpose; the check that finds it is the real one. The orange cat and the tidied essay it uses came from a real model on a home computer.</p>
         </div>
       </div>
     </div>
+
+    <section id="research" class="study">
+      <div class="wrap">
+        <div class="kicker">Re:Search</div>
+        <h2>Research you can check.</h2>
+        <p class="sub">AI models make things up, small ones most of all. So GleamSuite keeps what was read, and shows you which sentences the sources back up and which need a look.</p>
+        <ol class="path">
+          <li><span class="num">1</span><div><b>Ask</b>Quick for a recipe or a fact. Research for what matters: it reads more pages and PDFs, and more still with Deep.</div></li>
+          <li><span class="num">2</span><div><b>Go on where you left off</b>Every topic keeps its questions, answers and sources together. Come back days later and ask on.</div></li>
+          <li><span class="num">3</span><div><b>Check the facts</b>Go through the sentences that stand out, with the source beside each. Say what is right, or add a correction.</div></li>
+          <li><span class="num">4</span><div><b>Make something of it</b>Save the checked answer as a document, turn a topic into a sheet or slides, or download it all as one zip.</div></li>
+        </ol>
+        <figure class="shot">
+          <img class="for-light" src="media/check-still-light.webp" width="1600" height="1066" loading="lazy" alt="The fact check: a bar shows one of three sentences done. Radishes ready after 2 weeks is struck through and corrected to 3 to 4 weeks, with the passage from the source beside it.">
+          <img class="for-dark" src="media/check-still-dark.webp" width="1600" height="1066" loading="lazy" alt="The fact check: a bar shows one of three sentences done. Radishes ready after 2 weeks is struck through and corrected to 3 to 4 weeks, with the passage from the source beside it.">
+        </figure>
+        <ul class="points">
+          <li><b>No AI in the check.</b> The app compares words, figures and quotes with what was read. It shows what it found; whether a source is right is yours to judge.</li>
+          <li><b>Long conversations hold up.</b> When there is too much for the model at once, older parts step back and are looked up when needed, not summed up and forgotten.</li>
+          <li><b>Private.</b> Searches go through your own SearXNG instance. Topics stay on your server, and only you see them.</li>
+        </ul>
+      </div>
+    </section>
 
     <section id="speak" class="speak">
       <div class="wrap">
@@ -300,7 +337,7 @@
           <div class="card">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
             <h3>Private research</h3>
-            <p>My Search answers with its sources, through your own SearXNG instance. Photos, videos, and places and routes on a map come along when they help. No search account needed, and your history stays in your browser and on your own server.</p>
+            <p>Ask the web through your own SearXNG instance, without a search account. Photos, videos, and places and routes on a map come along when they help, and it reads PDFs, scanned ones in your Drive too.</p>
           </div>
           <div class="card">
             <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1 1 2-2M3 12l1 1 2-2M3 18l1 1 2-2"/></svg></div>

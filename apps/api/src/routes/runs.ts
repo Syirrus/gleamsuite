@@ -93,12 +93,13 @@ export async function runRoutes(app: FastifyInstance) {
 
   /**
    * What there is to see of a run, then whatever happens, as numbered events. Someone who was away says which number
-   * they saw last and gets the rest. It ends when nothing more can happen without the person.
+   * they saw last and gets the rest. It ends when nothing more can happen without the person, or with `once` as soon as
+   * they have what there is: a browser has few connections to give, so only what is on screen keeps one.
    */
   app.get("/ai/runs/:id/events", async (req, reply) => {
     const user = await requireUser(req);
     const runId = runIdOf(req);
-    const { after } = z.object({ after: z.coerce.number().int().min(0).default(0) }).parse(req.query);
+    const { after, once } = z.object({ after: z.coerce.number().int().min(0).default(0), once: z.enum(["1"]).optional() }).parse(req.query);
     if (!(await app.runner.belongs(user.id, runId))) throw new HttpError(404, "That request is gone");
     reply.hijack();
     const { raw } = reply;
@@ -128,6 +129,10 @@ export async function runRoutes(app: FastifyInstance) {
         const run = app.runner.get(runId);
         if (run) {
           const stop = run.watch(last, send);
+          if (once) {
+            stop();
+            break;
+          }
           await Promise.race([run.over.then(() => run.lastWords()), new Promise<void>((resolve) => (wake = resolve))]);
           stop();
           // It may go on at another place, or have ended: what is written down says which.
@@ -143,6 +148,7 @@ export async function runRoutes(app: FastifyInstance) {
           send({ n: Math.max(last, now.n), end: true });
           break;
         }
+        if (once) break;
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, LOOK_MS);
           wake = () => (clearTimeout(timer), resolve());
@@ -155,6 +161,28 @@ export async function runRoutes(app: FastifyInstance) {
       app.runner.guests.delete(guest);
       if (!raw.writableEnded) raw.end();
     }
+  });
+
+  /** The request in a conversation that is still open, for a page that comes back to it. */
+  app.get("/ai/runs", async (req) => {
+    const user = await requireUser(req);
+    const { research } = z.object({ research: someId }).parse(req.query);
+    return { run: await app.runner.openIn(user.id, research) };
+  });
+
+  /** Which conversation a run belongs to, to open it in. */
+  app.get("/ai/runs/:id", async (req) => {
+    const user = await requireUser(req);
+    if (!(await app.runner.belongs(user.id, runIdOf(req)))) throw new HttpError(404, "That request is gone");
+    const all = await app.runner.view(runIdOf(req));
+    if (!all) throw new HttpError(404, "That request is gone");
+    const { job, research, folderId, page, quick } = all.state;
+    return { job, research, folderId, page, quick };
+  });
+
+  app.post("/ai/runs/:id/handoffs", async (req) => {
+    const user = await requireUser(req);
+    return { handoffs: await app.runner.takeHandoffs(user.id, runIdOf(req)) };
   });
 
   /** Something for a run on its way: a message, or the answer to what it asks before it can go on. */

@@ -51,6 +51,10 @@ async function respond(raw: string, res: ServerResponse): Promise<void> {
     send(res, { calls: [["create_folder", { path: "Trip" }], ["create_document", { name: "Plan", content: "# Plan\n\n- One\n- Two", folder: "Trip" }], ["create_spreadsheet", { name: "Costs", rows: [["Item", "Cost"], ["Train", 20]], folder: "Trip" }]] });
     return finish(res, "tool_calls");
   }
+  if (/Hand over/.test(ask) && !results) {
+    send(res, { calls: [["create_document", { name: "Report", content: "# Report" }], ["continue_in_file", { item: "Report", request: "Write a report about ships" }]] });
+    return finish(res, "tool_calls");
+  }
   if (/ask me/.test(ask) && !results) {
     send(res, { calls: [["ask_user", { question: "Which year?", options: ["2025", "2026"] }]] });
     return finish(res, "tool_calls");
@@ -232,6 +236,23 @@ describe("watching", () => {
     expect(two.state!.output).toBe("Once upon a time there was an end.");
   });
 
+  it("gives what there is and lets go of the connection, for a page out of sight", async () => {
+    const { id } = await ask("A long story in the background");
+    await until(async () => (await req("GET", "/ai/jobs")).json && model.held.length, "the model");
+    const events = async (after: number) => {
+      const res = await app.inject({ url: `/api/ai/runs/${id}/events?once=1&after=${after}`, headers: { cookie } });
+      return res.body.split("\n\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)) as RunEvent);
+    };
+    const [first] = await events(0);
+    expect(first).toMatchObject({ state: { id, ended: null } });
+    expect((await events(first!.n)).some((e) => "end" in e)).toBe(false);
+    letGo();
+    await settled(id);
+    const rest = await events(first!.n);
+    expect(rest.at(-1)).toMatchObject({ end: true });
+    expect(await events(rest.at(-1)!.n)).toHaveLength(1);
+  });
+
   it("is only for the person who asked", async () => {
     const { id } = await ask("Something private");
     await db.query("insert into users (id, email, name, password_hash, quota_bytes) select 'bob', 'bob@example.com', 'Bob', password_hash, quota_bytes from users limit 1");
@@ -367,6 +388,18 @@ describe("changes in Drive", () => {
     }
   });
 
+  it("hand work on to a new file's assistant once, whoever looks first", async () => {
+    await person("gus");
+    const { id } = await ask("Hand over the writing");
+    await settled(id);
+    await req("POST", `/ai/runs/${id}/decide`, { apply: true });
+    await until(async () => (await stateOf(id)).view.settled && (await stateOf(id)).phase === "ended", "the changes");
+    const got = await Promise.all([1, 2, 3].map(async () => (await req("POST", `/ai/runs/${id}/handoffs`, {})).json.handoffs));
+    expect(got.filter((l) => l.length)).toHaveLength(1);
+    expect(got.flat()[0]).toMatchObject({ name: "Report", kind: "doc" });
+    expect((await stateOf(id)).view.settled!.handoffs).toEqual([]);
+  });
+
   it("can be discarded, once", async () => {
     await person("fay");
     const { id, job } = await ask("Make two files after all");
@@ -394,6 +427,37 @@ describe("a conversation", () => {
     expect(after.research!.id).toBe(s.research!.id);
     expect((await jobOf(job)).run).toBe(next);
     expect((await stateOf(id)).view.next).toBe(next);
+  });
+
+  it("takes everyone who looks at the last request along to the next one", async () => {
+    const first = await ask("Make two files, then something else");
+    await settled(first.id);
+    const elsewhere = new Watcher(first.id);
+    await until(() => elsewhere.state?.staged.length, "the changes");
+    const second = await ask("Something else instead", { previous: first.id });
+    await until(() => elsewhere.state?.next === second.id, "the way to the next request");
+    // The changes went away with the new request, on every device.
+    expect(elsewhere.state).toMatchObject({ staged: [], status: "done" });
+    expect((await req("POST", `/ai/runs/${first.id}/decide`, { apply: true })).status).toBe(409);
+    await elsewhere.leave();
+    await settled(second.id);
+  });
+
+  it("is found again by its research while it is open, and not after", async () => {
+    const { id } = await ask("A long story to come back to");
+    const research = await until(async () => (await stateOf(id)).view.research?.id, "its research");
+    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: id });
+    expect((await req("GET", `/ai/runs/${id}`)).json).toMatchObject({ research: { id: research }, page: true });
+    letGo();
+    await settled(id);
+    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: null });
+  });
+
+  it("in Drive's own panel is no research unless something was looked up", async () => {
+    const before = (await req("GET", "/research")).json.research.length;
+    const { id } = await ask("Which of my files is the largest?", { page: false });
+    expect(await settled(id)).toMatchObject({ status: "done", research: null });
+    expect((await req("GET", "/research")).json.research).toHaveLength(before);
   });
 
   it("takes messages while it works, and asks those that waited afterwards", async () => {

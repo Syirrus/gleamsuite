@@ -98,6 +98,12 @@ export async function storedPictureAccent(url: string): Promise<string | null> {
   return accent;
 }
 
+/** Shows a wallpaper that was changed on the server. */
+export async function refreshWallpaper(): Promise<void> {
+  const { user } = await api<{ user: User }>("/auth/me");
+  announce(cleanWallpaper(user.wallpaper));
+}
+
 /** Uploads a picture as the wallpaper and shows it. */
 export async function uploadWallpaper(file: Blob): Promise<Wallpaper> {
   const { jpeg, accent } = await wallpaperJpeg(file);

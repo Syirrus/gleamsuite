@@ -8,6 +8,7 @@ import {
   turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunEvent, type RunRecord, type RunRequest, type RunState,
   type RunView, type RunWord, type Turn,
 } from "@gleamsuite/core/agent";
+import type { Handoff } from "@gleamsuite/core/agent";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
 import { docStateFromMarkdown } from "./docState";
@@ -436,7 +437,8 @@ class Run {
   /** Saves the exchange in Research. Saved again, only what came of it is taken over. */
   private async saveTurn(): Promise<void> {
     const { turn } = this.state;
-    if (!turn || !this.request.keep) return;
+    // In Drive's own panel a question becomes research only once something was looked up for it, as in the browser.
+    if (!turn || !this.request.keep || !(this.request.page || this.state.research)) return;
     const { key, ...rest } = turn;
     for (let tries = 0; ; tries++) {
       const research = await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction);
@@ -496,6 +498,8 @@ class Run {
         // After a break before its first step, it starts afresh: only what the person said since then is kept.
         this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, where: null });
       }
+      // On Re:Search the conversation is there from its first moment, so a page that is opened again finds this run by it.
+      if (q.page) void this.ensure(q.turns[0]?.ask ?? q.instruction);
       await this.lookUpRefs();
       const tree = this.state.tree ?? (await this.api<DriveTree>(`/drive/tree${q.folderId ? `?folder=${encodeURIComponent(q.folderId)}` : ""}`));
       this.set({ tree });
@@ -753,9 +757,16 @@ class Run {
     const s = this.state;
     const [first, ...rest] = s.queue;
     if (!first || s.ended !== "done" || s.question || s.staged.length || s.next) return;
-    const next = await this.runner.follow(this.id, first.text, { queue: rest, key: `q:${this.id}:${first.id}`.slice(0, 64) });
+    // Refused, as when too much is going on already: it stays in the queue, for the person to send on.
+    const next = await this.runner.follow(this.id, first.text, { queue: rest, key: `q:${this.id}:${first.id}`.slice(0, 64) }).catch(() => null);
+    if (!next) return;
     this.set({ next, queue: [] });
     await this.keep();
+  }
+
+  /** The work for new files' own assistants was started by someone who watches. */
+  handedOver(): void {
+    if (this.state.settled) this.set({ settled: { ...this.state.settled, handoffs: [] } });
   }
 
   /** Whoever watches hears the last of it, unless it is for another server to say. */
@@ -918,6 +929,11 @@ export class Runner {
       return { id: row!.id, job: row!.job_id };
     }
     this.start(made);
+    // Whoever still looks at the request before it goes along to this one, on every device.
+    if (q.previous) {
+      const [old] = await db.query<{ staged: boolean }>("select jsonb_array_length(view->'staged') > 0 as staged from ai_runs where id = $1 and user_id = $2 and phase = 'ended' and view->>'next' is null", [q.previous, userId]);
+      if (old) await this.mark(q.previous, { next: made.id, queue: [], ...(old.staged ? { staged: [], waits: null, status: "done" as const } : {}) });
+    }
     return { id: made.id, job: made.job_id };
   }
 
@@ -956,7 +972,11 @@ export class Runner {
 
   async say(userId: string, runId: string, word: RunWord): Promise<void> {
     const row = await this.own(userId, runId);
-    if (row.phase === "ended") throw new HttpError(409, "That request is done already");
+    if (row.phase === "ended") {
+      // What still waits behind a question or changes may be taken out until those are dealt with.
+      if (word.say === "unqueue" && !row.view.next) return void (await this.mark(runId, { queue: row.view.queue.filter((m) => m.id !== word.id) }));
+      throw new HttpError(409, "That request is done already");
+    }
     const here = this.active.get(runId);
     if (here) here.hear(word);
     // Where someone is, is not written down, not even on its way to another server.
@@ -1011,6 +1031,34 @@ export class Runner {
       as.end();
     }
     await db.query("update ai_jobs set status = 'done', updated_at = now(), seen_at = now(), live = live || '{\"staged\":0}'::jsonb where id = $1", [row.job_id]);
+  }
+
+  /**
+   * The work for new files' own assistants, given out once: those work in a browser, so the first one that sees it
+   * starts them, whether it watched the changes being made or came later.
+   */
+  async takeHandoffs(userId: string, runId: string): Promise<Handoff[]> {
+    await this.own(userId, runId);
+    const [row] = await db.query<{ list: Handoff[] }>(
+      `update ai_runs set view = jsonb_set(view, '{settled,handoffs}', '[]'), n = greatest(n + 1, $2), updated_at = now() from (
+         select id as pick, view #> '{settled,handoffs}' as list from ai_runs where id = $1 for update
+       ) p where id = p.pick and phase = 'ended' and jsonb_typeof(p.list) = 'array' and p.list <> '[]' returning p.list`,
+      [runId, Date.now()],
+    );
+    if (!row) return [];
+    this.active.get(runId)?.handedOver();
+    this.nudge(runId);
+    return row.list;
+  }
+
+  /** The request in a conversation that is still worked on, or waits for the person. */
+  async openIn(userId: string, research: string): Promise<string | null> {
+    const [row] = await db.query<{ id: string }>(
+      `select id from ai_runs where user_id = $1 and view #>> '{research,id}' = $2 and view->>'next' is null and (phase <> 'ended' or view->>'status' in ('asking', 'review'))
+       order by created_at desc limit 1`,
+      [userId, research],
+    );
+    return row?.id ?? null;
   }
 
   /** Changes what there is to see of a run that ended. False when it was not one any more. */

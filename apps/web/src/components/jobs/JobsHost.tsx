@@ -60,6 +60,8 @@ interface DriveControls {
   show: (task?: string) => void;
   /** Turns to the tab of Re:Search that ran a task. False when it is not open here. */
   pick: (task: string) => boolean;
+  /** Shows a run of the server's in its conversation, opened anew when it is not open here. */
+  follow: (run: string) => Promise<void>;
   /** Puts a question that was cut short back in the box, in the research it was asked in when that is known. */
   again: (ask: string, research: { id: string; title: string } | null) => void;
   hide: () => void;
@@ -432,10 +434,13 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       open: (row) => {
         if (row.module === "drive") {
           // A request asked on Re:Search goes on there, with its sources; others open in Drive's panel.
+          const { run } = row;
           if (SEARCH_TITLES.includes(row.title)) {
-            if (!drive.current?.pick(row.id) && row.status === "paused") void askAgainRef.current(row);
+            if (!drive.current?.pick(row.id) && run) void drive.current?.follow(run).catch((err) => toast(errorMessage(err), "error"));
+            else if (!run && row.status === "paused") void askAgainRef.current(row);
             return void router.push("/search");
           }
+          if (run && !drive.current?.pick(row.id)) void drive.current?.follow(run).catch((err) => toast(errorMessage(err), "error"));
           return drive.current?.show(row.id);
         }
         if (!row.href || !row.fileId) return;
@@ -457,7 +462,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       answer: async (row, text) => {
         const local = [...jobsStore.runners.values()].find((r) => r.jobId === row.id);
         if (local?.status.ask) {
-          local.carryOn(row.id);
+          if (!local.onServer) local.carryOn(row.id);
           local.controls.current?.send(text);
           return;
         }

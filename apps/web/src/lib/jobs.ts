@@ -89,6 +89,8 @@ export class Runner {
   readonly ran = new Set<string>();
   private reported: AIJobStatus | null = null;
   private continueNext = false;
+  /** The run on the server that its panel follows: the server reports and keeps it, this tab only shows it. */
+  private run: string | null = null;
   /** What the current task last waited on the person for, until it ends or another request takes over. */
   private pending: "asking" | "review" | null = null;
   /** Set by the Drive assistant as it makes changes: the steps that take them back, and the one file they made. */
@@ -122,8 +124,29 @@ export class Runner {
     this.startBeat();
   }
 
+  get onServer(): boolean {
+    return !!this.run;
+  }
+
+  /** The server works on the panel's request, as this task. */
+  readonly follows = (run: string, jobId: string, title: string) => {
+    this.stopBeat();
+    this.run = run;
+    this.jobId = jobId;
+    this.ran.add(jobId);
+    this.askedIn = title;
+    this.reported = null;
+    this.state = null;
+    this.lost = false;
+    this.continueNext = false;
+    this.hooks.changed();
+    this.hooks.started?.();
+  };
+
   readonly job: PanelJob = {
+    follows: this.follows,
     gate: async ({ request, reserve, signal, resume }) => {
+      this.run = null;
       // By now the panel shows the new request as running, so an open question is known from `pending`, not `reported`.
       const carry = (resume || this.continueNext || this.pending === "asking") && this.jobId;
       const left = this.pending === "review" && !carry ? this.jobId : null;
@@ -185,6 +208,7 @@ export class Runner {
     const view = viewOf(next);
     const settled: AIJobStatus | null = view === "running" || view === "queued" || view === "paused" ? null : view;
     if (settled) this.pending = settled === "asking" || settled === "review" ? settled : null;
+    if (this.run) return;
     if (settled !== this.reported) {
       this.reported = settled;
       void this.flush();
@@ -220,7 +244,7 @@ export class Runner {
   }
 
   private async flush(): Promise<void> {
-    if (!this.jobId || this.lost) return;
+    if (!this.jobId || this.lost || this.run) return;
     this.liveAt = Date.now();
     const state = this.state;
     this.state = null;
@@ -297,7 +321,10 @@ export class Runner {
 
   /** Its conversation was closed: the question or changes that waited there wait on nobody any more. */
   close(): void {
-    if (this.jobId && !this.lost && this.pending) void api(`/ai/jobs/${this.jobId}`, { method: "PATCH", body: { holder: HOLDER, status: "done" } }).catch(() => {});
+    // On the server a question can still be answered from the task list. Changes were given up with the conversation.
+    if (this.run) {
+      if (this.pending === "review") void api(`/ai/runs/${this.run}/decide`, { body: { apply: false } }).catch(() => {});
+    } else if (this.jobId && !this.lost && this.pending) void api(`/ai/jobs/${this.jobId}`, { method: "PATCH", body: { holder: HOLDER, status: "done" } }).catch(() => {});
     this.forget();
   }
 
@@ -309,6 +336,7 @@ export class Runner {
     this.retryTimer = this.stateTimer = null;
     this.state = null;
     this.jobId = null;
+    this.run = null;
     this.reported = null;
     this.pending = null;
     this.hooks.changed();
@@ -372,7 +400,7 @@ class JobsStore {
       if (!runner) {
         // The Drive assistant's conversation lives in its tab: once that is gone, its question or changes cannot be
         // answered anywhere, so the task no longer calls for the person.
-        if (job.module === "drive" && NEEDS_YOU.includes(job.status) && (!job.holder || cutOff(job.holder))) {
+        if (job.module === "drive" && !job.run && NEEDS_YOU.includes(job.status) && (!job.holder || cutOff(job.holder))) {
           return { ...job, status: "stopped", holder: null, local: false, href };
         }
         // A task an earlier load of this tab held was cut off by the reload: nobody holds it any more.

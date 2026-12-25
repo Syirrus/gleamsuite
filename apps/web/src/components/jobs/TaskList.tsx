@@ -105,7 +105,7 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
   const going = row.status === "running" || row.status === "queued";
   const room = live.window ?? null;
   const pct = room ? Math.min(100, (row.context / room) * 100) : 0;
-  const elsewhere = !row.local && !!row.holder;
+  const elsewhere = !row.local && !!row.holder && !row.run;
   const when = going && live.seconds ? clock(live.seconds) : ago(new Date(row.updatedAt).getTime());
   const state = going ? (live.phase || WORD[row.status]) : row.status === "review" && live.staged ? `${live.staged} ${live.staged === 1 ? "change" : "changes"} to review` : ending(row);
   // Where it was asked, unless the line already says what became of it in Drive: the sidebar has little room.
@@ -190,6 +190,7 @@ function TaskItem({ row, open, onToggle }: { row: TaskRow; open: boolean; onTogg
                 <span key={live.thought} className="gs-tick line-clamp-2 italic">{live.thought}</span>
               </p>
             )}
+            {going && row.run && <p className="text-muted">The server works on this. You can close GleamSuite and come back later.</p>}
             {elsewhere && <p className="text-muted">Running in another tab or on another device.</p>}
             {row.status === "review" && live.held && <p className="text-muted">{HELD[live.held]}</p>}
             {row.status === "paused" && <p className="text-muted">The tab that ran this closed. {row.resumable && row.module !== "drive" ? "Resume carries on from the last step it finished." : row.title === "Re:Search" ? "Open brings the question back, ready to ask again." : "Ask the assistant again to carry on."}</p>}

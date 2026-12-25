@@ -7,9 +7,10 @@ import { Copy,
   ScanText,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
-import { headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
+import { EMPTY_VIEW, type Handoff, type RunEffect, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
-import { api, errorMessage } from "@/lib/api";
+import { ApiError, api, errorMessage } from "@/lib/api";
+import { askServer, decideRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
 import { SCAN_POLL, aboutTime, readScans, unfinished } from "@/lib/scans";
 import { drivePicture, runAgentStep, runAI } from "@/lib/ai";
@@ -25,7 +26,7 @@ import { HintLine } from "./HintLine";
 import { WorkedFrom, type Given } from "./WorkedFrom";
 import { EarlierTurns } from "./EarlierTurns";
 import { PlaceMap, WhereCard, type WhereAnswer } from "./PlaceMap";
-import { keepWhereabouts, pageLanguage, startOf, usesMiles, whereabouts } from "@/lib/whereabouts";
+import { keepWhereabouts, locate, pageLanguage, startOf, usesMiles, whereabouts } from "@/lib/whereabouts";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
 import { CheckResearch } from "@/components/research/CheckResearch";
@@ -742,12 +743,56 @@ export interface PanelJob {
   save: (snapshot: JobSnapshot) => void;
   /** The proposed changes were made, one line for each. */
   applied: (items: string[]) => void;
+  /** The server works on the request instead, as a run of its own that is listed as `job`. */
+  follows?: (run: string, job: string, title: string) => void;
 }
+
+/** What Drive and Re:Search add for requests that the server works on. The assistants of files have none of it. */
+export interface ServerSide {
+  folderId: string | null;
+  /** What the task list calls a request asked now. */
+  title: string;
+  /** A run to show and go on with: one from before this page was opened, or from another device. */
+  follow: string | null;
+  /** On screen, where opening a file or going on in one makes sense. */
+  shown: () => boolean;
+  effect: (effect: RunEffect) => void;
+  /** The changes were made on the server. */
+  applied: (file: NonNullable<RunState["settled"]>["file"]) => void;
+  handoffs: (list: Handoff[]) => void;
+}
+
+/** A run that the server works on, as a panel follows it. */
+interface Remote {
+  /** Null until the server has the request. */
+  id: string | null;
+  /** The request was typed here, so it comes back to the box when it is stopped or fails. */
+  mine: boolean;
+  watch: AbortController;
+  state: RunState | null;
+  working: boolean;
+  /** Stop was pressed before the server had the request. */
+  stop: boolean;
+  /** Its changes were seen waiting: working again, it makes them. */
+  reviewed: boolean;
+  /** The words that its changes put into files, kept to check them once they are made. */
+  goesIn: string;
+  /** What was read and shown earlier in this conversation. */
+  before: { evidence: FactSource[]; links: string };
+  /** Messages of the queue that the server has not heard of yet, and the line they are told in. */
+  unsent: Set<string>;
+  line: Promise<unknown>;
+  town: string | null;
+  handing: boolean;
+}
+const VIEW_KEYS = Object.keys(EMPTY_VIEW) as (keyof RunView)[];
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind,
+  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind, server,
 }: {
+  /** Set for Drive and Re:Search, whose requests the server can work on by itself. */
+  server?: ServerSide;
   /** Saves this conversation in Research; null keeps nothing. A file's assistant has one of its own. */
   keeper?: Keeper | null;
   /** Research opened again: its conversation so far, and what was marked while checking it. */
@@ -888,10 +933,31 @@ export function AIPanel({
     lastSaved.current = snapshot;
     job?.save(snapshot);
   };
+  /** The request the server works on, or worked on last; null for one that ran here. */
+  const remote = React.useRef<Remote | null>(null);
+  /** The server makes the changes that were agreed to. */
+  const [making, setMaking] = React.useState(false);
+  /** Passes a change of the queue on, one after another. What a run that just ended does not take stays here, and is asked next. */
+  const tellQueue = (word: RunWord) => {
+    const r = remote.current;
+    if (!r) return;
+    r.line = r.line.then(async () => {
+      if (!r.id) return;
+      try {
+        await tellRun(r.id, word);
+        if (word.say === "message") r.unsent.delete(word.id);
+      } catch {
+        /* it stays in this panel's queue */
+      }
+    });
+  };
   const enqueue = (text: string, now: boolean) => {
     if (!text.trim()) return;
     if (queueRef.current.length >= MAX_QUEUED) return toast(`Up to ${MAX_QUEUED} messages can wait`, "error");
-    changeQueue((q) => nowFirst([...q, newMessage(text, now)]));
+    const message = newMessage(text, now);
+    remote.current?.unsent.add(message.id);
+    changeQueue((q) => nowFirst([...q, message]));
+    tellQueue({ say: "message", id: message.id, text, now, refs: refIds });
     setInstruction("");
     setMention(null);
   };
@@ -1197,11 +1263,14 @@ export function AIPanel({
 
   /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
   const [ended, setEnded] = React.useState<"done" | "stopped" | "failed" | null>(null);
+  /** When a run of the server's began, which may be long before it is watched here. */
+  const startedAt = React.useRef<number | null>(null);
   React.useEffect(() => {
     if (!running) return;
-    const started = Date.now();
-    setElapsed(0);
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    const started = startedAt.current ?? Date.now();
+    const tick = () => setElapsed(Math.floor((Date.now() - started) / 1000));
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [running]);
   React.useEffect(() => {
@@ -1212,6 +1281,8 @@ export function AIPanel({
   const [status, setStatus] = React.useState<AIPublicConfig | null>(null);
   // Each finished request, and what came of the last one, is saved in Research.
   React.useEffect(() => {
+    // What the server works on, it also saves.
+    if (remote.current) return;
     const kept = keeper?.fileId ? turns.filter((t) => t.from?.length || t.seen?.length || t.sources?.length) : turns;
     if (kept.length && (page || keeper?.id)) keeper?.sync(kept);
   }, [page, turns, keeper]);
@@ -1279,7 +1350,12 @@ export function AIPanel({
 
   React.useEffect(() => {
     api<AIPublicConfig>("/ai/config").then(setStatus).catch(() => setStatus(null));
-    return () => abort.current?.abort();
+    return () => {
+      abort.current?.abort();
+      // The server goes on without anyone watching.
+      remote.current?.watch.abort();
+      remote.current = null;
+    };
   }, []);
   /** The settings as they are now: a model may have been loaded again with another context since the panel opened. */
   const freshStatus = async (): Promise<AIPublicConfig | null> => {
@@ -1374,6 +1450,201 @@ export function AIPanel({
     await runLoop(host, input, record, signal, from);
   };
 
+  /* ---------------- requests that the server works on ---------------- */
+
+  /** Shows a run as the server says it is: what the loop sets in this panel itself when a request runs here. */
+  const draw = (r: Remote, s: RunState, effects: RunEffect[]) => {
+    const prev = r.state;
+    r.state = s;
+    const changed = (k: keyof RunState) => !prev || !Object.is(prev[k], s[k]);
+    if (s.staged.length && changed("staged")) r.goesIn = proposedText(s.staged.map((c) => c.call));
+    for (const k of VIEW_KEYS) {
+      if (!changed(k)) continue;
+      if (k === "queue") changeQueue((now) => [...s.queue, ...now.filter((m) => r.unsent.has(m.id) && !s.queue.some((q) => q.id === m.id) && !s.added.some((a) => a.id === m.id))]);
+      else if (k === "evidence") setEvidence([...r.before.evidence, ...s.evidence.filter((e) => !r.before.evidence.some((b) => b.title === e.title && b.url === e.url && b.text === e.text))]);
+      else if (k === "shownLinks") setShownLinks([...new Set([...r.before.links.split("\n"), ...s.shownLinks.split("\n")].filter(Boolean))].join("\n"));
+      else show(k, s[k] as never);
+    }
+    if (changed("asked") || changed("turns")) setAsked({ ...s.asked, before: s.turns.length });
+    if (changed("turns") || changed("turn")) {
+      setTurns(s.turn ? [...s.turns, s.turn] : s.turns);
+      setBare(s.turn?.bare ?? null);
+    }
+    if (changed("waits")) setWaitsWhy(s.waits);
+    if (changed("allowed")) for (const id of s.allowed) allowedInSearch.current.add(id);
+    if (changed("brought") && (prev || !r.mine)) brought.put(s.brought);
+    if (!prev && !r.mine) setRefIds(s.refs);
+    if (changed("settled")) {
+      setSettled(s.settled && { kind: s.settled.kind, items: s.settled.items, text: r.goesIn || undefined });
+      if (prev && s.settled?.kind === "applied") server?.applied(s.settled.file);
+    }
+    if (changed("held")) setHeld(s.held && { ...s.held, answer: (choice) => (setHeld(null), answerRun(r, { say: "search", choice })) });
+    if (changed("where")) void sayWhere(r, s.where);
+    if (changed("research") || changed("problem") || (changed("status") && !!s.turn)) {
+      keeper?.told({ research: s.research, quick: s.quick, problem: s.problem, saved: !!prev && changed("status") && !!s.turn && !!s.research });
+    }
+
+    const going = s.status === "running" || s.status === "queued";
+    if (s.status === "review") r.reviewed = true;
+    const makes = going && !!s.ended && s.staged.length > 0 && (r.reviewed || !prev);
+    setMaking(makes);
+    const working = going && !makes;
+    if (working !== r.working || !prev) {
+      r.working = working;
+      busy.current = working;
+      if (working) {
+        startedAt.current = Date.now() - s.seconds * 1000;
+        setRunning(true);
+        setEnded(null);
+      } else {
+        setRunning(false);
+        setElapsed(s.seconds);
+        setPaused(s.ended !== "done");
+        if (r.mine && prev && s.ended !== "done") {
+          setInstruction((now) => (now.trim() ? now : s.asked.text));
+          // An attached file that was deleted stops a request. Asking about them again takes it off the list.
+          if (s.ended === "failed") setRefIds((ids) => (ids.length ? [...ids] : ids));
+        }
+      }
+    }
+    if (!working) setEnded(s.ended);
+    if (server) {
+      for (const e of effects) if (e.do !== "open" || (server.shown() && !document.hidden)) server.effect(e);
+      if (s.settled?.handoffs.length && !going && !r.handing && r.id && server.shown() && !document.hidden) {
+        r.handing = true;
+        takeHandoffs(r.id).then((list) => list.length && server.handoffs(list), () => (r.handing = false));
+      }
+    }
+    // Asked on from here, on this device or another, or the next in the queue: this panel goes along.
+    if (s.next && changed("next")) followOn(s.next, { mine: r.mine });
+  };
+  const drawNow = React.useRef(draw);
+  drawNow.current = draw;
+
+  const answerRun = (r: Remote, word: RunWord) => {
+    if (r.id) tellRun(r.id, word).catch((err) => !(err instanceof ApiError && err.status === 409) && toast(errorMessage(err), "error"));
+  };
+  /** Tells the server where the person is: as they chose before in this browser, or as they answer now. */
+  const sayWhere = async (r: Remote, ask: RunState["where"]) => {
+    const town = r.town;
+    r.town = null;
+    if (!ask) {
+      // The town they typed was found, so it is remembered.
+      if (town) keepWhereabouts({ way: "town", name: town });
+      return setWhere(null);
+    }
+    const tell = async (answer: WhereAnswer): Promise<void> => {
+      if (!answer) {
+        setWhere(null);
+        return answerRun(r, { say: "where" });
+      }
+      if (answer.way === "town") {
+        setWhere(null);
+        r.town = answer.name;
+        return answerRun(r, { say: "where", town: answer.name });
+      }
+      try {
+        const { lat, lon } = await locate();
+        keepWhereabouts(answer);
+        setWhere(null);
+        if (remote.current === r && r.state?.where) answerRun(r, { say: "where", point: { lat, lon } });
+      } catch (err) {
+        if (remote.current === r && r.state?.where) setWhere({ ...ask, problem: errorMessage(err), answer: (a) => void tell(a) });
+      }
+    };
+    const kept = ask.problem ? null : whereabouts();
+    if (kept && server?.shown() && !document.hidden) return tell(kept);
+    setWhere({ ...ask, answer: (a) => void tell(a) });
+  };
+
+  /** Follows a run in this panel, in place of the one it followed before. */
+  const followOn = (id: string, o: { mine: boolean; unsent?: Set<string> }) => {
+    const old = remote.current;
+    old?.watch.abort();
+    const r: Remote = {
+      id, mine: o.mine, watch: new AbortController(), state: null, working: false, stop: false, reviewed: false, goesIn: "", before: { evidence: readSoFar, links: shownLinks }, unsent: o.unsent ?? old?.unsent ?? new Set(),
+      line: Promise.resolve(), town: null, handing: false,
+    };
+    remote.current = r;
+    followRun(id, r.watch.signal, () => server?.shown() ?? true, (s, effects) => {
+      if (remote.current !== r) return;
+      if (!r.state) job?.follows?.(id, s.job, s.title);
+      drawNow.current(r, s, effects);
+    }).catch((err) => {
+      if (remote.current !== r) return;
+      // Followed on to one that is gone since: what is on screen stays as it is.
+      if (!r.state && old?.state && !old.working) return void (remote.current = old);
+      // Done and taken off the task list since: the conversation is still here.
+      if (r.state && !r.working) return;
+      busy.current = false;
+      setRunning(false);
+      setMaking(false);
+      setNotices((n) => [...n, { kind: "error", text: errorMessage(err) }]);
+    });
+    return r;
+  };
+
+  /** Hands a request to the server. False when it does not take any, so that it runs here. */
+  const askOnServer = async (instruction: string, answering: string | null, queued: QueuedMessage | undefined, before: Remote | null): Promise<boolean> => {
+    if (!server) return false;
+    const now = status ?? (await freshStatus());
+    if (!now?.serverRuns) return false;
+    const last = before?.state;
+    const wait: Remote = {
+      id: null, mine: true, watch: new AbortController(), state: null, working: true, stop: false, reviewed: false, goesIn: "", before: { evidence: readSoFar, links: shownLinks }, unsent: new Set(), line: Promise.resolve(),
+      town: null, handing: false,
+    };
+    before?.watch.abort();
+    remote.current = wait;
+    keeper?.expect(splitRequest(turns[0]?.ask ?? instruction).request);
+    await brought.ready.current;
+    const answers = !!last?.question && !!answering;
+    const taken = queueRef.current;
+    try {
+      const { id } = await askServer({
+        // The same message or answer sent from two places is one request.
+        key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
+        folderId: server.folderId, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
+        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], handed: handedRef.current, autoApply, research: keeper?.id ?? null, keep: !!keeper,
+        brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
+        ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
+      });
+      // The panel went on to something else in the meantime.
+      if (remote.current !== wait) return true;
+      const late = queueRef.current.filter((m) => !taken.some((t) => t.id === m.id));
+      const r = followOn(id, { mine: true, unsent: new Set(late.map((m) => m.id)) });
+      r.working = true;
+      for (const m of late) tellQueue({ say: "message", id: m.id, text: m.text, now: !!m.now, refs: refIdsRef.current });
+      for (const m of taken) if (!queueRef.current.some((q) => q.id === m.id)) tellQueue({ say: "unqueue", id: m.id });
+      if (wait.stop) halt();
+      return true;
+    } catch (err) {
+      if (remote.current !== wait) return true;
+      remote.current = before;
+      if (err instanceof ApiError && err.status === 403 && !(await freshStatus())?.serverRuns) return false;
+      throw err;
+    }
+  };
+
+  /** Stops what is going on, wherever it runs. */
+  const halt = () => {
+    const r = remote.current;
+    if (!r?.working) return abort.current?.abort();
+    if (!r.id) return void (r.stop = true);
+    stopRun(r.id).catch((err) => toast(`It could not be stopped: ${errorMessage(err)}`, "error"));
+  };
+
+  // A run from before this page was opened, or from another device, is shown and gone on with.
+  const wanted = server?.follow ?? null;
+  React.useEffect(() => {
+    if (!wanted || remote.current?.id === wanted || busy.current) return;
+    reset();
+    setMode("agent");
+    setEvidence([]);
+    setAboutFile(null);
+    followOn(wanted, { mine: false });
+  }, [wanted]);
+
   const run = (e: React.FormEvent) => {
     e.preventDefault();
     // Sending while still speaking first writes down what was said, to be looked over.
@@ -1433,6 +1704,25 @@ export function AIPanel({
     setNextSteps([]);
     follow.current = true;
     abort.current = new AbortController();
+    if (server && !from && mode === "agent") {
+      const before = remote.current;
+      startedAt.current = null;
+      try {
+        if (await askOnServer(instruction, answering, queued, before)) return;
+      } catch (err) {
+        busy.current = false;
+        setRunning(false);
+        setEnded("failed");
+        setPaused(true);
+        setNotices((n) => [...n, { kind: "error", text: errorMessage(err) }]);
+        if (queued && box.current?.value.trim()) changeQueue((q) => [queued, ...q]);
+        else setInstruction((now) => (now.trim() ? now : instruction));
+        toast(errorMessage(err), "error");
+        return;
+      }
+    }
+    remote.current = null;
+    startedAt.current = null;
     const record: RunRecord = { said: from?.said ?? "", proposed: from ? [...from.proposed] : [], searched: from?.searched || undefined, found: from?.found, kept: from?.kept };
     const asked = instruction;
     const agentMode = mode === "agent" || !!from;
@@ -1546,8 +1836,17 @@ export function AIPanel({
   React.useEffect(() => {
     if (running || busy.current || hold || mode !== "agent" || !agent || !queue.length) return;
     const first = queue[0]!;
-    changeQueue((q) => q.filter((m) => m.id !== first.id));
-    void execute(first.text, undefined, first);
+    const next = () => {
+      changeQueue((q) => q.filter((m) => m.id !== first.id));
+      void execute(first.text, undefined, first);
+    };
+    const r = remote.current;
+    // The server goes on with its queue by itself. Should it not, this does; asked by both, it is still asked once.
+    if (r?.state?.queue.some((m) => m.id === first.id) && r.state.ended === "done" && r.state.settled?.kind !== "discarded") {
+      const timer = setTimeout(next, 3_000);
+      return () => clearTimeout(timer);
+    }
+    next();
   }, [running, hold, mode, agent, queue]);
   // Adding to the queue or taking from it is saved with the task, so a reload does not lose it.
   React.useEffect(() => {
@@ -1573,10 +1872,12 @@ export function AIPanel({
       held: stagedCount ? waitsWhy : null, queued: queue.length,
     });
   }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy, queue.length]);
+  const haltNow = React.useRef(halt);
+  haltNow.current = halt;
   React.useEffect(() => {
     if (!controls) return;
     controls.current = {
-      stop: () => abort.current?.abort(),
+      stop: () => haltNow.current(),
       send: (text) => {
         setInstruction(text);
         // Sent once the box holds the text, as a picked answer is.
@@ -1630,6 +1931,11 @@ export function AIPanel({
 
   /** Empties the results: for a new conversation, or another task. */
   const reset = () => {
+    remote.current?.watch.abort();
+    remote.current = null;
+    setMaking(false);
+    setHeld(null);
+    setWhere(null);
     changeQueue(() => []);
     changeAdded(() => []);
     setPaused(false);
@@ -1694,6 +2000,8 @@ export function AIPanel({
   React.useEffect(() => {
     if (!start?.turns.length || started.current) return;
     started.current = true;
+    // Its latest request is still open on the server, which shows the whole conversation.
+    if (wanted) return setVerdicts(start.checks);
     reopen({ id: "", turns: start.turns }, start.checks);
   }, [start]);
   const applying = React.useRef(false);
@@ -1705,6 +2013,19 @@ export function AIPanel({
     // Saving a drawing takes a moment: a second click meanwhile must not add it twice.
     if (!agent || applying.current) return;
     applying.current = true;
+    const r = remote.current;
+    if (r?.id) {
+      setMaking(true);
+      try {
+        await decideRun(r.id, true);
+      } catch (err) {
+        setMaking(false);
+        toast(`Could not apply the changes: ${errorMessage(err)}`, "error");
+      } finally {
+        applying.current = false;
+      }
+      return;
+    }
     const items = staged.map((s) => s.summary);
     try {
       await agent.ready?.();
@@ -1724,6 +2045,8 @@ export function AIPanel({
   };
   const discardStaged = () => {
     if (applying.current) return;
+    const r = remote.current;
+    if (r?.id) return void decideRun(r.id, false).catch((err) => toast(errorMessage(err), "error"));
     setSettled({ kind: "discarded", items: staged.map((s) => s.summary) });
     setStaged([]);
     settle("discarded");
@@ -1834,13 +2157,23 @@ export function AIPanel({
         running={running}
         hold={hold}
         page={page}
-        onNow={(id) => changeQueue((q) => nowFirst(q.map((m) => (m.id === id ? { ...m, now: true } : m))))}
+        onNow={(id) => {
+          const text = queue.find((m) => m.id === id)?.text;
+          changeQueue((q) => nowFirst(q.map((m) => (m.id === id ? { ...m, now: true } : m))));
+          if (!text) return;
+          tellQueue({ say: "unqueue", id });
+          tellQueue({ say: "message", id, text, now: true });
+        }}
         onEdit={(item) => {
           changeQueue((q) => q.filter((m) => m.id !== item.id));
+          tellQueue({ say: "unqueue", id: item.id });
           setInstruction((text) => (text.trim() ? `${item.text}\n\n${text}` : item.text));
           box.current?.focus();
         }}
-        onRemove={(id) => changeQueue((q) => q.filter((m) => m.id !== id))}
+        onRemove={(id) => {
+          changeQueue((q) => q.filter((m) => m.id !== id));
+          tellQueue({ say: "unqueue", id });
+        }}
         onContinue={() => setPaused(false)}
       />
       <div
@@ -2051,7 +2384,7 @@ export function AIPanel({
                 className="ml-auto rounded-full"
                 onClick={(e) => {
                   e.preventDefault();
-                  abort.current?.abort();
+                  halt();
                 }}
               >
                 <Square size={13} /> Stop
@@ -2065,7 +2398,7 @@ export function AIPanel({
                 className="ml-auto flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
                 onClick={(e) => {
                   e.preventDefault();
-                  abort.current?.abort();
+                  halt();
                 }}
               >
                 <Square size={12} className="fill-current" />
@@ -2291,7 +2624,10 @@ export function AIPanel({
               )}
               {scanning && (
                 <div className="gs-rise flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted">
-                  <Button size="sm" variant="secondary" onClick={() => (enoughScans.current = true)}>
+                  <Button size="sm" variant="secondary" onClick={() => {
+                    enoughScans.current = true;
+                    if (remote.current) answerRun(remote.current, { say: "enough" });
+                  }}>
                     {scanning.done ? `Answer from the ${plural(scanning.done, "page")} read so far` : "Answer without the scan"}
                   </Button>
                   <span>Each page is read once. Reading goes on when you close this.</span>
@@ -2553,10 +2889,10 @@ export function AIPanel({
               <div className="mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
                 {mode === "agent" && staged.length > 0 && !running && agent && (
                   <div className="gs-rise flex flex-wrap items-center gap-2">
-                    <Button variant="primary" onClick={applyStaged}>
-                      <Check size={14} /> Apply {plural(staged.length, "change")}
+                    <Button variant="primary" disabled={making} onClick={applyStaged}>
+                      <Check size={14} /> {making ? "Making the changes…" : `Apply ${plural(staged.length, "change")}`}
                     </Button>
-                    <Button variant="ghost" className="px-2.5 text-muted hover:text-text" onClick={discardStaged}>
+                    <Button variant="ghost" disabled={making} className="px-2.5 text-muted hover:text-text" onClick={discardStaged}>
                       Discard
                     </Button>
                   </div>
@@ -2685,8 +3021,8 @@ export function AIPanel({
           <div className="space-y-2 border-t border-border p-3">
             {mode === "agent" && staged.length > 0 && !running && agent && (
               <div className="gs-rise flex flex-wrap items-center gap-2">
-                <Button variant="primary" onClick={applyStaged}>
-                  <Check size={14} /> Apply {plural(staged.length, "change")}
+                <Button variant="primary" disabled={making} onClick={applyStaged}>
+                  <Check size={14} /> {making ? "Making the changes…" : `Apply ${plural(staged.length, "change")}`}
                 </Button>
                 {agent.preview && (
                   <Button
@@ -2703,7 +3039,7 @@ export function AIPanel({
                     Preview
                   </Button>
                 )}
-                <Button variant="ghost" className="ml-auto px-2.5 text-muted hover:text-text" onClick={discardStaged}>
+                <Button variant="ghost" disabled={making} className="ml-auto px-2.5 text-muted hover:text-text" onClick={discardStaged}>
                   Discard
                 </Button>
               </div>

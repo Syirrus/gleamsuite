@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { fileHref, type FileKind, type FileRead, type Research } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { createDriveAgent, type TreeItem } from "@/components/drive/agent";
-import { AIPanel, type Branch, type PanelControls, type PanelStatus, type Seed } from "@/components/editor/AIPanel";
+import { AIPanel, type Branch, type PanelControls, type PanelStatus, type Seed, type ServerSide } from "@/components/editor/AIPanel";
 import { verdictsOf, type Verdict } from "@/components/editor/FactCheck";
 import { useJobs } from "@/components/jobs/JobsHost";
 import { UndoTask } from "@/components/jobs/UndoTask";
@@ -12,6 +12,8 @@ import { api, errorMessage } from "@/lib/api";
 import { startHandoffs } from "@/lib/handoff";
 import type { Runner } from "@/lib/jobs";
 import { linkResearch, type Keeper } from "@/lib/research";
+import { RUN_LOOK } from "@/lib/serverRun";
+import { refreshWallpaper } from "@/lib/wallpaper";
 import { unfinished } from "@/lib/scans";
 
 /** Sent on the window after the assistant, or a drop on the Trash, changed files, so an open Drive list reloads. */
@@ -38,6 +40,8 @@ export interface TabInfo {
   start: Research | null;
   /** Known by name only until it is looked at, after a reload. */
   asleep: { id: string; title: string } | null;
+  /** A request the server works on, or one that waits for the person, to be shown in it. */
+  follow: string | null;
   /** Waits in the box, to be sent or changed. */
   ask: Seed | null;
 }
@@ -72,7 +76,7 @@ interface TalkHost {
 }
 
 /** Opening an upload needs its name; everything else opens by its kind. */
-function hrefOf(item: TreeItem): string {
+function hrefOf(item: Pick<TreeItem, "id" | "name" | "kind">): string {
   const ext = item.name.toLowerCase().split(".").pop() ?? "";
   if (item.kind === "blob" && (ext === "md" || ext === "markdown")) return `/md/${item.id}`;
   if (item.kind === "blob" && (ext === "html" || ext === "htm")) return `/page/${item.id}`;
@@ -126,6 +130,16 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
     if (shown) seen.current = true;
   }, [shown, reload]);
 
+  const openItem = React.useCallback(
+    (item: { id: string; name: string; kind: string }) => {
+      const href = hrefOf(item);
+      if (href.startsWith("/api/")) window.open(href, "_blank", "noopener");
+      else router.push(href);
+      host.hide();
+    },
+    [host, router],
+  );
+
   const agent = React.useMemo(() => {
     if (!tree) return null;
     return createDriveAgent({
@@ -158,12 +172,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         // The research lists what was made from it.
         void linkResearch(madeFrom(), file.id, true);
       },
-      onOpen: (item) => {
-        const href = hrefOf(item);
-        if (href.startsWith("/api/")) window.open(href, "_blank", "noopener");
-        else router.push(href);
-        host.hide();
-      },
+      onOpen: openItem,
       readText: async (ids, about, untilRead) => {
         if (!ids.length) return [];
         keeperRef.current?.read(ids);
@@ -176,7 +185,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
       },
       search: async (text) => (await api<{ files: { id: string }[] }>(`/files?q=${encodeURIComponent(text)}`)).files.map((f) => f.id),
     });
-  }, [tree, folderId, load, router, jobs, host, madeFrom]);
+  }, [tree, folderId, load, router, jobs, host, madeFrom, openItem]);
 
   // Its requests are background tasks too. On Re:Search they are listed as such, by the name they had when they started.
   const title = page ? "Re:Search" : (tree?.name ?? "My Drive");
@@ -235,6 +244,30 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
 
   const kind = React.useMemo(() => ({ quick: tab.quick, choose: (quick: boolean) => host.setQuick(run, quick) }), [tab.quick, host, run]);
 
+  const shownRef = React.useRef(shown);
+  shownRef.current = shown;
+  // The one in front follows its request live; the others make do with a look now and then.
+  React.useEffect(() => void window.dispatchEvent(new Event(RUN_LOOK)), [shown]);
+  const server = React.useMemo<ServerSide>(
+    () => ({
+      folderId,
+      title,
+      follow: tab.follow,
+      shown: () => shownRef.current,
+      effect: (e) => {
+        if (e.do === "open") openItem(e.item);
+        else refreshWallpaper().catch(() => {});
+      },
+      applied: (file) => {
+        if (file) setMade({ name: file.name, href: fileHref({ id: file.id, kind: file.kind }) });
+        window.dispatchEvent(new Event(DRIVE_CHANGED));
+        load().then(setTree, () => {});
+      },
+      handoffs: (list) => jobs?.startHandoffs(list),
+    }),
+    [folderId, title, tab.follow, openItem, load, jobs],
+  );
+
   if (!agent) return null;
   return (
     <div className={cn("flex min-h-0 min-w-0 flex-1", !front && "hidden")}>
@@ -260,6 +293,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         controls={controls}
         job={runner?.job}
         undo={<UndoTask id={runner?.jobId} />}
+        server={server}
         keeper={keeper}
         start={start}
         seed={tab.ask}

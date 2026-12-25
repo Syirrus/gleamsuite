@@ -8,6 +8,7 @@ import { useJobs } from "@/components/jobs/JobsHost";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
 import { ApiError, errorMessage } from "@/lib/api";
 import { Keeper, RESEARCH_CHANGED, branchResearch, fetchResearch, keepAsResearch, readTabs, renameResearch, trashResearch, writeTabs, type OpenTabs } from "@/lib/research";
+import { aboutRun, openRunOf } from "@/lib/serverRun";
 import type { Branch } from "@/components/editor/AIPanel";
 import { HostContext, type Host } from "./context";
 import { SearchTabs, type TabLook } from "./SearchTabs";
@@ -56,12 +57,12 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     (part: Partial<TabInfo> = {}): TabInfo => {
       // Every new conversation starts as a quick question.
       const quick = part.quick ?? (part.start ? !!part.start.info.quick : true);
-      return { run: ++runs.current, folderId: null, keeper: new Keeper(part.start ?? null, named, null, quick), unsaved: false, start: null, asleep: null, ask: null, ...part, quick };
+      return { run: ++runs.current, folderId: null, keeper: new Keeper(part.start ?? null, named, null, quick), unsaved: false, start: null, asleep: null, follow: null, ask: null, ...part, quick };
     },
     [named],
   );
   const briefOf = (run: number) => briefsRef.current[run] ?? QUIET;
-  const untouched = (t: TabInfo) => !t.start && !t.asleep && !briefOf(t.run).talking && !briefOf(t.run).running;
+  const untouched = (t: TabInfo) => !t.follow && !t.start && !t.asleep && !briefOf(t.run).talking && !briefOf(t.run).running;
 
   const forget = React.useCallback(
     (run: number) => {
@@ -92,9 +93,11 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
   const wake = React.useCallback(
     async (run: number, id: string) => {
       // A reload during the very first question left nothing to show: that tab is a new one.
-      const fill = (start: Research) => change(tabsRef.current.map((t) => (t.run === run ? { ...make({ ...(start.turns.length ? { start } : {}), quick: !!start.info.quick }), run, ask: t.ask } : t)));
+      const fill = (start: Research) => change(tabsRef.current.map((t) => (t.run === run ? { ...make({ ...(start.turns.length ? { start } : {}), quick: !!start.info.quick }), run, ask: t.ask, follow: open ?? t.follow } : t)));
+      let open: string | null = null;
       try {
-        const research = await fetchResearch(id);
+        const [research, going] = await Promise.all([fetchResearch(id), openRunOf(id)]);
+        open = going;
         if (!research.info.trashedAt) return fill(research);
         toast("That research is in the trash. Restore it to go on with it.");
       } catch (err) {
@@ -382,9 +385,22 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
     },
     [begin, change, make, openResearch],
   );
+  /** A request the server has, in the conversation it was asked in: the open tab, or one of its own. */
+  const follow = React.useCallback(
+    async (id: string) => {
+      begin();
+      const { research, folderId, quick } = await aboutRun(id);
+      const there = research ? tabsRef.current.find((t) => idOf(t) === research.id) : undefined;
+      if (there) return change(tabsRef.current.map((t) => (t === there ? { ...t, follow: id } : t)), there.run);
+      const tab = make({ folderId, quick, follow: id });
+      change([...tabsRef.current.filter((t) => t.run !== activeRef.current || !untouched(t)), tab], tab.run);
+    },
+    [begin, change, make],
+  );
   React.useEffect(() => {
     if (!jobs) return;
     jobs.setDrive({
+      follow,
       show: (task) => {
         if (task) pick(task);
         setVisible(true);
@@ -399,7 +415,7 @@ export function AssistantHost({ children }: { children: React.ReactNode }) {
       },
     });
     return () => jobs.setDrive(null);
-  }, [jobs, begin, pick, again]);
+  }, [jobs, begin, pick, again, follow]);
 
   const host = React.useMemo<Host>(() => ({ open, slot: setSlotEl, home, openResearch, dropResearch }), [open, home, openResearch, dropResearch]);
 

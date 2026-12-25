@@ -260,6 +260,25 @@ export class Keeper {
     this.onChange();
   }
 
+  /** The first question is on its way to the server, which keeps the conversation: it has its name already. */
+  expect(ask: string): void {
+    if (this.title) return;
+    this.title = researchTitle(ask);
+    this.onChange();
+  }
+  /** What became of the conversation there. `saved` when an answer was just written down. */
+  told(r: { research: { id: string; title: string } | null; quick: boolean; problem: string | null; saved: boolean }): void {
+    if (r.research && !this.id) {
+      this.adopt(r.research);
+      // Made research while its first question was on its way as a quick one.
+      if (r.quick && !this.quick) keepAsResearch(r.research.id).catch(() => {});
+    }
+    this.say(r.problem);
+    if (!r.saved) return;
+    window.dispatchEvent(new Event("gs:quota"));
+    changed();
+  }
+
   readonly sources = async (): Promise<FactSource[]> => (this.id ? researchSources(await fetchResearch(this.id)) : []);
 }
 

@@ -263,6 +263,31 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
         </label>
       )}
 
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
+            checked={status.serverRuns}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { serverRuns: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Let the server do the work in Drive and Re:Search</span>
+            <span className="block text-muted">
+              Requests go on when the page is closed, the phone sleeps or the server restarts, and can be followed and answered on any device.
+              Changes to files still wait for a person. What the assistant is working on is kept on this server for that time. With this off,
+              requests run in the browser as before and stop when its page closes. The assistants in documents, spreadsheets and presentations
+              always run in the browser.
+            </span>
+          </span>
+        </label>
+      )}
+
       {isAdmin && status.configured && <WebSearchForm onChange={async () => setStatus(await api<AIPublicConfig>("/ai/config"))} />}
 
       {isAdmin && status.configured && <TasksPoolForm />}

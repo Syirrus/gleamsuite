@@ -2,11 +2,14 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.6
 
 - The assistants in presentations, spreadsheets and documents work on your server too. Ask, close the page or put the phone away, and the proposed changes are there when you come back. This goes for work that Drive hands to a file as well: from your phone, "add a total to my budget" is ready for your OK with the app closed. An admin switches it on under Settings → AI: "Let the server do the assistant's work", the same switch as for Drive and Re:Search. If it was on, it stays on.
 - What the assistant did in a file this way can be undone with Ctrl+Z in that file.
 - A notification about a file now opens the assistant with what it has to say, instead of an empty panel.
+- Firefox no longer draws scrollbars over the tabs in Settings, or over the sheet tabs in a spreadsheet. Where there are more tabs than fit, the edge fades and shows an arrow, and the selected tab comes into view.
+
+This version adds a table to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
 
 ## 0.9.5
 

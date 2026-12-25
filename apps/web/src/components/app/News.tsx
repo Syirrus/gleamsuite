@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import { WorkspaceLogo } from "@gleamsuite/ui";
+import { useJobs } from "@/components/jobs/JobsHost";
 import { useTasks, type TaskRow } from "@/lib/jobs";
 import { Slide, type Part } from "@/lib/motion";
 import { sawRun } from "@/lib/presence";
@@ -18,7 +19,9 @@ type Told = keyof typeof WORDS;
 interface Item {
   /** The task and how it stands, so that the same thing is told once. */
   key: string;
-  chat: string;
+  /** What it is about: of each chat or file, only the latest is told. */
+  about: string;
+  go: () => void;
   title: string;
   words: string;
 }
@@ -29,6 +32,8 @@ interface Item {
  */
 export function News({ front }: { front: Chat | null }) {
   const { rows } = useTasks();
+  const app = useApp();
+  const jobs = useJobs();
   const [items, setItems] = React.useState<Item[]>([]);
   const before = React.useRef<Map<string, TaskRow["status"]> | null>(null);
   React.useEffect(() => {
@@ -36,19 +41,29 @@ export function News({ front }: { front: Chat | null }) {
     before.current = new Map(rows.map((r) => [r.id, r.status]));
     // What happened before the app was opened, or while it was out of sight, shows in the menu.
     if (!was || document.hidden) return;
-    for (const { id, module, run, status, request } of rows) {
+    for (const { id, run, status, request } of rows) {
       const old = was.get(id);
-      if (module !== "drive" || !run || (old !== "running" && old !== "queued") || !(status in WORDS) || id === front?.view.run?.job) continue;
+      if (!run || (old !== "running" && old !== "queued") || !(status in WORDS) || id === front?.view.run?.job) continue;
       aboutRun(run).then(
-        ({ research }) => {
-          if (!research) return;
+        ({ research, file, from }) => {
+          // Work that a chat handed to a file shows in that chat; asked in a file, it shows there.
+          const chat = from ? from.research : file ? null : research?.id;
+          if (!chat && !file) return;
+          if (chat && file && chat === front?.view.id) return;
           sawRun(run, true);
-          setItems((l) => [...l.filter((i) => i.chat !== research.id), { key: `${id} ${status}`, chat: research.id, title: research.title || request, words: WORDS[status as Told] }]);
+          const about = chat ?? file!.id;
+          const go = () => {
+            if (chat) return nav.chat(chat);
+            jobs?.openWith(file!.id, run);
+            app.openFile(file!);
+          };
+          const words = file && status === "done" ? "Done" : WORDS[status as Told];
+          setItems((l) => [...l.filter((i) => i.about !== about), { key: `${id} ${status}`, about, go, title: file?.name || research?.title || request, words }]);
         },
         () => {},
       );
     }
-  }, [rows, front]);
+  }, [rows, front, app, jobs]);
   const item = items[0];
   const gone = React.useCallback((key: string) => setItems((l) => l.filter((i) => i.key !== key)), []);
   return (
@@ -99,7 +114,7 @@ function Banner({ item, onGone }: { item: Item; onGone: (key: string) => void })
       className="app-news"
       onClick={() => {
         go(1);
-        nav.chat(item.chat);
+        item.go();
       }}
     >
       <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} size={38} showName={false} />

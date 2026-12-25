@@ -182,7 +182,19 @@ export async function runRoutes(app: FastifyInstance) {
   app.get("/ai/runs", async (req) => {
     const user = await requireUser(req);
     const { research, file } = z.object({ research: someId.optional(), file: someId.optional() }).parse(req.query);
-    return { run: file ? await app.runner.openInFile(user.id, file) : research ? await app.runner.openIn(user.id, research) : null };
+    if (file) return { run: await app.runner.openInFile(user.id, file), handed: [] };
+    if (!research) return { run: null, handed: [] };
+    const [run, handed] = await Promise.all([app.runner.openIn(user.id, research), app.runner.handedIn(user.id, research)]);
+    return { run, handed };
+  });
+
+  /** The file as it was when the request began: what is proposed counts by it, so a preview is drawn from it. */
+  app.get("/ai/runs/:id/file", async (req, reply) => {
+    const user = await requireUser(req);
+    const [base] = await db.query<{ file_id: string; state: Uint8Array }>("select f.file_id, f.state from ai_run_files f join ai_runs r on r.id = f.run_id where r.id = $1 and r.user_id = $2", [runIdOf(req), user.id]);
+    if (!base) throw new HttpError(404, "What was proposed is not there any more");
+    await requireAccess(await getCtx(req), base.file_id, "viewer");
+    return reply.header("content-type", "application/octet-stream").header("cache-control", "no-store").send(Buffer.from(base.state));
   });
 
   /** Which conversation a run belongs to, to open it in. */

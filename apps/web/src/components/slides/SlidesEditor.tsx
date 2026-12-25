@@ -58,6 +58,7 @@ import {
 import { newShape } from "./shapeTools";
 import { TableMenu, copiedTable, tableElement } from "./tableTools";
 import { publishSlidePresence, useSlidePeers } from "./presence";
+import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
 import { createSlideAgent } from "./agent";
 import "./slides.css";
 import { useFileActions } from "@/components/editor/fileActions";
@@ -265,7 +266,7 @@ export default function SlidesEditor({ id }: { id: string }) {
   const undoManager = React.useRef<Y.UndoManager | null>(null);
   React.useEffect(() => {
     if (!slidesY || !metaY || !cellsY || readOnly) return;
-    const manager = new Y.UndoManager([slidesY, metaY, cellsY], { trackedOrigins: new Set([LOCAL_ORIGIN]) });
+    const manager = new Y.UndoManager([slidesY, metaY, cellsY], { trackedOrigins: new Set([LOCAL_ORIGIN, ASSISTANT_ORIGIN]) });
     undoManager.current = manager;
     return () => {
       manager.destroy();
@@ -828,6 +829,20 @@ export default function SlidesEditor({ id }: { id: string }) {
       if (id) goTo(id);
     };
   });
+  // Changes that the assistant made on the server: the first new slide is shown, unless the person is writing.
+  const writes = React.useRef(false);
+  writes.current = !!editingId;
+  React.useEffect(() => {
+    if (!doc || !canEdit) return;
+    const made = (tr: Y.Transaction) => {
+      if (tr.origin !== ASSISTANT_ORIGIN || writes.current) return;
+      const known = new Set(agentState.current.slides.map((s) => s.id));
+      const added = readSlides(doc).find((s) => !known.has(s.id));
+      if (added) requestAnimationFrame(() => agentApplied.current(added.id));
+    };
+    doc.on("afterTransaction", made);
+    return () => doc.off("afterTransaction", made);
+  }, [doc, canEdit]);
   const agent = React.useMemo(
     () => (doc && canEdit ? createSlideAgent(id, doc, () => agentState.current, (id) => agentApplied.current(id)) : undefined),
     [doc, canEdit],

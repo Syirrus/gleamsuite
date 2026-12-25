@@ -351,8 +351,17 @@ describe("work that Drive hands to a presentation", () => {
     const child = await ended(s.settled!.runs![0]!.run);
     expect(child).toMatchObject({ status: "review", file: { id: file }, from: { run: id, research: s.research!.id } });
     expect(await slidesOf(file)).toHaveLength(1);
+    // The chat finds it again, with the file as it was, and nobody else does.
+    const list = () => req("GET", `/ai/runs?research=${s.research!.id}`).then((r) => r.json.handed as object[]);
+    expect(await list()).toEqual([{ at: 0, run: { run: child.id, job: child.job, file: { id: file, kind: "slides", name: "Talk" } } }]);
+    const base = (as: string) => app.inject({ method: "GET", url: `/api/ai/runs/${child.id}/file`, headers: { cookie: as } });
+    const was = new Y.Doc();
+    Y.applyUpdate(was, new Uint8Array((await base(cookie)).rawPayload));
+    expect(readSlides(was)).toHaveLength(1);
+    expect((await base(await person("evan"))).statusCode).toBe(404);
     await decide(child.id);
     expect((await slidesOf(file)).map((x) => x.elements[0]!.text)[1]).toBe("otters");
+    expect(await list()).toEqual([]);
   });
 
   it("waits until a new file is approved", async () => {

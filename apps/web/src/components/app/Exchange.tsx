@@ -2,7 +2,7 @@
 import * as React from "react";
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
 import { approveLabel, splitRequest, type AIToolCall } from "@gleamsuite/core";
-import { headline, phaseOf, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
+import { headline, phaseOf, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { useToast } from "@gleamsuite/ui";
 import { UndoTask } from "@/components/jobs/UndoTask";
 import { useTasks } from "@/lib/jobs";
@@ -16,6 +16,7 @@ import { PhotoStrip } from "@/components/editor/WebMediaView";
 import { VideoCards } from "@/components/editor/WebVideos";
 import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
+import { FileJob } from "./FileJob";
 
 const LONG = 700;
 const host = (url: string) => {
@@ -92,7 +93,7 @@ function Steps({ steps }: { steps: StepLine[] }) {
 }
 
 /** What it is doing at this moment, in words rather than numbers. */
-function doing(run: RunState): string {
+export function doing(run: RunState): string {
   const phase = phaseOf(run, !!run.held || !!run.where);
   if (phase === "Thinking") {
     const thought = headline(run.live?.thinking ?? "");
@@ -147,7 +148,7 @@ function Drafts({ calls }: { calls: AIToolCall[] }) {
 }
 
 const SHOWN = 6;
-function Changes({ items, off }: { items: string[]; /** Taken back. */ off?: boolean }) {
+export function Changes({ items, off }: { items: string[]; /** Taken back. */ off?: boolean }) {
   const [all, setAll] = React.useState(false);
   const shown = all ? items : items.slice(0, SHOWN);
   return (
@@ -168,7 +169,7 @@ function Changes({ items, off }: { items: string[]; /** Taken back. */ off?: boo
   );
 }
 
-/** Work that other files' own assistants took over. It runs in the open app until they too work on the server. */
+/** Work for the assistants of files that the server cannot be yet: it runs in the open app. */
 function HandedOver({ ids }: { ids: string[] }) {
   const { rows } = useTasks();
   const app = useApp();
@@ -193,7 +194,10 @@ function HandedOver({ ids }: { ids: string[] }) {
   );
 }
 
-function Decision({ run, chat, view }: { run: RunState; chat: Chat; view: ChatView }) {
+/** Without the lines that say a file's assistant was asked: its card below says so itself. */
+const besides = (items: string[], handed: FileRun[]) => items.filter((s) => !handed.some((h) => s.startsWith(`Then open "${h.file.name}"`)));
+
+function Decision({ run, chat, view, given }: { run: RunState; chat: Chat; view: ChatView; given: FileRun[] }) {
   const handed = React.useRef<string[]>([]);
   const { rows } = useTasks();
   const undone = rows.find((r) => r.id === run.job)?.outcome?.undo === "done";
@@ -220,10 +224,12 @@ function Decision({ run, chat, view }: { run: RunState; chat: Chat; view: ChatVi
   }
   if (!settled) return null;
   if (settled.kind === "discarded") return <p className="app-hint">Discarded. Nothing was changed.</p>;
+  const items = besides(settled.items, given);
+  if (given.length && !items.length) return null;
   return (
     <section aria-label="Changes made" className="app-card">
       <p className="app-card-head">{undone ? "Undone" : "Done"}</p>
-      <Changes items={settled.items} off={undone} />
+      <Changes items={items} off={undone} />
       {!undone && (
         <>
           {settled.file && <FileRow file={settled.file} />}
@@ -254,12 +260,11 @@ function FileRow({ file }: { file: { id: string; name: string; kind: string } })
 }
 
 /** Before a search that would carry details out of an attached file: exactly what would be sent. */
-function HeldSearch({ run, chat }: { run: RunState; chat: Chat }) {
-  const held = run.held!;
+export function HeldSearch({ held, onPick }: { held: NonNullable<RunState["held"]>; onPick: (choice: HeldChoice) => void }) {
   const [picked, setPicked] = React.useState<HeldChoice | null>(null);
   const pick = (c: HeldChoice) => {
     setPicked(c);
-    chat.search(c);
+    onPick(c);
   };
   const pieces = held.pieces.map((p) => p.toLowerCase());
   const parts = held.pieces.length ? held.query.split(new RegExp(`(${held.pieces.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [held.query];
@@ -289,7 +294,7 @@ function HeldSearch({ run, chat }: { run: RunState; chat: Chat }) {
   );
 }
 
-function Notices({ run }: { run: RunState }) {
+export function Notices({ run }: { run: RunState }) {
   return run.notices.map((n, i) => (
     <p key={i} role={n.kind === "error" ? "alert" : undefined} className="app-note" data-bad={n.kind === "error" || undefined}>
       <CircleAlert size={19} strokeWidth={1.75} className="mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{n.text}</span>
@@ -305,6 +310,8 @@ export interface ExchangeProps {
   run: RunState | null;
   steps: { steps: StepLine[]; seconds: number; searched: boolean } | null;
   files: Attached[];
+  /** The files whose own assistants took over from here. */
+  handed: FileRun[];
   /** The last one there is: only it offers what to do next. */
   last: boolean;
   onAsk: (text: string) => void;
@@ -316,13 +323,14 @@ export interface ExchangeProps {
 }
 
 /** One question and its answer: at work, just finished, or from long ago, always drawn the same. */
-export const Exchange = React.memo(function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
+export const Exchange = React.memo(function Exchange({ chat, view, turn, run, steps, files, handed, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
   const toast = useToast();
   const busy = working(run);
   const said = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
   const lines = run ? run.activity : (steps?.steps ?? []);
   const did = lines.some((s) => s.kind === "step");
   const done = run?.turn ?? turn;
+  const changes = turn?.outcome === "applied" ? besides(turn.proposed, handed) : (turn?.proposed ?? []);
   const sources = busy ? [] : (done?.sources ?? []);
   const media = run ? run.media : (turn?.media ?? []);
   const map = run ? run.map : (turn?.map ?? null);
@@ -381,7 +389,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
             <span role="status">{doing(run!)}</span>
           </p>
         )}
-        {run?.held && <HeldSearch key={run.held.query} run={run} chat={chat} />}
+        {run?.held && <HeldSearch key={run.held.query} held={run.held} onPick={chat.search} />}
         {run?.where && (
           <div className="app-where">
             <WhereCard key={view.whereProblem ?? run.where.problem} what={run.where.what} exact={run.where.exact} problem={view.whereProblem ?? run.where.problem} onAnswer={(a) => void chat.where(a)} />
@@ -411,15 +419,18 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
           </section>
         )}
         {run ? (
-          !busy || run.staged.length || run.settled ? <Decision run={run} chat={chat} view={view} /> : null
+          !busy || run.staged.length || run.settled ? <Decision run={run} chat={chat} view={view} given={handed} /> : null
         ) : (
-          !!turn?.proposed.length && (
+          !!turn && changes.length > 0 && (
             <section aria-label="Changes" className="app-card">
               <p className="app-card-head">{turn.outcome === "applied" ? "Changes made" : turn.outcome === "discarded" ? "Changes you discarded" : "Changes that were not made"}</p>
-              <Changes items={turn.proposed} />
+              <Changes items={changes} />
             </section>
           )
         )}
+        {handed.map((h) => (
+          <FileJob key={h.file.id} given={h} />
+        ))}
         {run && !busy && <Notices run={run} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
         {sources.length > 0 && <Sources said={said} sources={sources} />}
@@ -478,5 +489,5 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   );
 }, (a, b) =>
   // One that is over, and not the last, only changes with what is said in it.
-  !a.run && !b.run && !a.last && !b.last && a.turn === b.turn && a.steps === b.steps && a.files === b.files && a.chat === b.chat && a.view.research === b.view.research,
+  !a.run && !b.run && !a.last && !b.last && a.turn === b.turn && a.steps === b.steps && a.files === b.files && a.handed === b.handed && a.chat === b.chat && a.view.research === b.view.research,
 );

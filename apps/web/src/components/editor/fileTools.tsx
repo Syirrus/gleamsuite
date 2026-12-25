@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { FilePlus2, Languages } from "lucide-react";
-import { TRANSLATE_LINKED_TOOL, docBlockTexts, fileHref } from "@gleamsuite/core";
+import { TRANSLATE_LINKED_TOOL, docBlockTexts, fileHref, type AIToolCall } from "@gleamsuite/core";
 import { isFileStep, withFileSteps, type FileStep, type MadeFile } from "@gleamsuite/core/agent";
 import { api } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
@@ -23,22 +23,26 @@ export function withFileTools(inner: AgentConfig, { collab, go }: { collab: Coll
     },
     (file) => go(hrefOf(file)),
   );
-  const { preview } = tools;
+  const { preview, previewOf } = tools;
+  const withSteps = (calls: AIToolCall[], view: React.ReactNode) => {
+    const steps = tools.otherSteps(calls);
+    if (!steps.length) return view;
+    return (
+      <>
+        <FileSteps steps={steps} unchanged={calls.every(isFileStep) ? (collab.file.kind === "doc" ? "document" : collab.file.kind === "sheet" ? "spreadsheet" : "presentation") : undefined} />
+        {view}
+      </>
+    );
+  };
   return {
     ...tools,
     preview: preview && ((calls) => {
-      const steps = tools.otherSteps(calls);
       const seen = preview(calls);
-      if (!steps.length) return seen;
-      return {
-        ...seen,
-        view: (
-          <>
-            <FileSteps steps={steps} unchanged={calls.every(isFileStep) ? (collab.file.kind === "doc" ? "document" : collab.file.kind === "sheet" ? "spreadsheet" : "presentation") : undefined} />
-            {seen.view}
-          </>
-        ),
-      };
+      return { ...seen, view: withSteps(calls, seen.view) };
+    }),
+    previewOf: previewOf && (async (made, calls) => {
+      const own = calls.filter((c) => !isFileStep(c));
+      return withSteps(calls, own.length ? await previewOf(made, own) : null);
     }),
   };
 }

@@ -499,13 +499,13 @@ describe("a conversation", () => {
   it("is found again by its research while it is open, and not after", async () => {
     const { id } = await ask("A long story to come back to");
     const research = await until(async () => (await stateOf(id)).view.research?.id, "its research");
-    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: id });
+    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: id, handed: [] });
     expect((await req("GET", `/ai/runs/${id}`)).json).toMatchObject({ research: { id: research }, page: true });
     // Listed before the model is asked: only from then on is there something to let go.
     await until(() => model.held.length, "the model");
     letGo();
     await settled(id);
-    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: null });
+    expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: null, handed: [] });
   });
 
   it("in Drive's own panel is no research unless something was looked up", async () => {

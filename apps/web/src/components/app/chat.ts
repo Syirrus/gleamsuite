@@ -1,10 +1,10 @@
 "use client";
 import * as React from "react";
 import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, researchTitle, splitRequest, type AIPublicConfig, type Research } from "@gleamsuite/core";
-import { MAX_QUEUED, newMessage, verdictsOf, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
+import { MAX_QUEUED, newMessage, verdictsOf, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { RESEARCH_CHANGED, fetchResearch, saveVerdict, type KeyedTurn } from "@/lib/research";
-import { askServer, decideRun, followRun, openRunOf, stopRun, tellRun } from "@/lib/serverRun";
+import { askServer, decideRun, followRun, openRunsOf, stopRun, tellRun } from "@/lib/serverRun";
 import { keepWhereabouts, locate, pageLanguage, usesMiles, whereabouts, type Whereabouts } from "@/lib/whereabouts";
 
 /*
@@ -77,6 +77,8 @@ export class Chat {
   /** The files that went along with a question, and the steps of its answer, by its number: for as long as the visit lasts. */
   readonly went = new Map<number, Attached[]>();
   readonly steps = new Map<number, { steps: StepLine[]; seconds: number; searched: boolean }>();
+  /** The files whose own assistants took over from a question, by its number. */
+  readonly handed = new Map<number, FileRun[]>();
   verdicts = new Map<string, Verdict>();
   /** Told what a request asks of the screen, such as opening a file. */
   onEffect: ((e: RunEffect) => void) | null = null;
@@ -136,9 +138,10 @@ export class Chat {
     if (this.runId && Date.now() - this.loadedAt < 4_000) return this.follow(this.runId);
     if (this.view.load === "failed") this.set({ load: "loading" });
     try {
-      const [research, run] = await Promise.all([fetchResearch(id), openRunOf(id)]);
+      const [research, { run, handed }] = await Promise.all([fetchResearch(id), openRunsOf(id)]);
       if (this.view.id !== id) return;
       this.loadedAt = Date.now();
+      for (const { at, run: file } of handed) this.hand(Math.min(at, Math.max(0, research.turns.length - 1)), [file]);
       this.take(research, run);
     } catch (err) {
       if (this.view.id !== id) return;
@@ -303,6 +306,13 @@ export class Chat {
     this.set(part);
   }
 
+  private hand(at: number, runs: FileRun[]) {
+    const known = this.handed.get(at) ?? [];
+    // Gone on with after an answer, the work in a file has another run.
+    const more = runs.filter((r) => !known.some((k) => k.file.id === r.file.id));
+    if (more.length) this.handed.set(at, [...known, ...more]);
+  }
+
   /* ---------------- following ---------------- */
 
   private keepSteps() {
@@ -337,6 +347,7 @@ export class Chat {
   private draw(s: RunState, effects: RunEffect[], first: boolean) {
     const before = this.view.run;
     const known = this.view.id;
+    if (s.settled?.runs) this.hand(s.turns.length, s.settled.runs);
     for (const m of [...s.queue, ...s.added]) this.sent.delete(m.id);
     const atOnce = first || this.behind;
     this.behind = document.hidden;

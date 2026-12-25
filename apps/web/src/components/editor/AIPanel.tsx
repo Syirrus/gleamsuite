@@ -7,11 +7,11 @@ import { Copy,
   ScanText,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
-import { EMPTY_VIEW, type Handoff, type RunEffect, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
+import { EMPTY_VIEW, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { glideToEnd } from "@/lib/glide";
 import { ApiError, api, errorMessage } from "@/lib/api";
-import { askServer, decideRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
+import { askServer, decideRun, fileOfRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
 import { SCAN_POLL, aboutTime, readScans, unfinished } from "@/lib/scans";
 import { drivePicture, runAgentStep, runAI } from "@/lib/ai";
@@ -749,7 +749,7 @@ export interface PanelJob {
   follows?: (run: string, job: string, title: string) => void;
 }
 
-/** What Drive and Re:Search add for requests that the server works on. The assistants of files have none of it. */
+/** What is needed around the panel for requests that the server works on. Kinds of files it cannot work in have none of it. */
 export interface ServerSide {
   folderId: string | null;
   /** What the task list calls a request asked now. */
@@ -762,6 +762,17 @@ export interface ServerSide {
   /** The changes were made on the server. */
   applied: (file: NonNullable<RunState["settled"]>["file"]) => void;
   handoffs: (list: Handoff[]) => void;
+  /** Work that the assistants of files took over, on the server too. */
+  handed?: (runs: FileRun[]) => void;
+  /** The file whose assistant this is. */
+  file?: {
+    id: string;
+    here: () => FilePlace | undefined;
+    /** Resolves once the server has everything that was changed here. */
+    arrived: () => Promise<void>;
+    /** Opened from the app on the phone, whose requests always run on the server. */
+    inApp: () => boolean;
+  };
 }
 
 /** A run that the server works on, as a panel follows it. */
@@ -793,7 +804,7 @@ const VIEW_KEYS = Object.keys(EMPTY_VIEW) as (keyof RunView)[];
 export function AIPanel({
   collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind, server,
 }: {
-  /** Set for Drive and Re:Search, whose requests the server can work on by itself. */
+  /** Set where the server can work on requests by itself. */
   server?: ServerSide;
   /** Saves this conversation in Research; null keeps nothing. A file's assistant has one of its own. */
   keeper?: Keeper | null;
@@ -1475,7 +1486,11 @@ export function AIPanel({
     if (!prev && !r.mine) setRefIds(s.refs);
     if (changed("settled")) {
       setSettled(s.settled && { kind: s.settled.kind, items: s.settled.items, text: r.goesIn || undefined });
-      if (prev && s.settled?.kind === "applied") server?.applied(s.settled.file);
+      if (prev && s.settled?.kind === "applied") {
+        if (server?.file) window.dispatchEvent(new Event("gs:ai-applied"));
+        server?.applied(s.settled.file);
+        if (s.settled.runs?.length) server?.handed?.(s.settled.runs);
+      }
     }
     if (changed("held")) setHeld(s.held && { ...s.held, answer: (choice) => (setHeld(null), answerRun(r, { say: "search", choice })) });
     if (changed("where")) void sayWhere(r, s.where);
@@ -1499,6 +1514,7 @@ export function AIPanel({
         setRunning(false);
         setElapsed(s.seconds);
         setPaused(s.ended !== "done");
+        if (r.mine && prev && server?.file && handedRef.current === "apply") window.dispatchEvent(new CustomEvent("gs:ai-done", { detail: { applied: s.settled?.kind === "applied" } }));
         if (r.mine && prev && s.ended !== "done") {
           setInstruction((now) => (now.trim() ? now : s.asked.text));
           // An attached file that was deleted stops a request. Asking about them again takes it off the list.
@@ -1587,7 +1603,8 @@ export function AIPanel({
   const askOnServer = async (instruction: string, answering: string | null, queued: QueuedMessage | undefined, before: Remote | null): Promise<boolean> => {
     if (!server) return false;
     const now = status ?? (await freshStatus());
-    if (!now?.serverRuns) return false;
+    const inApp = !!server.file?.inApp();
+    if (!now?.serverRuns && !inApp) return false;
     const last = before?.state;
     const wait: Remote = {
       id: null, mine: true, watch: new AbortController(), state: null, working: true, stop: false, reviewed: false, goesIn: "", before: { evidence: readSoFar, links: shownLinks }, unsent: new Set(), line: Promise.resolve(),
@@ -1597,13 +1614,26 @@ export function AIPanel({
     remote.current = wait;
     keeper?.expect(splitRequest(turns[0]?.ask ?? instruction).request);
     await brought.ready.current;
+    let file: Pick<RunRequest, "file" | "pictures"> = {};
+    if (server.file) {
+      try {
+        await server.file.arrived();
+      } catch (err) {
+        if (remote.current === wait) remote.current = before;
+        throw err;
+      }
+      const pictures = sendImages && now?.caps?.vision !== false && agent?.getImages ? await agent.getImages().catch(() => []) : [];
+      const here = server.file.here();
+      file = { file: { id: server.file.id, ...(here ? { here } : {}) }, ...(pictures.length ? { pictures } : {}) };
+      if (remote.current !== wait) return true;
+    }
     const answers = !!last?.question && !!answering;
     const taken = queueRef.current;
     try {
       const { id } = await askServer({
         // The same message or answer sent from two places is one request.
         key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
-        folderId: server.folderId, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
+        folderId: server.folderId, ...file, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
         depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], handed: handedRef.current, autoApply, research: keeper?.id ?? null, keep: !!keeper,
         brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
         ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
@@ -2004,6 +2034,17 @@ export function AIPanel({
     if (wanted) return setVerdicts(start.checks);
     reopen({ id: "", turns: start.turns }, start.checks);
   }, [start]);
+  const showPreview = async () => {
+    const calls = staged.map((s) => s.call);
+    const r = remote.current;
+    try {
+      if (r?.id) return setPreview(await agent!.previewOf!(await fileOfRun(r.id), calls));
+      onSameFile();
+      setPreview(agent!.preview!(calls).view);
+    } catch (err) {
+      toast(`Could not build the preview: ${errorMessage(err)}`, "error");
+    }
+  };
   const applying = React.useRef(false);
   /** Something from this research is in the file now, so each leads to the other. */
   const tie = (research: Turn["with"]) => {
@@ -3026,18 +3067,8 @@ export function AIPanel({
                 <Button variant="primary" disabled={making} onClick={applyStaged}>
                   <Check size={14} /> {making ? "Making the changes…" : `Apply ${plural(staged.length, "change")}`}
                 </Button>
-                {agent.preview && (
-                  <Button
-                    className="px-3"
-                    onClick={() => {
-                      try {
-                        onSameFile();
-                        setPreview(agent.preview!(staged.map((s) => s.call)).view);
-                      } catch (err) {
-                        toast(`Could not build the preview: ${errorMessage(err)}`, "error");
-                      }
-                    }}
-                  >
+                {(remote.current?.id ? agent.previewOf : agent.preview) && (
+                  <Button className="px-3" onClick={() => void showPreview()}>
                     Preview
                   </Button>
                 )}

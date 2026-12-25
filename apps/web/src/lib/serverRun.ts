@@ -1,4 +1,4 @@
-import { patched, type Handoff, type RunEffect, type RunEvent, type RunRequest, type RunState, type RunWord } from "@gleamsuite/core/agent";
+import { patched, type FileRun, type Handoff, type RunEffect, type RunEvent, type RunRequest, type RunState, type RunWord } from "@gleamsuite/core/agent";
 import { ApiError, api } from "./api";
 import { sawRun } from "./presence";
 
@@ -58,9 +58,21 @@ export const tellRun = (id: string, word: RunWord) => insist(() => api(`/ai/runs
 export const decideRun = (id: string, apply: boolean) => insist(() => api(`/ai/runs/${id}/decide`, { body: { apply } }), 3, never);
 /** Work for new files' own assistants, given to one browser only. */
 export const takeHandoffs = (id: string) => api<{ handoffs: Handoff[] }>(`/ai/runs/${id}/handoffs`, { body: {} }).then((r) => r.handoffs);
-/** The request in a conversation that is still worked on or waits for the person. */
-export const openRunOf = (research: string) => api<{ run: string | null }>(`/ai/runs?research=${encodeURIComponent(research)}`).then((r) => r.run, () => null);
-export const aboutRun = (id: string) => api<Pick<RunState, "job" | "research" | "folderId" | "page" | "quick">>(`/ai/runs/${id}`);
+/** What is still worked on or waits for the person in a conversation: its newest request, and work it handed to files, each with the number of its question. */
+export const openRunsOf = (research: string) =>
+  api<{ run: string | null; handed: { at: number; run: FileRun }[] }>(`/ai/runs?research=${encodeURIComponent(research)}`).catch(() => ({ run: null, handed: [] }));
+export const openRunOf = (research: string) => openRunsOf(research).then((r) => r.run);
+export const aboutRun = (id: string) => api<Pick<RunState, "job" | "research" | "folderId" | "page" | "quick" | "file" | "from">>(`/ai/runs/${id}`);
+/** The request in a file that is still worked on, waits for the person or was not looked at yet. */
+export const openRunIn = (file: string) => api<{ run: string | null }>(`/ai/runs?file=${encodeURIComponent(file)}`).then((r) => r.run, () => null);
+/** The file as it was when the request began. */
+export async function fileOfRun(id: string): Promise<Uint8Array> {
+  const res = await fetch(`/api/ai/runs/${id}/file`, { credentials: "same-origin" });
+  if (!res.ok) throw new ApiError((await res.json().catch(() => ({}) as { error?: string })).error || res.statusText, res.status);
+  return new Uint8Array(await res.arrayBuffer());
+}
+/** Answers the question that a run ended with. The next run takes over from there. */
+export const answerTo = (id: string, text: string) => insist(() => api(`/ai/runs/${id}/answer`, { body: { text } }), 3, never);
 
 /**
  * Follows a run until `signal` ends it. Each state comes with what it asks of the screen, which is done once. On screen

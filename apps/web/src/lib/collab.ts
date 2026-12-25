@@ -6,7 +6,7 @@ import { Awareness } from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import { canComment, canEdit, type Collaborator, type FileKind, type FileMeta, type Role, type User } from "@gleamsuite/core";
-import { CLOSE_RELOAD, CLOSE_UNAUTHORIZED, MESSAGE_SAVED } from "@gleamsuite/core/sync";
+import { ASSISTANT_ORIGIN, CLOSE_RELOAD, CLOSE_UNAUTHORIZED, MESSAGE_SAVED, MESSAGE_YOURS } from "@gleamsuite/core/sync";
 import { api, ApiError } from "./api";
 import { copiesOf, dropCopies, keepCopy, type UnsentCopy } from "./unsent";
 
@@ -118,6 +118,7 @@ export class LiveDoc {
     // holds a replaced document would bring its text back.
     this.provider.bcChannel += `#${ticket.epoch}`;
     this.provider.messageHandlers[MESSAGE_SAVED] = (_encoder, decoder) => this.confirmed(decoding.readVarUint(decoder));
+    this.provider.messageHandlers[MESSAGE_YOURS] = (_encoder, decoder) => Y.applyUpdate(this.doc, decoding.readVarUint8Array(decoder), ASSISTANT_ORIGIN);
     this.doc.on("update", this.onUpdate);
     this.provider.on("sync", this.onSync);
     this.provider.on("connection-close", this.onClose);
@@ -135,6 +136,20 @@ export class LiveDoc {
     return () => void this.listeners.delete(listener);
   };
   readonly getStatus = () => this.status;
+
+  /** Resolves once the server has every edit made here so far, so that it can go by the file as it is on this screen. */
+  arrived(patienceMs = 10_000): Promise<void> {
+    const upTo = this.made;
+    return new Promise((resolve, reject) => {
+      const look = () => {
+        if (this.stored >= upTo) resolve();
+        else if (Date.now() > until || this.destroyed) reject(new Error("Your last edits have not reached the server yet. Try again when the file is saved."));
+        else return void setTimeout(look, 100);
+      };
+      const until = Date.now() + patienceMs;
+      look();
+    });
+  }
 
   /** Adds copies of unsent edits from earlier visits. Returns whether they brought anything the document did not have. */
   merge(copies: UnsentCopy[]): boolean {
@@ -181,7 +196,7 @@ export class LiveDoc {
 
   private readonly onUpdate = (_update: Uint8Array, origin: unknown) => {
     // Changes that came over the connection are other people's; a viewer's own never count.
-    if (origin === this.provider || !this.editable) return;
+    if (origin === this.provider || origin === ASSISTANT_ORIGIN || !this.editable) return;
     if (this.made === this.stored) this.waitingSince = Date.now();
     this.made++;
     this.askTimer ??= setTimeout(this.ask, 250);

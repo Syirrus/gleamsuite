@@ -256,6 +256,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         load().then(setTree, () => {});
       },
       handoffs: (list) => jobs?.startHandoffs(list),
+      handed: (runs) => jobs?.handed(runs),
     }),
     [folderId, title, tab.follow, openItem, load, jobs],
   );

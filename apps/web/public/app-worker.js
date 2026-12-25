@@ -68,14 +68,15 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const url = own(new URL(e.notification.data?.url || "/m", self.location.origin).pathname);
+  const { pathname, search } = new URL(e.notification.data?.url || "/m", self.location.origin);
+  const url = own(pathname + search);
   e.waitUntil(
     (async () => {
       const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       // The app itself, before a tab with a document in it.
       const page = open.find((c) => new URL(c.url).pathname.startsWith("/m")) ?? open.find((c) => c.visibilityState === "visible");
       if (!page) return self.clients.openWindow(url);
-      page.postMessage({ go: new URL(url).pathname });
+      page.postMessage({ go: pathname + search });
       return page.focus().catch(() => self.clients.openWindow(url));
     })(),
   );

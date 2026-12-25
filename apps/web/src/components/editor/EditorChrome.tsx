@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, History, Mail, MessageSquare, Share2, Sparkles } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
-import type { AgentTools } from "@gleamsuite/core/agent";
+import type { AgentTools, FilePlace } from "@gleamsuite/core/agent";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { linkTo, useFileThere, useHome } from "@/lib/inApp";
@@ -53,6 +53,10 @@ export interface AIConfig {
 export interface AgentConfig extends AgentTools {
   /** As for the model, and `view` for the user. */
   preview?: (calls: AIToolCall[]) => { text: string; view: React.ReactNode; image?: () => Promise<string | null> };
+  /** What a change would look like in the file as it was when the assistant began on the server: `made` is that file. */
+  previewOf?: (made: Uint8Array, calls: AIToolCall[]) => Promise<React.ReactNode>;
+  /** Where the person is in the file, for an assistant on the server. */
+  here?: () => FilePlace;
   /** Label of the switch that turns the pictures on or off. */
   imagesLabel?: string;
 }
@@ -139,7 +143,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
   const closePanel = React.useCallback(() => setPanel(null), []);
   React.useEffect(() => {
     if (!jobs || !collab || !assistant) return;
-    jobs.dock(collab.fileId, { module: assistant.module, title: collab.file.name, collab, config: assistant, seed, next: nextFile, onClose: closePanel });
+    jobs.dock(collab.fileId, { module: assistant.module, title: collab.file.name, collab, config: assistant, seed, next: nextFile, onClose: closePanel, inApp: home.app });
   });
   React.useEffect(() => {
     if (!jobs || !fileId) return;
@@ -159,6 +163,16 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
     window.addEventListener("gs:task-open", take);
     return () => window.removeEventListener("gs:task-open", take);
   }, [jobs, fileId]);
+
+  // A notification about the assistant in this file leads to what it has to say.
+  React.useEffect(() => {
+    const { pathname, search, hash } = window.location;
+    const asked = new URLSearchParams(search);
+    if (!asked.has("assistant")) return;
+    asked.delete("assistant");
+    window.history.replaceState(window.history.state, "", `${pathname}${asked.size ? `?${asked}` : ""}${hash}`);
+    setPanel("ai");
+  }, []);
 
   React.useEffect(() => {
     if (!fileId) return;

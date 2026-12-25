@@ -46,7 +46,7 @@ const chatOf = (s: RunState) => (s.from ? s.from.research : s.file ? null : s.re
 const CHAT = "coalesce(r.view #>> '{from,research}', case when r.view->'file' is null then r.view #>> '{research,id}' end, r.id)";
 const pageOf = (s: RunState) => {
   const chat = chatOf(s);
-  return chat ? `/m/c/${chat}` : s.file ? fileHref(s.file) : s.chat ? "/m" : "/drive";
+  return chat ? `/m/c/${chat}` : s.file ? `${fileHref(s.file)}?assistant=1` : s.chat ? "/m" : "/drive";
 };
 /** What was handed on to files is told of when that is done. */
 const HANDED_ON = "coalesce(jsonb_array_length(view #> '{settled,runs}'), 0) > 0";

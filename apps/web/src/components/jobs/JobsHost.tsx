@@ -4,14 +4,15 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { fileHref, type AIModule, type FileKind } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
-import type { JobSnapshot } from "@gleamsuite/core/agent";
-import { AIPanel, type PanelControls, type Seed } from "@/components/editor/AIPanel";
+import { SERVER_KINDS, type FileRun, type JobSnapshot } from "@gleamsuite/core/agent";
+import { AIPanel, type PanelControls, type Seed, type ServerSide } from "@/components/editor/AIPanel";
 import type { AIConfig, AgentConfig } from "@/components/editor/EditorChrome";
 import { api as request, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import { takeAllHandoffs, type Handoff } from "@/lib/handoff";
 import { ACTIVE, FINISHED, HOLDER, MODULE_OF, NEEDS_YOU, Runner, jobsStore, useTasks, type RunnerInfo, type TaskRow } from "@/lib/jobs";
 import type { AIJobList, AIJobView } from "@gleamsuite/core";
+import { RUN_LOOK, openRunIn } from "@/lib/serverRun";
 import { undoTask } from "./takeBack";
 import { openBackground, type BackgroundAgent } from "./background";
 
@@ -19,7 +20,8 @@ import { openBackground, type BackgroundAgent } from "./background";
  * Keeps every file's assistant alive at the root of the app, so a request goes on while the person opens another
  * file, uploads or reads. Each assistant is drawn into its own element. While its file is open, that element sits in
  * the file's side panel; otherwise it waits out of sight. When the file closes in the middle of a request, the
- * assistant carries on in a background copy of the file. Work handed over from Drive starts there at once.
+ * assistant carries on in a background copy of the file. Work handed over from Drive starts there at once. Where the
+ * server is the assistant, none of that is needed: the panel only shows what goes on there.
  */
 
 /** What a request on the search page is called in the task list, now and up to version 0.8. */
@@ -34,6 +36,8 @@ export interface DockInfo {
   seed: Seed | null;
   next: { name: string; go: () => void; label?: string } | null;
   onClose: () => void;
+  /** Opened from the app on the phone. */
+  inApp: boolean;
 }
 
 interface Session {
@@ -52,6 +56,8 @@ interface Session {
   config: AIConfig;
   seed: DockInfo["seed"];
   restore: { key: number; snapshot: JobSnapshot } | null;
+  /** For kinds of files that the server can work in: there a request goes on by itself, whatever closes here. */
+  server: ServerSide | undefined;
   dropTimer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -78,6 +84,10 @@ interface JobsApi {
   follow: (href: string, live: boolean) => void;
   /** With `show`, the person goes along to the first file and sees its assistant at work. */
   startHandoffs: (list: Handoff[], show?: boolean) => void;
+  /** Work for files' own assistants that the server has begun. */
+  handed: (runs: FileRun[]) => void;
+  /** The assistant is shown with this file when it opens, with the request the server worked on, if there is one. */
+  openWith: (fileId: string, run?: string | null) => void;
   /** The Drive assistant draws its own panel; it reports through a runner of its own. */
   runner: (key: string, info: RunnerInfo, controls: React.RefObject<PanelControls | null>) => Runner;
   release: (key: string) => void;
@@ -119,6 +129,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
   const bump = React.useCallback(() => setVersion((v) => v + 1), []);
   const park = React.useRef<HTMLDivElement>(null);
   const wantOpen = React.useRef(new Set<string>());
+  const wantRun = React.useRef(new Map<string, string>());
   const drive = React.useRef<DriveControls | null>(null);
   const [notifyOn, setNotifyOn] = React.useState(false);
   React.useEffect(() => {
@@ -185,6 +196,8 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
   );
 
   const followRef = React.useRef<JobsApi["follow"]>(() => {});
+  const handoffsRef = React.useRef<JobsApi["startHandoffs"]>(() => {});
+  const handedRef = React.useRef<JobsApi["handed"]>(() => {});
   const resumeRef = React.useRef<JobsApi["resume"]>(async () => {});
   /** A question on Re:Search whose page closed: its text goes back in the box, and the line leaves the task list. */
   const askAgainRef = React.useRef(async (row: TaskRow) => {
@@ -289,6 +302,11 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           const t = maybe();
           return t?.check ? (calls: Parameters<NonNullable<AgentConfig["check"]>>[0]) => t.check!(calls) : undefined;
         },
+        get previewOf() {
+          const t = maybe();
+          return t?.previewOf ? (made: Uint8Array, calls: Parameters<NonNullable<AgentConfig["previewOf"]>>[1]) => t.previewOf!(made, calls) : undefined;
+        },
+        here: () => maybe()?.here?.() ?? {},
         get getImages() {
           const t = maybe();
           return t?.getImages ? () => t.getImages!() : undefined;
@@ -321,7 +339,27 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           return s.dock?.config.applyLabel;
         },
       };
-      s = { key, kind, node, controls, runner, dock: null, slot: null, away, background: null, proxy, config, seed: null, restore: null, dropTimer: null };
+      const server: ServerSide | undefined = !SERVER_KINDS.includes(kind)
+        ? undefined
+        : {
+            folderId: null,
+            get title() {
+              return s.runner.title;
+            },
+            follow: null,
+            shown: () => !!s.slot,
+            effect: () => {},
+            applied: (file) => file && followRef.current(file.translate ? `/docs/${file.id}?translate=1` : hrefOfKind(file.id, file.kind), !!s.slot),
+            handoffs: (list) => handoffsRef.current(list),
+            handed: (runs) => handedRef.current(runs),
+            file: {
+              id: key,
+              here: () => (s.dock ? maybe()?.here?.() : undefined),
+              arrived: async () => (s.dock ?? s.background?.value)?.collab.live.arrived(),
+              inApp: () => !!s.dock?.inApp,
+            },
+          };
+      s = { key, kind, node, controls, runner, dock: null, slot: null, away, background: null, proxy, config, seed: null, restore: null, server, dropTimer: null };
       sessions.current.set(key, s);
       jobsStore.runners.set(key, runner);
       placeNode(s);
@@ -332,6 +370,24 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
   );
 
   /* ---------------- the API the rest of the app uses ---------------- */
+
+  /** Shows what the server works on, or has waiting, in this file: what the task list asked for, or else the latest. */
+  const catchUp = React.useCallback(
+    (s: Session) => {
+      const { server } = s;
+      if (!server || s.runner.busy) return;
+      const wanted = wantRun.current.get(s.key);
+      wantRun.current.delete(s.key);
+      const show = (run: string | null) => {
+        if (!run || s.runner.busy || server.follow === run) return;
+        server.follow = run;
+        bump();
+      };
+      if (wanted) show(wanted);
+      else void openRunIn(s.key).then(show);
+    },
+    [bump],
+  );
 
   const pendingDocks = React.useRef(new Map<string, DockInfo>());
   const host = React.useMemo<JobsApi>(() => {
@@ -368,7 +424,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           s.runner.watched = false;
           placeNode(s);
           // Mid-request, the work moves to the background copy; otherwise the assistant is put away for now.
-          if (s.runner.busy) {
+          if (s.runner.busy && !s.runner.onServer) {
             s.away = true;
             void ensureBackground(s).catch((err) => toast(`The task could not go on in the background: ${errorMessage(err)}`, "error"));
           }
@@ -403,6 +459,8 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         // Lent a place in the side panel, the assistant is on screen.
         s.runner.watched = !!el;
         placeNode(s);
+        window.dispatchEvent(new Event(RUN_LOOK));
+        if (el) catchUp(s);
         jobsStore.changed();
         bump();
       },
@@ -414,6 +472,23 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         toast("The assistant made a new file", "info", { label: "Open", onClick: () => router.push(href) });
       },
       startHandoffs,
+      handed: (runs) => {
+        poke.current();
+        const [first] = runs;
+        if (!first) return;
+        toast(runs.length === 1 ? `Working on “${first.file.name}”` : `Working on ${runs.length} files`, "info", {
+          label: "Open",
+          onClick: () => {
+            wantOpen.current.add(first.file.id);
+            wantRun.current.set(first.file.id, first.run);
+            router.push(hrefOfKind(first.file.id, first.file.kind));
+          },
+        });
+      },
+      openWith: (fileId, run) => {
+        wantOpen.current.add(fileId);
+        if (run) wantRun.current.set(fileId, run);
+      },
       runner: (key, info, controls) => {
         const existing = jobsStore.runners.get(key);
         if (existing) {
@@ -450,7 +525,11 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         drive.current?.hide();
         // A question or changes waiting in another tab, or left by one that is gone, are brought here first, so the
         // file opens on them. The other tab hears that the task moved.
-        if (!row.local && row.resumable && (row.status === "asking" || row.status === "review")) void resumeRef.current(row);
+        if (row.run) {
+          wantRun.current.set(row.fileId, row.run);
+          const s = sessions.current.get(row.fileId);
+          if (s?.slot) catchUp(s);
+        } else if (!row.local && row.resumable && (row.status === "asking" || row.status === "review")) void resumeRef.current(row);
         wantOpen.current.add(row.fileId);
         window.dispatchEvent(new Event("gs:task-open"));
         router.push(row.href);
@@ -556,8 +635,10 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         },
       },
     };
-  }, [bump, create, ensureBackground, notifyOn, placeNode, router, settle, toast]);
+  }, [bump, catchUp, create, ensureBackground, notifyOn, placeNode, router, settle, toast]);
   followRef.current = host.follow;
+  handoffsRef.current = host.startHandoffs;
+  handedRef.current = host.handed;
   resumeRef.current = host.resume;
 
   return (
@@ -578,6 +659,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
             controls={s.controls}
             job={s.runner.job}
             restore={s.restore}
+            server={s.server}
           />,
           s.node,
           s.key,
@@ -614,7 +696,7 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
       // Only a change seen while this page is open is news; the first load just takes stock.
       if (before === undefined || before === row.status || watched.has(row.id)) continue;
       // The app on the phone tells of its chats itself.
-      if (row.module === "drive" && /^\/m(\/|$)/.test(window.location.pathname)) continue;
+      if ((row.module === "drive" || row.run) && /^\/m(\/|$)/.test(window.location.pathname)) continue;
       const search = row.module === "drive" && SEARCH_TITLES.includes(row.title);
       const name = `“${search ? (row.request.length > 60 ? `${row.request.slice(0, 60).trimEnd()}…` : row.request) : row.title}”`;
       if (row.status === "asking" || row.status === "review") {
@@ -658,10 +740,12 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
  * waits on the person. Its own component, so the editor is not redrawn as the task runs.
  */
 export function AssistantBadge({ fileId }: { fileId: string | undefined }) {
-  useTasks();
+  const { rows } = useTasks();
   const status = fileId ? jobsStore.runners.get(fileId)?.status : undefined;
-  if (!status) return null;
-  const needs = !status.running && (!!status.ask || status.staged > 0);
-  if (!status.running && !needs) return null;
+  // Its panel has not been opened here, but the server may be at work in the file.
+  const row = status ? undefined : rows.find((r) => r.run && r.fileId === fileId && (NEEDS_YOU.includes(r.status) || r.status === "running" || r.status === "queued"));
+  const running = status ? status.running : !!row && !NEEDS_YOU.includes(row.status);
+  const needs = status ? !running && (!!status.ask || status.staged > 0) : !!row && !running;
+  if (!running && !needs) return null;
   return <span aria-hidden className={cn("absolute right-1 top-1 size-2 rounded-full ring-2 ring-surface", needs ? "bg-amber-500" : "bg-accent gs-pulse")} />;
 }

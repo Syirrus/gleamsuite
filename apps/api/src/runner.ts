@@ -1328,6 +1328,17 @@ export class Runner {
     return row?.open ? row.id : null;
   }
 
+  /** What a chat handed to the assistants of files and is not over yet, with the number of the question it came from. */
+  async handedIn(userId: string, research: string): Promise<{ at: number; run: FileRun }[]> {
+    const rows = await db.query<{ at: number; run: string; job: string; file: FileRun["file"] }>(
+      `select coalesce(jsonb_array_length(p.view->'turns'), 0) as at, r.id as run, r.job_id as job, r.view->'file' as file
+       from ai_runs r join ai_runs p on p.id = r.view #>> '{from,run}' and p.user_id = r.user_id
+       where r.user_id = $1 and r.view #>> '{from,research}' = $2 and r.view->>'next' is null and (r.phase <> 'ended' or r.view->>'status' in ('asking', 'review')) order by r.created_at`,
+      [userId, research],
+    );
+    return rows.map(({ at, run, job, file: { id, kind, name } }) => ({ at, run: { run, job, file: { id, kind, name } } }));
+  }
+
   /** Changes what there is to see of a run that ended. False when it was not one any more. */
   private async mark(runId: string, next: Partial<RunState>): Promise<boolean> {
     const rows = await db.query("update ai_runs set view = view || $2::jsonb, n = greatest(n + 1, $3), updated_at = now() where id = $1 and phase = 'ended' returning id", [runId, clean(next), Date.now()]);

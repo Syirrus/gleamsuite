@@ -3,6 +3,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { ArrowDown, BookOpen, ChevronDown, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
 import { RESEARCH_TITLE, greeting } from "@gleamsuite/core";
+import type { FileRun } from "@gleamsuite/core/agent";
 import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
@@ -172,7 +173,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     if (stage) check?.();
   }, [stage, check]);
 
-  // Work for a new file's own assistant runs in the open app for now: the first screen that sees it starts it.
+  // Work for a kind of file that the server cannot work in runs in the open app: the first screen that sees it starts it.
   const handing = React.useRef<string | null>(null);
   const waits = !working(run) && !!run?.settled?.handoffs.length ? run.id : null;
   React.useEffect(() => {
@@ -276,7 +277,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       <article key={n} ref={last ? newest : undefined} className="app-turn">
         <div>
           <Exchange
-            chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} files={chat.went.get(n) ?? NONE} last={last}
+            chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} handed={chat.handed.get(n) ?? NOBODY} files={chat.went.get(n) ?? NONE} last={last}
             onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setChecking} end={last ? end : null}
           />
         </div>
@@ -464,3 +465,4 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   );
 }
 const NONE: Attached[] = [];
+const NOBODY: FileRun[] = [];

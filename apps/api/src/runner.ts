@@ -1,27 +1,31 @@
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import {
-  JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, TEXT_SIDE, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
-  type FileRead, type MapAsk, type MapView, type User,
+  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, TEXT_SIDE, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
+  type FileKind, type FileRead, type MapAsk, type MapView, type User,
 } from "@gleamsuite/core";
 import {
   EMPTY_VIEW, diff, driveTools, findPlace, headline, leftSomething, madeBy, mustWait, newKey, nowFirst, phaseOf, researchByName, runDriveOps, runLoop, scanUnfinished, setWallpaperFrom, stepReader, tellDriveChanges,
   turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunEvent, type RunRecord, type RunRequest, type RunState,
   type RunView, type RunWord, type Turn,
 } from "@gleamsuite/core/agent";
-import type { Handoff } from "@gleamsuite/core/agent";
+import { ChangeKeeper, SERVER_KINDS, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile } from "@gleamsuite/core/agent";
+import { requireAccess, type FileRow } from "./access";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
 import { docStateFromMarkdown } from "./docState";
+import { MODULE_OF, openFileWork, type FileWork, type OpenFile } from "./fileWork";
 import { SERVER_HOLDER, addOutcome, jobLimits, runAdmission } from "./jobs";
 import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
+import { fileResearch } from "./research";
 import { modelContextTokens, runAgentStep } from "./routes/ai";
+import { BEFORE_ASSISTANT, documentNow, mergeEdit } from "./rooms";
 import { HttpError, id } from "./util";
 import { config } from "./config";
 import { tellAsking, tellSoon } from "./tell";
 
 /*
- * Requests to the assistant that this server works on itself, in Drive and Re:Search. The loop is the one the browser
+ * Requests to the assistant that this server works on itself: in Drive, on Re:Search and inside files. The loop is the one the browser
  * uses (packages/core/src/agent); here it gets the server's own API to work with, as the person who asked, and what
  * it shows is saved and passed on to whoever is watching. Nobody has to be. A run is saved before each step of the
  * model, so after a restart it goes on from there; what it changes is written down before and after each change.
@@ -71,7 +75,17 @@ interface Extra {
 }
 
 /** How far approved changes have been made, and whether the task knows of them. */
-type Log = OpLog & { told?: true };
+type Log = OpLog & {
+  told?: true;
+  /** In a file: the change to the document itself, worked out and written down before it is made. */
+  edit?: { epoch: number; version: string; update: string };
+  /** The files made from this one, each under an id that was chosen before. */
+  made?: (MadeFile | { id: string })[];
+};
+
+const REPLACED = "This file was taken back to an earlier version since, so these changes do not fit it any more. Ask again, and the assistant works from the file as it is now.";
+/** What this server says to a request it cannot take, once it is on its way. */
+class Unfit extends Error {}
 
 type Why = "stop" | "lost" | "leave" | "long";
 
@@ -83,6 +97,13 @@ class Refused extends Error {
   ) {
     super(message);
   }
+}
+
+/** A file that this person may change, and that is not in the trash. */
+async function editable(ctx: Ctx, fileId: string) {
+  const access = await requireAccess(ctx, fileId, "editor");
+  if (access.file.trashed_at) throw new HttpError(404, "This file is in the trash");
+  return access;
 }
 
 const clean = <T,>(value: T): string => JSON.stringify(value).replaceAll("\\u0000", "");
@@ -127,6 +148,9 @@ class Run {
   /** Milliseconds it had worked before this server had it; all of it, once it ended. */
   private before: number;
   private making: Promise<string | null> | null = null;
+  /** In a file: the copy of it that is worked on, and the log of what was changed in it. */
+  private copy: Promise<FileWork> | null = null;
+  private changes: ChangeKeeper | null = null;
   private keepOff = false;
   /** Resolves when nothing is left to do here. */
   readonly over: Promise<void>;
@@ -157,6 +181,8 @@ class Run {
       if (this.telling) clearTimeout(this.telling);
       if (this.reporting) clearTimeout(this.reporting);
       this.identity.end();
+      this.runner.pictures.delete(this.id);
+      void this.copy?.then((w) => w.close(), () => {});
     });
   }
 
@@ -420,11 +446,64 @@ class Run {
     });
   }
 
+  /** The tools for what it works on: Drive as it was when the run began, or its copy of the file. */
+  private async toolbox(): Promise<AgentTools> {
+    if (!this.request.file) return { ...this.tools(this.state.tree!), apply: () => {} };
+    const { tools } = await this.fileWork();
+    const pictures = this.runner.pictures.get(this.id);
+    return { ...tools, ...(pictures ? { getImages: async () => pictures } : {}) };
+  }
+
+  /** The file as it is now, if the person may still change it. */
+  private async fileNow(): Promise<{ file: FileRow; own: boolean }> {
+    const { file, role } = await editable(await this.person(), this.request.file!.id);
+    return { file, own: role === "owner" };
+  }
+
+  /** Takes the document as it is now. What the assistant proposes counts by it, so it stays until that is decided on. */
+  private async copyFile(): Promise<void> {
+    const { file } = await this.fileNow();
+    const { state, epoch } = await documentNow(file.id);
+    await db.query(
+      `insert into ai_run_files (run_id, file_id, epoch, state) select id, $3, $4, $5 from ai_runs where id = $1 and holder = $2
+       on conflict (run_id) do update set epoch = excluded.epoch, state = excluded.state`,
+      [this.id, this.runner.holder, file.id, epoch, state],
+    );
+  }
+  private async baseEpoch(): Promise<number | null> {
+    const [row] = await db.query<{ epoch: number }>("select epoch from ai_run_files where run_id = $1", [this.id]);
+    return row?.epoch ?? null;
+  }
+  private fileWork(): Promise<FileWork> {
+    return (this.copy ??= (async () => {
+      const [base] = await db.query<{ state: Uint8Array }>("select state from ai_run_files where run_id = $1", [this.id]);
+      if (!base) throw new Unfit("What the assistant went by in this file is not there any more. Ask again.");
+      const { file, own } = await this.fileNow();
+      const open: OpenFile = { id: file.id, kind: file.kind, name: file.name, parentId: own ? file.parent_id : null };
+      return openFileWork(open, new Uint8Array(base.state), { api: this.api, drawings: this.drawings(file.id), here: this.request.file!.here });
+    })());
+  }
+  private changeLog = (fileId: string): ChangeKeeper => (this.changes ??= new ChangeKeeper(this.api, fileId));
+
+  private drawings(fileId: string): DrawingStore {
+    return {
+      save: async (svg) => (JSON.parse((await this.call(`/files/${fileId}/media`, { method: "POST", body: Buffer.from(svg), headers: { "content-type": "image/svg+xml" } })).body.toString("utf8")) as { url: string }).url,
+      load: async (src) => {
+        const inside = /^data:image\/svg\+xml(;[^,]*)?,(.*)$/s.exec(src);
+        if (inside) return /;base64/i.test(inside[1] ?? "") ? Buffer.from(inside[2]!, "base64").toString("utf8") : decodeURIComponent(inside[2]!);
+        const path = /^\/api(\/files\/[\w-]+\/media\/[\w-]+)$/.exec(src)?.[1];
+        if (!path) return null;
+        const { body, type } = await this.call(path);
+        return /svg/i.test(type) ? body.toString("utf8") : null;
+      },
+    };
+  }
+
   /** The research this conversation is kept in, made at its first question. Null when nothing is kept. */
   private ensure(ask: string): Promise<string | null> {
     if (this.state.research) return Promise.resolve(this.state.research.id);
     if (!this.request.keep || this.keepOff) return Promise.resolve(null);
-    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.chat && !this.request.page ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
+    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.file ? { fileId: this.request.file.id } : this.request.chat && !this.request.page ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
       async (r) => {
         this.set({ research: r });
         // Written down at once, so that after a break the same one is gone on with.
@@ -445,6 +524,8 @@ class Run {
     const { turn } = this.state;
     // In Drive's own panel a question becomes research only once something was looked up for it, as in the browser.
     if (!turn || !this.request.keep || !(this.request.page || this.request.chat || this.state.research)) return;
+    // What the assistant of a file looks up is kept with the file, and nothing else that is said there.
+    if (this.request.file && !(turn.from?.length || turn.seen?.length || turn.sources?.length)) return;
     const { key, ...rest } = turn;
     for (let tries = 0; ; tries++) {
       const research = await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction);
@@ -475,11 +556,12 @@ class Run {
       if (this.phase === "apply") await this.apply();
       if (this.phase !== "ended") return;
       // Someone who is away hears of it, unless the next message goes on from here.
-      const goesOn = this.goesOn;
+      // Work that went on to files is told of when that is done.
+      const goesOn = this.goesOn || !!this.state.settled?.runs?.length;
       if (!goesOn) tellSoon(this.runner.app, this.id);
       await this.offerNext();
       await this.goOn();
-      if (goesOn && !this.state.next) tellSoon(this.runner.app, this.id);
+      if (goesOn && !this.state.next && !this.state.settled?.runs?.length) tellSoon(this.runner.app, this.id);
     } catch (err) {
       if (this.why === "lost" || this.why === "leave") return;
       this.runner.app.log.error(err, "a run of the assistant broke off");
@@ -512,9 +594,11 @@ class Run {
       // On Re:Search the conversation is there from its first moment, so a page that is opened again finds this run by it.
       if (q.page || q.chat) void this.ensure(q.turns[0]?.ask ?? q.instruction);
       await this.lookUpRefs();
-      const tree = this.state.tree ?? (await this.api<DriveTree>(`/drive/tree${q.folderId ? `?folder=${encodeURIComponent(q.folderId)}` : ""}`));
-      this.set({ tree });
-      await runLoop(this.host(tree), this.input(), this.record, this.abort.signal, from ?? undefined);
+      if (!q.file && !this.state.tree) this.set({ tree: await this.api<DriveTree>(`/drive/tree${q.folderId ? `?folder=${encodeURIComponent(q.folderId)}` : ""}`) });
+      if (q.file && !from) await this.copyFile();
+      const tools = await this.toolbox();
+      if (q.file) this.set({ file: { ...this.state.file!, basis: tools.basis?.() ?? "" } });
+      await runLoop(this.host(tools), this.input(), this.record, this.abort.signal, from ?? undefined);
       this.abort.signal.throwIfAborted();
     } catch (err) {
       this.abortIfGone();
@@ -522,7 +606,7 @@ class Run {
       else {
         how = "failed";
         const words = this.why === "long" ? "This took longer than a request may, so it was stopped. What it had until then is kept." : messageOf(err);
-        if (!(err instanceof Refused) && !this.why && (err instanceof ZodError || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
+        if (!(err instanceof Refused || err instanceof Unfit) && !this.why && (err instanceof ZodError || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
         this.show("notices", (n) => [...n, { kind: "error", text: words }]);
       }
     } finally {
@@ -535,8 +619,8 @@ class Run {
   private input() {
     const q = this.request;
     return {
-      module: "drive" as const, fileId: "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
-      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: false, allowed: this.allowed, handed: q.handed,
+      module: (this.state.file && MODULE_OF[this.state.file.kind]) || ("drive" as const), fileId: q.file?.id ?? "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
+      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.allowed, handed: q.handed,
     };
   }
   private get allowed(): Set<string> {
@@ -551,13 +635,13 @@ class Run {
     return set;
   }
 
-  private host(tree: DriveTree): AgentHost {
+  private host(tools: AgentTools): AgentHost {
     const research = () => this.state.research;
     const books = () => this.state.brought;
     const q = this.request;
     const change = (fn: (list: Brought[]) => Brought[]) => this.set({ brought: fn(this.state.brought) });
     return {
-      tools: { ...this.tools(tree), apply: () => {} },
+      tools: { ...tools, apply: () => {} },
       api: this.api,
       step: async (body, { signal, ...watch }) => {
         const reader = stepReader(watch);
@@ -590,7 +674,7 @@ class Run {
             get title() {
               return research()?.title ?? null;
             },
-            fileId: null,
+            fileId: q.file?.id ?? null,
             ensure: (ask) => this.ensure(q.turns[0]?.ask ?? ask),
             read: (ids) => ids.forEach((f) => this.reading.add(f)),
           }
@@ -615,7 +699,10 @@ class Run {
         },
       },
       person: q.person,
-      tellChanges: (o) => tellDriveChanges(this.api, o),
+      tellChanges: async (o) => {
+        const of = tools.changes?.() ?? "drive";
+        return of === "drive" ? tellDriveChanges(this.api, o) : tellFileChanges(this.changeLog(of.fileId), of, o);
+      },
       picture: async (fileId, side, most) => shrinkPicture(await this.picture(fileId), side, most),
       mayISearch: async (held, signal) => {
         this.set({ held });
@@ -667,8 +754,7 @@ class Run {
   /** The work is done, stopped or failed: what came of it, as the conversation keeps it. */
   private async ending(how: "done" | "stopped" | "failed"): Promise<void> {
     const { record, request: q } = this;
-    const { tree } = this.state;
-    const tools = tree ? this.tools(tree) : undefined;
+    const tools = await this.toolbox().catch(() => undefined);
     if (how === "done") {
       const changed = wordingChanged(q.instruction, record, q.handed);
       if (changed !== null) this.show("notices", (n) => [...n, { kind: "warn", text: `Check the wording: what you put in quotation marks (“${changed.slice(0, 60)}${changed.length > 60 ? "…" : ""}”) is not in the proposed changes word for word.` }]);
@@ -680,7 +766,7 @@ class Run {
     // In a chat the question stays even when nothing came of it, to be asked again.
     const turn: Turn | null = leftSomething(record) || q.chat
       ? turnOf(record, {
-          key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || !!this.state.research, done: how === "done",
+          key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || (!q.file && !!this.state.research), done: how === "done",
           attached: this.state.refs.length > 0, outline: tools?.getInput().context,
         })
       : null;
@@ -696,7 +782,20 @@ class Run {
   /** Whether approved or harmless changes go in without asking: only what the person set, and never what a person has to see. */
   private get goesIn(): boolean {
     const q = this.request;
+    // Work for the assistants of files that are there already changes nothing yet: what they propose waits for the person.
+    if (this.extra?.how === "done" && this.handsOnOnly) return true;
     return this.extra?.how === "done" && this.record.proposed.length > 0 && (q.autoApply || q.handed === "apply") && !this.state.waits && wordingChanged(q.instruction, this.record, q.handed) === null;
+  }
+
+  private get handsOnOnly(): boolean {
+    const { tree, staged } = this.state;
+    if (!tree || !staged.length || staged.some((s) => s.call.name !== CONTINUE_IN_FILE_TOOL)) return false;
+    try {
+      const plan = this.tools(tree).plan(staged.map((s) => s.call));
+      return !plan.ops.length && plan.handoffs.length > 0 && plan.handoffs.every((h) => SERVER_KINDS.includes(h.kind as FileKind));
+    } catch {
+      return false;
+    }
   }
 
   /** Saves the answer. Done again after a break, it changes nothing. */
@@ -713,6 +812,7 @@ class Run {
 
   /** Makes the approved changes. Every step is written down before and after, so none is done twice. */
   private async apply(): Promise<void> {
+    if (this.request.file) return this.applyInFile();
     const { tree, staged } = this.state;
     if (!tree || !staged.length) return void (await this.keep({ phase: "ended", status: "done" }));
     const plan = this.tools(tree).plan(staged.map((s) => s.call));
@@ -727,7 +827,7 @@ class Run {
           this.abortIfGone();
         },
       });
-      const { file, handoffs } = madeBy(plan, real);
+      const { file, handoffs: handed } = madeBy(plan, real);
       const did = staged.map((s) => s.summary);
       if (!this.log.told) {
         // The task hears of it in the same moment as it is noted that it did, so a break in between changes nothing.
@@ -740,10 +840,11 @@ class Run {
       }
       // What was made and the research it comes from lead to each other.
       const madeFrom = [...new Set([...(this.state.research ? [this.state.research.id] : []), ...this.state.brought.map((b) => b.id)])];
-      for (const [fileId, written] of [...(file ? [[file.id, true] as const] : []), ...handoffs.map((h) => [h.id, false] as const)]) {
+      for (const [fileId, written] of [...(file ? [[file.id, true] as const] : []), ...handed.map((h) => [h.id, false] as const)]) {
         for (const r of madeFrom) await this.api(`/research/${r}/made`, { body: { fileId, written } }).catch(() => {});
       }
-      this.set({ staged: [], waits: null, settled: { kind: "applied", items: did, file, handoffs }, ...(this.state.turn ? { turn: { ...this.state.turn, outcome: "applied" } } : {}) });
+      const on = await this.handOn(handed);
+      this.set({ staged: [], waits: null, settled: { kind: "applied", items: did, file, ...on }, ...(this.state.turn ? { turn: { ...this.state.turn, outcome: "applied" } } : {}) });
       this.log = null;
       await this.saveTurn();
       await this.keep({ phase: "ended", status: "done" });
@@ -753,6 +854,100 @@ class Run {
       this.show("notices", (n) => [...n, { kind: "error", text: `Could not apply the changes: ${messageOf(err)}${made ? ` ${made} of ${plan.ops.length} steps were made; applying again goes on from there.` : ""}` }]);
       await this.keep({ phase: "ended", status: "review" });
     }
+  }
+
+  /**
+   * Makes the approved changes in the file. The change to the document is worked out on the copy the request went by, with
+   * all that was changed since, and written down; then it is made. Made a second time it changes nothing.
+   */
+  private async applyInFile(): Promise<void> {
+    const { staged } = this.state;
+    if (!staged.length) return void (await this.keep({ phase: "ended", status: "done" }));
+    const calls = staged.map((s) => s.call);
+    const [own, others] = [calls.filter((c) => !isFileStep(c)), calls.filter(isFileStep)];
+    const did = staged.map((s) => s.summary);
+    this.log ??= { next: 0, real: {}, undo: [] };
+    const write = async (more: Partial<Log>) => {
+      this.log = { ...this.log!, ...more };
+      const rows = await db.query("update ai_runs set log = $3::jsonb, beat_at = now(), updated_at = now() where id = $1 and holder = $2 returning id", [this.id, this.runner.holder, clean(this.log)]);
+      if (!rows.length) this.leave("lost");
+      this.abortIfGone();
+    };
+    try {
+      const { file } = await this.fileNow();
+      const work = await this.fileWork();
+      if (own.length && !this.log.undo.length) {
+        let shapes: Pick<Awaited<ReturnType<FileWork["workOut"]>>, "before" | "after"> | null = null;
+        if (!this.log.edit) {
+          const now = await documentNow(file.id);
+          if (now.epoch !== (await this.baseEpoch())) throw new Unfit(REPLACED);
+          const { update, ...rest } = await work.workOut(now.state, own);
+          shapes = rest;
+          await write({ edit: { epoch: now.epoch, version: id(), update: Buffer.from(update).toString("base64") } });
+        }
+        const edit = this.log.edit!;
+        const line = jobRequestLine(this.request.instruction);
+        if (!(await mergeEdit(file.id, this.userId, { epoch: edit.epoch, version: edit.version, update: Buffer.from(edit.update, "base64"), label: `${BEFORE_ASSISTANT}${line ? `: ${line.slice(0, 120)}` : "'s changes"}` }))) {
+          await write({ edit: undefined });
+          throw new Unfit(REPLACED);
+        }
+        await write({ undo: [{ op: "revert", id: file.id, version: edit.version }], next: 1 });
+        if (shapes?.before && shapes.after) {
+          const log = this.changeLog(file.id);
+          void log.look(shapes.before);
+          await log.look(shapes.after, { ask: this.request.instruction, did });
+        }
+      }
+      const steps = work.tools.otherSteps(others);
+      for (const [i, step] of steps.entries()) {
+        const there = this.log.made?.[i];
+        if (there && "name" in there) continue;
+        const wanted = there?.id ?? id();
+        const before = this.log.made?.slice(0, i) ?? [];
+        if (!there) await write({ made: [...before, { id: wanted }] });
+        const made = await step.run(wanted);
+        await write({ made: [...before, made], undo: [{ op: "trash", id: made.id }, ...this.log.undo] });
+      }
+      const made = (this.log.made ?? []).filter((m): m is MadeFile => "name" in m);
+      const [one] = made;
+      const opens = made.length === 1 && !one!.text ? { id: one!.id, kind: one!.kind, name: one!.name, ...(one!.translate ? { translate: true as const } : {}) } : null;
+      if (!this.log.told) {
+        const log: Log = { ...this.log, told: true };
+        await db.tx(async (query) => {
+          const rows = await query("update ai_runs set log = $3::jsonb where id = $1 and holder = $2 returning id", [this.id, this.runner.holder, clean(log)]);
+          if (rows.length) await addOutcome(query, this.jobId, { did, file: opens, steps: log.undo });
+        });
+        this.log = log;
+      }
+      const on = await this.handOn(made.filter((m) => m.text));
+      this.set({ staged: [], waits: null, settled: { kind: "applied", items: did, file: opens, ...on }, ...(this.state.turn ? { turn: { ...this.state.turn, outcome: "applied" } } : {}) });
+      this.log = null;
+      await this.saveTurn();
+      await this.keep({ phase: "ended", status: "done" });
+    } catch (err) {
+      this.abortIfGone();
+      const some = this.log?.undo.length ? " What was made until then stays; applying again goes on from there." : "";
+      this.show("notices", (n) => [...n, { kind: "error", text: `Could not apply the changes: ${messageOf(err)}${some}` }]);
+      await this.keep({ phase: "ended", status: "review" });
+    }
+  }
+
+  /** Work for the assistants of other files: begun here where this server can be that assistant. The rest waits for a browser. */
+  private async handOn(list: Handoff[]): Promise<{ handoffs: Handoff[]; runs?: FileRun[] }> {
+    const { request: q } = this;
+    const handoffs: Handoff[] = [];
+    const runs: FileRun[] = [];
+    for (const { id: fileId, kind, name, text } of list) {
+      const made = !SERVER_KINDS.includes(kind) ? null : await this.runner.ask(this.userId, this.links, {
+        key: `h:${this.id}:${fileId}`.slice(0, 64), folderId: null, file: { id: fileId }, from: { run: q.from?.run ?? this.id, research: q.from ? q.from.research : (this.state.research?.id ?? null) },
+        title: name, page: false, quick: false, instruction: text, answering: null, turns: [], used: 0, refs: [], alsoScans: [], web: q.web, webChoice: q.webChoice, discover: q.discover, depth: q.depth, verdicts: [], allowed: [],
+        // Whatever the person set, they look at what is done in a file before it is.
+        handed: "review", autoApply: false, research: null, keep: q.keep, brought: [], person: q.person,
+      }).catch((err: unknown) => (this.runner.app.log.warn({ err }, "work for a file could not be begun"), null));
+      if (made) runs.push({ run: made.id, job: made.job, file: { id: fileId, kind, name } });
+      else handoffs.push({ id: fileId, kind, name, text });
+    }
+    return { handoffs, ...(runs.length ? { runs } : {}) };
   }
 
   /** What could be asked next, once the answer is there. */
@@ -800,6 +995,8 @@ export class Runner {
   private closed = false;
   /** Open connections of people who watch: how to end one, and how to have it look at its run again. */
   readonly guests = new Set<{ runId: string; end: () => void; look: () => void }>();
+  /** Pictures that came with a request, by its run. Only ever in memory: after a restart it goes on without. */
+  readonly pictures = new Map<string, string[]>();
   patience = PATIENCE_MS;
   longest = LONGEST_MS;
 
@@ -888,8 +1085,8 @@ export class Runner {
   }
 
   /** Writes a request down and starts on it. The same key again gives the run there is. */
-  async ask(userId: string, linkIds: string[], asked: RunRequest): Promise<{ id: string; job: string }> {
-    let q = asked;
+  async ask(userId: string, linkIds: string[], { pictures, ...asked }: RunRequest): Promise<{ id: string; job: string }> {
+    let q: RunRequest = asked;
     const same = () => db.query<{ id: string; job_id: string }>("select id, job_id from ai_runs where user_id = $1 and client_key = $2", [userId, q.key]);
     const [there] = await same();
     if (there) return { id: there.id, job: there.job_id };
@@ -902,7 +1099,9 @@ export class Runner {
     if (q.previous) {
       await db.query("update ai_jobs set status = 'done', updated_at = now() where status = 'review' and id <> $3 and id = (select job_id from ai_runs where id = $1 and user_id = $2 and phase = 'ended')", [q.previous, userId, q.continue ?? ""]);
     }
-    if (q.chat) q = await this.inPlace(userId, q);
+    if (q.chat && !q.file) q = await this.inPlace(userId, q);
+    const file = q.file && (await this.fileFor(userId, linkIds, q.file.id));
+    if (file) q = { ...q, folderId: null, page: false, quick: false, chat: undefined, title: file.name, ...(await this.researchOf(userId, file.id, q)) };
     const runId = id();
     const reserve = Math.max(JOB_MIN_RESERVE, Math.round(q.used));
     const made = await db.tx(async (query) => {
@@ -917,13 +1116,13 @@ export class Runner {
       }
       if (!jobId) {
         jobId = id();
-        await query("insert into ai_jobs (id, user_id, module, file_id, title, request, status, context, holder) values ($1,$2,'drive',$3,$4,$5,'queued',$6,$7)", [
-          jobId, userId, q.folderId, q.title.trim().slice(0, 300) || "My Drive", jobRequestLine(q.instruction) || "A request", reserve, this.holder,
+        await query("insert into ai_jobs (id, user_id, module, file_id, title, request, status, context, holder) values ($1,$2,$8,$3,$4,$5,'queued',$6,$7)", [
+          jobId, userId, file?.id ?? q.folderId, q.title.trim().slice(0, 300) || "My Drive", jobRequestLine(q.instruction) || "A request", reserve, this.holder, (file && MODULE_OF[file.kind]) || "drive",
         ]);
       }
       const view: RunState = {
         ...EMPTY_VIEW, id: runId, job: jobId, status: "queued", seconds: 0, next: null, title: q.title, asked: { text: q.instruction, answering: q.answering }, turns: q.turns, turn: null, ended: null, waits: null, tree: null,
-        folderId: q.folderId, refs: q.refs, allowed: q.allowed, page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
+        folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
         brought: q.brought, held: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
       };
       if (q.research) {
@@ -947,6 +1146,7 @@ export class Runner {
       const [row] = await same();
       return { id: row!.id, job: row!.job_id };
     }
+    if (pictures?.length && file) this.pictures.set(made.id, pictures);
     this.start(made);
     // Whoever still looks at the request before it goes along to this one, on every device.
     if (q.previous) {
@@ -954,6 +1154,23 @@ export class Runner {
       if (old) await this.mark(q.previous, { next: made.id, queue: [], ...(old.staged ? { staged: [], waits: null, status: "done" as const } : {}) });
     }
     return { id: made.id, job: made.job_id };
+  }
+
+  /** The file a request is about, if this person may have it changed and this server can. */
+  private async fileFor(userId: string, linkIds: string[], fileId: string): Promise<FileRow> {
+    const [row] = await db.query("select * from users where id = $1 and disabled_at is null", [userId]);
+    if (!row) throw new HttpError(401, "This account is switched off");
+    const { file } = await editable({ user: await toUser(row), linkIds, run: true }, fileId);
+    if (!SERVER_KINDS.includes(file.kind)) throw new HttpError(400, "The assistant does not work on this kind of file on the server");
+    return file;
+  }
+
+  /** What was looked up for this file before, and research that goes with it. A browser that asks has told it already. */
+  private async researchOf(userId: string, fileId: string, q: RunRequest): Promise<Pick<RunRequest, "research" | "brought">> {
+    if (q.research || !q.keep) return { research: q.research, brought: q.brought };
+    const all = await fileResearch(userId, fileId);
+    const more = q.from && !q.brought.length ? all.filter((r) => !r.own).slice(-MAX_BROUGHT).map((r): Brought => ({ id: r.id, title: r.title, sources: r.sources, fresh: !r.written })) : q.brought;
+    return { research: all.find((r) => r.own)?.id ?? null, brought: more };
   }
 
   /**
@@ -1051,6 +1268,7 @@ export class Runner {
       return;
     }
     const { staged, turn, research } = row.view;
+    await db.query("delete from ai_run_files where run_id = $1", [runId]);
     const settled: RunState["settled"] = { kind: "discarded", items: staged.map((s) => s.summary), file: null, handoffs: [] };
     if (!(await this.mark(runId, { staged: [], waits: null, settled, status: "done", ...(turn ? { turn: { ...turn, outcome: "discarded" } } : {}) }))) return;
     // Part of the changes may have been made before something went wrong: what takes them back stays with the task.
@@ -1090,11 +1308,24 @@ export class Runner {
   /** The request in a conversation that is still worked on, or waits for the person. */
   async openIn(userId: string, research: string): Promise<string | null> {
     const [row] = await db.query<{ id: string }>(
-      `select id from ai_runs where user_id = $1 and view #>> '{research,id}' = $2 and view->>'next' is null and (phase <> 'ended' or view->>'status' in ('asking', 'review'))
+      `select id from ai_runs where user_id = $1 and view #>> '{research,id}' = $2 and view->'file' is null and view->>'next' is null and (phase <> 'ended' or view->>'status' in ('asking', 'review'))
        order by created_at desc limit 1`,
       [userId, research],
     );
     return row?.id ?? null;
+  }
+
+  /**
+   * The request in a file that is still worked on or waits for the person, or whose end they have not seen yet. A new
+   * one of theirs elsewhere comes first.
+   */
+  async openInFile(userId: string, fileId: string): Promise<string | null> {
+    const [row] = await db.query<{ id: string; open: boolean }>(
+      `select id, phase <> 'ended' or view->>'status' in ('asking', 'review') or looked_at is null as open
+       from ai_runs where user_id = $1 and view #>> '{file,id}' = $2 and view->>'next' is null order by created_at desc limit 1`,
+      [userId, fileId],
+    );
+    return row?.open ? row.id : null;
   }
 
   /** Changes what there is to see of a run that ended. False when it was not one any more. */

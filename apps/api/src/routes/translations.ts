@@ -34,9 +34,13 @@ export async function translationRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
     const { id: fileId } = req.params as { id: string };
-    const body = z.object({ language: z.string().trim().min(2).max(40), blocks }).parse(req.body);
+    const body = z.object({ language: z.string().trim().min(2).max(40), blocks, id: z.string().regex(/^[\w-]{16,64}$/).optional() }).parse(req.body);
     const { file } = await requireAccess(ctx, fileId, "viewer");
     if (file.kind !== "doc") throw new HttpError(400, "Only documents can be translated this way");
+    // A run of the server's that was cut short finds the copy it made.
+    const wanted = ctx.run ? body.id : undefined;
+    const [there] = wanted ? await db.query<{ id: string; name: string }>("select f.id, f.name from files f join translations t on t.file_id = f.id where f.id = $1 and f.owner_id = $2", [wanted, user.id]) : [];
+    if (there) return there;
     const own = (await db.query<Row>("select * from translations where file_id = $1", [fileId]))[0];
     if (own?.source_id) {
       // Named only for someone who can open the original.
@@ -49,24 +53,16 @@ export async function translationRoutes(app: FastifyInstance) {
       [fileId, body.language, user.id],
     );
     if (existing[0]) throw new HttpError(409, `You already have a ${body.language} translation of this document. Open it from the Languages menu.`);
-    const copyId = id();
+    const copyId = wanted ?? id();
+    const name = `${file.name} (${body.language})`.slice(0, 255);
     const parentId = file.owner_id === user.id ? file.parent_id : null;
-    await db.query("insert into files (id, owner_id, parent_id, name, kind, size) values ($1,$2,$3,$4,'doc',$5)", [
-      copyId,
-      user.id,
-      parentId,
-      `${file.name} (${body.language})`.slice(0, 255),
-      file.size,
-    ]);
     const state = await currentState(fileId);
-    if (state) await db.query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, state]);
-    await db.query("insert into translations (file_id, source_id, language, source_blocks) values ($1,$2,$3,$4::jsonb)", [
-      copyId,
-      fileId,
-      body.language,
-      JSON.stringify(body.blocks),
-    ]);
-    return { id: copyId };
+    await db.tx(async (query) => {
+      await query("insert into files (id, owner_id, parent_id, name, kind, size) values ($1,$2,$3,$4,'doc',$5)", [copyId, user.id, parentId, name, file.size]);
+      if (state) await query("insert into ydocs (file_id, state) values ($1, $2)", [copyId, state]);
+      await query("insert into translations (file_id, source_id, language, source_blocks) values ($1,$2,$3,$4::jsonb)", [copyId, fileId, body.language, JSON.stringify(body.blocks)]);
+    });
+    return { id: copyId, name };
   });
 
   /** What a document is a translation of, and the other languages it exists in. Empty for documents with no translations. */

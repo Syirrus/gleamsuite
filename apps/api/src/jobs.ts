@@ -161,6 +161,7 @@ export async function sweepJobs(): Promise<void> {
   );
   // What a run went by goes with it; what there is to see of it stays as long as the task.
   await db.query("update ai_runs set snapshot = null, extra = null where snapshot is not null and phase = 'ended' and updated_at < now() - interval '24 hours'");
+  await db.query("delete from ai_run_files f using ai_runs r where r.id = f.run_id and r.phase = 'ended' and coalesce(jsonb_array_length(r.view->'staged'), 0) = 0");
   await db.query("update ai_jobs set state = null where state is not null and status in ('done', 'failed', 'stopped') and updated_at < now() - interval '24 hours'");
 }
 

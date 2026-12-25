@@ -27,9 +27,20 @@ const turn = z.looseObject({
 
 const verdict = z.union([z.enum(["right", "wrong"]), z.looseObject({})]);
 
+const cellNumber = z.number().int().min(0).max(10_000);
+
 const request = z.object({
   key: z.string().min(8).max(64),
   folderId: someId.nullable(),
+  file: z.object({
+    id: someId,
+    here: z.object({
+      at: someId.nullable().optional(),
+      selection: z.array(z.string().max(100)).max(500).optional(),
+      range: z.object({ r1: cellNumber, c1: cellNumber, r2: cellNumber, c2: cellNumber }).nullable().optional(),
+    }).optional(),
+  }).optional(),
+  pictures: z.array(z.string().max(3_000_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/)).max(4).optional(),
   title: z.string().max(300),
   page: z.boolean(),
   quick: z.boolean(),
@@ -167,11 +178,11 @@ export async function runRoutes(app: FastifyInstance) {
     }
   });
 
-  /** The request in a conversation that is still open, for a page that comes back to it. */
+  /** The request in a conversation, or in a file, that is still open, for a page that comes back to it. */
   app.get("/ai/runs", async (req) => {
     const user = await requireUser(req);
-    const { research } = z.object({ research: someId }).parse(req.query);
-    return { run: await app.runner.openIn(user.id, research) };
+    const { research, file } = z.object({ research: someId.optional(), file: someId.optional() }).parse(req.query);
+    return { run: file ? await app.runner.openInFile(user.id, file) : research ? await app.runner.openIn(user.id, research) : null };
   });
 
   /** Which conversation a run belongs to, to open it in. */
@@ -180,8 +191,8 @@ export async function runRoutes(app: FastifyInstance) {
     if (!(await app.runner.belongs(user.id, runIdOf(req)))) throw new HttpError(404, "That request is gone");
     const all = await app.runner.view(runIdOf(req));
     if (!all) throw new HttpError(404, "That request is gone");
-    const { job, research, folderId, page, quick, chat } = all.state;
-    return { job, research, folderId, page, quick, chat };
+    const { job, research, folderId, page, quick, chat, file, from } = all.state;
+    return { job, research, folderId, page, quick, chat, file, from };
   });
 
   /**

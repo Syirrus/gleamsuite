@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { newsWords, type NewsAbout, type NewsKind } from "@gleamsuite/core";
+import { fileHref, newsWords, type NewsAbout, type NewsKind } from "@gleamsuite/core";
 import type { RunState } from "@gleamsuite/core/agent";
 import { config } from "./config";
 import { db } from "./db";
@@ -36,12 +36,20 @@ const KIND: Partial<Record<RunState["status"], NewsKind>> = { done: "done", revi
 
 /** What there is to say of a run, for the devices that may show it. */
 const aboutOf = (s: RunState): NewsAbout => ({
-  title: s.research?.title || s.asked.text,
+  title: s.file?.name || s.research?.title || s.asked.text,
   answer: s.turn?.said ?? s.output,
   changes: s.staged.map((c) => c.summary),
   question: s.question?.text ?? (s.held ? "May this be looked up on the web?" : s.where ? "Where are you? It is needed for the map." : undefined),
 });
-const pageOf = (s: RunState) => (s.research ? `/m/c/${s.research.id}` : s.chat ? "/m" : "/drive");
+/** The chat it belongs to: work that a chat handed to a file shows there. */
+const chatOf = (s: RunState) => (s.from ? s.from.research : s.file ? null : s.research?.id) ?? null;
+const CHAT = "coalesce(r.view #>> '{from,research}', case when r.view->'file' is null then r.view #>> '{research,id}' end, r.id)";
+const pageOf = (s: RunState) => {
+  const chat = chatOf(s);
+  return chat ? `/m/c/${chat}` : s.file ? fileHref(s.file) : s.chat ? "/m" : "/drive";
+};
+/** What was handed on to files is told of when that is done. */
+const HANDED_ON = "coalesce(jsonb_array_length(view #> '{settled,runs}'), 0) > 0";
 
 /** The person's devices that get notifications, and whether they are at one of their devices now. */
 async function devicesOf(userId: string): Promise<{ devices: PushRow[]; here: boolean }> {
@@ -55,13 +63,13 @@ async function devicesOf(userId: string): Promise<{ devices: PushRow[]; here: bo
 }
 
 async function send(app: FastifyInstance, userId: string, devices: PushRow[], kind: NewsKind, s: RunState): Promise<void> {
-  const chat = s.research?.id ?? s.id;
+  const chat = chatOf(s) ?? s.id;
   // The number on the app's icon: the chats with news since the person last had the app on this device open.
   const counts = await db.query<{ id: string; n: number }>(
-    `select p.id, count(distinct coalesce(r.view #>> '{research,id}', r.id))::int as n
+    `select p.id, count(distinct ${CHAT})::int as n
      from push_devices p join sessions d on d.id = p.session_id join ai_runs r on r.user_id = p.user_id
      where p.user_id = $1 and r.told_at > coalesce(d.away_at, d.created_at) and r.looked_at is null and r.view->>'next' is null
-       and r.view->>'status' in ('done', 'review', 'asking', 'failed') and coalesce(r.view #>> '{research,id}', r.id) <> $2 group by p.id`,
+       and r.view->>'status' in ('done', 'review', 'asking', 'failed') and ${CHAT} <> $2 group by p.id`,
     [userId, chat],
   );
   await Promise.all(
@@ -77,7 +85,7 @@ async function send(app: FastifyInstance, userId: string, devices: PushRow[], ki
 /** Tells of one run that ended, if there is someone to tell and they are not here to see it. */
 export async function tell(app: FastifyInstance, runId: string): Promise<void> {
   const [run] = await db.query<{ user_id: string; view: RunState; fresh: boolean }>(
-    `select user_id, view, updated_at > now() - interval '${HERE}' as fresh from ai_runs where id = $1 and phase = 'ended' and told_at is null and looked_at is null and view->>'next' is null`,
+    `select user_id, view, updated_at > now() - interval '${HERE}' as fresh from ai_runs where id = $1 and phase = 'ended' and told_at is null and looked_at is null and view->>'next' is null and not ${HANDED_ON}`,
     [runId],
   );
   const kind = run && KIND[run.view.status];
@@ -123,7 +131,7 @@ async function sweep(app: FastifyInstance): Promise<void> {
   const rows = await db.query<{ id: string }>(
     `select id from ai_runs where phase = 'ended' and told_at is null and looked_at is null and updated_at > now() - interval '${NEWS}' and updated_at < now() - interval '3 seconds'
        and view->>'next' is null and view->>'status' in ('done', 'review', 'asking', 'failed')
-       and jsonb_array_length(case when view->>'ended' = 'done' and view->>'status' = 'done' then view->'queue' else '[]'::jsonb end) = 0
+       and not ${HANDED_ON} and jsonb_array_length(case when view->>'ended' = 'done' and view->>'status' = 'done' then view->'queue' else '[]'::jsonb end) = 0
      order by updated_at limit 50`,
   );
   for (const { id } of rows) await tell(app, id);
@@ -134,7 +142,7 @@ export async function sweepMail(app: FastifyInstance): Promise<void> {
   const rows = await db.query<{ id: string }>(
     `select r.id from ai_runs r join users u on u.id = r.user_id join ai_jobs j on j.id = r.job_id
      where r.phase = 'ended' and r.mailed_at is null and r.looked_at is null and r.updated_at < now() - interval '${MAIL_AFTER}' and r.updated_at > now() - interval '${MAIL_UNTIL}'
-       and (r.view->>'seconds')::numeric > ${LONG_S} and r.view->>'next' is null and r.view->>'status' in ('done', 'review', 'asking', 'failed')
+       and (r.view->>'seconds')::numeric > ${LONG_S} and r.view->>'next' is null and not ${HANDED_ON} and r.view->>'status' in ('done', 'review', 'asking', 'failed')
        and u.prefs->>'mailTasks' = 'true' and u.disabled_at is null and j.seen_at is null and j.cleared_at is null
        and not exists (select 1 from push_devices p join sessions s on s.id = p.session_id where p.user_id = u.id and s.expires_at > now())
      order by r.updated_at limit 20`,

@@ -22,6 +22,15 @@ export const MESSAGE_QUERY_AWARENESS = 3;
  */
 export const MESSAGE_SAVED = 4;
 
+/**
+ * Not part of y-protocols either. The server sends an update that it made for this person with this in front, so that
+ * their editor can take it for their own and undo it. The same update follows as everyone gets it, which then changes
+ * nothing; clients that do not know this message have it from there.
+ */
+export const MESSAGE_YOURS = 5;
+/** What an editor applies such an update as, for its undo to go by. */
+export const ASSISTANT_ORIGIN = "gs-assistant";
+
 /** Close codes the web client reacts to. */
 export const CLOSE_RELOAD = 4001; // document was replaced (version restore): discard local state
 const MAX_AWARENESS_BYTES = 16 * 1024;
@@ -226,6 +235,16 @@ export class Room {
       awarenessProtocol.removeAwarenessStates(this.awareness, Array.from(state.clients), null);
     }
     if (this.conns.size === 0) this.events.onEmpty?.();
+  }
+
+  /** Makes a change that the server worked out for someone: theirs in the editors `isTheirs` picks. */
+  applyFor(isTheirs: (user: unknown) => boolean, update: Uint8Array, remote = false): void {
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, MESSAGE_YOURS);
+    encoding.writeVarUint8Array(enc, update);
+    const message = encoding.toUint8Array(enc);
+    for (const [conn, state] of this.conns) if (state.canWrite && isTheirs(state.user)) conn.send(message);
+    Y.applyUpdate(this.doc, update, remote ? REMOTE : undefined);
   }
 
   /** Applies an update produced by another server instance. */

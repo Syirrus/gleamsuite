@@ -4,7 +4,7 @@ import { CLOSE_RELOAD, Room } from "@gleamsuite/core/sync";
 import type * as Y from "yjs";
 import { config } from "./config";
 import { db } from "./db";
-import { id } from "./util";
+import { HttpError, id } from "./util";
 
 const PERSIST_DEBOUNCE_MS = 1500;
 /** After a failed save, how long until the next try. */
@@ -37,6 +37,8 @@ const instance = randomBytes(8);
 const UPDATE = 1;
 const AWARENESS = 2;
 const RELOAD = 3;
+/** An update that the assistant made for someone, whose id is in front of it. */
+const FOR_SOMEONE = 4;
 let pub: import("ioredis").Redis | null = null;
 let sub: import("ioredis").Redis | null = null;
 const channel = (fileId: string) => `gs:room:${fileId}`;
@@ -57,6 +59,7 @@ export async function initRooms(): Promise<void> {
       if (type === UPDATE) entry.room.applyRemoteUpdate(payload);
       else if (type === AWARENESS) entry.room.applyRemoteAwareness(payload);
       else if (type === RELOAD) dropRoom(fileId, entry);
+      else if (type === FOR_SOMEONE) entry.room.applyFor(theirs(Buffer.from(payload.subarray(1, 1 + payload[0]!)).toString()), payload.subarray(1 + payload[0]!), true);
     } catch (err) {
       console.error(`[rooms] ignored a bad message for ${fileId}:`, err);
     }
@@ -155,6 +158,62 @@ export async function editDocument(fileId: string, userId: string, label: (doc: 
   return versionId;
 }
 
+const theirs = (userId: string) => (user: unknown) => (user as { id?: string | null } | undefined)?.id === userId;
+
+/** A document as it is this moment, with what people are still changing in it, and which edition of it that is. */
+export async function documentNow(fileId: string): Promise<{ state: Buffer; epoch: number }> {
+  const live = rooms.get(fileId);
+  if (live) return { state: Buffer.from(live.room.encodeState()), epoch: live.epoch };
+  const [row] = await db.query<{ state: Uint8Array; epoch: number }>("select state, epoch from ydocs where file_id = $1", [fileId]);
+  return row ? { state: Buffer.from(row.state), epoch: row.epoch } : { state: Buffer.alloc(0), epoch: 0 };
+}
+
+/** A change to a document that was worked out on a copy of it. */
+export interface MadeEdit {
+  /** The edition of the document it was made for. */
+  epoch: number;
+  /** The id of the version that is saved before it. */
+  version: string;
+  label: string;
+  update: Uint8Array;
+}
+
+/** So many of the versions from before the assistant's changes are kept for one file. */
+const MAX_BEFORE_VERSIONS = 40;
+export const BEFORE_ASSISTANT = "Before the assistant";
+
+/**
+ * Puts a change that the assistant worked out for someone into a document, once: done again after a break, nothing is
+ * changed or saved twice. A version of the document as it was is saved first. False when the document has been replaced
+ * by an earlier version since, which the change was not made for.
+ */
+export async function mergeEdit(fileId: string, userId: string, edit: MadeEdit): Promise<boolean> {
+  const entry = await getRoom(fileId);
+  if (!entry) throw new HttpError(404, "The file is gone");
+  try {
+    if (entry.epoch !== edit.epoch) return false;
+    await persist(fileId, entry);
+    if (!(await db.query("select 1 from file_versions where id = $1", [edit.version])).length) {
+      await saveVersion(fileId, Buffer.from(entry.room.encodeState()), edit.label, userId, edit.version);
+      await db.query(
+        `delete from file_versions where id in (select id from file_versions where file_id = $1 and label like '${BEFORE_ASSISTANT}%' order by created_at desc offset $2)`,
+        [fileId, MAX_BEFORE_VERSIONS],
+      );
+    }
+    // Replaced while the version was saved.
+    if (rooms.get(fileId) !== entry) return false;
+    const who = Buffer.from(userId);
+    publish(fileId, FOR_SOMEONE, Buffer.concat([Buffer.from([who.length]), who, edit.update]));
+    entry.room.applyFor(theirs(userId), edit.update);
+    entry.lastEditor = userId;
+    entry.editors.set(userId, new Date());
+    await persist(fileId, entry);
+    return true;
+  } finally {
+    if (entry.room.size === 0) retire(fileId, entry);
+  }
+}
+
 export async function getRoom(fileId: string): Promise<Entry | null> {
   const existing = rooms.get(fileId);
   if (existing) return existing;
@@ -248,8 +307,7 @@ async function store(fileId: string, entry: Entry): Promise<void> {
   }
 }
 
-export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null): Promise<string> {
-  const versionId = id();
+export async function saveVersion(fileId: string, state: Buffer, label: string | null, userId: string | null, versionId = id()): Promise<string> {
   // The next automatic version is due ten minutes after this one, whoever made it.
   const live = rooms.get(fileId);
   if (live) live.lastVersionAt = Date.now();

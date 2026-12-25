@@ -121,8 +121,6 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
   const fileId = state.collab?.fileId;
   // How the file is before it is changed here, so "what did I change?" can be answered later.
   React.useEffect(() => (collab && synced && !collab.readOnly ? watchChanges(collab.fileId, collab.file.kind, collab.doc) : undefined), [collab, synced]);
-  /** How many new files the assistant has proposed in the current request; kept here so it outlives a rebuilt agent. */
-  const fileSteps = React.useRef(0);
   const jobs = useJobs();
   const assistant = React.useMemo(
     () =>
@@ -130,7 +128,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
         ? {
             ...ai,
             // A new file the assistant hands work to gets it in the background; the person stays here.
-            agent: withFileTools(ai.agent, { collab, count: fileSteps, go: (href) => (jobs ? jobs.follow(href, true) : router.push(href)) }),
+            agent: withFileTools(ai.agent, { collab, go: (href) => (jobs ? jobs.follow(href, true) : router.push(href)) }),
           }
         : ai,
     [ai, collab, router, jobs],

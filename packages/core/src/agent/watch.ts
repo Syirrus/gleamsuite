@@ -1,4 +1,5 @@
 import { ADD_DRAWING_TOOL, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
+import type { TableRange } from "../slide-table";
 import type { DriveTree, Handoff } from "./drive";
 import type { Verdict } from "./evidence";
 import type { Brought, HeldChoice, HeldQuery, RunView } from "./host";
@@ -11,12 +12,43 @@ import type { Turn } from "./turns";
  * browsers start it, follow it and answer it, and may leave and come back at any time.
  */
 
+/** The files whose own assistant the server can be. */
+export const SERVER_KINDS: readonly FileKind[] = ["slides"];
+
+/** The file a request is about, and where the person is in it. */
+export interface RunFile {
+  id: string;
+  here?: FilePlace;
+}
+/** What the person has in front of them. What it means depends on the kind of file. */
+export interface FilePlace {
+  /** The slide or the sheet they are on, by its id. */
+  at?: string | null;
+  /** The marked elements of the slide, or the marked cells ("B2:C9"). */
+  selection?: string[];
+  /** The marked cells of the table on the slide. */
+  range?: TableRange | null;
+}
+
+/** A file whose own assistant was given work by a request, as a run of its own. */
+export interface FileRun {
+  run: string;
+  job: string;
+  file: { id: string; kind: FileKind; name: string };
+}
+
 /** A request for the server to work on. */
 export interface RunRequest {
   /** Made by the client: sent again after a dropped connection, the request is still asked once. */
   key: string;
   /** The Drive folder it is about; null for the top of My Drive. */
   folderId: string | null;
+  /** The file it is about, when it is asked in one: then it is for that file's assistant, not Drive's. */
+  file?: RunFile;
+  /** Pictures of what the person has in front of them, for a model that can see. They are not written down. */
+  pictures?: string[];
+  /** The request that handed this work to the file, and the conversation that was asked in. */
+  from?: { run: string; research: string | null };
   /** What the task list calls it. */
   title: string;
   page: boolean;
@@ -76,6 +108,12 @@ export interface RunState extends RunView {
   ended: "done" | "stopped" | "failed" | null;
   /** Why the changes wait although the person set them to be applied by themselves. */
   waits: AIHeldReason | null;
+  /**
+   * The file it works on. `basis` marks how the file was when the run began, which is what its changes count by: an
+   * editor can show them in its own copy while that is still the same.
+   */
+  file?: { id: string; kind: FileKind; name: string; basis: string };
+  from?: RunRequest["from"];
   /** The folder as it was when the run began: the numbers in its changes count by this. */
   tree: DriveTree | null;
   folderId: string | null;
@@ -94,7 +132,7 @@ export interface RunState extends RunView {
   where: { what: string; exact: boolean; problem?: string } | null;
   effects: RunEffect[];
   /** What was done with the proposed changes. */
-  settled: { kind: "applied" | "discarded"; items: string[]; file: { id: string; kind: FileKind; name: string } | null; handoffs: Handoff[] } | null;
+  settled: { kind: "applied" | "discarded"; items: string[]; file: { id: string; kind: FileKind; name: string; translate?: true } | null; handoffs: Handoff[]; runs?: FileRun[] } | null;
 }
 
 /** What is sent to a watcher: all of it at first or after too long away, then only what changed. */

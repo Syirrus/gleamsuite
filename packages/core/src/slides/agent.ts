@@ -74,8 +74,8 @@ export interface SlideAgentHost {
   /** What the editor shows at the moment it is called. */
   state: () => SlideAgentState;
   drawings: DrawingStore;
-  /** Draws slides for models that accept images. */
-  easel: Easel;
+  /** Draws slides for models that accept images. Without one, there are no pictures of them. */
+  easel?: Easel;
   onApplied: (newSlideId: string | null) => void;
 }
 
@@ -1321,12 +1321,12 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       if (marked && s.range) meta["selected cells of that table"] = rangeWords(marked, s.range);
       return { context: outline(base), meta };
     },
-    getImages: async () => {
+    getImages: easel && (async () => {
       const current = snapshot();
       const slide = current.slides[current.current];
       const image = slide ? await slideImage(easel, slide, current.master) : null;
       return image ? [image] : [];
-    },
+    }),
     validate: (calls) => {
       const added = calls.filter((c) => c.name === "add_slide").length;
       const last = calls.at(-1);
@@ -1469,7 +1469,7 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       return {
         text: outline(result),
         changes, master: base.master, moved: kept(before, after) !== kept(after, before),
-        image: shown ? () => slideImage(easel, shown, base.master) : undefined,
+        image: easel && shown ? () => slideImage(easel, shown, base.master) : undefined,
       };
     },
     apply: async (calls) => {

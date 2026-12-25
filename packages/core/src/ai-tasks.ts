@@ -308,6 +308,7 @@ export const MAX_SAVED_LOOKS = 4;
  * with its sources, so a research summary goes into a document as it was written, without the model typing it again.
  */
 export const SAVE_ANSWER_TOOL = "save_answer";
+export const CONTINUE_IN_FILE_TOOL = "continue_in_file";
 
 /** Name of the tool that searches the web through the workspace's SearXNG instance. */
 export const SEARCH_WEB_TOOL = "search_web";
@@ -936,7 +937,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
-      name: "continue_in_file",
+      name: CONTINUE_IN_FILE_TOOL,
       description:
         "Hand the rest of a request to the own assistant of one document, spreadsheet or presentation: an existing one, or one created in this plan (use the number this plan gave it, as in the result of the create step). After the user approves your changes, the file opens and its assistant, which has the full set of tools for that kind of file (formulas, formatting, tabs, charts, layouts, several slides), proposes the work for a second approval. Use it when the work inside the file is more than plain text or rows: formulas, calculations, formatting, a layout, slides. Call it once per file; several files are handled one after another in the order called.",
       parameters: {

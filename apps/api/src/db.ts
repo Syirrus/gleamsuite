@@ -461,6 +461,18 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     id: "020_push_problem",
     sql: "alter table push_devices add column problem text",
   },
+  {
+    // The document as it was when a request in a file began. The proposed changes count slides, rows and paragraphs by
+    // it, so it is kept until they are made or discarded.
+    id: "021_run_files",
+    sql: `create table ai_run_files (
+      run_id text primary key references ai_runs(id) on delete cascade,
+      file_id text not null references files(id) on delete cascade,
+      epoch integer not null,
+      state bytea not null
+    );
+    create index ai_run_files_file on ai_run_files(file_id)`,
+  },
 ];
 
 export let db: Db;

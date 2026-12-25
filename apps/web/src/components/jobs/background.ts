@@ -19,7 +19,7 @@ export async function openBackground(fileId: string, go: (href: string) => void)
   try {
     const built = await build(collab);
     return {
-      agent: withFileTools(built.agent, { collab, count: { current: 0 }, go }),
+      agent: withFileTools(built.agent, { collab, go }),
       collab,
       close: () => {
         built.close();

@@ -8,9 +8,8 @@ import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, parseRangeA1,
 import { DOC_FONTS } from "@/components/docs/fonts";
 import { downloadBlob, uploadMedia } from "@/lib/api";
 import { asBitmap } from "@/lib/drawings";
-import { dateKind, valueText } from "./format";
-import { DEFAULT_COL_W, DENSE_LIMIT, ROW_H, type SheetStore } from "./store";
-import { MAX_ROW_H, MIN_ROW_H, mayGrow } from "./rowFit";
+import { dateKind, DEFAULT_COL_W, DENSE_LIMIT, MAX_ROW_H, mayGrow, MIN_ROW_H, ROW_H, valueText } from "@gleamsuite/core/sheets";
+import type { SheetStore } from "./store";
 import { PLACEHOLDER, chartContent, placeCharts, readCharts, sheetPaths, type ChartContent, type FileChart } from "./xlsxCharts";
 import {
   hasDiagonal, notInExcel, readBorder, readColor, readDefaultFont, readExcelFormula, readExcelRule, readFill, readFont, readNumFmt, readTheme,

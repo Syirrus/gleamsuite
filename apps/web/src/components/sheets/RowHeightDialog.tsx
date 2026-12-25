@@ -2,8 +2,7 @@
 import * as React from "react";
 import { ROW_H } from "@gleamsuite/core";
 import { Button, Dialog, Input } from "@gleamsuite/ui";
-import { MAX_ROW_H, MIN_ROW_H } from "./rowFit";
-import type { SheetStore } from "./store";
+import { MAX_ROW_H, MIN_ROW_H, type SheetStore } from "@gleamsuite/core/sheets";
 
 /** Gives the selected rows a height, or lets them follow their text. */
 export function RowHeightDialog({ store, onClose }: { store: SheetStore; onClose: () => void }) {

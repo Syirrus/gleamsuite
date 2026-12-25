@@ -10,9 +10,9 @@ import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { printSheet } from "./print";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import { CURRENCIES, DATE_FORMATS } from "@gleamsuite/core/formula";
-import { money } from "./format";
+import { money, type SheetStore } from "@gleamsuite/core/sheets";
+import { useTopic } from "./store";
 import { BordersTool } from "./BordersTool";
-import { useTopic, type SheetStore } from "./store";
 
 const keepFocus = (e: React.MouseEvent) => e.preventDefault();
 

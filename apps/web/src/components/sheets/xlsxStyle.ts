@@ -1,7 +1,7 @@
 import type { Border, Borders, Color, Fill, Font } from "exceljs";
 import { BORDER_SIDES, type BorderLine, type CellBorder, type CellStyle, type ConditionalFormat } from "@gleamsuite/core";
 import { DATE_FORMATS, FUNCTION_NAMES, colToName, isFormula, parseNumeric } from "@gleamsuite/core/formula";
-import { typedCurrency, type FormatDefaults } from "./format";
+import { typedCurrency, type FormatDefaults } from "@gleamsuite/core/sheets";
 
 /** How looks, number formats, highlight rules and function names translate between GleamSuite and Excel files. */
 

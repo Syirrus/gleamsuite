@@ -140,11 +140,16 @@ export class LiveDoc {
   /** Resolves once the server has every edit made here so far, so that it can go by the file as it is on this screen. */
   arrived(patienceMs = 10_000): Promise<void> {
     const upTo = this.made;
+    // Someone may put the phone away right after asking, so this does not wait its turn.
+    if (this.askTimer) {
+      clearTimeout(this.askTimer);
+      this.ask();
+    }
     return new Promise((resolve, reject) => {
       const look = () => {
         if (this.stored >= upTo) resolve();
         else if (Date.now() > until || this.destroyed) reject(new Error("Your last edits have not reached the server yet. Try again when the file is saved."));
-        else return void setTimeout(look, 100);
+        else return void setTimeout(look, 20);
       };
       const until = Date.now() + patienceMs;
       look();

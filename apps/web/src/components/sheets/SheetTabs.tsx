@@ -2,7 +2,8 @@
 import * as React from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { Button, Dialog, IconButton, MenuPopup, cn } from "@gleamsuite/ui";
-import { useTopic, type SheetStore } from "./store";
+import type { SheetStore } from "@gleamsuite/core/sheets";
+import { useTopic } from "./store";
 
 /** Tab colours offered in the tab menu, as in Google Sheets' Change color; null removes the colour. */
 const TAB_COLORS: [string, string | null][] = [

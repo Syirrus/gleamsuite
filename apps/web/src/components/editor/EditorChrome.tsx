@@ -166,13 +166,15 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
 
   // A notification about the assistant in this file leads to what it has to say.
   React.useEffect(() => {
+    // Only once the file is there: the panel has nothing to show before that.
+    if (!fileId) return;
     const { pathname, search, hash } = window.location;
     const asked = new URLSearchParams(search);
     if (!asked.has("assistant")) return;
     asked.delete("assistant");
     window.history.replaceState(window.history.state, "", `${pathname}${asked.size ? `?${asked}` : ""}${hash}`);
     setPanel("ai");
-  }, []);
+  }, [fileId]);
 
   React.useEffect(() => {
     if (!fileId) return;

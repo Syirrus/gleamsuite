@@ -3,7 +3,7 @@ import { copyText } from "@/lib/clipboard";
 import * as React from "react";
 import { ChartColumn, ChartLine, ChartPie, Download, ImagePlus, PanelTop, Printer, Table2, Upload } from "lucide-react";
 import { extractFormula, type AITaskDef } from "@gleamsuite/core";
-import { parseA1, rangeToA1, refToA1 } from "@gleamsuite/core/formula";
+import { parseA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { errorMessage, uploadMedia } from "@/lib/api";
@@ -24,8 +24,8 @@ import { SheetTabs } from "./SheetTabs";
 import { RowHeightDialog } from "./RowHeightDialog";
 import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx, listOf } from "./io";
-import { rangeSize, SheetStore, useTopic } from "./store";
-import { sampleForAI } from "./aiSample";
+import { rangeSize, sheetInput } from "@gleamsuite/core/sheets";
+import { SheetStore, useTopic } from "./store";
 import "./sheets.css";
 import { useFileActions } from "@/components/editor/fileActions";
 
@@ -181,7 +181,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
 
   const agentInput = React.useRef<AIConfig["getInput"]>(() => ({}));
   const agent = React.useMemo(
-    () => (store && !store.readOnly ? createSheetAgent(store, () => agentInput.current({} as AITaskDef)) : undefined),
+    () => (store && !store.readOnly ? createSheetAgent(store.collab.fileId, store, () => agentInput.current({} as AITaskDef)) : undefined),
     [store],
   );
 
@@ -192,10 +192,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
       if (!store) return {};
       const { row, col } = store.cell;
       aiTarget.current = { sheetId: store.activeSheet, row, col };
-      return {
-        context: sampleForAI(store),
-        meta: { activeCell: refToA1(row, col), selection: rangeToA1(store.range), sheet: store.sheetName() },
-      };
+      return sheetInput(store);
     },
     onApply: (task: AITaskDef, text: string) => {
       if (!store) return;

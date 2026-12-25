@@ -2,7 +2,7 @@
 import * as React from "react";
 import { ArrowDownAZ, ArrowUpAZ } from "lucide-react";
 import { useToast } from "@gleamsuite/ui";
-import type { SheetStore } from "./store";
+import type { SheetStore } from "@gleamsuite/core/sheets";
 
 /** What a small button in a cell opens: the filter of a column, or the choices of a dropdown cell. */
 export interface PopupTarget {

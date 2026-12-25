@@ -4,7 +4,8 @@ import { Trash2 } from "lucide-react";
 import type { ChartDef } from "@gleamsuite/core";
 import { colToName, rangeToA1 } from "@gleamsuite/core/formula";
 import { IconButton } from "@gleamsuite/ui";
-import { useFloating, useTopic, type Box, type SheetStore, type Within } from "./store";
+import type { Box, SheetStore, Within } from "@gleamsuite/core/sheets";
+import { useFloating, useTopic } from "./store";
 
 const MAX_SERIES = 8;
 const MAX_POINTS = 200;

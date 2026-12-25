@@ -2,7 +2,7 @@
 import * as React from "react";
 import { parseRangeA1, rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, Input, Select } from "@gleamsuite/ui";
-import type { SheetStore } from "./store";
+import type { SheetStore } from "@gleamsuite/core/sheets";
 
 type Kind = "list" | "number" | "none";
 

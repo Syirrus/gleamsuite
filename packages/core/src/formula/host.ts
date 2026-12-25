@@ -1,4 +1,6 @@
-import { WorkbookEngine, type CellAddress, type RangeAddress, type Scalar, type SheetInfo } from "@gleamsuite/core/formula";
+import { WorkbookEngine, type CellAddress, type RangeAddress, type SheetInfo } from "./engine";
+import { inZone } from "./functions";
+import type { Scalar } from "./values";
 
 export type RawCell = [row: number, col: number, raw: string | null];
 export type ValueCell = [row: number, col: number, value: Scalar];
@@ -26,10 +28,13 @@ export type EngineResponse =
   | { type: "values"; sheets: Record<string, ValueCell[]> }
   | { type: "answer"; id: number; answer: EngineAnswer };
 
-/** One formula engine for the whole workbook. Runs inside the worker, or on the main thread when workers are unavailable. */
-export function createEngineHost(post: (msg: EngineResponse) => void): (msg: EngineRequest) => void {
+/**
+ * One formula engine for the whole workbook. Runs inside the worker, or right here when there is none. Today and now
+ * are those of the time zone, or else of this machine.
+ */
+export function createEngineHost(post: (msg: EngineResponse) => void, zone = ""): (msg: EngineRequest) => void {
   const engine = new WorkbookEngine();
-  return (msg) => {
+  const handle = (msg: EngineRequest) => {
     if (msg.type === "ask") {
       const q = msg.query;
       const answer: EngineAnswer =
@@ -54,4 +59,5 @@ export function createEngineHost(post: (msg: EngineResponse) => void): (msg: Eng
     for (const u of updates) (out[u.sheetId] ??= []).push([u.row, u.col, u.value]);
     post({ type: "values", sheets: out });
   };
+  return (msg) => inZone(zone, () => handle(msg));
 }

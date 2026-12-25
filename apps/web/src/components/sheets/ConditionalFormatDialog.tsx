@@ -4,8 +4,8 @@ import { Trash2 } from "lucide-react";
 import type { ConditionalFormat } from "@gleamsuite/core";
 import { parseRangeA1, rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, IconButton, Input, Select } from "@gleamsuite/ui";
-import { RULE_LABELS } from "./format";
-import { useTopic, type SheetStore } from "./store";
+import { RULE_LABELS, type SheetStore } from "@gleamsuite/core/sheets";
+import { useTopic } from "./store";
 
 type Op = ConditionalFormat["op"];
 const OPS = Object.keys(RULE_LABELS) as Op[];

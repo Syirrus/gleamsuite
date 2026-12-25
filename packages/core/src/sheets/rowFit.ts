@@ -1,4 +1,5 @@
-import { ROW_H, type CellStyle } from "@gleamsuite/core";
+import { ROW_H, type CellStyle } from "../index";
+import { textWidth } from "../slides/text-layout";
 
 /** How high rows must be to show text that is wrapped, large or written on several lines. */
 
@@ -15,49 +16,54 @@ export const lineHeight = (style: CellStyle | undefined) => Math.round(fontPx(st
 /** The row height that shows so many lines of that height, with the usual row as the least. */
 const heightFor = (lines: number, line: number) => Math.min(MAX_ROW_H, Math.max(ROW_H, lines > 1 ? lines * line + 6 : line + 2));
 
-let probe: HTMLDivElement | null = null;
-let ink: CanvasRenderingContext2D | null = null;
-/** Lines already counted, by font, width and text. */
-const counted = new Map<string, number>();
+/** Everything that decides how many lines a text takes in a cell. */
+export interface LineAsk {
+  text: string;
+  /** The room for the words, in pixels. */
+  room: number;
+  size: number;
+  /** The font, or empty for the usual one. */
+  font: string;
+  bold: boolean;
+  italic: boolean;
+}
 
-/** Forgets what was measured, for when a font has arrived that was not there yet. */
-export const forgetMeasures = () => counted.clear();
+/** Counts the lines a text takes, at least one for each line it is written on. */
+export type LineCounter = (ask: LineAsk) => number;
+
+/** Fits words into lines by how wide they are, without laying anything out. A word too long for a line is broken. */
+const byWidth: LineCounter = ({ text, room, size, font, bold, italic }) => {
+  const face = `${italic ? "italic " : ""}${bold ? 600 : 400} ${size}px ${font || "system-ui, sans-serif"}`;
+  let lines = 0;
+  for (const written of text.split("\n")) {
+    lines++;
+    let used = 0;
+    for (const part of written.split(/(?<=\s)(?=\S)/)) {
+      const word = textWidth(part.trimEnd(), face);
+      if (used && used + word > room) {
+        lines++;
+        used = 0;
+      }
+      if (word > room) lines += Math.ceil(word / room) - 1;
+      used += word > room ? word % room : textWidth(part, face);
+    }
+  }
+  return lines;
+};
+
+let counter: LineCounter = byWidth;
+
+/** Has lines counted in this way. A page lays the text out, so it breaks as it will in the cell. */
+export function countLinesWith(next: LineCounter): void {
+  counter = next;
+}
 
 /** How many lines a text takes in a cell of a given width. */
 function countLines(shown: string, width: number, style: CellStyle | undefined, bold: boolean, wrap: boolean): number {
   // A line break at the very end shows nothing after it.
   const text = shown.replace(/\n$/, "");
-  const written = text.split("\n").length;
-  const room = Math.max(8, width - SIDES);
-  if (!wrap) return written;
-  const px = fontPx(style);
-  if (typeof document === "undefined") return text.split("\n").reduce((n, part) => n + Math.max(1, Math.ceil((part.length * px * 0.54) / room)), 0);
-  const key = `${style?.font ?? ""}|${px}|${bold ? "b" : ""}${style?.italic ? "i" : ""}|${room}|${text}`;
-  const known = counted.get(key);
-  if (known !== undefined) return known;
-  let lines = written;
-  ink ??= document.createElement("canvas").getContext("2d");
-  if (ink) ink.font = `${style?.italic ? "italic " : ""}${bold ? 600 : 400} ${px}px ${style?.font || getComputedStyle(document.body).fontFamily}`;
-  // Most text fits on one line, which is quick to see. The rest is laid out by the browser, so it breaks as it will in the cell.
-  if (!ink || written > 1 || ink.measureText(text).width > room * 0.97) {
-    if (!probe?.isConnected) {
-      probe = document.createElement("div");
-      probe.setAttribute("aria-hidden", "true");
-      probe.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden;contain:layout style;white-space:pre-wrap;overflow-wrap:anywhere;line-height:20px";
-      document.body.appendChild(probe);
-    }
-    const s = probe.style;
-    s.width = `${room}px`;
-    s.fontFamily = style?.font ?? "";
-    s.fontSize = `${px}px`;
-    s.fontWeight = bold ? "600" : "400";
-    s.fontStyle = style?.italic ? "italic" : "normal";
-    probe.textContent = text;
-    lines = Math.max(1, Math.round(probe.offsetHeight / 20));
-  }
-  if (counted.size > 20_000) counted.clear();
-  counted.set(key, lines);
-  return lines;
+  if (!wrap) return text.split("\n").length;
+  return counter({ text, room: Math.max(8, width - SIDES), size: fontPx(style), font: style?.font ?? "", bold, italic: !!style?.italic });
 }
 
 export interface FitCell {

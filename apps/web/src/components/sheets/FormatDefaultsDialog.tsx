@@ -2,8 +2,7 @@
 import * as React from "react";
 import { CURRENCIES, DATE_FORMATS, isDayFirst } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, Select } from "@gleamsuite/ui";
-import { money } from "./format";
-import type { SheetStore } from "./store";
+import { money, type SheetStore } from "@gleamsuite/core/sheets";
 
 /** The currency and date format this spreadsheet uses wherever a cell does not choose its own. */
 export function FormatDefaultsDialog({ store, onClose }: { store: SheetStore; onClose: () => void }) {

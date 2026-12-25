@@ -1,5 +1,6 @@
-import { toCsv } from "@gleamsuite/core";
-import { colToName } from "@gleamsuite/core/formula";
+import { toCsv } from "../index";
+import { colToName, rangeToA1, refToA1 } from "../formula";
+import type { AITaskInput } from "../index";
 import type { SheetStore } from "./store";
 
 const AI_SAMPLE_ROWS = 60;
@@ -23,3 +24,9 @@ export function sampleForAI(store: SheetStore): string {
   }
   return csv;
 }
+
+/** What the assistant is told of the spreadsheet with every request: the values, and where the person is in it. */
+export const sheetInput = (store: SheetStore): Pick<AITaskInput, "context" | "meta"> => ({
+  context: sampleForAI(store),
+  meta: { activeCell: refToA1(store.cell.row, store.cell.col), selection: rangeToA1(store.range), sheet: store.sheetName() },
+});

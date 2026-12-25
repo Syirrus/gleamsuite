@@ -3,8 +3,7 @@ import * as React from "react";
 import type { CellData } from "@gleamsuite/core";
 import { colToName, numberToText, rangeToA1, type Scalar } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, Select } from "@gleamsuite/ui";
-import { valueText } from "./format";
-import type { SheetStore } from "./store";
+import { valueText, type SheetStore } from "@gleamsuite/core/sheets";
 
 type Aggregation = "sum" | "count" | "average" | "min" | "max";
 

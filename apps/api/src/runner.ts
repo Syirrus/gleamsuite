@@ -480,7 +480,7 @@ class Run {
       if (!base) throw new Unfit("What the assistant went by in this file is not there any more. Ask again.");
       const { file, own } = await this.fileNow();
       const open: OpenFile = { id: file.id, kind: file.kind, name: file.name, parentId: own ? file.parent_id : null };
-      return openFileWork(open, new Uint8Array(base.state), { api: this.api, drawings: this.drawings(file.id), here: this.request.file!.here });
+      return openFileWork(open, new Uint8Array(base.state), { api: this.api, drawings: this.drawings(file.id), here: this.request.file!.here, zone: this.request.person.zone });
     })());
   }
   private changeLog = (fileId: string): ChangeKeeper => (this.changes ??= new ChangeKeeper(this.api, fileId));
@@ -881,8 +881,9 @@ class Run {
         if (!this.log.edit) {
           const now = await documentNow(file.id);
           if (now.epoch !== (await this.baseEpoch())) throw new Unfit(REPLACED);
-          const { update, ...rest } = await work.workOut(now.state, own);
+          const { update, notes, ...rest } = await work.workOut(now.state, own);
           shapes = rest;
+          if (notes.length) this.show("notices", (n) => [...n, ...notes.map((text) => ({ kind: "warn" as const, text }))]);
           await write({ edit: { epoch: now.epoch, version: id(), update: Buffer.from(update).toString("base64") } });
         }
         const edit = this.log.edit!;

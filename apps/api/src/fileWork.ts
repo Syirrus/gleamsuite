@@ -1,7 +1,10 @@
 import * as Y from "yjs";
 import { docBlockTexts, fileShape, type AIModule, type AIToolCall, type FileKind, type FileShape } from "@gleamsuite/core";
 import { withFileSteps, type AgentTools, type CallApi, type DrawingStore, type FileStepTools, type RunFile } from "@gleamsuite/core/agent";
+import { SheetStore, sheetInput, sheetTools } from "@gleamsuite/core/sheets";
 import { measureWith, readMaster, readSlides, slideTools } from "@gleamsuite/core/slides";
+import { parseRangeA1 } from "@gleamsuite/core/formula";
+import { startFormulas } from "./formulas";
 import { ruler } from "./ruler";
 
 /*
@@ -29,6 +32,8 @@ export interface WorkedOut {
   /** The words and values before and after, for the log of what was changed. */
   before: FileShape | null;
   after: FileShape | null;
+  /** What the person is told besides, such as cells that would not take a value. */
+  notes: string[];
 }
 
 export interface FileWork {
@@ -44,10 +49,19 @@ interface Needs {
   api: CallApi;
   drawings: DrawingStore;
   here: RunFile["here"];
+  /** The person's time zone, for what today and now are. */
+  zone: string;
+}
+
+interface Opened {
+  tools: AgentTools;
+  /** Waits until there is all there is to read. */
+  ready?: () => Promise<void>;
+  close?: () => void;
 }
 
 /** The tools for one kind of file, on a document that nobody else has. */
-function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here }: Needs): { tools: AgentTools; close?: () => void } {
+function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Needs, note: (text: string) => void): Opened {
   if (file.kind === "slides") {
     const tools = slideTools({
       fileId: file.id,
@@ -62,13 +76,36 @@ function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here }: Needs): { tool
     });
     return { tools };
   }
+  if (file.kind === "sheet") {
+    const store = new SheetStore({ doc, readOnly: false }, { startWorker: () => startFormulas(zone, (why) => store.giveUp(why)) });
+    store.onReject = note;
+    if (here?.at && store.sheets.some((t) => t.id === here.at)) store.setActiveSheet(here.at);
+    const marked = parseRangeA1(here?.selection?.[0] ?? "");
+    if (marked) store.selectRange(marked);
+    return {
+      tools: sheetTools({ fileId: file.id, store, drawings, getInput: () => sheetInput(store) }),
+      ready: () => store.settled(),
+      close: () => store.destroy(),
+    };
+  }
   throw new Error("The assistant cannot work on this kind of file here.");
 }
 
-export function openFileWork(file: OpenFile, state: Uint8Array, needs: Needs): FileWork {
+export async function openFileWork(file: OpenFile, state: Uint8Array, needs: Needs): Promise<FileWork> {
   const doc = new Y.Doc();
   if (state.length) Y.applyUpdate(doc, state);
-  const { tools: own, close } = toolsFor(file, doc, needs);
+  const notes: string[] = [];
+  const { tools: own, ready, close } = toolsFor(file, doc, needs, (text) => notes.push(text));
+  const end = () => {
+    close?.();
+    doc.destroy();
+  };
+  try {
+    await ready?.();
+  } catch (err) {
+    end();
+    throw err;
+  }
   const tools = withFileSteps(own, { api: needs.api, file, parentId: () => file.parentId, blocks: () => docBlockTexts(doc) }, () => {});
   // What the changes count by is how the copy is now.
   tools.getInput();
@@ -78,14 +115,12 @@ export function openFileWork(file: OpenFile, state: Uint8Array, needs: Needs): F
     tools,
     workOut: async (latest, calls) => {
       if (latest.length) Y.applyUpdate(doc, latest);
-      const from = Y.encodeStateVector(doc);
+      // Opening a copy may have changed it, as with the first tab of an empty spreadsheet. That is handed on as well.
+      const from = latest.length ? Y.encodeStateVectorFromUpdate(latest) : undefined;
       const before = fileShape(file.kind, doc);
       await own.apply(calls);
-      return { update: Y.encodeStateAsUpdate(doc, from), before, after: fileShape(file.kind, doc) };
+      return { update: Y.encodeStateAsUpdate(doc, from), before, after: fileShape(file.kind, doc), notes };
     },
-    close: () => {
-      close?.();
-      doc.destroy();
-    },
+    close: end,
   };
 }

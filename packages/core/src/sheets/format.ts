@@ -1,5 +1,5 @@
-import { contrastRatio, type CellStyle, type ConditionalFormat } from "@gleamsuite/core";
-import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "@gleamsuite/core/formula";
+import { contrastRatio, type CellStyle, type ConditionalFormat } from "../index";
+import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "../formula";
 
 /** What cells fall back to when they name no currency or date format of their own, and how numbers are written. */
 export interface FormatDefaults {

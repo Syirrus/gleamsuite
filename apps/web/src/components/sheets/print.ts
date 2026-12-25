@@ -1,6 +1,6 @@
 import { BORDER_SIDES, BORDER_WIDTH, OPPOSITE, heavier, paperBox, paperCss, type BorderLine, type BorderSide } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
-import { DEFAULT_COL_W, type SheetStore } from "./store";
+import { DEFAULT_COL_W, type SheetStore } from "@gleamsuite/core/sheets";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 

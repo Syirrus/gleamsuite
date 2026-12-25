@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ChevronRight, FileText } from "lucide-react";
+import { ChevronRight, FileText, Presentation, Table2 } from "lucide-react";
 import type { FileRun, RunState, RunWord } from "@gleamsuite/core/agent";
 import { useToast } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
@@ -12,6 +12,8 @@ import { answerTo, decideRun, followRun, stopRun, tellRun } from "@/lib/serverRu
 import { working } from "./chat";
 import { useApp } from "./context";
 import { Changes, HeldSearch, Notices, doing } from "./Exchange";
+
+const KINDS = { sheet: Table2, slides: Presentation };
 
 /** Follows the work in a file, through the answers to its questions. */
 function useFileRun(given: FileRun) {
@@ -60,6 +62,7 @@ export function FileJob({ given }: { given: FileRun }) {
     check?.();
   }, [status, check]);
   const { file } = given;
+  const Kind = file.kind in KINDS ? KINDS[file.kind as keyof typeof KINDS] : FileText;
   const busy = !!run && working(run);
   const waits = !!run && !run.settled && (!!run.staged.length || !!run.question);
   const undone = !!run && rows.find((r) => r.id === run.job)?.outcome?.undo === "done";
@@ -98,7 +101,7 @@ export function FileJob({ given }: { given: FileRun }) {
         }}
       >
         <i className="app-kind">
-          <FileText size={20} strokeWidth={1.75} />
+          <Kind size={20} strokeWidth={1.75} />
         </i>
         <span>
           <b>{file.name}</b>
@@ -122,7 +125,7 @@ export function FileJob({ given }: { given: FileRun }) {
               Discard
             </button>
             <button type="button" className="app-btn" data-go disabled={!!deciding || busy} onClick={() => void decide(true)}>
-              {deciding === "apply" || busy ? "Working on it" : `Make ${run.staged.length === 1 ? "this change" : `these ${run.staged.length} changes`}`}
+              {deciding === "apply" || busy ? "Working on it" : `Make ${run.staged.length === 1 ? "this change" : `${run.staged.length} changes`}`}
             </button>
           </div>
         </>

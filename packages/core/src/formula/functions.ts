@@ -370,6 +370,34 @@ const variance = (ns: number[]): number => {
   return ns.reduce((a, b) => a + (b - mean) ** 2, 0) / (ns.length - 1);
 };
 
+let zone = "";
+
+/** Works something out with today and now as they are in a time zone. Without one, they are those of this machine. */
+export function inZone<T>(name: string, work: () => T): T {
+  const before = zone;
+  zone = name;
+  try {
+    return work();
+  } finally {
+    zone = before;
+  }
+}
+
+/** Year, month, day, hour and minute. */
+function clock(): [number, number, number, number, number] {
+  const d = new Date();
+  if (zone) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(d);
+      const part = (type: string) => Number(parts.find((p) => p.type === type)!.value);
+      return [part("year"), part("month"), part("day"), part("hour"), part("minute")];
+    } catch {
+      // Not a time zone that is known here.
+    }
+  }
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
+}
+
 export const FUNCTIONS: Record<string, FormulaFunction> = {
   SUM: aggregate((ns) => ns.reduce((a, b) => a + b, 0)),
   AVERAGE: aggregate((ns) => (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : ERR.DIV0)),
@@ -707,13 +735,12 @@ export const FUNCTIONS: Record<string, FormulaFunction> = {
   // Dates are day numbers (see values.ts), so these return numbers that a date format shows as dates.
   TODAY: (args) => {
     if (args.length) return ERR.NA;
-    const d = new Date();
-    return dateSerial(d.getFullYear(), d.getMonth() + 1, d.getDate());
+    const [y, m, d] = clock();
+    return dateSerial(y, m, d);
   },
   NOW: (args) => {
     if (args.length) return ERR.NA;
-    const d = new Date();
-    return dateSerial(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes());
+    return dateSerial(...clock());
   },
   DATE: numeric(3, 3, (y, m, d) => (y < 0 || y > 9999 ? ERR.NUM : dateSerial(Math.trunc(y < 1900 ? y + 1900 : y), Math.trunc(m), Math.trunc(d)))),
   TIME: numeric(3, 3, (h, m, s) => ((h * 3600 + m * 60 + s) % 86400) / 86400),

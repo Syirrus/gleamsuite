@@ -65,7 +65,7 @@ export function measureWith(next: Ruler): void {
   edition++;
 }
 
-function measured(text: string, font: string): number {
+export function textWidth(text: string, font: string): number {
   if (!ruler) {
     const pen = page?.createElement("canvas").getContext("2d");
     if (!pen) throw new Error("Nothing here can measure text");
@@ -151,7 +151,7 @@ export function layoutText(el: SlideElement, master: MasterSlide): { lines: Text
   const step = listStep(box);
   const pads = textPads(el);
   const inner = el.w - pads.l - pads.r;
-  const measure = (text: string, look: ResolvedText): Piece => ({ text, look, w: measured(text, fontOf(look)) });
+  const measure = (text: string, look: ResolvedText): Piece => ({ text, look, w: textWidth(text, fontOf(look)) });
   const lines = paras.flatMap((p, i): TextLine[] => {
     const indent = step * listDepth(p);
     const least = lineSize(p, box);

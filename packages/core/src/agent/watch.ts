@@ -13,7 +13,7 @@ import type { Turn } from "./turns";
  */
 
 /** The files whose own assistant the server can be. */
-export const SERVER_KINDS: readonly FileKind[] = ["slides"];
+export const SERVER_KINDS: readonly FileKind[] = ["slides", "sheet"];
 
 /** The file a request is about, and where the person is in it. */
 export interface RunFile {

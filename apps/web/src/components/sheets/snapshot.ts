@@ -1,9 +1,7 @@
 import { BORDER_WIDTH, borderRuns } from "@gleamsuite/core";
 import { colToName } from "@gleamsuite/core/formula";
 import { runBox } from "./Grid";
-import { formatValue, inkOn } from "./format";
-import { fontPx, lineHeight } from "./rowFit";
-import { DEFAULT_COL_W, HEAD_H, HEAD_W, type SheetStore } from "./store";
+import { DEFAULT_COL_W, fontPx, formatValue, HEAD_H, HEAD_W, inkOn, lineHeight, type SheetStore } from "@gleamsuite/core/sheets";
 
 const MAX_W = 1400;
 const MAX_H = 900;

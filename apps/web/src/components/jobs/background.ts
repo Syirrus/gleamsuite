@@ -52,17 +52,9 @@ async function build(collab: Collab): Promise<{ agent: AgentConfig; close: () =>
     return { agent, close: () => editor.destroy() };
   }
   if (kind === "sheet") {
-    const [{ SheetStore }, { createSheetAgent }, { sampleForAI }, { refToA1, rangeToA1 }] = await Promise.all([
-      import("@/components/sheets/store"),
-      import("@/components/sheets/agent"),
-      import("@/components/sheets/aiSample"),
-      import("@gleamsuite/core/formula"),
-    ]);
+    const [{ SheetStore }, { createSheetAgent }] = await Promise.all([import("@/components/sheets/store"), import("@/components/sheets/agent")]);
     const store = new SheetStore(collab);
-    const agent = createSheetAgent(store, () => {
-      const { row, col } = store.anchor;
-      return { context: sampleForAI(store), meta: { activeCell: refToA1(row, col), selection: rangeToA1(store.range), sheet: store.sheetName() } };
-    });
+    const agent = createSheetAgent(collab.fileId, store);
     return { agent, close: () => store.destroy() };
   }
   if (kind === "slides") {

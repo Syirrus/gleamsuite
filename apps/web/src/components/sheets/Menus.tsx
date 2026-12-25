@@ -5,7 +5,8 @@ import { Columns3, Globe, Paintbrush, Rows3, TableCellsMerge, TableCellsSplit, U
 import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { colToName as colName, rangeToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Field, Input, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
-import { MAX_FROZEN, useTopic, type SheetStore } from "./store";
+import { MAX_FROZEN, type SheetStore } from "@gleamsuite/core/sheets";
+import { useTopic } from "./store";
 import { VALIGNS, mergeSelection } from "./Toolbar";
 import { ValidationDialog } from "./ValidationDialog";
 

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, Grid2x2, Pencil } from "lucide-react";
 import { BORDER_PLACES, BORDER_WIDTH, type BorderLine, type BorderPlace } from "@gleamsuite/core";
 import { ColorPicker, cn } from "@gleamsuite/ui";
-import type { SheetStore } from "./store";
+import type { SheetStore } from "@gleamsuite/core/sheets";
 
 /** For each choice, its name and the lines of its picture: t, r, b, l for the outside, h and v for the inside. */
 const PLACES: Record<BorderPlace, [string, string]> = {

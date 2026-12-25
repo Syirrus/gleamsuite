@@ -3,7 +3,8 @@ import * as React from "react";
 import { Trash2 } from "lucide-react";
 import type { SheetPicture } from "@gleamsuite/core";
 import { IconButton } from "@gleamsuite/ui";
-import { useFloating, useTopic, type Box, type SheetStore, type Within } from "./store";
+import type { Box, SheetStore, Within } from "@gleamsuite/core/sheets";
+import { useFloating, useTopic } from "./store";
 
 const MIN_SIZE = 24;
 const STEP = 8;

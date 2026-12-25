@@ -9,6 +9,7 @@ import WebSocket from "ws";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import type { RunState } from "@gleamsuite/core/agent";
+import { SheetStore } from "@gleamsuite/core/sheets";
 import { readSlides, slidesArray } from "@gleamsuite/core/slides";
 import { ASSISTANT_ORIGIN, MESSAGE_YOURS } from "@gleamsuite/core/sync";
 import { buildApp } from "../src/app";
@@ -26,6 +27,10 @@ const script: [RegExp, Calls[]][] = [
   [/copy for (\w+)/, [[["update_element", { slide: 1, element: "e1", text: "Original" }], ["create_file", { name: "Deck for $1", from: "copy", request: "Name the deck Copied" }]]]],
   [/Ask the deck/, [[["continue_in_file", { item: 1, request: "Add a slide about otters" }]]]],
   [/New deck, filled/, [[["create_presentation", { name: "Fresh" }], ["continue_in_file", { item: "Fresh", request: "Name the deck Fresh" }]]]],
+  [/Add a total/, [[["set_cells", { cells: [{ cell: "A4", value: "Total" }, { cell: "B4", value: "=SUM(B2:B3)" }, { cell: "B5", value: "=TODAY()" }] }, ], ["format_cells", { range: "A4:B4", bold: true }]]]],
+  [/Say yes in the list/, [[["set_cells", { cells: [{ cell: "A1", value: "Yes" }, { cell: "A2", value: "Perhaps" }] }]]]],
+  [/On the other tab/, [[["set_cells", { cells: [{ cell: "C3", value: "here" }] }]]]],
+  [/Ask the budget/, [[["continue_in_file", { item: 1, request: "Add a total" }]]]],
   [/Which colour/, [[["ask_user", { question: "Which colour?", options: ["Red", "Blue"] }]]]],
 ];
 const heard: string[] = [];
@@ -93,6 +98,22 @@ const slidesOf = async (id: string) => {
   Y.applyUpdate(doc, (await currentState(id))!);
   return readSlides(doc);
 };
+/** A spreadsheet as it is saved, with its formulas worked out. */
+const sheetOf = async (id: string) => {
+  const doc = new Y.Doc();
+  const state = await currentState(id);
+  if (state?.length) Y.applyUpdate(doc, state);
+  return new SheetStore({ doc, readOnly: true });
+};
+const budget = async (name = "Budget"): Promise<string> => {
+  const file = (await req("POST", "/files", { name, kind: "sheet", parentId: null })).json.file.id as string;
+  const there = await open(file);
+  new SheetStore({ doc: there.doc, readOnly: false }).batch(() => {});
+  new SheetStore({ doc: there.doc, readOnly: false }).writeBlock([["Item", "Cost"], ["Rent", "900"], ["Food", "350"]], { row: 0, col: 0 });
+  await until(async () => (await sheetOf(file)).getRaw(2, 1) === "350", "the budget to be saved");
+  there.close();
+  return file;
+};
 const firstText = async (id: string) => (await slidesOf(id))[0]!.elements[0]!.text;
 const versions = async (id: string) => (await req("GET", `/files/${id}/versions`)).json.versions as { id: string; label: string | null }[];
 
@@ -119,7 +140,7 @@ async function open(fileId: string, as = cookie) {
   };
   doc.on("update", (update: Uint8Array, origin: unknown) => {
     origins.push(origin);
-    if (origin === null) send((enc) => syncProtocol.writeUpdate(enc, update));
+    if (origin !== ws && origin !== ASSISTANT_ORIGIN) send((enc) => syncProtocol.writeUpdate(enc, update));
   });
   ws.on("message", (data: Buffer) => {
     const decoder = decoding.createDecoder(new Uint8Array(data));
@@ -336,6 +357,80 @@ describe("the assistant of a presentation, with nobody there", () => {
     const { id: next } = (await req("POST", `/ai/runs/${id}/answer`, { text: "Name the deck Red" })).json;
     expect(await ended(next)).toMatchObject({ status: "review", job, file: { id: file } });
     expect((await req("GET", `/ai/runs?file=${file}`)).json.run).toBe(next);
+  });
+});
+
+describe("the assistant of a spreadsheet, with nobody there", () => {
+  beforeAll(async () => void (cookie = await person("finn")));
+
+  it("adds a total once that is approved, and the person can undo it", async () => {
+    const file = await budget();
+    const { id, job } = await ask("Add a total", { file: { id: file, here: { at: "s1", selection: ["B2:B3"] } } });
+    const s = await ended(id);
+    expect(s).toMatchObject({ status: "review", file: { id: file, kind: "sheet" }, staged: [{ summary: "Set 3 cells: A4, B4, B5" }, { summary: "Format A4:B4: bold" }] });
+    expect(heard.join("\n")).toContain("Rent,900");
+    // What the new formulas show was worked out before it finished.
+    expect(heard.at(-1)).toContain("B4: =SUM(B2:B3) shows 1250");
+    expect((await sheetOf(file)).getRaw(3, 1)).toBe("");
+    const mine = await open(file);
+    const store = new SheetStore({ doc: mine.doc, readOnly: false });
+    // Someone changes a price while it waits.
+    store.setRaw(1, 1, "1000");
+    await until(async () => (await sheetOf(file)).getRaw(1, 1) === "1000", "the price");
+    expect(await decide(id)).toMatchObject({ status: "done", settled: { kind: "applied" } });
+    await until(() => store.getRaw(3, 1), "the total");
+    expect(store.display(3, 1).text).toBe("1350");
+    expect((await sheetOf(file)).display(3, 1).text).toBe("1350");
+    expect((await req("GET", `/files/${file}/changes`)).json.batches).toContainEqual(expect.objectContaining({ by: "assistant", ask: "Add a total" }));
+    store.undo();
+    expect([store.getRaw(3, 1), store.getRaw(1, 1)]).toEqual(["", "1000"]);
+    expect((await jobOf(job)).outcome).toMatchObject({ count: 2, undo: "ready" });
+    mine.close();
+  });
+
+  it("works in a spreadsheet that nobody has opened yet", async () => {
+    const file = (await req("POST", "/files", { name: "Blank", kind: "sheet", parentId: null })).json.file.id;
+    const { id } = await ask("On the other tab", { file: { id: file } });
+    await ended(id);
+    // It is opened for the first time while the changes wait, which gives it its first tab.
+    const mine = await open(file);
+    const store = new SheetStore({ doc: mine.doc, readOnly: false });
+    await decide(id);
+    await until(() => store.getRaw(2, 2), "the change");
+    expect(store.sheets).toHaveLength(1);
+    expect((await sheetOf(file)).sheets).toHaveLength(1);
+    expect((await sheetOf(file)).getRaw(2, 2)).toBe("here");
+    mine.close();
+  });
+
+  it("writes on the tab the person is on, and says what a rule left out", async () => {
+    const file = await budget("Tabs");
+    const mine = await open(file);
+    const store = new SheetStore({ doc: mine.doc, readOnly: false });
+    store.addSheet("Second");
+    const at = store.activeSheet;
+    store.setValidation({ r1: 0, c1: 0, r2: 5, c2: 0 }, { kind: "list", values: ["Yes", "No"], strict: true });
+    await until(async () => (await sheetOf(file)).sheets.length === 2, "the tab");
+    mine.close();
+    const { id } = await ask("Say yes in the list", { file: { id: file, here: { at } } });
+    await ended(id);
+    const s = await decide(id);
+    expect(s).toMatchObject({ status: "done", notices: [{ kind: "warn", text: "One cell was left as it was: only one of: Yes, No is accepted there." }] });
+    const now = await sheetOf(file);
+    expect([now.getRaw(0, 0, at), now.getRaw(1, 0, at), now.getRaw(0, 0, "s1")]).toEqual(["Yes", "", "Item"]);
+  });
+
+  it("is given work from Drive", async () => {
+    const [first] = (await req("GET", "/files")).json.files as { id: string; kind: string }[];
+    expect(first).toBeTruthy();
+    await person("gwen").then((c) => (cookie = c));
+    const file = await budget();
+    const { id } = await ask("Ask the budget for a total", { chat: true });
+    const s = await ended(id);
+    const child = await ended(s.settled!.runs![0]!.run);
+    expect(child).toMatchObject({ status: "review", file: { id: file, kind: "sheet" } });
+    await decide(child.id);
+    expect((await sheetOf(file)).display(3, 1).text).toBe("1250");
   });
 });
 

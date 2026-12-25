@@ -1,21 +1,12 @@
 "use client";
 import * as React from "react";
-
-export interface CellChange {
-  cell: string;
-  before: string;
-  after: string;
-  /** What a formula that is there now shows. */
-  showed?: string;
-  /** What the new formula would show. */
-  shows?: string;
-}
+import type { SheetChanges } from "@gleamsuite/core/sheets";
 
 const Shown = ({ value, error }: { value?: string; error?: boolean }) =>
   value ? <span className={error ? "block text-xs text-danger" : "block text-xs text-muted"}>shows {value}</span> : null;
 
 /** Cell values the proposed edits would write, next to what is there now, plus edits that cannot be shown as values. */
-export function SheetAgentPreview({ cells, more, other, drawings = [] }: { cells: CellChange[]; more: number; other: string[]; drawings?: { src: string; alt: string }[] }) {
+export function SheetAgentPreview({ cells, more, other, drawings }: SheetChanges) {
   return (
     <div className="space-y-3 text-sm">
       <p className="text-xs text-muted">Nothing has been applied yet. Formulas are shown as written, with what they show underneath.</p>

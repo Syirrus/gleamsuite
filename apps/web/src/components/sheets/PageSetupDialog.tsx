@@ -2,7 +2,7 @@
 import * as React from "react";
 import { Button, Dialog } from "@gleamsuite/ui";
 import { PaperFields } from "@/components/docs/pageSetup";
-import type { SheetStore } from "./store";
+import type { SheetStore } from "@gleamsuite/core/sheets";
 
 /** How this spreadsheet prints: the paper, and what goes on it. */
 export function SheetPageSetupDialog({ store, onClose, onPrint }: { store: SheetStore; onClose: () => void; onPrint: () => void }) {

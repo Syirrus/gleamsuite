@@ -1,4 +1,4 @@
-import { createEngineHost, type EngineRequest } from "./engineHost";
+import { createEngineHost, type EngineRequest } from "@gleamsuite/core/formula";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const handle = createEngineHost((msg) => scope.postMessage(msg));

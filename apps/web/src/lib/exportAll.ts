@@ -38,8 +38,8 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
       return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name, readPageSetup(doc)), ext: "docx" };
     }
     if (file.kind === "sheet") {
-      const [{ buildXlsxFrom }, { formatValue }, { fitRows, mayGrow }] = await Promise.all([
-        import("@/components/sheets/io"), import("@/components/sheets/format"), import("@/components/sheets/rowFit"),
+      const [{ buildXlsxFrom }, { fitRows, formatValue, mayGrow }] = await Promise.all([
+        import("@/components/sheets/io"), import("@gleamsuite/core/sheets"), import("@/components/sheets/lineCount"),
       ]);
       const cells = doc.getMap<CellData>(SHEETS_CELLS);
       const settings = doc.getMap<string>(SHEETS_SETTINGS);

@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { choosePrefs, keptPrefs } from "./accountPrefs";
 import { runAI } from "./ai";
 import { api } from "./api";
 import { LiveSpeech } from "./liveSpeech";
@@ -50,15 +51,6 @@ export function useVoice(): VoiceSetup {
   }, []);
   return setup;
 }
-
-const RAMBLE_KEY = "gleamsuite.ramble";
-const rambleKept = () => {
-  try {
-    return localStorage.getItem(RAMBLE_KEY) === "on";
-  } catch {
-    return false;
-  }
-};
 
 /** What went wrong with the microphone, in words that say what to do. */
 function micProblem(err: unknown): string {
@@ -139,11 +131,7 @@ export function useDictation(options: DictationOptions) {
     rambling.current = on;
     setRambleState(on);
     if (session.current?.writer) session.current.writer.stay = on;
-    try {
-      localStorage.setItem(RAMBLE_KEY, on ? "on" : "off");
-    } catch {
-      /* private mode: this time only */
-    }
+    choosePrefs({ ramble: on });
   }, []);
 
   /** Lets go of the microphone, so the browser's own recording sign goes out at once. */
@@ -247,7 +235,7 @@ export function useDictation(options: DictationOptions) {
       if (s.dropped) return release(s);
       s.meter = listenTo(stream, s.context);
       const writer = (s.writer = new Writer(found, (words) => problem(`The place you spoke into is gone. This was left over: “${words}”`)));
-      const kept = setup.ramble && found.kind !== "text" && rambleKept();
+      const kept = setup.ramble && found.kind !== "text" && !!keptPrefs().ramble;
       rambling.current = writer.stay = kept;
       setRambleState(kept);
       const speech = (s.speech = new LiveSpeech(stream, s.meter, setup.live, {

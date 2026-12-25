@@ -5,6 +5,7 @@ import { themeScript } from "@/lib/theme-script";
 import { themeCss, wallpaperAccentCss } from "@gleamsuite/core";
 import { getBranding, getUser } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
+import { AccountPrefs } from "@/lib/accountPrefs";
 import { SmoothFields } from "@/lib/fieldCaret";
 import { JobsHost } from "@/components/jobs/JobsHost";
 import { TasksPill } from "@/components/jobs/TaskList";
@@ -48,6 +49,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <SmoothFields />
+        {user && <AccountPrefs key={user.id} id={user.id} prefs={user.prefs ?? {}} />}
         <ToastProvider>
           {/* Background tasks wrap the Drive assistant too, so its requests are tasks like any other. */}
           <JobsHost signedIn={!!user}>

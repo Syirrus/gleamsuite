@@ -6,7 +6,7 @@ import { Button, cn } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { useLessMotion, useTextEffect } from "@/lib/textEffect";
 
-const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
+export const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
   soft: { name: "Soft", about: "Words fade in gently. This is the standard effect." },
   slot: { name: "Slot machine", about: "Each letter spins like a drum and stops in its place." },
   fire: { name: "Fire", about: "Small flames burn behind the newest words." },
@@ -18,7 +18,7 @@ const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
   glitch: { name: "Glitch", about: "Colours split and jump for a moment, then line up." },
 };
 
-const SAMPLE = `**Start with the edges.** Paint a strip about five centimetres wide along the ceiling and corners, then roll the rest in a W shape.
+export const SAMPLE = `**Start with the edges.** Paint a strip about five centimetres wide along the ceiling and corners, then roll the rest in a W shape.
 
 - Keep a wet edge so the strokes blend.
 - Let the first coat dry for two to four hours.`;
@@ -33,7 +33,7 @@ function Sample({ effect }: { effect: TextEffect }) {
   return <StreamedMarkdown lively effect={effect} text={SAMPLE} streaming={writing} className="gs-answer text-sm leading-6 text-text" />;
 }
 
-/** How the assistant's answers come in. Takes effect at once and is kept in this browser, so there is nothing to save. */
+/** How the assistant's answers come in. Takes effect at once, so there is nothing to save. */
 export function AnswerEffectForm() {
   const [effect, setEffect] = useTextEffect();
   const [round, setRound] = React.useState(0);
@@ -44,7 +44,7 @@ export function AnswerEffectForm() {
         <h2 id="answer-effect-heading" className="text-sm font-medium">
           Text effect
         </h2>
-        <p className="text-sm text-muted">How the assistant’s answers appear while they are written. Takes effect at once and is remembered in this browser.</p>
+        <p className="text-sm text-muted">How the assistant’s answers appear while they are written. Takes effect at once, on all your devices.</p>
       </div>
       <div role="radiogroup" aria-labelledby="answer-effect-heading" className="flex max-w-xl flex-wrap gap-2">
         {TEXT_EFFECTS.map((e) => (

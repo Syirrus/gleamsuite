@@ -149,6 +149,26 @@ What stage 5 has to do for Docs:
 
 Not tested: saving a drawing's file (the address was made up), reading drawings, and a real AI model choosing the edits.
 
+### Test (b): a real iPhone
+
+**Done on 2026-12-25. Everything worked.** An installed test app (`scripts/phone-test`) on an iPhone with Safari 27.4, over Tailscale with its own `https` address:
+
+| | Result |
+| --- | --- |
+| **Lock** | The server gave out nothing while locked. Face ID opened by itself on return, with no tap; 3 seconds until unlocked |
+| **Passkey** | Made on the phone, and synced to the person's other devices |
+| **Notification** | 1.3 seconds from server to phone. Tapping it opened the app |
+| **Notification with Tailscale off** | Arrived as well, in 0.9 seconds |
+| **Answer while away** | 38 seconds away, then complete: nothing missing or doubled, caught up in 0.1 seconds, with its notification |
+| **Microphone** | What was said before leaving was kept. iOS mutes the microphone while the app is away; the same recording went on afterwards, with no new permission question |
+
+What this changes:
+
+- **The sign-in came along from Safari** when the app was added to the home screen, so a sign-in code is needed less often than expected. The app then gives itself a session of its own on first opening, so that it has its own lock and its own line in the device list.
+- **Recordings are `audio/mp4` with AAC**, cut into pieces that cannot all be read on their own. The server joins them, or the app starts a new recording for each piece.
+
+Not tested: an Android phone, older iPhones, and iOS closing the app during a long absence. That last case was tried in Chromium only, where the answer was picked up again.
+
 ### Rules it must keep
 
 - A run acts **as the person who started it**. Every read and change goes through the same access checks as today (`resolveAccess()`), checked again at each step, so access that is taken away counts at once.
@@ -227,7 +247,7 @@ Both use **passkeys**, the standard behind Face ID, Touch ID and Android's finge
 
 - With a passkey: open the app, look at the phone, done. Passkeys sync through iCloud Keychain or Google Password Manager, so one made on a computer may already be there.
 - With a password, as now.
-- With a **code from the computer**: Settings > Phone shows a code that works once, for five minutes. You type it on the phone and confirm on the computer. This helps on iPhone, where an installed app does not share Safari's sign-in.
+- With a **code from the computer**: Settings > Phone shows a code that works once, for five minutes. You type it on the phone and confirm on the computer. This is for a phone that is not signed in yet: when you add the app from a Safari that is, the sign-in [came along](#test-b-a-real-iphone).
 - Settings lists your passkeys and signed-in devices, with a button to remove each. Adding or removing a passkey asks for your password or an existing passkey.
 
 ### What it needs
@@ -313,7 +333,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 
 | Stage | What | Done when |
 | --- | --- | --- |
-| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **(a) is done and works**; (b) is next |
+| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried, at the latest before stage 3 |
 | **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice |
 | **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
 | **3. Notifications** | Push, device list, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more |

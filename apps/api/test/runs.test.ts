@@ -699,7 +699,8 @@ describe("what it asks on the way", () => {
     expect(model.places.join()).not.toMatch(/52\.3712|4\.8934/);
     for (const table of ["ai_runs", "ai_jobs", "research_turns", "research"]) {
       const [row] = await db.query<{ all: string }>(`select coalesce(string_agg(t::text, ' '), '') as all from ${table} t`);
-      expect(row!.all, table).not.toMatch(/52\.371|4\.893/);
+      // Without the times: a row written at 20:48:52.371 is no place.
+      expect(row!.all.replace(/\d\d:\d\d:\d\d(\.\d+)?/g, ""), table).not.toMatch(/52\.371|4\.893/);
     }
   });
 

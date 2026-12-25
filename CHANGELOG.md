@@ -2,8 +2,18 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.7
 
+- Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.
+- "Ask for a change" below every file: the assistant proposes, you say yes or no, and what it changed comes into view. Undo at the top takes back your last change, also one made by the assistant.
+- "Open full editor", behind the three dots, leads to the web version with all its tools.
+- While the assistant works, a counter takes the place of the message box: tokens per second, and how much of the model's context is used. The box slides down and fades, the counter comes up in the same place, and they change back when the answer is done. Tap the counter to write another message; Stop is where Send was. This goes for chats, topics and files in the app, and for the assistant's panels and Re:Search on the web, where you can also just start typing.
+- PDFs show page by page in the app. Plain text, video and sound open there too.
+- On a slide, typing over the text of a title keeps its size and weight. Before, the new words came out plain.
+- If the connection goes while you change a file on the phone, a copy of that file waits there until your changes are sent, and is then deleted. Nothing else of your files is stored on the phone.
+- After the phone was asleep, a chat no longer stays on its placeholder for good when a request gets no answer. The app asks again by itself, says so if your server cannot be reached, and opens the chat as soon as it answers. The same goes for the chat list, Drive, files and the lock.
+- The assistant's box on the web keeps all its buttons inside on a narrow screen while you speak. The search choices and the send button step aside until you finish.
+- On a phone, the web version's list of tasks can be pulled down to close it.
 - After Ramble has summed up what you said in the app, "My exact words" in the message box brings back what you really said, and "Summary" swaps it again.
 - Reading further up in a chat, the text no longer moves by a line when older messages come in above.
 - Screen readers can tell rows, columns, charts and pictures of a spreadsheet apart.
@@ -19,19 +29,6 @@ From a security review of the whole app. It found nothing serious; these are the
 - Setting someone's password or making them an admin asks the admin to confirm that it is them. A new password from an admin or from the mailed link also removes the account's passkeys.
 - Signing out clears what the browser kept of your files, and says so when the server could not be reached instead of looking done.
 - Limits on sign-in tries go by the address your proxy saw. With more than one proxy, such as a CDN in front of your own, set the new `TRUSTED_PROXIES`.
-
-## 0.9.7
-
-- Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.
-- "Ask for a change" below every file: the assistant proposes, you say yes or no, and what it changed comes into view. Undo at the top takes back your last change, also one made by the assistant.
-- "Open full editor", behind the three dots, leads to the web version with all its tools.
-- While the assistant works, a counter takes the place of the message box: tokens per second, and how much of the model's context is used. The box slides down and fades, the counter comes up in the same place, and they change back when the answer is done. Tap the counter to write another message; Stop is where Send was. This goes for chats, topics and files in the app, and for the assistant's panels and Re:Search on the web, where you can also just start typing.
-- PDFs show page by page in the app. Plain text, video and sound open there too.
-- On a slide, typing over the text of a title keeps its size and weight. Before, the new words came out plain.
-- If the connection goes while you change a file on the phone, a copy of that file waits there until your changes are sent, and is then deleted. Nothing else of your files is stored on the phone.
-- After the phone was asleep, a chat no longer stays on its placeholder for good when a request gets no answer. The app asks again by itself, says so if your server cannot be reached, and opens the chat as soon as it answers. The same goes for the chat list, Drive, files and the lock.
-- The assistant's box on the web keeps all its buttons inside on a narrow screen while you speak. The search choices and the send button step aside until you finish.
-- On a phone, the web version's list of tasks can be pulled down to close it.
 
 ## 0.9.6
 

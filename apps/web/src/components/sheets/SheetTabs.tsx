@@ -2,6 +2,7 @@
 import * as React from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { Button, Dialog, IconButton, MenuPopup, cn } from "@gleamsuite/ui";
+import { SideScroll } from "@/components/SideScroll";
 import type { SheetStore } from "@gleamsuite/core/sheets";
 import { useTopic } from "./store";
 
@@ -39,7 +40,7 @@ export function SheetTabs({ store }: { store: SheetStore }) {
           <Plus size={16} />
         </IconButton>
       )}
-      <div role="tablist" aria-label="Sheets" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <SideScroll role="tablist" aria-label="Sheets" what="sheets" selected={store.activeSheet} className="min-w-0 flex-1" rowClassName="items-center gap-1 overflow-x-auto overflow-y-hidden" arrowClassName="from-surface-2">
         {tabs.map((tab) => {
           const active = tab.id === store.activeSheet;
           if (renaming === tab.id) {
@@ -106,7 +107,7 @@ export function SheetTabs({ store }: { store: SheetStore }) {
             </div>
           );
         })}
-      </div>
+      </SideScroll>
       {menu && (
         <MenuPopup
           x={menu.x}

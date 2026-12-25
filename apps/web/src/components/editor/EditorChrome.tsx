@@ -2,12 +2,13 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, History, Mail, MessageSquare, Share2, Sparkles } from "lucide-react";
+import { ChevronLeft, History, Mail, MessageSquare, Share2, Sparkles } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
 import type { AgentTools, FilePlace } from "@gleamsuite/core/agent";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
+import { SideScroll } from "@/components/SideScroll";
 import { linkTo, useFileThere, useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 import { watchChanges } from "@/lib/changeLog";
@@ -352,46 +353,14 @@ export function ToolbarDivider() {
  * are out of view, that edge fades and shows an arrow, which also scrolls the row when pressed.
  */
 function ToolbarRow({ children }: { children: React.ReactNode }) {
-  const row = React.useRef<HTMLDivElement>(null);
-  const [more, setMore] = React.useState({ left: false, right: false });
-  const measure = React.useCallback(() => {
-    const el = row.current;
-    if (!el) return;
-    const left = el.scrollLeft > 4;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
-  }, []);
-  React.useEffect(() => {
-    const el = row.current;
-    if (!el) return;
-    measure();
-    // The row's width changes with the window; its contents change as tools appear (a table's tools, for one).
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(el);
-    const contents = new MutationObserver(measure);
-    contents.observe(el, { childList: true, subtree: true });
-    return () => {
-      sizes.disconnect();
-      contents.disconnect();
-    };
-  }, [measure]);
-  const step = (dir: 1 | -1) => row.current?.scrollBy({ left: dir * row.current.clientWidth * 0.75, behavior: "smooth" });
-  const arrow = "absolute inset-y-0 flex w-10 items-center text-text md:hidden";
   return (
-    <div className="no-print relative shrink-0 border-b border-border bg-surface">
-      <div ref={row} onScroll={measure} className="gs-no-scrollbar flex items-center gap-0.5 px-3 py-1 max-md:overflow-x-auto max-md:[&>*]:shrink-0 md:flex-wrap">
-        {children}
-      </div>
-      {more.left && (
-        <button type="button" aria-label="Show earlier tools" onClick={() => step(-1)} className={cn(arrow, "left-0 justify-start bg-linear-to-r from-surface from-55% to-transparent pl-1.5")}>
-          <ChevronLeft size={18} />
-        </button>
-      )}
-      {more.right && (
-        <button type="button" aria-label="Show more tools" onClick={() => step(1)} className={cn(arrow, "right-0 justify-end bg-linear-to-l from-surface from-55% to-transparent pr-1.5")}>
-          <ChevronRight size={18} />
-        </button>
-      )}
-    </div>
+    <SideScroll
+      what="tools"
+      className="no-print shrink-0 border-b border-border bg-surface"
+      rowClassName="items-center gap-0.5 px-3 py-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[&>*]:shrink-0 md:flex-wrap"
+      arrowClassName="from-surface md:hidden"
+    >
+      {children}
+    </SideScroll>
   );
 }

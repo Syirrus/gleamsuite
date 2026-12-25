@@ -27,7 +27,7 @@ export function ResearchScreen() {
   return (
     <>
       <ScreenBar big="Re:Search" />
-      <div ref={box} className="app-scroll">
+      <div ref={box} data-slips className="app-scroll">
         <h1 className="app-big">
           <span className="text-accent">Re:</span>Search
         </h1>

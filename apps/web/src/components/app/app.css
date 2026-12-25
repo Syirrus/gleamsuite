@@ -110,8 +110,9 @@
 /* The logo of a new chat turns into its place, as the star of the assistant does in the web version, and lights up once. */
 .app-mark { position: relative; display: inline-flex; }
 .app-mark::before { position: absolute; inset: -70%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 42%, transparent), transparent); content: ""; opacity: 0; animation: app-mark-glow 1.1s 0.3s ease-out; pointer-events: none; }
-.app-mark > * { position: relative; animation: app-mark 0.8s 0.14s both; }
-.app-bye .app-mark::before, .app-bye .app-mark > * { animation: none; }
+.app-mark > * { position: relative; animation: app-mark 0.8s 0.14s backwards; }
+.app-bye .app-mark::before { display: none; }
+.app-bye .app-mark > * { animation: none; }
 @keyframes app-mark {
   0% { opacity: 0; transform: scale(0.35) rotate(-150deg); animation-timing-function: cubic-bezier(0.25, 0.6, 0.35, 1); }
   30% { opacity: 1; }
@@ -252,11 +253,15 @@
 .app-chat b { display: block; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .app-chat small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted); font-size: 0.875rem; }
 .app-nav:active, .app-chat:active, .app-chat[aria-current] { background: var(--surface-2); }
-/* A row that goes to the trash with a swipe: see slip.tsx. The button is part of what moves, to the right of the row. */
-.app-slip { position: relative; overflow: hidden; overflow: clip; touch-action: pan-y; }
-.app-slip-in { position: relative; }
-.app-slip-go { position: absolute; inset: 0 0 0 100%; width: 100%; border-radius: 20px 0 0 20px; background: var(--danger); color: var(--bg); font-size: 0.75rem; font-weight: 600; line-height: 1.2; visibility: hidden; }
-.app-slip[data-slid] .app-slip-go { visibility: visible; }
+/*
+ * A row that goes to the trash with a swipe: see slip.tsx. The button is part of what moves, to the right of the row.
+ * Until a row is touched it is as plain as any other: a list of rows ready to move costs frames everywhere else.
+ */
+.app-scroll[data-slips] { touch-action: pan-y; }
+.app-slip-go { display: none; }
+.app-slip[data-slid] { position: relative; overflow: hidden; overflow: clip; }
+.app-slip[data-slid] > .app-slip-in { position: relative; }
+.app-slip[data-slid] .app-slip-go { position: absolute; inset: 0 0 0 100%; display: block; width: 100%; border-radius: 20px 0 0 20px; background: var(--danger); color: var(--bg); font-size: 0.75rem; font-weight: 600; line-height: 1.2; }
 .app-slip-go > span { display: grid; place-items: center; align-content: center; gap: 2px; width: 92px; height: 100%; transition: transform 0.25s var(--ease); }
 .app-slip[data-full] .app-slip-go > span { transform: scale(1.18); }
 .app-day { padding: 20px 22px 6px; color: var(--muted); font-size: 0.875rem; }

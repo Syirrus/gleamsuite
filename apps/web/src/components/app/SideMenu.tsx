@@ -87,7 +87,7 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
   return (
     <nav ref={ref} className="app-menu" data-on={on || undefined} aria-label="Menu">
       <FindBox value={q} onChange={setQ} placeholder="Search" label="Search your chats and topics" />
-      <div ref={box} className="app-scroll" style={{ paddingBottom: 16 }}>
+      <div ref={box} data-slips className="app-scroll" style={{ paddingBottom: 16 }}>
         {!find && (
           <>
             <button

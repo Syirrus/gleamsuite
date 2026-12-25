@@ -2,6 +2,20 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- Notifications from the app on your phone, also when it is closed: when an answer is ready, a change needs your OK, the assistant has a question, or a task could not finish. There is nothing to set up and no account to make. They do not say what it is about, unless you switch on "Show what it is about" for that phone. They stay away while you are looking at GleamSuite on any device. The app offers them during a longer answer, and you find them in its Settings → Notifications. On an iPhone, the app must be on the home screen.
+- If none of your devices can get notifications, an email can tell you about a longer task instead. It is off until you switch it on.
+- Face ID for the app on your phone, or Touch ID, or your Android phone's fingerprint or face unlock. Switch it on in the app under Settings → Face ID and lock, and choose after how long it locks. Your server keeps the lock: until you unlock, it gives that phone nothing. Your password works too.
+- Sign in with a passkey instead of your password, on the web and on the phone.
+- Sign in a phone without typing your password there: Settings → Phone app on your computer makes a code that works once. Scan it, then agree on the computer.
+- Settings → Signing in shows where you are signed in, and your passkeys. Lost a phone? Sign it out there. The app has the same list under Settings → Devices.
+- After signing in, you come back to the page you wanted, also in Settings and shared folders.
+
+Face ID and passkeys only work at the address in `PUBLIC_WEB_URL`, which must start with `https://` and have a name. Check that it is the one you open.
+
+This version adds tables and columns to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
+
 ## 0.9.3
 
 - The app on your phone moves more smoothly. The menu, screens that slide over, sheets, files opening and closing, and sending a question now start at once and move in one line, at whatever rate your phone's browser draws. You can turn a movement round halfway.

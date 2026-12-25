@@ -1,6 +1,6 @@
 # GleamSuite on your phone
 
-**Status: stages 0 to 2 are built and in version 0.9.2: the assistant can work on the server, and the app with its chats is there as a preview. Both are off by default. Stage 2 still needs its day of real use on a phone.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+**Status: stages 0 to 4 are built. The assistant on the server and the app with its chats came with version 0.9.2, both off by default. Notifications and Face ID are built and tested in Chromium, not yet released, and still have to prove themselves on a real iPhone and Android phone.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
 
 ## In one minute
 
@@ -242,8 +242,8 @@ They work out of the box. The server makes its own keys (VAPID) the first time i
 
 - **No content by default:** no title, file name, person or question. Tapping one opens the right chat, after unlocking.
 - **Show what it is about** is a switch in Settings › Notifications, off at first and set for each device by itself: yes on the tablet at home, no on the phone in your pocket. It says next to it that the text can then be read on the lock screen. The server decides what goes into the message, so with the switch off the words never leave it.
-- Asked for **at the first moment it helps**, when you leave during a longer answer or tap the bell, not at first start.
-- Not sent when you are looking at the app. A new one replaces the last one.
+- Asked for **at the first moment it helps**: when an answer takes longer than 8 seconds, the app offers it once, above the message box. Phones only allow the question after a tap, so leaving the app cannot bring it up.
+- Not sent when you are looking at the app: while it is in front on one device, the others wait a minute, in case you see it there. A computer that was left on does not count: after three minutes without a touch, nobody is there. A new one replaces the last one **about the same chat**.
 - Each device is listed in Settings and can be switched off there. Signing out removes it.
 
 **What Apple and Google learn:** that your server sent something to your device, and when. The text is encrypted for the phone, so they cannot read it with either wording. It is generic by default so that a lock screen gives nothing away. The contact address that push services ask for is the project's website, not your server's name.
@@ -256,20 +256,23 @@ Both use **passkeys**, the standard behind Face ID, Touch ID and Android's finge
 
 ### The lock
 
-- The app locks after **5 minutes away**. You can choose right away, 1, 5, 15 or 60 minutes.
+- Off until you switch it on in Settings › Face ID and lock, for each device by itself. Then the app locks after **5 minutes away**. You can choose at once, 1, 5, 15 or 60 minutes. "At once" leaves ten seconds to come back, because the camera and the photo picker count as leaving too.
+- It also locks when the app stays open and nobody touches it, after the same time but not within five minutes.
 - **The server enforces it.** It remembers when each phone was last in use. After the set time it answers nothing but "locked" to that session, until a new Face ID check passes. A cover on the screen alone could be got around.
 - Only real use counts. Live connections and automatic requests do not keep it open.
 - Locking also closes live connections to documents, since those use a ticket of their own (`routes/collab.ts`).
 - The app covers its content the moment it goes into the background, so the app switcher shows little. Phones do not guarantee this for web apps.
 - **Your password always works** if Face ID does not. Too many tries are slowed down, as at sign-in.
 - Runs go on while the phone is locked.
+- **Unlocking is not enough to weaken it.** A longer time, switching the lock off, a new passkey, removing one and making a code for another phone ask once more who you are. That then holds for five minutes. A shorter time asks nothing.
+- When an iPhone adds the app, Safari stays signed in beside it, without a lock. The lock screen of the settings says so, and signs Safari out with one tap.
 
 ### Signing in
 
 - With a passkey: open the app, look at the phone, done. Passkeys sync through iCloud Keychain or Google Password Manager, so one made on a computer may already be there.
 - With a password, as now.
-- With a **code from the computer**: Settings > Phone shows a code that works once, for five minutes. You type it on the phone and confirm on the computer. This is for a phone that is not signed in yet: when you add the app from a Safari that is, the sign-in [came along](#test-b-a-real-iphone).
-- Settings lists your passkeys and signed-in devices, with a button to remove each. Adding or removing a passkey asks for your password or an existing passkey.
+- With a **code from the computer**: Settings > Phone app shows a code that works once, for five minutes. You scan it or type it on the phone, and confirm on the computer, which says what kind of phone is asking. This is for a phone that is not signed in yet: when you add the app from a Safari that is, the sign-in [came along](#test-b-a-real-iphone).
+- Settings lists your passkeys and signed-in devices, in the app and on the web (Settings > Signing in), with a button to remove each. Adding or removing a passkey asks for your password or an existing passkey.
 
 ### What it needs
 
@@ -290,7 +293,7 @@ Talk the way you think. The assistant turns it into a clear request, which you c
 | --- | --- |
 | **Android** | An **Install** button in the app, which opens the phone's own question |
 | **iPhone** | A short guide with pictures: Share, then **Add to Home Screen**. Apple offers no button for this |
-| **From a computer** | Settings > Phone shows a QR code with the address |
+| **From a computer** | Settings > Phone app shows a QR code with the address |
 
 - Name, icon and colours come from the workspace's branding.
 - iPhone notifications need iOS 16.4 or later, and the app on the home screen.
@@ -321,10 +324,12 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | --- | --- |
 | `research` | New `kind` |
 | `ai_runs` | **Built.** One request on the server: what was asked, how far it is, what there is to see of it, its lease and its last event number. Apart from `ai_jobs`, because one task may take several requests: its answer to a question is the next one. The working copy is cleared a day after the end |
-| `users` | **Built:** text effect and Ramble. Later: lock time, email fallback |
-| `sessions` | Device name, last real use, whether it locks, last passkey check |
-| `passkeys` | New: public key, counter, name, last used |
-| `push_devices` | New: address and keys for one device, encrypted, and whether it shows what a message is about; tied to its session |
+| `users` | **Built:** text effect, Ramble, and whether to send an email when no device can be told |
+| `sessions` | **Built.** App or browser, device name, last real use, when it was in front and when it was left, after how long it locks, and when its person last showed who they are |
+| `push_devices` | **Built.** Address and keys for one device, encrypted, and whether it shows what a message is about; tied to its session |
+| `passkeys` | **Built.** Public key, counter, name, last used |
+| `auth_challenges` | **Built.** The questions a passkey answers: used once, for three minutes, for one purpose and one session |
+| `device_codes` | **Built.** Codes for signing in a phone, kept only as a hash |
 
 | Method and path | Does |
 | --- | --- |
@@ -337,20 +342,27 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | `POST /api/ai/runs/:id/answer` | Answers a question |
 | `POST /api/ai/runs/:id/decide` | Approves or discards proposed changes |
 | `POST /api/ai/runs/:id/stop` | Stops it |
-| `POST /api/auth/passkeys/…` | Add, sign in, unlock, rename, remove |
-| `POST /api/auth/device-code` | A code for signing in on the phone |
+| `POST /api/ai/runs/:id/seen` | It was looked at, so no device needs telling |
+| `POST /api/auth/use`, `/away` | The app is in front, or was left |
+| `GET`, `PUT`, `POST /api/auth/lock` | Whether this device is locked, its time, and lock now |
+| `POST /api/auth/unlock`, `/confirm` | Opens the lock, or shows who you are before a change to it. By passkey or password |
+| `/api/auth/passkeys/…` | The question for a passkey, signing in with one, and adding, renaming and removing them |
+| `/api/auth/code/…` | A code for signing in on the phone: making it, using it, agreeing to it |
 | `GET`, `DELETE /api/auth/devices` | Signed-in devices |
-| `POST`, `DELETE /api/push/devices` | Notifications on this device |
+| `GET`, `PUT`, `DELETE /api/push`, `POST /api/push/test` | Notifications on this device |
+
+A locked session gets the answer **423** to everything but its own unlocking, and a change that needs a fresh check gets **428**. The web client holds such a request back and sends it again when the check has passed (`apps/web/src/lib/lock.tsx`). One test walks through every address of the API and fails when a new one answers a locked session.
 
 New libraries, both for the API: `web-push` and `@simplewebauthn/server`, with `@simplewebauthn/browser` for the web. All are open source and call no service of their own. Each is checked for licence and upkeep before it goes in.
 
 **Where the code goes**
 
 - `packages/core/src/agent/`: the loop and the tools, without React.
-- `apps/api/src/runner.ts`, `routes/runs.ts`: runs, leases, live events. `push.ts`, `passkeys.ts`: as named.
+- `apps/api/src/runner.ts`, `routes/runs.ts`: runs, leases, live events. `push.ts`, `passkeys.ts`: as named. `tell.ts`: who is told what, and when. `auth.ts`: the lock itself.
 - `apps/web/src/app/m/`: the app's screens, in the existing web project, sharing `packages/ui` and the same sign-in.
 - `apps/web/src/components/app/`: what the screens are made of. `nav.ts` is the way through them, `chat.ts` a chat and its request, `Glide` (in `src/lib/`) the feed.
-- `apps/web/src/app/m/app.webmanifest/` and `m/icon/`: name, colours and icon, from the workspace's branding. `public/app-worker.js`: a small hand-written service worker, for the app's own code now and for push in stage 3.
+- `apps/web/src/app/m/app.webmanifest/` and `m/icon/`: name, colours and icon, from the workspace's branding. `public/app-worker.js`: a small hand-written service worker, for the app's own code and for push.
+- `apps/web/src/lib/presence.tsx`: tells the server that the app is in front. `lib/lock.tsx`: the cover and the lock. `lib/passkeys.ts`: Face ID in the browser.
 
 ## Build order
 
@@ -358,11 +370,11 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 
 | Stage | What | Done when |
 | --- | --- | --- |
-| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried, at the latest before stage 3 |
+| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried |
 | **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice. **Built and tested**, also with the server killed instead of restarted. Off until an admin switches it on in Settings › AI |
 | **2. The app and chat** | App screens, chats that are kept, several at work at once with a banner when one needs you, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version. **Built, and tested in Chromium at phone size** with a stand-in for the AI model. Still to do: that day, on a real iPhone, and Safari's engine in the automatic tests |
-| **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were |
-| **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time |
+| **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were. **Built, and tested in Chromium** with a stand-in for the push service that decrypts what it gets. Still to do: a real iPhone and Android phone |
+| **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time. **Built, and tested in Chromium** with a software Face ID. Still to do: a real iPhone and Android phone |
 | **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |
 | **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |
 | **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request |
@@ -408,6 +420,6 @@ Until stage 5 is done, work that Drive hands to a file runs as today: in the ope
 Each has a proposal, used unless you say otherwise.
 
 1. **Should the phone's browser also get the roomy layout?** Proposal: yes, after the app has proved itself. Then there is one phone design, not two.
-2. **Can an admin require the lock for everyone?** Proposal: yes, as one switch, with a longest allowed time.
+2. **Can an admin require the lock for everyone?** Proposal: yes, as one switch, with a longest allowed time. In stage 8: until then each person decides for their own devices.
 3. **Should chats be deleted automatically after some time?** Proposal: no. Perhaps later, as something you choose yourself.
 4. **Voice without a speech service?** Proposal: no microphone button. The phone keyboard's own dictation still works, but may send speech to Apple or Google.

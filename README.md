@@ -198,8 +198,14 @@ GleamSuite can be an app on an iPhone or Android phone: chats with the assistant
 - **It comes from your server, not from an app store.** The phone has to reach the server at the same address, over Tailscale or another private network for example, and the address must be `https://` for it to install properly.
 - **Answers go on while the phone is away.** The server does the work, and several chats can be at work at once. In the app, a banner says when another chat is done or needs you.
 - **Changes to files wait for you**, with an Undo afterwards. Work inside a document, spreadsheet or presentation still needs the app to be open.
+- **Notifications when it is closed.** The app offers them during a longer answer, or switch them on in its Settings > Notifications. They say no more than "Your answer is ready", unless you choose for that phone to show what it is about. There is nothing to set up. They pass through Apple's or Google's push service, encrypted so that only your phone can read them. On an iPhone, add the app to the home screen first (iOS 16.4 or later).
+- **Face ID, Touch ID, or your phone's fingerprint or face unlock.** Switch it on in the app under Settings > Face ID and lock. The server itself keeps the lock: after the time you choose it gives that phone nothing until you unlock. Your password always works too.
+- **Lost the phone?** Sign it out from any other device, under Settings > Signing in.
+- **Sign in without typing your password on the phone.** Settings > Phone app on your computer makes a code that works once: scan it, then agree on the computer.
 - **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection.
-- Not there yet: notifications while the app is closed, Face ID, dictation, and editing made for a small screen. Files open in the web version until then.
+- Not there yet: dictation, and editing made for a small screen. Files open in the web version until then.
+
+Face ID and other passkeys belong to one address. `PUBLIC_WEB_URL` must be exactly the `https://` address you open, with a name and not an IP address. If it is not, the app says so, and the lock opens with your password instead. Changing the name later means making new passkeys.
 
 ## The assistant and your privacy
 
@@ -295,7 +301,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `DATABASE_URL` | Postgres connection string. Empty = embedded PGlite in `DATA_DIR`. |
 | `REDIS_URL` | Needed only with more than one API replica. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (AWS S3, R2, Garage). Empty = local disk. |
-| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
+| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. Passkeys, and with them Face ID, only work at the address in `PUBLIC_WEB_URL`. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
 | `POSTGRES_HOST`, `POSTGRES_PASSWORD` | Instead of `DATABASE_URL`: the database host and password as separate values (also `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PORT`) |
@@ -410,6 +416,7 @@ What an installer should know:
 - **After that, sign-up is closed.** Admins add people under Settings > People, with a password to pass on or, when outgoing mail is set up, a link by email. The same page can open sign-up to everyone.
 - **Use HTTPS on a network.** With a plain `http://` address, sign-in cookies travel unprotected. The API prints a warning at start-up when `PUBLIC_WEB_URL` is not HTTPS.
 - **Set both secrets.** `APP_SECRET` and `POSTGRES_PASSWORD` are required; `./scripts/install.sh` generates them. An install made by hand before the database password became required used `gleam`: put `POSTGRES_PASSWORD=gleam` in `.env` to keep it running, then change it.
+- **You can sign in with a passkey** instead of a password, and see and end every sign-in, under Settings > Signing in.
 - **Removing access takes effect within a minute**, also for a document someone already has open.
 - **Uploads never run as part of the site.** Files open inside a sandbox or download; HTML pages run cut off from the account and the internet.
 - **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.

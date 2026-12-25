@@ -153,8 +153,11 @@ async function person(name: string): Promise<void> {
 
 /** A second start of the server on the same data, after a clean stop or a crash. */
 async function restart(how: "stop" | "crash"): Promise<void> {
-  if (how === "crash") app.runner.vanish();
-  else await app.runner.close();
+  if (how === "crash") {
+    app.runner.vanish();
+    // With a database of its own, another server waits until the lease has run out.
+    await db.query("update ai_runs set beat_at = now() - interval '1 minute' where phase <> 'ended'");
+  } else await app.runner.close();
   const { Runner } = await import("../src/runner");
   app.runner = new Runner(app);
   await app.runner.open();
@@ -333,6 +336,32 @@ describe("a restart in the middle", () => {
       expect(named).toHaveLength(1);
     });
   }
+});
+
+// The built-in database is never open in two servers.
+describe.skipIf(!config.databaseUrl)("two servers with one database", () => {
+  it("leave each other's requests alone, and take over from one that is gone", async () => {
+    await person("ivy");
+    const { Runner } = await import("../src/runner");
+    const { id } = await ask("A long story between two servers");
+    await until(() => model.held.length, "the model");
+    const first = app.runner;
+    const second = new Runner(app);
+    await second.open();
+    expect(second.get(id)).toBeUndefined();
+    // The first one hangs, and comes to when the second has it already.
+    await db.query("update ai_runs set beat_at = now() - interval '1 minute' where id = $1", [id]);
+    await (second as unknown as { beat(): Promise<void> }).beat();
+    expect(second.get(id)).toBeDefined();
+    await (first as unknown as { beat(): Promise<void> }).beat();
+    await until(() => !first.get(id), "the first to let go");
+    await until(() => model.held.length >= 2, "the second to ask again");
+    letGo();
+    const s = await settled(id);
+    expect(s).toMatchObject({ ended: "done", output: "Once upon a time there was an end." });
+    expect((await req("GET", `/research/${s.research!.id}`)).json.turns).toHaveLength(1);
+    await second.close();
+  });
 });
 
 describe("changes in Drive", () => {

@@ -10,7 +10,9 @@ export default defineConfig({
     setupFiles: ["./test/own-data.ts"],
     env: {
       DATA_DIR: mkdtempSync(path.join(tmpdir(), "gleamsuite-test-")),
-      DATABASE_URL: "",
+      // The built-in database, or for one file at a time an empty Postgres of its own that may be filled with test data:
+      // TEST_DATABASE_URL=postgres://… npx vitest run test/runs.test.ts
+      DATABASE_URL: process.env.TEST_DATABASE_URL ?? "",
       REDIS_URL: "",
       S3_ENDPOINT: "",
       APP_SECRET: "test-secret-test-secret-test-secret",

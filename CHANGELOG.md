@@ -5,6 +5,8 @@ What changed in each version, newest first. The version an install runs is shown
 ## Not released yet
 
 - The assistant can work on the server. Close the page, let the phone sleep or restart the server in the middle of an answer from Drive or Re:Search: the work goes on, and the full answer is there when you come back, on any device. Changes to your files still wait for you, and are made once. It is off to begin with. An admin switches it on in Settings → AI → "Let the server do the work in Drive and Re:Search". The assistants in documents, spreadsheets and presentations work as before.
+- Having the assistant delete everything in a document it had just opened in the background emptied only its own copy, and the text was still there afterwards. It is now really deleted.
+- Opening a document that ends with a table no longer adds an empty line to it. You can still click below the table and type, and the line is saved when you do.
 
 This version adds a table to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
 

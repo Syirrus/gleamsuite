@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.7
 
 - Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.
 - "Ask for a change" below every file: the assistant proposes, you say yes or no, and what it changed comes into view. Undo at the top takes back your last change, also one made by the assistant.

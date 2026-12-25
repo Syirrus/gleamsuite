@@ -1,6 +1,6 @@
 # GleamSuite on your phone
 
-**Status: stages 0 to 5 are built, and most of 7. The assistant on the server and the app with its chats came with version 0.9.2, both off by default; notifications, Face ID and voice with 0.9.4 and 0.9.5, all three used on a real iPhone. The assistants of files on the server came with 0.9.6, tested in Chromium. An Android phone is still to be tried.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+**Status: stages 0 to 6 are built, and most of 7. The assistant on the server and the app with its chats came with version 0.9.2, both off by default; notifications, Face ID and voice with 0.9.4 and 0.9.5, all three used on a real iPhone. The assistants of files on the server came with 0.9.6, and files on the phone with 0.9.7, tested in Chromium. An Android phone is still to be tried.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
 
 ## In one minute
 

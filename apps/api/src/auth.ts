@@ -50,6 +50,7 @@ export async function toUser(row: any): Promise<User> {
     theme: cleanTheme(row.theme),
     wallpaper: cleanWallpaper(row.wallpaper),
     notifyComments: row.notify_comments !== false,
+    prefs: row.prefs ?? {},
   };
 }
 

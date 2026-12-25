@@ -21,6 +21,8 @@ export interface RunRequest {
   title: string;
   page: boolean;
   quick: boolean;
+  /** A chat of the app: kept as one, and what was said before is known to the server, so `turns` may stay empty. */
+  chat?: boolean;
   instruction: string;
   answering: string | null;
   turns: Turn[];
@@ -79,6 +81,7 @@ export interface RunState extends RunView {
   allowed: string[];
   page: boolean;
   quick: boolean;
+  chat?: boolean;
   research: { id: string; title: string } | null;
   /** Why the answer is not kept, in words for the person. */
   problem: string | null;

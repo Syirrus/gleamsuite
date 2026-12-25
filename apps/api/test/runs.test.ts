@@ -12,7 +12,7 @@ import { docStateFromMarkdown } from "../src/docState";
 /* Requests the server works on by itself: nobody has to watch, and a restart loses and repeats nothing. */
 
 /** A model that answers by what it is asked. `hold` keeps an answer half written until it is let go. */
-const model = { calls: 0, asked: [] as string[], held: [] as (() => void)[], cut: 0, places: [] as string[], searches: [] as string[] };
+const model = { calls: 0, asked: [] as string[], held: [] as (() => void)[], cut: 0, places: [] as string[], searches: [] as string[], heard: [] as string[] };
 let server: Server;
 let app: FastifyInstance;
 let cookie = "";
@@ -35,6 +35,7 @@ async function respond(raw: string, res: ServerResponse): Promise<void> {
   const results = messages.slice(at + 1).filter((m) => m.role === "tool").length;
   model.calls++;
   model.asked.push(ask);
+  model.heard.push(messages.map(words).join("\n"));
   res.writeHead(200, { "content-type": "text/event-stream" });
   if (/long story/.test(ask)) {
     send(res, { text: "Once upon a time " });
@@ -520,6 +521,117 @@ describe("a conversation", () => {
     const s = await settled(next);
     expect(s.output).toContain("And what about ships?");
     expect(s.turns.map((t) => t.said)).toEqual(["Once upon a time there was an end."]);
+  });
+});
+
+describe("a chat in the app", () => {
+  /** As a phone asks: only what is new goes along. */
+  const chat = (text: string, more: object = {}) => ask(text, { page: false, chat: true, title: "Chat", ...more });
+  const chats = async (query = "") => (await req("GET", `/chats${query}`)).json as { on: boolean; chats: { id: string; title: string; chat: boolean; state: string | null; found?: string }[]; next: string | null };
+  beforeAll(() => person("jo"));
+
+  it("needs the app or the switch to be on", async () => {
+    expect((await req("GET", "/settings/branding")).json.app).toBe(false);
+    await req("PUT", "/settings/ai/mode", { serverRuns: false });
+    expect((await req("POST", "/ai/runs", request("Hello", { page: false, chat: true }))).status).toBe(403);
+    expect((await req("PUT", "/settings/app", { on: true })).json).toEqual({ on: true });
+    expect((await req("GET", "/settings/branding")).json.app).toBe(true);
+    await settled((await chat("Hello there")).id);
+    expect((await req("PUT", "/settings/app", { on: "yes" })).status).toBe(400);
+  });
+
+  it("is kept from its first question on, in a list of its own", async () => {
+    const { id } = await chat("Tell me a long story about otters");
+    const working = await until(async () => (await chats()).chats.find((c) => /otters/.test(c.title)), "the chat to be listed");
+    expect(working).toMatchObject({ chat: true, state: "working" });
+    letGo();
+    const s = await settled(id);
+    expect(s.research!.id).toBe(working.id);
+    expect((await chats()).chats[0]).toMatchObject({ id: working.id, state: null });
+    // Not among the research.
+    expect((await req("GET", "/research")).json.research).toEqual([]);
+    expect((await req("GET", `/research/${working.id}`)).json.info.chat).toBe(true);
+  });
+
+  it("goes on from what the server knows was said", async () => {
+    const first = await settled((await chat("My cat is called Miso")).id);
+    const second = await settled((await chat("What is her name", { research: first.research!.id, previous: first.id })).id);
+    expect(second.turns.map((t) => t.ask)).toEqual(["My cat is called Miso"]);
+    // The model heard it too, with a word about where it is asked.
+    const heard = model.heard.find((h) => /What is her name/.test(h))!;
+    expect(heard).toContain("My cat is called Miso");
+    expect(heard).toContain("A chat, often read on a phone.");
+    const saved = (await req("GET", `/research/${first.research!.id}`)).json.turns as { turn: { ask: string } }[];
+    expect(saved.map((t) => t.turn.ask)).toEqual(["My cat is called Miso", "What is her name"]);
+  });
+
+  it("finds words in chats and in research, taken as they are", async () => {
+    await settled((await ask("Research about 100% wool")).id);
+    const both = await chats("?q=wool");
+    expect(both.chats).toMatchObject([{ chat: false, title: "100% wool" }]);
+    expect((await chats("?q=miso")).chats[0]!.found).toMatch(/Miso/);
+    expect((await chats("?q=" + encodeURIComponent("100%"))).chats).toHaveLength(1);
+    expect((await chats("?q=" + encodeURIComponent("%"))).chats).toHaveLength(1);
+  });
+
+  it("comes a page at a time, each chat once", async () => {
+    await db.query("insert into research (id, user_id, title, kind, updated_at) select 'c' || n, 'jo', 'Old chat ' || n, 'chat', '2020-01-01' from generate_series(1, 90) n");
+    await db.query("insert into research_turns (id, research_id, key, n, turn, size) select 't' || n, 'c' || n, 'key', 1, '{\"ask\":\"a\",\"said\":\"b\"}', 1 from generate_series(1, 90) n");
+    const seen: string[] = [];
+    for (let next: string | null = ""; next !== null; ) {
+      const page = await chats(next ? `?before=${encodeURIComponent(next)}` : "");
+      seen.push(...page.chats.map((c) => c.id));
+      next = page.next;
+    }
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(seen.length).toBeGreaterThan(90);
+    expect((await req("GET", "/chats?before=nonsense")).status).toBe(400);
+  });
+
+  it("goes to the trash and back, and is nobody else's", async () => {
+    const id = (await chats("?q=otters")).chats[0]!.id;
+    await req("PATCH", `/research/${id}`, { trashed: true });
+    expect((await chats("?q=otters")).chats).toEqual([]);
+    expect((await req("GET", "/research?trash=1")).json.research).toMatchObject([{ id, chat: true }]);
+    await req("PATCH", `/research/${id}`, { trashed: false });
+    const mine = cookie;
+    await person("kim");
+    expect((await chats()).chats).toEqual([]);
+    expect((await req("POST", "/ai/runs", request("Go on", { page: false, chat: true, research: id }))).status).toBe(404);
+    cookie = mine;
+    expect((await chats("?q=otters")).chats).toHaveLength(1);
+  });
+
+  it("becomes research when that is asked for, and a quick question becomes a chat", async () => {
+    const one = await settled((await chat("What is moss")).id);
+    await settled((await ask("Look deeper into moss", { research: one.research!.id })).id);
+    expect((await req("GET", "/research")).json.research.map((r: { id: string }) => r.id)).toContain(one.research!.id);
+    const quick = await settled((await ask("Quick one about ferns", { quick: true })).id);
+    expect((await chats()).chats.map((c) => c.id)).not.toContain(quick.research!.id);
+    await settled((await chat("And in winter", { research: quick.research!.id })).id);
+    expect((await chats()).chats[0]!.id).toBe(quick.research!.id);
+  });
+
+  it("goes on without being kept where nothing is", async () => {
+    await req("PUT", "/settings/research", { on: false });
+    try {
+      const first = await settled((await chat("My dog is called Pepper")).id);
+      expect(first).toMatchObject({ research: null, problem: null, status: "done" });
+      const second = await settled((await chat("And his name", { previous: first.id })).id);
+      expect(second.turns.map((t) => t.ask)).toEqual(["My dog is called Pepper"]);
+      expect((await chats()).on).toBe(false);
+    } finally {
+      await req("PUT", "/settings/research", { on: true });
+      await req("PUT", "/settings/app", { on: false });
+      await req("PUT", "/settings/ai/mode", { serverRuns: true });
+    }
+  });
+
+  it("keeps how answers come in and Ramble with the account", async () => {
+    expect((await req("GET", "/auth/me")).json.user.prefs).toEqual({});
+    await req("PATCH", "/auth/me", { prefs: { effect: "rain" } });
+    expect((await req("PATCH", "/auth/me", { prefs: { ramble: true } })).json.user.prefs).toEqual({ effect: "rain", ramble: true });
+    expect((await req("PATCH", "/auth/me", { prefs: { effect: "confetti" } })).status).toBe(400);
   });
 });
 

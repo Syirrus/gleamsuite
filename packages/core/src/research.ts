@@ -20,6 +20,20 @@ export interface ResearchInfo {
   bytes: number;
   /** A quick question: in no list, and gone after a week unless the person makes it research. */
   quick?: boolean;
+  /** A chat: in the list of chats rather than among the research. */
+  chat?: boolean;
+}
+
+/** One line of the list of chats. A search finds research too. */
+export interface ChatInfo {
+  id: string;
+  title: string;
+  chat: boolean;
+  updatedAt: string;
+  /** Its request is worked on, or waits for the person. */
+  state: "working" | "waiting" | null;
+  /** The words around what was searched for. */
+  found?: string;
 }
 
 /** How long a quick question and its answer are kept. */

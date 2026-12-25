@@ -4,6 +4,7 @@ import { DEFAULT_BRANDING, cleanTheme, type Branding } from "@gleamsuite/core";
 import { requireAdmin } from "../auth";
 import { getSetting, setSetting } from "../db";
 import { storage } from "../storage";
+import { appOn } from "../jobs";
 import { HttpError, id, notFound } from "../util";
 
 const LOGO_TYPES: Record<string, string> = { "image/svg+xml": "svg", "image/png": "png", "image/jpeg": "jpg" };
@@ -11,7 +12,7 @@ const EXT_TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/pn
 const MAX_LOGO_BYTES = 1024 * 1024;
 
 async function branding(): Promise<Branding> {
-  return { ...DEFAULT_BRANDING, ...((await getSetting<Partial<Branding>>("branding")) ?? {}) };
+  return { ...DEFAULT_BRANDING, ...((await getSetting<Partial<Branding>>("branding")) ?? {}), app: await appOn() };
 }
 
 const assetName = (url: string | null) => url?.split("/").pop() ?? null;

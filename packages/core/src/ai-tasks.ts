@@ -461,6 +461,10 @@ export const MAX_META = 500;
 export const MY_SEARCH_PAGE =
   "Re:Search, the workspace's web search. Call search_web first for every question about the world, also a how-to, a recipe or a fact you know by heart; never answer it from memory. Answer here, from what you find, with its sources; make a file only when the user asks for one. With each search, name what to show photos of (photos_of) when it can be seen, and videos of (videos_of) when it is better watched than read. Only questions about the user's files or this conversation need no search.";
 
+/** The Page line of a chat in the app. */
+export const CHAT_PAGE =
+  "A chat, often read on a phone. Answer in the chat itself, from what you know, this conversation, the user's files and, when it is switched on, the web. Most messages are questions or thoughts, not orders: change or make files only when the user asks for it. Start with the answer. Keep to short paragraphs, few headings and narrow tables, unless the user wants it long. When you look something up on the web, link where it comes from.";
+
 /** Goes along with a quick question on Re:Search: what the person wants is the answer, not a study. */
 export const QUICK_ANSWER =
   "This is a quick question. One search is usually enough. Give the answer itself first and keep it short: a few sentences, a short list, or the recipe or steps when that is what was asked, with a link to where it comes from. No headings, no background nobody asked for, no summary of what you did. Do not call suggest_next. This is about your reply here, not about a file the user asks for.";

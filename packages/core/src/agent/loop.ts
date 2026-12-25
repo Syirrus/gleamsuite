@@ -3,7 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
-  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
+  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   type AIAgentMessage, type AIReferenceInfo, type AIReferences, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
@@ -207,8 +207,11 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   else input = { ...input, meta: { ...input.meta, Now: nowLine(host.person.zone) } };
   // Re:Search is a search page: questions about the world are looked up there, not answered from memory.
   if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE, ...(quick ? { Length: QUICK_ANSWER } : {}) } };
-  // Asked to search with the web switched off: the way to switch it on is one click away.
-  else if (webChoice && !webOn && !from) input = { ...input, meta: { ...input.meta, "Web search": "switched off; the user can switch it on with the Web button under the box" } };
+  else {
+    if (o.chat && !from) input = { ...input, meta: { ...input.meta, Page: CHAT_PAGE } };
+    // Asked to search with the web switched off: the way to switch it on is one click away.
+    if (webChoice && !webOn && !from) input = { ...input, meta: { ...input.meta, "Web search": `switched off; the user can switch it on ${o.chat ? "with the + beside" : "with the Web button under"} the box` } };
+  }
   // What was changed lately, as the app wrote it down: "what did I change on the previous slide?" is answered from it.
   const told = from ? null : await host.tellChanges({ ask: splitRequest(instruction).request, contextTokens: status?.contextTokens ?? undefined, page });
   if (told?.about && told.shown) show("activity", (a) => [...a, { kind: "step", text: "Looked at what was changed", detail: `${plural(told.shown, "change")} the app wrote down` }]);

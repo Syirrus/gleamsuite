@@ -94,6 +94,15 @@ export interface User {
   wallpaper?: import("./wallpaper").Wallpaper;
   /** Email this person when they are mentioned in a comment or someone replies in their thread. */
   notifyComments?: boolean;
+  /** Choices that go along to every device; left out until the person has chosen. */
+  prefs?: UserPrefs;
+}
+
+export interface UserPrefs {
+  /** How the assistant's answers come in. */
+  effect?: import("./text-effects").TextEffect;
+  /** What is said is tidied up into a request. */
+  ramble?: boolean;
 }
 
 /** Identity used for presence; guests arriving through a share link have no id. */
@@ -146,6 +155,8 @@ export interface Branding {
   themeMode: "light" | "dark" | "system";
   /** True when people cannot choose a look of their own. */
   themeLocked: boolean;
+  /** The phone app can be used here. */
+  app: boolean;
 }
 
 export const DEFAULT_BRANDING: Branding = {
@@ -155,6 +166,7 @@ export const DEFAULT_BRANDING: Branding = {
   theme: null,
   themeMode: "system",
   themeLocked: false,
+  app: false,
 };
 
 export const PRESENCE_COLORS = [

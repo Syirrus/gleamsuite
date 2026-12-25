@@ -10,6 +10,8 @@ import { db, getSetting, type Query } from "./db";
 export const SERVER_HOLDER = "server:";
 /** The admin's choice of where requests in Drive and Re:Search run. */
 export const serverRunsOn = async () => (await getSetting<boolean>("ai_server_runs")) === true;
+/** Whether the phone app may be used. Its requests always run on the server. */
+export const appOn = async () => (await getSetting<boolean>("phone_app")) === true;
 
 /** What is stored of an outcome: what the list shows, and the steps that take it back until they are used. */
 export interface StoredOutcome extends AIJobOutcome {

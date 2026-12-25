@@ -1,4 +1,4 @@
-import { WALLPAPER_PHOTO_NAME, cleanTheme, cleanWallpaper } from "@gleamsuite/core";
+import { TEXT_EFFECTS, WALLPAPER_PHOTO_NAME, cleanTheme, cleanWallpaper } from "@gleamsuite/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
@@ -146,6 +146,8 @@ export async function authRoutes(app: FastifyInstance) {
         /** Interface theme; null returns to the workspace default. */
         theme: z.record(z.string(), z.unknown()).nullable().optional(),
         notifyComments: z.boolean().optional(),
+        /** Only what is named changes. */
+        prefs: z.object({ effect: z.enum(TEXT_EFFECTS).optional(), ramble: z.boolean().optional() }).optional(),
         /** Wallpaper choices; the stored picture itself only changes through its own upload. */
         wallpaper: z
           .object({
@@ -170,6 +172,7 @@ export async function authRoutes(app: FastifyInstance) {
       const theme = cleanTheme(body.theme);
       await db.query("update users set theme = $2::jsonb where id = $1", [user.id, theme ? JSON.stringify(theme) : null]);
     }
+    if (body.prefs) await db.query("update users set prefs = prefs || $2::jsonb where id = $1", [user.id, JSON.stringify(body.prefs)]);
     if (body.name) await db.query("update users set name = $2 where id = $1", [user.id, body.name]);
     if (body.notifyComments !== undefined) await db.query("update users set notify_comments = $2 where id = $1", [user.id, body.notifyComments]);
     if (body.newPassword) {

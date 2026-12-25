@@ -105,7 +105,7 @@ export async function researchRoutes(app: FastifyInstance) {
   app.post("/research", async (req): Promise<{ id: string; title: string }> => {
     const user = await requireUser(req);
     await requireResearchOn();
-    const body = z.object({ ask: z.string().max(60_000), fileId: z.string().max(64).optional(), quick: z.boolean().default(false) }).parse(req.body);
+    const body = z.object({ ask: z.string().max(60_000), fileId: z.string().max(64).optional(), quick: z.boolean().default(false), chat: z.boolean().default(false) }).parse(req.body);
     const file = body.fileId ? (await requireAccess(await getCtx(req), body.fileId, "viewer")).file : null;
     if (file) {
       const [has] = await db.query<{ id: string; title: string }>("select id, title from research where user_id = $1 and file_id = $2 and trashed_at is null order by created_at limit 1", [user.id, file.id]);
@@ -120,7 +120,7 @@ export async function researchRoutes(app: FastifyInstance) {
     for (const r of empty) await purgeResearch(r.id);
     const researchId = id();
     const title = (file?.name || researchTitle(body.ask)).slice(0, RESEARCH_TITLE);
-    await db.query("insert into research (id, user_id, title, file_id, quick) values ($1, $2, $3, $4, $5)", [researchId, user.id, title, file?.id ?? null, body.quick && !file]);
+    await db.query("insert into research (id, user_id, title, file_id, quick, kind) values ($1, $2, $3, $4, $5, $6)", [researchId, user.id, title, file?.id ?? null, body.quick && !body.chat && !file, body.chat && !file ? "chat" : "research"]);
     if (file) await db.query("insert into research_made (research_id, file_id, written) values ($1, $2, true) on conflict do nothing", [researchId, file.id]);
     return { id: researchId, title };
   });
@@ -146,14 +146,14 @@ export async function researchRoutes(app: FastifyInstance) {
     };
   });
 
-  /** Its name, to the trash or back, and from a quick question to research. Nothing else about it can change. */
+  /** Its name, to the trash or back, and from a quick question or a chat to research. Nothing else about it can change. */
   app.patch("/research/:id", async (req) => {
     const user = await requireUser(req);
     const row = await ownResearch(user.id, (req.params as { id: string }).id);
     const body = z.object({ title: z.string().trim().min(1).max(RESEARCH_TITLE).optional(), trashed: z.boolean().optional(), quick: z.literal(false).optional() }).parse(req.body);
-    if (body.quick === false && row.quick) {
+    if (body.quick === false && (row.quick || row.kind === "chat")) {
       await requireResearchOn();
-      await db.query("update research set quick = false, updated_at = now() where id = $1", [row.id]);
+      await db.query("update research set quick = false, kind = 'research', updated_at = now() where id = $1", [row.id]);
     }
     if (body.title !== undefined) await db.query("update research set title = $2 where id = $1", [row.id, body.title]);
     if (body.trashed !== undefined) await db.query("update research set trashed_at = case when $2 then coalesce(trashed_at, now()) end where id = $1", [row.id, body.trashed]);
@@ -241,7 +241,7 @@ export async function researchRoutes(app: FastifyInstance) {
     const plain = (s: string) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const said = plain(one.turn.said);
     const checks = ((row.checks as ResearchCheck[]) ?? []).filter((c) => said.includes(plain(c.text)));
-    await db.query("insert into research (id, user_id, title, checks, quick) values ($1, $2, $3, $4::jsonb, $5)", [to, user.id, title, JSON.stringify(checks), row.quick]);
+    await db.query("insert into research (id, user_id, title, checks, quick, kind) values ($1, $2, $3, $4::jsonb, $5, $6)", [to, user.id, title, JSON.stringify(checks), row.quick, row.kind]);
     try {
       const now = new Map<string, string>();
       for (const s of all) {

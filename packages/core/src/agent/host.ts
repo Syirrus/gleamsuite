@@ -177,6 +177,8 @@ export interface RunInput {
   page: boolean;
   /** A quick question there, which wants only its answer. */
   quick: boolean;
+  /** Asked in a chat of the app. */
+  chat?: boolean;
   instruction: string;
   /** The question of the assistant's that this answers. */
   answering: string | null;

@@ -17,6 +17,7 @@ import { jobRoutes } from "./routes/jobs";
 import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
 import { changeRoutes } from "./routes/changes";
+import { chatRoutes } from "./routes/chats";
 import { researchRoutes } from "./routes/research";
 import { settingsRoutes } from "./routes/settings";
 import { mailRoutes } from "./routes/mail";
@@ -85,6 +86,7 @@ export async function buildApp() {
       await api.register(runRoutes);
       await api.register(changeRoutes);
       await api.register(researchRoutes);
+      await api.register(chatRoutes);
       await api.register(settingsRoutes);
       await api.register(mailRoutes);
       await api.register(translationRoutes);

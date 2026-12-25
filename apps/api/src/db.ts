@@ -394,6 +394,14 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     create index ai_runs_job on ai_runs(job_id, created_at desc);
     create index ai_runs_open on ai_runs(beat_at) where phase <> 'ended'`,
   },
+  {
+    // A chat is a conversation like research, in a list of its own. And what a person chose about how the assistant
+    // talks and listens goes with their account, so that it is the same on their phone.
+    id: "017_chats",
+    sql: `alter table research add column kind text not null default 'research';
+    create index research_chats on research(user_id, updated_at desc) where kind = 'chat';
+    alter table users add column prefs jsonb not null default '{}'::jsonb`,
+  },
 ];
 
 export let db: Db;

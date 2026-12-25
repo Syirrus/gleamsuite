@@ -12,7 +12,7 @@ import type { Handoff } from "@gleamsuite/core/agent";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
 import { docStateFromMarkdown } from "./docState";
-import { SERVER_HOLDER, addOutcome, jobLimits, runAdmission } from "./jobs";
+import { SERVER_HOLDER, addOutcome, appOn, jobLimits, runAdmission } from "./jobs";
 import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { modelContextTokens, runAgentStep } from "./routes/ai";
 import { HttpError, id } from "./util";
@@ -418,7 +418,7 @@ class Run {
   private ensure(ask: string): Promise<string | null> {
     if (this.state.research) return Promise.resolve(this.state.research.id);
     if (!this.request.keep || this.keepOff) return Promise.resolve(null);
-    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.quick ? { quick: true } : {}) } }).then(
+    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.chat ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
       async (r) => {
         this.set({ research: r });
         // Written down at once, so that after a break the same one is gone on with.
@@ -438,7 +438,7 @@ class Run {
   private async saveTurn(): Promise<void> {
     const { turn } = this.state;
     // In Drive's own panel a question becomes research only once something was looked up for it, as in the browser.
-    if (!turn || !this.request.keep || !(this.request.page || this.state.research)) return;
+    if (!turn || !this.request.keep || !(this.request.page || this.request.chat || this.state.research)) return;
     const { key, ...rest } = turn;
     for (let tries = 0; ; tries++) {
       const research = await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction);
@@ -499,7 +499,7 @@ class Run {
         this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, where: null });
       }
       // On Re:Search the conversation is there from its first moment, so a page that is opened again finds this run by it.
-      if (q.page) void this.ensure(q.turns[0]?.ask ?? q.instruction);
+      if (q.page || q.chat) void this.ensure(q.turns[0]?.ask ?? q.instruction);
       await this.lookUpRefs();
       const tree = this.state.tree ?? (await this.api<DriveTree>(`/drive/tree${q.folderId ? `?folder=${encodeURIComponent(q.folderId)}` : ""}`));
       this.set({ tree });
@@ -524,7 +524,7 @@ class Run {
   private input() {
     const q = this.request;
     return {
-      module: "drive" as const, fileId: "", page: q.page, quick: q.quick, instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
+      module: "drive" as const, fileId: "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
       discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: false, allowed: this.allowed, handed: q.handed,
     };
   }
@@ -666,7 +666,7 @@ class Run {
     const taken = this.state.added.filter((a) => a.when !== "next").map((a) => a.text);
     const turn: Turn | null = leftSomething(record)
       ? turnOf(record, {
-          key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!this.state.research, done: how === "done",
+          key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || !!this.state.research, done: how === "done",
           attached: this.state.refs.length > 0, outline: tools?.getInput().context,
         })
       : null;
@@ -871,7 +871,8 @@ export class Runner {
   }
 
   /** Writes a request down and starts on it. The same key again gives the run there is. */
-  async ask(userId: string, linkIds: string[], q: RunRequest): Promise<{ id: string; job: string }> {
+  async ask(userId: string, linkIds: string[], asked: RunRequest): Promise<{ id: string; job: string }> {
+    let q = asked;
     const same = () => db.query<{ id: string; job_id: string }>("select id, job_id from ai_runs where user_id = $1 and client_key = $2", [userId, q.key]);
     const [there] = await same();
     if (there) return { id: there.id, job: there.job_id };
@@ -884,6 +885,7 @@ export class Runner {
     if (q.previous) {
       await db.query("update ai_jobs set status = 'done', updated_at = now() where status = 'review' and id <> $3 and id = (select job_id from ai_runs where id = $1 and user_id = $2 and phase = 'ended')", [q.previous, userId, q.continue ?? ""]);
     }
+    if (q.chat || (q.research && (await appOn()))) q = await this.inPlace(userId, q);
     const runId = id();
     const reserve = Math.max(JOB_MIN_RESERVE, Math.round(q.used));
     const made = await db.tx(async (query) => {
@@ -904,7 +906,7 @@ export class Runner {
       }
       const view: RunState = {
         ...EMPTY_VIEW, id: runId, job: jobId, status: "queued", seconds: 0, next: null, title: q.title, asked: { text: q.instruction, answering: q.answering }, turns: q.turns, turn: null, ended: null, waits: null, tree: null,
-        folderId: q.folderId, refs: q.refs, allowed: q.allowed, page: q.page, quick: q.quick, research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
+        folderId: q.folderId, refs: q.refs, allowed: q.allowed, page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
         brought: q.brought, held: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
       };
       if (q.research) {
@@ -935,6 +937,23 @@ export class Runner {
       if (old) await this.mark(q.previous, { next: made.id, queue: [], ...(old.staged ? { staged: [], waits: null, status: "done" as const } : {}) });
     }
     return { id: made.id, job: made.job_id };
+  }
+
+  /**
+   * Fits a request into the chat it is asked in. A phone sends only what is new: what was said before is known here. A
+   * quick question that is gone on with becomes a chat, and a chat in which research is asked for becomes research.
+   */
+  private async inPlace(userId: string, q: RunRequest): Promise<RunRequest> {
+    const [row] = q.research ? await db.query<{ quick: boolean; kind: string }>("select quick, kind from research where id = $1 and user_id = $2", [q.research, userId]) : [];
+    if (q.chat && row?.quick) await db.query("update research set quick = false, kind = 'chat' where id = $1", [q.research]);
+    if (q.page && !q.quick && row?.kind === "chat") await db.query("update research set kind = 'research' where id = $1", [q.research]);
+    if (q.turns.length) return q;
+    const turns: Turn[] = row ? (await db.query<{ key: string; turn: Turn }>("select key, turn from research_turns where research_id = $1 order by n", [q.research])).map((t) => ({ ...t.turn, key: t.key })) : [];
+    // Where nothing is kept, or the last answer could not be, the run before this one still has it.
+    const [last] = q.previous ? await db.query<{ view: RunState }>("select view from ai_runs where id = $1 and user_id = $2", [q.previous, userId]) : [];
+    const same = last && (last.view.research?.id ?? null) === q.research;
+    if (same) for (const t of [...last.view.turns, ...(last.view.turn ? [last.view.turn] : [])]) if (t.key && !turns.some((k) => k.key === t.key)) turns.push(t);
+    return { ...q, turns };
   }
 
   /** Asks the next thing in the conversation of a run that ended: the answer to its question, or a message that waited. */

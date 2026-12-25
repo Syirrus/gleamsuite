@@ -24,6 +24,8 @@ export interface ResearchRow {
   file_id: string | null;
   /** A quick question, kept for a week in case it turns into research. */
   quick: boolean;
+  /** Which list it is in: a chat is kept like research, but is not among it. */
+  kind: "research" | "chat";
 }
 
 /** The person's own subject. Someone else's does not exist for them. */
@@ -33,14 +35,14 @@ export async function ownResearch(userId: string, researchId: string): Promise<R
   return rows[0];
 }
 
-/** The person's research, or `only` one of it. Quick questions are in no list. */
+/** The person's research, or `only` one of it. Quick questions are in no list, chats only in the trash: they have a list of their own. */
 export async function listResearch(userId: string, trashed: boolean, only?: string): Promise<ResearchInfo[]> {
   const rows = await db.query(
-    `select r.id, r.title, r.quick, r.created_at, r.updated_at, r.trashed_at,
+    `select r.id, r.title, r.quick, r.kind, r.created_at, r.updated_at, r.trashed_at,
        (select count(*)::int from research_turns t where t.research_id = r.id) as questions,
        (select count(*)::int from research_sources s where s.research_id = r.id and s.kind <> 'picture' and s.deleted_at is null) as sources,
        (coalesce((select sum(size) from research_turns t where t.research_id = r.id), 0) + coalesce((select sum(size) from research_sources s where s.research_id = r.id), 0))::float8 as bytes
-     from research r where r.user_id = $1 and (r.trashed_at is not null) = $2 ${only ? "and r.id = $3" : "and not r.quick"} order by r.updated_at desc limit 1000`,
+     from research r where r.user_id = $1 and (r.trashed_at is not null) = $2 ${only ? "and r.id = $3" : `and not r.quick ${trashed ? "" : "and r.kind = 'research'"}`} order by r.updated_at desc limit 1000`,
     only ? [userId, trashed, only] : [userId, trashed],
   );
   return rows.map((r) => ({
@@ -53,6 +55,7 @@ export async function listResearch(userId: string, trashed: boolean, only?: stri
     sources: r.sources,
     bytes: Number(r.bytes),
     ...(r.quick ? { quick: true } : {}),
+    ...(r.kind === "chat" ? { chat: true } : {}),
   }));
 }
 

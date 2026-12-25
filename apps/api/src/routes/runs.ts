@@ -4,7 +4,7 @@ import { MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
 import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
 import { getCtx, requireUser, stillSignedIn } from "../auth";
-import { serverRunsOn } from "../jobs";
+import { appOn, serverRunsOn } from "../jobs";
 import { HttpError } from "../util";
 
 /*
@@ -32,6 +32,7 @@ const request = z.object({
   title: z.string().max(300),
   page: z.boolean(),
   quick: z.boolean(),
+  chat: z.boolean().optional(),
   instruction: z.string().trim().min(1).max(60_000),
   answering: z.string().max(4_000).nullable(),
   turns: z.array(turn).max(2_000),
@@ -85,7 +86,7 @@ export async function runRoutes(app: FastifyInstance) {
   app.post("/ai/runs", { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
-    if (!(await serverRunsOn())) throw new HttpError(403, "The assistant does not run on the server here. An admin can change that in Settings › AI.");
+    if (!(await serverRunsOn()) && !(await appOn())) throw new HttpError(403, "The assistant does not run on the server here. An admin can change that in Settings › AI.");
     const body = request.parse(req.body) as RunRequest;
     if (body.folderId) await requireAccess(ctx, body.folderId, "viewer");
     return app.runner.ask(user.id, ctx.linkIds, body);
@@ -176,8 +177,8 @@ export async function runRoutes(app: FastifyInstance) {
     if (!(await app.runner.belongs(user.id, runIdOf(req)))) throw new HttpError(404, "That request is gone");
     const all = await app.runner.view(runIdOf(req));
     if (!all) throw new HttpError(404, "That request is gone");
-    const { job, research, folderId, page, quick } = all.state;
-    return { job, research, folderId, page, quick };
+    const { job, research, folderId, page, quick, chat } = all.state;
+    return { job, research, folderId, page, quick, chat };
   });
 
   app.post("/ai/runs/:id/handoffs", async (req) => {

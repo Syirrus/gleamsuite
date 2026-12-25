@@ -15,6 +15,11 @@ export const GO = "gs:go";
 /** This window, by a name of its own: another one may be in front while this one goes out of sight. */
 const page = typeof crypto === "undefined" ? "" : Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(36)).join("");
 
+/** When this window was last touched. After a few minutes without, nobody may be there to see what is on it. */
+let touchedAt = Date.now();
+const NOBODY_MS = 3 * 60_000;
+const later = new Set<string>();
+
 let line: Promise<unknown> | null = null;
 /** One after another: "away" must not overtake "here". And first of all, the app gets a sign-in of its own to say it with. */
 const say = (what: "use" | "away", body: object) =>
@@ -27,7 +32,14 @@ export function Presence() {
   React.useEffect(() => {
     let touched = true;
     let timer: ReturnType<typeof setInterval> | undefined;
-    const touch = () => (touched = true);
+    const touch = () => {
+      touched = true;
+      touchedAt = Date.now();
+      if (!later.size) return;
+      const runs = [...later];
+      later.clear();
+      runs.forEach((run) => sawRun(run));
+    };
     const here = () => {
       void say("use", { touched });
       touched = false;
@@ -40,7 +52,7 @@ export function Presence() {
       }
       lockCover.back();
       // Coming back is a use of its own.
-      touched = true;
+      touch();
       here();
       timer = setInterval(here, EVERY_MS);
       void navigator.clearAppBadge?.().catch(() => {});
@@ -53,13 +65,13 @@ export function Presence() {
     };
     look();
     document.addEventListener("visibilitychange", look);
-    for (const e of ["pointerdown", "keydown", "wheel"]) window.addEventListener(e, touch, { passive: true, capture: true });
+    for (const e of ["pointerdown", "pointermove", "keydown", "wheel"]) window.addEventListener(e, touch, { passive: true, capture: true });
     navigator.serviceWorker?.addEventListener("message", go);
     navigator.serviceWorker?.startMessages();
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", look);
-      for (const e of ["pointerdown", "keydown", "wheel"]) window.removeEventListener(e, touch, { capture: true });
+      for (const e of ["pointerdown", "pointermove", "keydown", "wheel"]) window.removeEventListener(e, touch, { capture: true });
       navigator.serviceWorker?.removeEventListener("message", go);
     };
   }, []);
@@ -67,10 +79,14 @@ export function Presence() {
 }
 
 const seen = new Set<string>();
-/** The end of a run, or what it waits for, is on the screen: no device needs to tell of it. `told` in passing, it may still be looked at. */
+/**
+ * The end of a run, or what it waits for, is on the screen: no device needs to tell of it. `told` in passing, it may
+ * still be looked at. On a screen that was left on, it is seen once somebody is back at it.
+ */
 export function sawRun(run: string, told = false) {
   const key = `${run} ${told}`;
   if (seen.has(key) || document.hidden) return;
+  if (Date.now() - touchedAt > NOBODY_MS) return void (!told && later.add(run));
   seen.add(key);
   api(`/ai/runs/${run}/seen`, { body: told ? { told } : {} }).catch(() => seen.delete(key));
 }

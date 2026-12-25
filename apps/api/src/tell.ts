@@ -15,6 +15,8 @@ import { sendPush } from "./push";
 const LOOK_MS = 5_000;
 /** An app in front says so once a minute. */
 const FRONT = "75 seconds";
+/** A screen that nobody has touched for this long has nobody before it: a computer left on keeps no phone quiet. */
+const TOUCHED = "3 minutes";
 /** Someone who is here, on whatever device, has this long to see it for themselves. */
 const HERE = "60 seconds";
 /** What ended longer ago is no news any more. */
@@ -48,7 +50,7 @@ async function devicesOf(userId: string): Promise<{ devices: PushRow[]; here: bo
      from push_devices p join sessions s on s.id = p.session_id join users u on u.id = s.user_id where p.user_id = $1 and s.expires_at > now() and u.disabled_at is null`,
     [userId],
   );
-  const [row] = await db.query<{ here: boolean }>(`select exists (select 1 from sessions where user_id = $1 and front_at > now() - interval '${FRONT}') as here`, [userId]);
+  const [row] = await db.query<{ here: boolean }>(`select exists (select 1 from sessions where user_id = $1 and front_at > now() - interval '${FRONT}' and used_at > now() - interval '${TOUCHED}') as here`, [userId]);
   return { devices, here: row!.here };
 }
 

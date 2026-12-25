@@ -191,6 +191,22 @@ describe("a notification", () => {
     expect(sent.map((s) => s.to)).toEqual([pocket]);
   });
 
+  it("does not wait for a computer that was left on with nobody at it", async () => {
+    const { id, email } = await person();
+    const pocket = await (await new Device().signIn(email)).notify();
+    const desk = await new Device().signIn(email);
+    await desk.req("POST", "/auth/use", { touched: true });
+    const seen = await ended(id, "done");
+    await tell(app, seen);
+    expect(sent).toHaveLength(0);
+    await desk.req("POST", `/ai/runs/${seen}/seen`, {});
+    // Its page is still on the screen and says so every minute, but nobody has touched it.
+    await db.query("update sessions set used_at = now() - interval '4 minutes' where user_id = $1", [id]);
+    await desk.req("POST", "/auth/use", { touched: false });
+    await tell(app, await ended(id, "done"));
+    expect(sent.map((s) => s.to)).toEqual([pocket]);
+  });
+
   it("is made up for when the server stopped before it could go out, but old news stays untold", async () => {
     const { id, email } = await person();
     await (await new Device().signIn(email)).notify();

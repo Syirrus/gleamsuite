@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, Download, RotateCw, ShieldAlert } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
 import { Button, Spinner } from "@gleamsuite/ui";
+import { useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 
 /**
@@ -11,6 +12,7 @@ import { api, errorMessage } from "@/lib/api";
  * network, so it cannot touch the viewer's account; the server sets the same limits on the page itself.
  */
 export function PageViewer({ id }: { id: string }) {
+  const home = useHome();
   const [file, setFile] = React.useState<FileMeta | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [problems, setProblems] = React.useState<string[]>([]);
@@ -44,8 +46,8 @@ export function PageViewer({ id }: { id: string }) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm">{error}</p>
-        <Link href="/drive" className="text-sm font-medium text-accent hover:underline">
-          Back to Drive
+        <Link href={home.href} className="text-sm font-medium text-accent hover:underline">
+          {home.label}
         </Link>
       </div>
     );
@@ -60,7 +62,7 @@ export function PageViewer({ id }: { id: string }) {
   return (
     <div className="flex h-dvh flex-col bg-bg text-text">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-2">
-        <Link href="/drive" aria-label="Back to Drive" className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
+        <Link href={home.href} aria-label={home.label} className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
           <ArrowLeft size={16} />
         </Link>
         <h1 className="min-w-0 truncate text-sm font-semibold max-md:flex-1">{file.name}</h1>

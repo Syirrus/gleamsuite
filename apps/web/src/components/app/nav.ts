@@ -51,12 +51,15 @@ const entry = () => (window.history.state ?? {}) as Entry;
 let stack: string[] | null = null;
 /** The new chat below another screen got its address meanwhile: put right when it comes back to the front. */
 let settled: string | null = null;
+/** How it was when the person went to a file in the web version: the way back leads to the same. */
+let left: string[] | null = null;
 const listeners = new Set<() => void>();
+const inside = () => /^\/m(\/|$)/.test(window.location.pathname);
 
 const read = (): string[] => {
   const here = window.location.pathname;
-  const kept = entry().gsStack;
-  return Array.isArray(kept) && kept.at(-1) === here ? kept : stackFor(here);
+  const kept = [entry().gsStack, left].find((s) => Array.isArray(s) && s.at(-1) === here);
+  return kept ?? stackFor(here);
 };
 const tell = (next: string[]) => {
   stack = next;
@@ -70,7 +73,7 @@ const now = () => (stack ??= read());
 
 function onBack() {
   // Out of the app, to a page that is none of its screens.
-  if (!/^\/m(\/|$)/.test(window.location.pathname)) return;
+  if (!inside()) return;
   const next = read();
   if (settled && next[0] === HOME) {
     const put = [settled, ...next.slice(1)];
@@ -87,6 +90,7 @@ const subscribe = (fn: () => void) => {
     listeners.delete(fn);
     if (listeners.size) return;
     window.removeEventListener("popstate", onBack);
+    left = stack;
     stack = settled = null;
   };
 };
@@ -117,6 +121,7 @@ export const nav = {
 /** The screens, bottom to top. */
 export function useStack(): string[] {
   const path = usePathname();
-  const [first] = React.useState(() => stackFor(path));
-  return React.useSyncExternalStore(subscribe, now, () => first);
+  const [first] = React.useState(() => (left?.at(-1) === path ? left : stackFor(path)));
+  // Coming from a page of the web version, the first drawing happens before the browser has the new address.
+  return React.useSyncExternalStore(subscribe, () => (stack || inside() ? now() : first), () => first);
 }

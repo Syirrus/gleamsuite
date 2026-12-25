@@ -5,7 +5,7 @@ import { getBranding, requireUser } from "@/lib/server";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { workspaceName } = await getBranding();
-  return { title: { absolute: workspaceName }, appleWebApp: { capable: true, title: workspaceName, statusBarStyle: "default" }, formatDetection: { telephone: false } };
+  return { title: { absolute: workspaceName }, manifest: "/m/app.webmanifest", appleWebApp: { capable: true, title: workspaceName, statusBarStyle: "default" }, formatDetection: { telephone: false } };
 }
 
 export const viewport: Viewport = {

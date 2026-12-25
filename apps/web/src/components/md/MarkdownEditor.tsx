@@ -7,6 +7,7 @@ import { fileHref, type FileMeta } from "@gleamsuite/core";
 import { Button, Spinner, useToast } from "@gleamsuite/ui";
 import { api, downloadBlob, errorMessage } from "@/lib/api";
 import { markdownToHtml } from "@gleamsuite/core";
+import { useHome } from "@/lib/inApp";
 import { uploadFile } from "@/components/drive/upload";
 import "@/components/docs/docs.css";
 
@@ -16,6 +17,7 @@ const MAX_BYTES = 2 * 1024 * 1024;
 export default function MarkdownEditor({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
+  const home = useHome();
   const [file, setFile] = React.useState<FileMeta | null>(null);
   const [text, setText] = React.useState("");
   const [saved, setSaved] = React.useState("");
@@ -100,8 +102,8 @@ export default function MarkdownEditor({ id }: { id: string }) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 text-sm">
         <p>{error}</p>
-        <Link href="/drive" className="font-medium text-accent hover:underline">
-          Back to Drive
+        <Link href={home.href} className="font-medium text-accent hover:underline">
+          {home.label}
         </Link>
       </div>
     );
@@ -117,7 +119,7 @@ export default function MarkdownEditor({ id }: { id: string }) {
   return (
     <div className="flex h-dvh flex-col bg-bg text-text">
       <header className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2">
-        <Link href={file.parentId && canSave ? `/drive/folders/${file.parentId}` : "/drive"} aria-label="Back to Drive" className="rounded p-1.5 hover:bg-surface-2">
+        <Link href={home.href === "/drive" && file.parentId && canSave ? `/drive/folders/${file.parentId}` : home.href} aria-label={home.label} className="rounded p-1.5 hover:bg-surface-2">
           <ArrowLeft size={16} />
         </Link>
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">

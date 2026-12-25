@@ -19,12 +19,13 @@ const config: NextConfig = {
         // Not /api: files and pages served from there carry stricter rules of their own, which these would replace.
         source: "/((?!api/).*)",
         headers: [
-          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      // The app on the phone has a stricter policy, made for each page in src/proxy.ts.
+      { source: "/((?!api/|m$|m/).*)", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }] },
     ];
   },
   experimental: {

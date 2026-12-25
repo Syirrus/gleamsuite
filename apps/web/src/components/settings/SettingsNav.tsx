@@ -3,11 +3,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@gleamsuite/ui";
 
-export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
+export function SettingsNav({ isAdmin, app }: { isAdmin: boolean; /** The phone app is on. */ app: boolean }) {
   const pathname = usePathname();
   const tabs = [
     { href: "/settings", label: "Profile" },
     { href: "/settings/appearance", label: "Appearance" },
+    ...(app || isAdmin ? [{ href: "/settings/phone", label: "Phone app" }] : []),
     { href: "/settings/branding", label: "Branding" },
     { href: "/settings/ai", label: "AI" },
     { href: "/settings/usage", label: "AI usage" },

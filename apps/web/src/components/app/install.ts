@@ -54,6 +54,11 @@ export function useInstallOffer(): (() => Promise<boolean>) | null {
   );
 }
 
+/** Lets the service worker keep the app's own code, so it opens fast. While developing, code changes too often for that. */
+export function keepCode() {
+  if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/app-worker.js", { scope: "/m", updateViaCache: "none" }).catch(() => {});
+}
+
 export type Phone = "iphone" | "android" | "computer";
 export function phoneOf(agent: string, touches: number): Phone {
   if (/iPhone|iPod|iPad/.test(agent) || (/Macintosh/.test(agent) && touches > 1)) return "iphone";

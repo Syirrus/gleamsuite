@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Copy, FolderInput, Info, Trash2 } from "lucide-react";
 import { fileHref, type FileKind } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, Spinner, useToast, type MenuItem } from "@gleamsuite/ui";
+import { useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import { MoveDialog } from "@/components/drive/MoveDialog";
@@ -61,6 +62,7 @@ export function FileDetailsList({ fileId, refresh }: { fileId: string; refresh?:
  */
 export function useFileActions(collab: Collab | null): { items: MenuItem[]; dialogs: React.ReactNode } {
   const router = useRouter();
+  const home = useHome();
   const toast = useToast();
   const [open, setOpen] = React.useState<"copy" | "move" | "trash" | "details" | null>(null);
   const [name, setName] = React.useState("");
@@ -95,7 +97,7 @@ export function useFileActions(collab: Collab | null): { items: MenuItem[]; dial
       await api(`/files/${fileId}`, { method: "PATCH", body: { trashed: true } });
       setOpen(null);
       toast(`"${file.name}" is in the trash`);
-      router.push("/drive");
+      router.push(home.href);
     });
 
   const items: MenuItem[] = [

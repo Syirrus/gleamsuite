@@ -17,6 +17,7 @@ import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
+import { keepCode } from "./install";
 import "./app.css";
 
 /** How long a screen takes to leave. Kept in step with `.app-view` in app.css. */
@@ -68,6 +69,28 @@ function useVisibleHeight(root: React.RefObject<HTMLElement | null>) {
   }, [root]);
 }
 
+/** The phone's own bar at the top takes the colour of the app, whichever look the person has. */
+function useBarColour() {
+  React.useEffect(() => {
+    const root = document.documentElement;
+    const set = () => {
+      const colour = getComputedStyle(root).getPropertyValue("--bg").trim();
+      let tag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (!tag) document.head.append((tag = Object.assign(document.createElement("meta"), { name: "theme-color" })));
+      if (colour && tag.content !== colour) tag.content = colour;
+    };
+    set();
+    const watch = new MutationObserver(set);
+    watch.observe(root, { attributes: true, attributeFilter: ["class", "style"] });
+    const style = document.getElementById("user-theme");
+    if (style) watch.observe(style, { childList: true, characterData: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      document.querySelector('meta[name="theme-color"]')?.remove();
+    };
+  }, []);
+}
+
 const onLine = (fn: () => void) => {
   window.addEventListener("online", fn);
   window.addEventListener("offline", fn);
@@ -88,7 +111,9 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   const drawer = React.useRef<HTMLElement>(null);
   const veil = React.useRef<HTMLDivElement>(null);
   useVisibleHeight(root);
-  React.useEffect(() => setInApp(true), []);
+  React.useEffect(() => setInApp(stack.at(-1)!), [stack]);
+  useBarColour();
+  React.useEffect(keepCode, []);
 
   /* ---------------- the chat at the bottom of everything ---------------- */
 

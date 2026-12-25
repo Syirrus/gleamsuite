@@ -21,3 +21,15 @@ export function BrandMark({ accent, size }: { accent: string; size: number }) {
     </svg>
   );
 }
+
+/** The mark on a full square, for phones that cut an icon into their own shape. */
+export function FullMark({ accent, size }: { accent: string; size: number }) {
+  const ink = brandInk(accent);
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32">
+      <rect width="32" height="32" fill={accent} />
+      <path d="M9 10.5h14M9 16h14M9 21.5h8" stroke={ink} strokeWidth="2.6" strokeLinecap="round" fill="none" />
+      <circle cx="22.5" cy="21.5" r="2" fill={ink} />
+    </svg>
+  );
+}

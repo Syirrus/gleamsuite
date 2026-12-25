@@ -7,13 +7,13 @@ import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
 import { useJobs } from "@/components/jobs/JobsHost";
+import { Glide } from "@/lib/glide";
 import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
 import { Composer } from "./Composer";
 import { keepWeb, useApp, webKept } from "./context";
 import { Exchange } from "./Exchange";
-import { Glide } from "./glide";
 import { MenuIcon } from "./MenuIcon";
 import { PlusSheet } from "./PlusSheet";
 import { Sheet } from "./Sheet";
@@ -26,8 +26,6 @@ const STARTS = ["What did I work on this week?", "Tidy my Drive", "Write a thank
 /** So many exchanges are drawn at once; the older ones follow when there is time. */
 const AT_FIRST = 6;
 const THEN = 12;
-
-const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Name, "Research this" and the trash: what can be done with a chat as a whole. */
 function ChatOptions({ chat, onClose, onGone }: { chat: Chat; onClose: () => void; onGone: () => void }) {
@@ -206,7 +204,6 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     const g = (glide.current = new Glide(el, {
       marks: () => (newest.current && end.current ? { question: newest.current, end: end.current } : null),
       busy: () => isBusy.current,
-      still,
       onAway: setAway,
     }));
     const size = () => el.style.setProperty("--feed-h", `${el.clientHeight}px`);

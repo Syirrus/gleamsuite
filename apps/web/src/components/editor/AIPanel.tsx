@@ -9,6 +9,7 @@ import { Copy,
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { EMPTY_VIEW, type Handoff, type RunEffect, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
+import { glideToEnd } from "@/lib/glide";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { askServer, decideRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
@@ -1318,6 +1319,12 @@ export function AIPanel({
    * below it. Scrolling up, or clicking anything in them, lets go until the next request.
    */
   const feed = React.useRef<HTMLDivElement>(null);
+  /** On Re:Search the feed is not there before the first request, so what watches it starts when it comes. */
+  const [feedThere, setFeedThere] = React.useState<HTMLDivElement | null>(null);
+  const feedRef = React.useCallback((el: HTMLDivElement | null) => {
+    feed.current = el;
+    setFeedThere(el);
+  }, []);
   /**
    * Text fades out where it runs past either edge of the results, with a soft shadow there, as in Gemini. Both grow
    * with how far there is to scroll, up to FADE pixels, so they ease in rather than switching on.
@@ -1335,18 +1342,22 @@ export function AIPanel({
   const feedInner = React.useRef<HTMLDivElement>(null);
   const follow = React.useRef(true);
   React.useEffect(() => {
-    const el = feed.current;
+    const el = feedThere;
     const content = feedInner.current;
     if (!el || !content) return;
+    const glide = glideToEnd(el, () => follow.current && !videoPlaying());
     const watch = new ResizeObserver(() => {
-      if (follow.current && !videoPlaying()) el.scrollTop = el.scrollHeight;
+      glide.kick();
       edges(el);
     });
     // The feed itself shrinks when the bar with Apply appears below it, so both are watched.
     watch.observe(content);
     watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
+    return () => {
+      watch.disconnect();
+      glide.stop();
+    };
+  }, [feedThere]);
 
   React.useEffect(() => {
     api<AIPublicConfig>("/ai/config").then(setStatus).catch(() => setStatus(null));
@@ -2563,7 +2574,7 @@ export function AIPanel({
           <div className="gs-edges flex min-h-0 flex-1 flex-col">
           {factCheck}
           <div
-            ref={feed}
+            ref={feedRef}
             // Only the reader lets go, never the panel's own scrolling: a scroll event can arrive after more content
             // has landed and look like a step away from the bottom. Coming back to the bottom picks it up again.
             onScroll={(e) => {

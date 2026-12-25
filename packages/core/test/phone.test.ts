@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approveLabel, dayHeading, greeting, shortWhen } from "../src/phone";
+import { approveLabel, dayHeading, goalOf, greeting, shortWhen } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -35,5 +35,28 @@ describe("when something was", () => {
   it("greets by first name", () => {
     expect(greeting("Alex Kim", now)).toBe("Good morning, Alex");
     expect(greeting("", new Date(2026, 0, 1, 20))).toBe("Good evening");
+  });
+});
+
+describe("where the feed should be", () => {
+  // A window of 600 on a feed whose last exchange fills at least one window.
+  const at = (question: number, end: number) => goalOf({ question, end, height: 600, max: Math.max(question + 600, end + 60) - 600 });
+  it("puts a new question at the top and leaves it there while the answer fits below", () => {
+    expect(at(1000, 1100)).toBe(980);
+    expect(at(1000, 1500)).toBe(980);
+  });
+  it("follows the last line once the answer is longer, and only ever downwards", () => {
+    let before = 0;
+    for (let end = 1100; end < 3000; end += 37) {
+      const now = at(1000, end);
+      expect(now).toBeGreaterThanOrEqual(before);
+      if (now > 980) expect(end - now).toBe(600 - 44);
+      before = now;
+    }
+    expect(before).toBeGreaterThan(2000);
+  });
+  it("never leaves the feed", () => {
+    expect(goalOf({ question: 5, end: 90, height: 600, max: 0 })).toBe(0);
+    expect(goalOf({ question: 1000, end: 1100, height: 600, max: 700 })).toBe(700);
   });
 });

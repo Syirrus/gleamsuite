@@ -214,7 +214,7 @@
 .app-try { display: grid; margin: 16px var(--side) 0; padding: 20px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
 .app-try > * { grid-area: 1 / 1; min-width: 0; }
 .app-how { margin: 6px 0 20px; padding: 0; list-style: none; counter-reset: n; }
-.app-how li { display: flex; align-items: center; gap: 15px; min-height: 64px; line-height: 1.4; counter-increment: n; }
+.app-how li { display: flex; align-items: center; gap: 15px;  line-height: 1.4; counter-increment: n; }
 .app-how li::before { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--wash); color: var(--accent); content: counter(n); font-weight: 650; }
 .app-how li > p { flex: 1; }
 .app-how li > svg { flex: none; color: var(--accent); }
@@ -254,3 +254,4 @@ body:has(.app) .gs-toasts button { min-height: 44px; margin-block: -8px; padding
 .app-undo [role="alert"] { padding: 12px 14px; border-radius: 16px; }
 .app-changes[data-off] { color: var(--muted); text-decoration: line-through; }
 .app-card > .app-row { padding-inline: 18px; }
+.app-how { display: grid; gap: 24px; }

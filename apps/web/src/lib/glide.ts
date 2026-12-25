@@ -1,4 +1,5 @@
 "use client";
+import { goalOf } from "@gleamsuite/core";
 /*
  * A feed that glides. A new question moves to the top and the answer fills the space below it; once that is full, the
  * page follows the last line in one steady movement. Touching it lets go, and coming back to the end picks it up.
@@ -10,13 +11,40 @@ const PULL = 6.5;
 const LAST_MS = 2_500;
 /** This near to the end counts as being there. */
 const NEAR = 60;
-/** Room between the last line and the edge. */
-export const FOOT = 44;
-/** Room above a question at the top. */
-export const HEAD = 20;
+/** One step of the way to `goal`, `dt` seconds long. */
+const closer = (pos: number, goal: number, dt: number) => (Math.abs(goal - pos) < 0.4 ? goal : pos + (goal - pos) * (1 - Math.exp(-dt * PULL)));
+const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Where the feed should be: the question at the top, or the last line in view once the answer is longer than that. */
-export const goalOf = (o: { question: number; end: number; height: number; max: number }) => Math.max(0, Math.min(o.max, Math.max(o.question - HEAD, o.end + FOOT - o.height)));
+/**
+ * Takes a box to its end in the same movement, for as long as `on` says so. Who lets go, and when, is up to the
+ * caller. More than a screen and a half away it is there at once: that is another conversation, not a new line.
+ */
+export function glideToEnd(box: HTMLElement, on: () => boolean): { kick: () => void; stop: () => void } {
+  let raf = 0;
+  let prev = 0;
+  let pos = 0;
+  const step = (at: number) => {
+    raf = 0;
+    if (!on()) return;
+    const goal = Math.max(0, box.scrollHeight - box.clientHeight);
+    const dt = Math.min(0.05, Math.max(0, at - prev) / 1000);
+    prev = at;
+    // Moved by something else meanwhile, it goes on from there.
+    if (Math.abs(box.scrollTop - pos) > 1.5) pos = box.scrollTop;
+    pos = goal - pos > 1.5 * box.clientHeight || goal < pos || lessMotion() ? goal : closer(pos, goal, dt);
+    box.scrollTop = pos;
+    if (pos !== goal) raf = requestAnimationFrame(step);
+  };
+  return {
+    kick: () => {
+      if (raf || !on()) return;
+      prev = performance.now();
+      pos = box.scrollTop;
+      raf = requestAnimationFrame(step);
+    },
+    stop: () => cancelAnimationFrame(raf),
+  };
+}
 
 export class Glide {
   on = false;
@@ -38,7 +66,6 @@ export class Glide {
       marks: () => { question: HTMLElement; end: HTMLElement } | null;
       /** Something is still arriving. */
       busy: () => boolean;
-      still: () => boolean;
       /** The end is out of view and it does not follow: time for the arrow. */
       onAway: (away: boolean) => void;
     },
@@ -129,8 +156,7 @@ export class Glide {
     const dt = Math.min(0.05, Math.max(0, at - this.prev) / 1000);
     this.prev = at;
     const goal = this.goal();
-    const rest = goal - this.pos;
-    this.pos = this.o.still() || Math.abs(rest) < 0.4 ? goal : this.pos + rest * (1 - Math.exp(-dt * PULL));
+    this.pos = lessMotion() ? goal : closer(this.pos, goal, dt);
     this.box.scrollTop = this.pos;
     if (this.o.busy()) this.until = at + LAST_MS;
     // Come to rest with nothing more to come, it stays put: what someone opens in it then does not move it.

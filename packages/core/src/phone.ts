@@ -60,3 +60,13 @@ export function greeting(name: string, now = new Date()): string {
   const who = first ? `, ${first}` : "";
   return h < 5 ? `Still up${who}?` : h < 12 ? `Good morning${who}` : h < 18 ? `Good afternoon${who}` : `Good evening${who}`;
 }
+
+/* ------------------------------ The feed ------------------------------ */
+
+/** Room between the last line and the edge. */
+const FOOT = 44;
+/** Room above a question at the top. */
+const HEAD = 20;
+
+/** Where the feed should be: the question at the top, or the last line in view once the answer is longer than that. */
+export const goalOf = (o: { question: number; end: number; height: number; max: number }) => Math.max(0, Math.min(o.max, Math.max(o.question - HEAD, o.end + FOOT - o.height)));

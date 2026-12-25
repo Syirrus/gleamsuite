@@ -88,6 +88,8 @@ interface JobsApi {
   dismiss: (row: TaskRow) => Promise<void>;
   /** Takes back what a task changed in Drive. Returns why it did not, when that would take later work with it. */
   undo: (id: string, anyway: boolean) => Promise<string | null>;
+  /** Reads the list again at once, when something is known to have changed. */
+  check: () => void;
   /** The person has seen how these ended, so the list folds them away. */
   seen: (ids: string[]) => void;
   /** Takes finished tasks off the list, with a moment to put them back. */
@@ -507,10 +509,12 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         try {
           return await undoTask(id, anyway);
         } finally {
-          drive.current?.refresh();
+          if (drive.current) drive.current.refresh();
+          else window.dispatchEvent(new Event("gs:drive-changed"));
           poke.current();
         }
       },
+      check: () => poke.current(),
       seen: (ids) => {
         const list = jobsStore.list;
         const fresh = ids.filter((id) => list?.jobs.some((j) => j.id === id && !j.seen));

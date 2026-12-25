@@ -2,12 +2,9 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { Branding, User } from "@gleamsuite/core";
-import { useToast } from "@gleamsuite/ui";
 import { itemHref } from "@/lib/itemHref";
 import { setInApp } from "@/lib/inApp";
-import { useTasks, type TaskRow } from "@/lib/jobs";
-import { aboutRun } from "@/lib/serverRun";
-import { chatOf, freshChat, keepOpen, startFresh, useAssistant, type Chat } from "./chat";
+import { chatOf, freshChat, keepOpen, startFresh, useAssistant } from "./chat";
 import { ChatScreen } from "./ChatScreen";
 import { AppContext, type App } from "./context";
 import { DriveScreen } from "./DriveScreen";
@@ -16,6 +13,7 @@ import { carriesOn, useSwipe } from "./gestures";
 import { InstallScreen } from "./InstallScreen";
 import { LookScreen } from "./LookScreen";
 import { HOME, folderPath, nav, screenOf, useStack } from "./nav";
+import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
@@ -79,27 +77,6 @@ const onLine = (fn: () => void) => {
   };
 };
 
-/** Says when another chat is answered or waits for the person, while they look at this one. */
-function useNews(chat: Chat) {
-  const toast = useToast();
-  const { rows } = useTasks();
-  const before = React.useRef<Map<string, TaskRow["status"]> | null>(null);
-  React.useEffect(() => {
-    const was = before.current;
-    before.current = new Map(rows.map((r) => [r.id, r.status]));
-    if (!was || document.hidden) return;
-    for (const row of rows) {
-      const old = was.get(row.id);
-      if (row.module !== "drive" || !row.run || !old || old === row.status || !["asking", "review", "done", "failed"].includes(row.status)) continue;
-      if (row.id === chat.view.run?.job || (old !== "running" && old !== "queued")) continue;
-      const text = row.request.length > 48 ? `${row.request.slice(0, 48).trimEnd()}…` : row.request;
-      const words = { asking: `A question about “${text}”`, review: `“${text}” needs your OK`, done: `“${text}” is answered`, failed: `“${text}” could not finish` }[row.status as "asking"];
-      const { run } = row;
-      toast(words, row.status === "failed" ? "error" : "info", { label: "Open", onClick: () => void aboutRun(run).then((r) => r.research && nav.chat(r.research.id), () => {}) });
-    }
-  }, [rows, chat, toast]);
-}
-
 export function PhoneApp({ user, branding }: { user: User; branding: Branding }) {
   const router = useRouter();
   const stack = useStack();
@@ -127,7 +104,6 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
       chat.onNamed = null;
     };
   }, [chat]);
-  useNews(chat);
 
   /* ---------------- screens on top ---------------- */
 
@@ -257,6 +233,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
         })}
         <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => setMenu(false)} />
         <SideMenu ref={drawer} on={menu} current={chat.view.id} onClose={() => setMenu(false)} />
+        <News front={top.length ? null : chat} />
       </div>
     </AppContext.Provider>
   );

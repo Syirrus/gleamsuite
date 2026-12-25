@@ -40,8 +40,8 @@ function settle(text: string): string {
 const spaceHeadings = (text: string) => text.replace(/^(\s*\*\*[^*\n]+\*\*:?[ \t]*)\n(?=[ \t]*\S)/gm, "$1\n\n");
 
 /** Reveals `text` at a smooth, even pace, speeding up only when the model runs well ahead. */
-function useSmoothLength(text: string, streaming: boolean): number {
-  const [shown, setShown] = React.useState(() => (streaming && !reducedMotion() ? 0 : text.length));
+function useSmoothLength(text: string, streaming: boolean, atOnce: boolean): number {
+  const [shown, setShown] = React.useState(() => (streaming && !atOnce && !reducedMotion() ? 0 : text.length));
   const pos = React.useRef(shown);
   const last = React.useRef(text);
 
@@ -53,7 +53,7 @@ function useSmoothLength(text: string, streaming: boolean): number {
     const limit = Math.min(text.length, before.length, Math.ceil(pos.current));
     while (common < limit && text[common] === before[common]) common++;
     pos.current = Math.min(pos.current, common);
-    if (reducedMotion()) {
+    if (atOnce || reducedMotion()) {
       pos.current = text.length;
       setShown(text.length);
       return;
@@ -76,7 +76,7 @@ function useSmoothLength(text: string, streaming: boolean): number {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [text]);
+  }, [text, atOnce]);
 
   return Math.min(shown, text.length);
 }
@@ -138,11 +138,12 @@ function windowStart(text: string, upto: number, keep: number): number {
  * `className` replaces the default text size and colour.
  * `number` gives a link the number of its source, shown small behind its words.
  * `lively` plays the text effect chosen in the settings, or the one given as `effect`; without it the text fades in softly.
+ * With `atOnce`, what there is by now is simply there: it was written while nobody looked.
  */
-export function StreamedMarkdown({ text, streaming, className, keep, lively = false, effect: given, number }: { number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
+export function StreamedMarkdown({ text, streaming, className, keep, lively = false, atOnce = false, effect: given, number }: { atOnce?: boolean; number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
   const [chosen] = useTextEffect();
   const effect: TextEffect = lively ? (given ?? chosen) : "soft";
-  const due = useSmoothLength(text, streaming);
+  const due = useSmoothLength(text, streaming, atOnce);
   // Letters that move need their whole word laid out, or it would jump to the next line halfway through.
   const length = effect === "soft" ? due : wholeWords(text, due, !streaming);
   const visible = text.slice(keep ? windowStart(text, length, keep) : 0, length);
@@ -171,8 +172,9 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
     }
     const now = performance.now();
     const total = el.textContent?.length ?? 0;
+    if (atOnce) renderedLength.current = total;
     // The last words arrive together with the end of the answer, and still come in like the others.
-    const arriving = animating || wasAnimating.current;
+    const arriving = !atOnce && (animating || wasAnimating.current);
     wasAnimating.current = animating;
     if (lively && back.current && front.current && !reducedMotion()) {
       show.current ??= new LetterShow(el, back.current, front.current, renderedLength.current);
@@ -186,7 +188,7 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
       fadeFresh(el, marks.current, now);
     }
     renderedLength.current = total;
-  }, [html, animating, effect, lively]);
+  }, [html, animating, effect, lively, atOnce]);
 
   React.useEffect(
     () => () => {

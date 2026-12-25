@@ -133,7 +133,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   React.useEffect(() => setWeb(webKept()), []);
   /** Asked for once with the switch; a chat that is research stays it. */
   const [study, setStudy] = React.useState(false);
-  const [check, setCheck] = React.useState<string | null>(null);
+  const [checking, setChecking] = React.useState<string | null>(null);
   const [making, setMaking] = React.useState(false);
   const fill = React.useRef<((text: string) => void) | null>(null);
   const attach = useAttach(chat, (text) => toast(text, "error"));
@@ -145,7 +145,12 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   });
   React.useEffect(() => {
     chat.show(true);
-    return () => chat.show(false);
+    const look = () => document.hidden && chat.missed();
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      document.removeEventListener("visibilitychange", look);
+      chat.show(false);
+    };
   }, [chat]);
 
   const { run, sending } = view;
@@ -159,6 +164,13 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   const ask = React.useRef(send);
   ask.current = send;
   const onAsk = React.useCallback((text: string) => ask.current(text, []), []);
+
+  // Undo and other chats go by the list of tasks, so it is read again when this one gets anywhere.
+  const stage = run && `${run.id} ${run.status} ${!!run.settled}`;
+  const check = jobs?.check;
+  React.useEffect(() => {
+    if (stage) check?.();
+  }, [stage, check]);
 
   // Work for a new file's own assistant runs in the open app for now: the first screen that sees it starts it.
   const handing = React.useRef<string | null>(null);
@@ -240,7 +252,6 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
 
   const kept = status?.research !== false;
   const unset = status?.configured === false;
-  const said = check ?? "";
   return (
     <>
       <header className="app-bar">
@@ -306,7 +317,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
                   <article key={n} ref={last ? newest : undefined} className="app-turn" data-new={(last && view.fresh) || undefined} style={last && view.fresh ? { minHeight: "calc(var(--feed-h, 0px) - 54px)" } : undefined}>
                     <Exchange
                       chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} files={chat.went.get(n) ?? NONE} last={last}
-                      onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setCheck} end={last ? end : null}
+                      onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setChecking} end={last ? end : null}
                     />
                   </article>
                 );
@@ -331,7 +342,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
                       </>
                     ) : (
                       <p className="app-work">
-                        <span className="app-dot" data-busy /> <span role="status">Sending</span>
+                        <span className="app-dot" data-busy /> <span role="status">{app.online ? "Sending" : "Waiting for a connection"}</span>
                       </p>
                     )}
                   </div>
@@ -406,11 +417,11 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       )}
       {sheet === "about" && view.id && <ChatOptions chat={chat} onClose={() => setSheet(null)} onGone={app.newChat} />}
       {making && view.id && <MakeDialog research={{ id: view.id, title: view.title }} kind="doc" onClose={() => setMaking(false)} />}
-      {check !== null && (
+      {checking !== null && (
         <FactCheckDialog
-          answer={said} sources={run?.evidence ?? []} refIds={run?.refs ?? []} load={view.id ? async () => researchSources(await fetchResearch(view.id!)) : undefined} verdicts={chat.verdicts}
+          answer={checking} sources={run?.evidence ?? []} refIds={run?.refs ?? []} load={view.id ? async () => researchSources(await fetchResearch(view.id!)) : undefined} verdicts={chat.verdicts}
           save={view.id ? { title: view.title, run: (name, markdown) => saveChecked(view.id!, name, markdown) } : undefined}
-          onVerdict={(s, v) => chat.judge(s, v)} onAsk={(text) => (setCheck(null), send(text, []))} onClose={() => setCheck(null)}
+          onVerdict={(s, v) => chat.judge(s, v)} onAsk={(text) => (setChecking(null), send(text, []))} onClose={() => setChecking(null)}
         />
       )}
     </>

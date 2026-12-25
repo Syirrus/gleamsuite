@@ -46,6 +46,8 @@ export interface ChatView {
   whereProblem: string | null;
   /** Its request was asked in this visit, so its question moves to the top. */
   fresh: boolean;
+  /** What is there now was written while nobody looked, so it is shown at once and not written out again. */
+  atOnce: boolean;
   /** Decided on just now: changes are being made. */
   deciding: "apply" | "discard" | null;
 }
@@ -56,7 +58,7 @@ export interface AskWith {
   refs: Attached[];
 }
 
-const NEW: ChatView = { id: null, title: "", research: false, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, deciding: null };
+const NEW: ChatView = { id: null, title: "", research: false, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, atOnce: false, deciding: null };
 const key = () => crypto.getRandomValues(new Uint32Array(4)).join("");
 
 export const working = (run: RunState | null) => run?.status === "running" || run?.status === "queued";
@@ -112,10 +114,18 @@ export class Chat {
     if (!on) {
       this.watch?.abort();
       this.watch = null;
+      this.missed();
       return;
     }
     if (this.view.id) void this.load();
     else if (this.runId) this.follow(this.runId);
+  }
+
+  private behind = false;
+  /** Nobody looks for now: another chat is in front, or another app. */
+  missed() {
+    this.behind = true;
+    if (!this.view.atOnce) this.set({ atOnce: true });
   }
 
   /** What the server knows of it. A chat shown from memory is brought up to date without a word. */
@@ -328,9 +338,11 @@ export class Chat {
     const before = this.view.run;
     const known = this.view.id;
     for (const m of [...s.queue, ...s.added]) this.sent.delete(m.id);
+    const atOnce = first || this.behind;
+    this.behind = document.hidden;
     const queue = [...s.queue, ...this.view.queue.filter((m) => working(s) && Date.now() - (this.sent.get(m.id) ?? 0) < 8_000)];
     this.set({
-      run: s, sending: null, turns: s.turns, load: this.view.load === "loading" ? "ready" : this.view.load, queue,
+      run: s, sending: null, atOnce, turns: s.turns, load: this.view.load === "loading" ? "ready" : this.view.load, queue,
       ...(s.research ? { id: s.research.id, title: s.research.title } : {}),
       research: this.view.research || (s.page && !!s.research),
       // Decided, or it could not be done and waits again.
@@ -341,6 +353,8 @@ export class Chat {
       this.onNamed?.(s.research.id);
       window.dispatchEvent(new Event(RESEARCH_CHANGED));
     }
+    // The files lie under the chat, and show what was made in them.
+    if (before && !before.settled && s.settled?.kind === "applied") window.dispatchEvent(new Event("gs:drive-changed"));
     if (before && working(before) && !working(s)) window.dispatchEvent(new Event(RESEARCH_CHANGED));
     if (!first) for (const e of effects) this.onEffect?.(e);
     if (s.where && (!before?.where || before.where.problem !== s.where.problem)) {

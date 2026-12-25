@@ -77,6 +77,8 @@ export class Glide {
 
   /** Follows, gliding to where that is. */
   follow() {
+    // Asked with a tap in the feed: the tap itself does not hold it back.
+    clearTimeout(this.settle);
     this.on = true;
     this.pos = this.box.scrollTop;
     this.kick();

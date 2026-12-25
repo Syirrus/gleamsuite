@@ -50,11 +50,15 @@ function Question({ text, added, files }: { text: string; added: string[]; files
     <>
       {files.length > 0 && (
         <div className="app-me-files">
-          {files.map((f) => (
-            <span key={f.id}>
-              <FileText size={15} strokeWidth={1.75} className="shrink-0" /> <span className="truncate">{f.name}</span>
-            </span>
-          ))}
+          {files.map((f) =>
+            f.mime?.startsWith("image/") ? (
+              <img key={f.id} src={`/api/files/${f.id}/download?inline=1`} alt={f.name} />
+            ) : (
+              <span key={f.id}>
+                <FileText size={15} strokeWidth={1.75} className="shrink-0" /> <span className="truncate">{f.name}</span>
+              </span>
+            ),
+          )}
         </div>
       )}
       <div className="app-me">
@@ -143,12 +147,12 @@ function Drafts({ calls }: { calls: AIToolCall[] }) {
 }
 
 const SHOWN = 6;
-function Changes({ items, children }: { items: string[]; children?: React.ReactNode }) {
+function Changes({ items, off }: { items: string[]; /** Taken back. */ off?: boolean }) {
   const [all, setAll] = React.useState(false);
   const shown = all ? items : items.slice(0, SHOWN);
   return (
     <>
-      <ul className="app-changes">
+      <ul className="app-changes" data-off={off || undefined}>
         {shown.map((s, i) => (
           <li key={i}>
             <span className="min-w-0">{s}</span>
@@ -160,7 +164,6 @@ function Changes({ items, children }: { items: string[]; children?: React.ReactN
           <span>And {items.length - shown.length} more</span>
         </button>
       )}
-      {children}
     </>
   );
 }
@@ -192,6 +195,8 @@ function HandedOver({ ids }: { ids: string[] }) {
 
 function Decision({ run, chat, view }: { run: RunState; chat: Chat; view: ChatView }) {
   const handed = React.useRef<string[]>([]);
+  const { rows } = useTasks();
+  const undone = rows.find((r) => r.id === run.job)?.outcome?.undo === "done";
   const { settled, staged } = run;
   if (settled?.handoffs.length) handed.current = settled.handoffs.map((h) => h.id);
   if (staged.length) {
@@ -217,13 +222,17 @@ function Decision({ run, chat, view }: { run: RunState; chat: Chat; view: ChatVi
   if (settled.kind === "discarded") return <p className="app-hint">Discarded. Nothing was changed.</p>;
   return (
     <section aria-label="Changes made" className="app-card">
-      <p className="app-card-head">Done</p>
-      <Changes items={settled.items} />
-      {settled.file && <FileRow file={settled.file} />}
-      <HandedOver ids={handed.current} />
-      <div className="app-undo px-4 pb-4 empty:hidden">
-        <UndoTask id={run.job} />
-      </div>
+      <p className="app-card-head">{undone ? "Undone" : "Done"}</p>
+      <Changes items={settled.items} off={undone} />
+      {!undone && (
+        <>
+          {settled.file && <FileRow file={settled.file} />}
+          <HandedOver ids={handed.current} />
+          <div className="app-undo">
+            <UndoTask id={run.job} />
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -364,7 +373,7 @@ export function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onL
           </Fold>
         )}
         {above.current && shows}
-        {said.trim() && <StreamedMarkdown lively={!!run} number={number} text={said} streaming={busy} className="gs-answer app-said text-text" />}
+        {said.trim() && <StreamedMarkdown lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} streaming={busy} className="gs-answer app-said text-text" />}
         {!above.current && shows}
         {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (
           <p className="app-work">

@@ -7,7 +7,7 @@
 You add GleamSuite to your phone's home screen. It opens like an app, unlocks with Face ID, and shows an empty chat. You ask for something, by typing or talking, and put the phone away. The work goes on **on your server**. When it is done, the phone says "Your answer is ready".
 
 - **The assistant does the heavy lifting.** It answers, researches, tidies Drive and changes documents, sheets and slides. You approve what matters.
-- **It is private.** The app talks to your own server and to no messenger. Notifications never say what a chat is about.
+- **It is private.** The app talks to your own server and to no messenger. Notifications do not say what a chat is about, unless you choose that yourself.
 - **The web version stays as it is.** Both show the same chats, topics and files.
 
 Two things matter most, in this order: **privacy and security**, then **polish**. Where they conflict with a feature, the feature waits.
@@ -39,7 +39,7 @@ Two things matter most, in this order: **privacy and security**, then **polish**
 | What opens first? | A new, empty chat | As in the Claude and ChatGPT apps |
 | How long are chats kept? | Until you delete them, like Re:Search topics | |
 | How much of Docs, Sheets and Slides? | Reading, small edits, and asking the assistant for the rest | |
-| Notifications? | Push, working out of the box, with generic wording. Email only as a sparing fallback | No Apple or Google developer account is needed |
+| Notifications? | Push, working out of the box, with generic wording. A switch shows what it is about instead. Email only as a sparing fallback | No Apple or Google developer account is needed |
 | Voice? | Yes, with Ramble | |
 | Vibration? | Not now | Not available to web apps on iPhone |
 | Look? | Your Appearance settings: colours, font, text size and text effect, but roomier than the web on a phone | |
@@ -216,21 +216,22 @@ Chats use the existing `research` tables, with a new `kind`: `chat` or `research
 
 They work out of the box. The server makes its own keys (VAPID) the first time it starts and keeps them encrypted. There is nothing to configure and no account to make.
 
-| When | What it says |
-| --- | --- |
-| An answer is done | Your answer is ready |
-| A change waits for you | Something needs your OK |
-| The assistant has a question | The assistant has a question |
-| It could not finish | A task could not finish |
+| When | What it says | With **Show what it is about** on |
+| --- | --- | --- |
+| An answer is done | Your answer is ready | The chat's title, and how the answer begins |
+| A change waits for you | Something needs your OK | The title, and the change: "Create folder Taxes" |
+| The assistant has a question | The assistant has a question | The title, and the question |
+| It could not finish | A task could not finish | The title |
 
-- **Never any content:** no title, file name, person or question. Tapping one opens the right chat, after unlocking.
+- **No content by default:** no title, file name, person or question. Tapping one opens the right chat, after unlocking.
+- **Show what it is about** is a switch in Settings › Notifications, off at first and set for each device by itself: yes on the tablet at home, no on the phone in your pocket. It says next to it that the text can then be read on the lock screen. The server decides what goes into the message, so with the switch off the words never leave it.
 - Asked for **at the first moment it helps**, when you leave during a longer answer or tap the bell, not at first start.
 - Not sent when you are looking at the app. A new one replaces the last one.
 - Each device is listed in Settings and can be switched off there. Signing out removes it.
 
-**What Apple and Google learn:** that your server sent something to your device, and when. The text is encrypted for the phone, but it stays generic so that a lock screen gives nothing away either. The contact address that push services ask for is the project's website, not your server's name.
+**What Apple and Google learn:** that your server sent something to your device, and when. The text is encrypted for the phone, so they cannot read it with either wording. It is generic by default so that a lock screen gives nothing away. The contact address that push services ask for is the project's website, not your server's name.
 
-**Email** needs the mail settings that already exist. It is off until you turn it on, and only sent when no device of yours can get notifications: once per task, for tasks that took more than two minutes and that you have not looked at ten minutes later. It holds the same generic sentence and a link.
+**Email** needs the mail settings that already exist. It is off until you turn it on, and only sent when no device of yours can get notifications: once per task, for tasks that took more than two minutes and that you have not looked at ten minutes later. It always holds the generic sentence and a link, also with the switch on, because mail is not encrypted.
 
 ## Face ID and signing in
 
@@ -285,7 +286,7 @@ Talk the way you think. The assistant turns it into a clear request, which you c
 | Someone picks up an unlocked phone | The lock, enforced by the server |
 | A phone is lost | Remove the device from a computer: its session, notifications and lock end at once |
 | Chats left behind on the phone | Chats and files are not stored on the phone. The service worker keeps only the app's own code. Unsent text is kept in memory only |
-| A lock screen or push service reveals something | Generic wording, encrypted |
+| A lock screen or push service reveals something | Generic wording unless the person switches that off for the device, and encrypted either way |
 | Someone sends the server a false push address, to reach machines inside the network | Only the known push services are accepted, over https, with no redirects |
 | Passkey requests are replayed or forged | One-time challenges, a check of origin and name, and user verification required |
 | Sign-in codes are guessed or passed on | Single use, five minutes, limited tries, confirmed on the computer |
@@ -306,7 +307,7 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | `users` | Text effect, Ramble, lock time, email fallback |
 | `sessions` | Device name, last real use, whether it locks, last passkey check |
 | `passkeys` | New: public key, counter, name, last used |
-| `push_devices` | New: address and keys for one device, encrypted; tied to its session |
+| `push_devices` | New: address and keys for one device, encrypted, and whether it shows what a message is about; tied to its session |
 
 | Method and path | Does |
 | --- | --- |
@@ -341,7 +342,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried, at the latest before stage 3 |
 | **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice. **Built and tested**, also with the server killed instead of restarted. Off until an admin switches it on in Settings › AI |
 | **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
-| **3. Notifications** | Push, device list, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more |
+| **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were |
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time |
 | **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |
 | **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |

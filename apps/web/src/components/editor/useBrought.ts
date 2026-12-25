@@ -1,19 +1,11 @@
 "use client";
 import * as React from "react";
 import { MAX_BROUGHT, meansAtHand, researchNamed, speaksOfResearch, type ResearchInfo } from "@gleamsuite/core";
+import type { Brought } from "@gleamsuite/core/agent";
 import { Keeper, fileResearch, listResearch, readTabs } from "@/lib/research";
 import { verdictsOf, type Verdict } from "./FactCheck";
 
-/** Research that goes along with the requests of a conversation. */
-export interface Brought {
-  id: string;
-  title: string;
-  sources: number;
-  /** Nothing was asked with it yet, so a request that names no subject is about all of it. */
-  fresh: boolean;
-}
-
-export const WHICH_RESEARCH = "Which research do you mean?";
+export { WHICH_RESEARCH, type Brought } from "@gleamsuite/core/agent";
 
 /**
  * The research a conversation has at hand: what its file was made from, and what the person brought in. In a file, what

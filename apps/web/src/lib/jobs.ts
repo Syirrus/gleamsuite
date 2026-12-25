@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
 import { JOB_HEARTBEAT_MS, fileHref, type AIJob, type AIJobList, type AIJobOutcome, type AIJobPulse, type AIJobStatus, type AIJobView, type AIModule, type FileKind } from "@gleamsuite/core";
-import type { JobSnapshot, PanelControls, PanelJob, PanelStatus } from "@/components/editor/AIPanel";
+import type { JobSnapshot } from "@gleamsuite/core/agent";
+import type { PanelControls, PanelJob, PanelStatus } from "@/components/editor/AIPanel";
 import { ApiError, api } from "./api";
 
 /*

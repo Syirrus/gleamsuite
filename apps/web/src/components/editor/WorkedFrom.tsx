@@ -2,18 +2,9 @@
 import * as React from "react";
 import { Dialog } from "@gleamsuite/ui";
 
-/** What a request was given of a conversation that did not go along whole. */
-export interface Given {
-  /** The newest exchanges, in full. */
-  whole: number;
-  older: number;
-  /** Numbers of older questions whose answers came back, in part, because they fit. */
-  recalled: number[];
-  /** The older part as the model read it. */
-  text: string;
-  /** Changes it was told of. */
-  changes: number;
-}
+import type { Given } from "@gleamsuite/core/agent";
+
+export type { Given } from "@gleamsuite/core/agent";
 
 const many = (n: number, one: string, more = `${one}s`) => (n === 1 ? one : `${n} ${more}`);
 const listed = (n: number[]) => (n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n.at(-1)}` : String(n[0]));

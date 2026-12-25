@@ -2,35 +2,12 @@
 import * as React from "react";
 import { Check, Clock, CornerDownRight, Pencil, Play, Sparkles, X, Zap } from "lucide-react";
 import { IconButton, cn } from "@gleamsuite/ui";
+import type { AddedMessage, QueuedMessage } from "@gleamsuite/core/agent";
 
-/** A message written while the assistant works: it waits its turn, or with `now` goes in at the assistant's next step. */
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  now?: boolean;
-}
-
-/** A message that went into running work, and how the assistant took it. */
-export interface AddedMessage {
-  id: string;
-  text: string;
-  /** Null until the assistant has read it. */
-  when: "now" | "next" | null;
-  reply: string;
-}
+export { MAX_QUEUED, newMessage, nowFirst, type AddedMessage, type QueuedMessage } from "@gleamsuite/core/agent";
 
 /** Why the queue is not moving: a new request would throw away what waits on the person. */
 export type QueueHold = "question" | "review" | "paused" | null;
-
-export const MAX_QUEUED = 20;
-export const newMessage = (text: string, now = false): QueuedMessage => ({
-  id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`,
-  text: text.trim(),
-  now,
-});
-
-/** Messages to go in now come first, in the order they were sent; the rest keep theirs. */
-export const nowFirst = (list: QueuedMessage[]) => [...list.filter((m) => m.now), ...list.filter((m) => !m.now)];
 
 const LEAVE_MS = 200;
 

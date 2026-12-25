@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, History, Mail, MessageSquare, Share2, Sparkles } from "lucide-react";
 import { EmailDialog, type EmailAttachment } from "./EmailDialog";
 import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } from "@gleamsuite/core";
+import type { AgentTools } from "@gleamsuite/core/agent";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -47,67 +48,14 @@ export interface AIConfig {
   agent?: AgentConfig;
 }
 
-/** How an editor runs the assistant's tool calls. Edits are only applied after the user approves them. */
-export interface AgentConfig {
-  /** Document context sent with every step. */
-  getInput: () => Pick<AITaskInput, "context" | "meta">;
-  /**
-   * Runs a read-only tool and returns its result for the model; `request` is what the user asked, and `untilRead` has
-   * the scanned pages of files read and waits for it. May throw with a message for the model.
-   */
-  read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
-  /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
-  describe: (call: AIToolCall) => string;
-  /** Applies approved edits in order, as one undo step. */
-  apply: (calls: AIToolCall[]) => void | Promise<void>;
-  /** Changes are never applied without the user's review, whatever their own setting says. */
-  alwaysReview?: boolean;
-  /** These proposed changes are never applied without the user's review, whatever their own setting says. */
-  mustReview?: (calls: AIToolCall[]) => boolean;
-  /**
-   * Checks a proposed step together with the steps before it, for rules that one step alone cannot break (such as
-   * one plan making the same file twice). Throws with a message for the model; checked as each step is proposed.
-   */
-  validate?: (calls: AIToolCall[]) => void;
-  /** Something the model needs to know about the step just recorded, the last of these, such as a new slide's number. */
-  recorded?: (calls: AIToolCall[]) => string;
-  /** Which earlier step the last of these takes the place of, such as a slide that was still without text; -1 for none. */
-  replaces?: (calls: AIToolCall[]) => number;
-  /**
-   * What the proposed edits leave unfinished, told by rule and not by the model: `model` is what it is told once
-   * before it may finish, `user` what the person reads if it is still so in the end, `did` the step in the activity.
-   */
-  gaps?: (calls: AIToolCall[]) => { model: string; user: string; did: string } | null;
-  /**
-   * The file as it would be with the proposed edits applied, without changing it.
-   * `text` is for the model (the read_result tool), `view` for the user, `image` for vision models.
-   */
+/** How an editor runs the assistant's tool calls, with what the panel shows of them. */
+export interface AgentConfig extends AgentTools {
+  /** As for the model, and `view` for the user. */
   preview?: (calls: AIToolCall[]) => { text: string; view: React.ReactNode; image?: () => Promise<string | null> };
-  /**
-   * A check of the proposed edits for the model to read once before it finishes, when no picture is used to check:
-   * for a spreadsheet, what its new formulas would show.
-   */
-  check?: (calls: AIToolCall[]) => Promise<string | null>;
-  /**
-   * A mark of the file as the assistant last read it, for editors whose steps count slides or paragraphs. It is kept
-   * with changes that wait: the page may be loaded anew, or the file opened, before they are applied.
-   */
-  basis?: () => string;
-  /** Goes by the file as it is now. False, and nothing changes, when it is no longer the one with this mark. */
-  resume?: (basis: string) => boolean;
-  /** Pictures of what the user is looking at, for models that accept images. Data URLs. */
-  getImages?: () => Promise<string[]>;
   /** Label of the switch that turns the pictures on or off. */
   imagesLabel?: string;
-  /**
-   * Waits until the agent can be used. A task that moves to a background copy of the file, because its editor
-   * closed, waits here for that copy to open; the assistant calls it before it reads or changes anything.
-   */
-  ready?: () => Promise<void>;
   /** What the assistant works on and where the person is in it, for the log of what was changed. */
   changes?: () => Logged;
-  /** All of the file's text, where the outline shortens it. */
-  wholeText?: () => string;
 }
 
 export interface EditorChromeProps {

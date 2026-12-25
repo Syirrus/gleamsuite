@@ -3,6 +3,7 @@ import {
   asksChanges, asksOwnFiles, batchNow, changeBlock, changesBetween, fileShape,
   type ChangeBatch, type FileKind, type FileShape, type Here,
 } from "@gleamsuite/core";
+import type { Told } from "@gleamsuite/core/agent";
 import { ApiError, api } from "./api";
 
 /*
@@ -100,18 +101,6 @@ export async function applyLogged(of: Logged | undefined, made: { ask: string; d
   if (!before || !after) return;
   void keeper.look(before);
   void keeper.look(after, made);
-}
-
-export interface Told {
-  /** For the model, in front of the request; empty when there is nothing to tell. */
-  text: string;
-  /** Whether the request is about what was changed, and how many changes it was told of. */
-  about: boolean;
-  shown: number;
-  /** It is about the person's own files for sure, so what was read on the web has no part in it. */
-  own: boolean;
-  /** What became of changes the assistant made at an earlier request, by what it said it would do. */
-  fate: (ask: string, did: string[]) => "partly" | "undone" | null;
 }
 
 const soon = <T,>(p: Promise<T | null>): Promise<T | null> => Promise.race([p, new Promise<null>((done) => setTimeout(() => done(null), PATIENCE_MS))]);

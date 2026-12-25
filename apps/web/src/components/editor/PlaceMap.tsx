@@ -3,6 +3,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { Bike, Car, ExternalLink, Footprints, LocateFixed, MapPin, Navigation, X } from "lucide-react";
 import { TRAVEL_BY, distance, duration, kmBetween, type MapView, type Place, type Point, type Route, type TravelBy } from "@gleamsuite/core";
+import { fetchRoute as routeBetween } from "@gleamsuite/core/agent";
 import { Button, Input, Spinner, cn } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { canLocate, keepWhereabouts, locate, pageLanguage, startOf, useWhereabouts, usesMiles, type Whereabouts } from "@/lib/whereabouts";
@@ -22,10 +23,7 @@ const onTheme = (changed: () => void) => {
 const useDark = () => React.useSyncExternalStore(onTheme, () => document.documentElement.classList.contains("dark"), () => false);
 
 /** Asks the server for the way between two points. */
-export const fetchRoute = async (from: Point, to: Place, by: TravelBy): Promise<Route> => {
-  const { route } = await api<{ route: Omit<Route, "to"> }>("/ai/route", { body: { from: { lat: from.lat, lon: from.lon }, to: { lat: to.lat, lon: to.lon }, by, lang: pageLanguage() } });
-  return { ...route, to: to.id };
-};
+const fetchRoute = (from: Point, to: Place, by: TravelBy) => routeBetween(api, pageLanguage(), from, to, by);
 
 /** The places of an answer on a map, with a list beside them and the way to any of them. */
 export function PlaceMap({ map: given, page }: { map: MapView; page: boolean }) {

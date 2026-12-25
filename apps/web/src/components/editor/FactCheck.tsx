@@ -1,17 +1,13 @@
 "use client";
 import * as React from "react";
 import { ArrowRight, Check, CircleQuestionMark, ExternalLink, FileText, PencilLine, Search, SearchCheck, TriangleExclamationPoint, X } from "lucide-react";
-import { BARE_ANSWER, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, checkFacts, checkedDocument, correctionRequest, type AIReferences, type Correction, type FactLine, type FactPlace, type FactSource, type ResearchCheck, type WebResult } from "@gleamsuite/core";
+import { BARE_ANSWER, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, checkFacts, checkedDocument, correctionRequest, type AIReferences, type Correction, type FactLine, type FactPlace, type FactSource } from "@gleamsuite/core";
+import { correctionsIn, gather, sameSource, type Verdict } from "@gleamsuite/core/agent";
 import { Button, Dialog, Field, Input, Textarea, cn } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 
-/** What the person said about a sentence after reading it. */
-export type Verdict = "checked" | "wrong" | Omit<Correction, "text">;
+export { correctionsIn, fileSources, gather, sameSource, verdictsOf, webSources, type Verdict } from "@gleamsuite/core/agent";
 
-/** Verdicts as they are kept with research. */
-export const verdictsOf = (checks: ResearchCheck[]): [string, Verdict][] =>
-  checks.map((c) => [c.text, c.verdict === "corrected" ? { note: c.note ?? "", ...(c.source ? { source: c.source } : {}), ...(c.sent ? { sent: true } : {}) } : c.verdict]);
-export const correctionsIn = (verdicts: ReadonlyMap<string, Verdict>): Correction[] => [...verdicts].flatMap(([text, v]) => (typeof v === "object" ? [{ text, ...v }] : []));
 /** What the person settled counts as a source for the answers after it, and says that it is theirs. */
 const withYours = (all: FactSource[], verdicts: ReadonlyMap<string, Verdict>): FactSource[] => [...all, ...correctionsIn(verdicts).map((c) => ({ title: "Your correction", text: c.note, yours: true }))];
 
@@ -24,33 +20,6 @@ const host = (url: string) => {
     return url;
   }
 };
-
-/** Pages and search results as texts to check against. A page that was not read still has its short description. */
-export function webSources(results: WebResult[]): FactSource[] {
-  return results.flatMap((r) => {
-    const text = r.text ?? r.snippet;
-    return text ? [{ title: r.title, url: r.url, text, ...(r.date ? { date: r.date } : {}), ...(r.text ? {} : { partial: true }) }] : [];
-  });
-}
-
-/** The files in what the assistant got back from reading some in Drive. */
-export function fileSources(result: string): FactSource[] {
-  return [...result.matchAll(/^#\d+ ([^\n]*?)(?: \([^\n]*\))?:\n<file_content>\n([\s\S]*?)\n<\/file_content>/gm)].map((m) => ({ title: m[1]!, text: m[2]! }));
-}
-
-export const sameSource = (a: FactSource, b: FactSource) => (a.url || b.url ? a.url === b.url : a.fileId || b.fileId ? a.fileId === b.fileId : a.title === b.title);
-
-/** Adds texts to those gathered in this conversation. A page read twice for different things keeps both parts. */
-export function gather(now: FactSource[], more: FactSource[]): FactSource[] {
-  const out = [...now];
-  for (const s of more) {
-    const i = out.findIndex((o) => sameSource(o, s));
-    if (i < 0) out.push(s);
-    else if (out[i]!.partial && !s.partial) out[i] = s;
-    else if (!s.partial && !out[i]!.text.includes(s.text)) out[i] = { ...out[i]!, text: `${out[i]!.text}\n…\n${s.text}` };
-  }
-  return out;
-}
 
 /** What is kept in Research has all of a text; what was at hand comes on top where it is not kept. */
 const withKept = (kept: FactSource[], now: FactSource[]): FactSource[] => [...kept, ...now.filter((s) => !kept.some((k) => (sameSource(k, s) && !k.partial) || (k.own && !s.url && k.title === s.title)))];

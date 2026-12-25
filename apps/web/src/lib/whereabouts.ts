@@ -96,9 +96,6 @@ export async function startOf(kept: Whereabouts): Promise<NonNullable<MapView["f
   return { lat: at.lat, lon: at.lon, label: kept.name, me: true };
 }
 
-/** A position good to about a kilometre: enough to find what is near, too little to point at a home. */
-export const rough = (p: Point): Point => ({ lat: Number(p.lat.toFixed(2)), lon: Number(p.lon.toFixed(2)) });
-
 /** Whether distances read best in miles here. */
 export const usesMiles = () => milesIn(Intl.DateTimeFormat().resolvedOptions().timeZone ?? "");
 export const pageLanguage = () => /^[a-z]{2,3}/.exec(typeof navigator === "undefined" ? "" : navigator.language.toLowerCase())?.[0] ?? "en";

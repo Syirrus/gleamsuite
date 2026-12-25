@@ -1,0 +1,116 @@
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, tokensOf, type AIAgentMessage, type AIModule, type Exchange, type MapView, type WebMedia } from "../index";
+
+/*
+ * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
+ * kept their early part (../conversation.ts): the last six exchanges, for whoever switches that off.
+ */
+
+/** One finished exchange with the assistant, kept so the next request can build on it. */
+export interface Turn extends Exchange {
+  /** What it is saved under in Research. */
+  key?: string;
+  /** Web pages the answer drew on, so it can go into a file with its sources. */
+  sources?: { title: string; url: string; discovered?: boolean }[];
+  /** Photos and videos shown with the answer on Re:Search, so a reopened search shows them again. */
+  media?: WebMedia[];
+  /** Places shown on a map with the answer, without where the person was. */
+  map?: MapView;
+  /** The sources kept in Research that were read for it, and what the search found but nobody opened. */
+  from?: string[];
+  seen?: { title: string; url: string; snippet: string; date?: string }[];
+  /** The model had nothing to go by: no source yet, or none of those kept says anything about it. */
+  bare?: "none" | "nothing";
+  /** Research the person brought in for it. */
+  with?: { id: string; title: string }[];
+  /** The earlier answers it went back to, by the key of their exchange. */
+  back?: string[];
+}
+
+/** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */
+const EARLIER_ANSWER_CHARS = 1500;
+const LATEST_ANSWER_CHARS = 16_000;
+
+/**
+ * The latest answer in a conversation: the newest turn that answered without proposing changes. A turn that proposed
+ * a file ("I've proposed a document…") is about the answer, not the answer itself.
+ */
+export function latestAnswer(turns: Turn[]): Turn | undefined {
+  return turns.findLast((t) => t.said.trim() && !t.proposed.length);
+}
+
+/** A chat lead-in such as "Here's a summary of where things stand:", which reads oddly at the top of a file. */
+const LEAD_IN = /^(here'?s|here is|here are|below is|sure|okay|ok|great)\b[^\n]{0,200}:\s*$/i;
+/** A closing offer such as "Want me to dig deeper into any part?", which belongs to the conversation, not the file. */
+const OFFER = /^(want me|would you like|do you want|shall i|should i|let me know|if you'?d like|i can also|need me)\b/i;
+
+/**
+ * An answer as it goes into a file: the text as written, without the chat lead-in and closing offer, then its
+ * sources as a list of links.
+ */
+export function answerText(t: Turn): string {
+  const parts = t.said.trim().slice(0, LATEST_ANSWER_CHARS).split(/\n\s*\n/);
+  if (parts.length > 1 && LEAD_IN.test(parts[0]!.trim())) parts.shift();
+  while (parts.length > 1 && OFFER.test(parts.at(-1)!.replace(/^[*_>\s-]+/, "").trim())) parts.pop();
+  const said = parts.join("\n\n").trim();
+  if (!t.sources?.length) return said;
+  return `${said}\n\n## Sources\n\n${t.sources.map((s) => `- [${s.title.replace(/[[\]]/g, "")}](${s.url})`).join("\n")}`;
+}
+
+/**
+ * The way before: the last six turns as plain messages, older answers cut. With a token budget, the newest turns that
+ * fit are kept and older ones left out.
+ */
+export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
+  const recent = turns.slice(-6);
+  const answer = latestAnswer(recent);
+  const all = recent.map((t, i) => exchangeMessages(t, t === answer ? LATEST_ANSWER_CHARS : EARLIER_ANSWER_CHARS, i === recent.length - 1));
+  const kept: AIAgentMessage[][] = [];
+  let used = 0;
+  for (let i = all.length - 1; i >= 0; i--) {
+    const size = all[i]!.reduce((n, m) => n + tokensOf(m.content), 0);
+    if (used + size > budget) break;
+    used += size;
+    kept.unshift(all[i]!);
+  }
+  return kept.flat();
+}
+
+/** A request fitted into the model's context with the last six exchanges at most. */
+export function planAsBefore(o: {
+  contextTokens: number;
+  module: AIModule;
+  simple: boolean;
+  web: boolean;
+  /** Whether searches may show a map, which takes a few more lines of the tools. */
+  maps: boolean;
+  /** Whether it may look in saved sources again, which is one more tool. */
+  saved?: boolean;
+  outline: string;
+  meta: Record<string, string> | undefined;
+  request: string;
+  referenceWords: number;
+  turns: Turn[];
+  pictures: number;
+}) {
+  const fixed =
+    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
+    tokensOf(JSON.stringify(o.meta ?? {})) +
+    tokensOf(o.request) +
+    Math.ceil(o.referenceWords * 1.4);
+  // The answer, the thinking and what the tools return as the run goes on all need room too.
+  const reserve = reserveOf(o.contextTokens);
+  // Only a request whose fixed part leaves no room at all is refused; a tight one goes with the least it needs.
+  if (fixed + 1_000 > o.contextTokens) return { fits: false as const, fixed, reserve };
+  const tight = o.contextTokens - fixed - reserve < 400;
+  const free = Math.max(400, o.contextTokens - fixed - reserve);
+  const outlineNeed = tokensOf(o.outline);
+  const historyNeed = history(o.turns).reduce((n, m) => n + tokensOf(m.content), 0);
+  // The outline may take most of the room, but earlier turns keep a share when there are any.
+  const outlineBudget = Math.max(400, Math.min(outlineNeed, historyNeed ? Math.round(free * 0.75) : free));
+  const outline = fitOutline(o.outline, outlineBudget, o.module);
+  let left = free - tokensOf(outline.text);
+  const earlier = history(o.turns, Math.max(0, left));
+  left -= earlier.reduce((n, m) => n + tokensOf(m.content), 0);
+  const pictures = Math.max(0, Math.min(o.pictures, Math.floor(left / IMAGE_TOKENS)));
+  return { fits: true as const, tight, outline, earlier, pictures, keptTurns: earlier.length / 2, fixed, reserve, free };
+}

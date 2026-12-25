@@ -1,5 +1,5 @@
 import type { Verdict } from "@/components/editor/FactCheck";
-import { fileHref, newFileNames, researchTitle, splitRequest, type FactSource, type FileResearch, type Research, type ResearchInfo, type ResearchSource, type SavedPick, type SavedTurn } from "@gleamsuite/core";
+import { fileHref, newFileNames, researchTitle, splitRequest, type FactSource, type FileResearch, type Research, type ResearchInfo, type ResearchSource, type SavedTurn } from "@gleamsuite/core";
 import { ApiError, api } from "./api";
 
 /*
@@ -18,8 +18,7 @@ const RETRY_MS = 5_000;
 /** A turn with the key it is saved under. */
 export type KeyedTurn = SavedTurn & { key?: string };
 
-/** Works without https too, where the browser's own maker of ids is switched off. */
-export const newKey = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+export { newKey } from "@gleamsuite/core/agent";
 
 export const fetchResearch = (id: string) => api<Research>(`/research/${id}`);
 export const listResearch = (trash = false) => api<{ on: boolean; research: ResearchInfo[] }>(`/research${trash ? "?trash=1" : ""}`);
@@ -81,28 +80,6 @@ export async function saveVerdict(id: string, text: string, verdict: Verdict | n
   await api(`/research/${id}/checks`, { method: "PUT", body: { text: text.slice(0, 4_000), ...(typeof verdict === "object" && verdict ? { verdict: "corrected", ...verdict } : { verdict }) } });
 }
 export const markSentence = (id: string, text: string, verdict: Verdict | null): void => void saveVerdict(id, text, verdict).catch(() => {});
-
-export interface FindPassages {
-  /** The conversation's own research, and research that was brought in. */
-  own?: string;
-  with?: string[];
-  ask: string;
-  chars: number;
-  before?: string[];
-  answer?: string;
-  whole?: boolean;
-  looking?: boolean;
-  source?: string;
-  skip?: string[];
-}
-/** What was kept that fits a question. Null when it cannot be reached: the request goes on without it. */
-export async function findPassages(body: FindPassages, signal?: AbortSignal): Promise<SavedPick | null> {
-  const cut = (s: string) => s.slice(0, 60_000);
-  return api<SavedPick>("/research/passages", { body: { ...body, ask: cut(body.ask), before: body.before?.map(cut), ...(body.answer ? { answer: cut(body.answer) } : {}) }, signal }).catch((err: unknown) => {
-    if (signal?.aborted) throw err;
-    return null;
-  });
-}
 
 /** Where the PDF or picture kept with research opens. */
 export const copyHref = (id: string, source: Pick<ResearchSource, "id">) => `/api/research/${id}/sources/${source.id}/file`;

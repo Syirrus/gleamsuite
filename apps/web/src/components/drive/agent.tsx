@@ -5,7 +5,8 @@ import { WorkbookEngine, isError, isFormula, refToA1 } from "@gleamsuite/core/fo
 import { handoffText, type Handoff } from "@/lib/handoff";
 import { api, type ApiOptions } from "@/lib/api";
 import { saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
-import { HISTORY_TOOLS, describePicture, readHistory } from "@/lib/ai";
+import { HISTORY_TOOLS, readHistory } from "@gleamsuite/core/agent";
+import { describePicture } from "@/lib/ai";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { docStateFromMarkdown } from "@/components/docs/newDocState";
@@ -718,7 +719,7 @@ export function createDriveAgent(opts: {
         const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
         if (!item) return fail(`item must be a number from 1 to ${numbered.length}.`);
         if (item.kind === "folder") return fail(`#${i} is a folder; folders have no comments or versions.`);
-        return `#${i} ${base.pathOf(item.id)}: ${await readHistory(item.id, call)}`;
+        return `#${i} ${base.pathOf(item.id)}: ${await readHistory(api, item.id, call)}`;
       }
       return fail("There is nothing to read here.");
     },

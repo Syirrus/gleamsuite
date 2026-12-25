@@ -64,6 +64,7 @@ Two things matter most, in this order: **privacy and security**, then **polish**
 
 ### Rules for every screen
 
+- **The assistant does the work, so the screens stay simple.** This rule settles design questions. Before a button, menu or setting is added, ask: can you just ask for it? If so, it is not added. By hand you read, approve, undo, and fix a word or a number.
 - **One thing at a time.** One main button on a screen. No toolbars in a chat.
 - **Roomy.** Text at 17px at normal size, 22px at the sides, anything you tap at least 44px high.
 - **Changes are cards.** A proposed change shows what will happen, with **Discard** and one clear button that names the action, such as "Move them". Afterwards there is an Undo.

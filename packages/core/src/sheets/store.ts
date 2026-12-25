@@ -210,7 +210,7 @@ export class SheetStore {
   /** The chart or picture being dragged, and where it is now. It can be drawn in more than one part of the grid. */
   floating: { id: string; box: Box } | null = null;
 
-  private readonly undoManager: Y.UndoManager;
+  readonly undoManager: Y.UndoManager;
   private readonly values = new Map<string, Map<number, Scalar>>();
   private readonly extents = new Map<string, Pos>();
   private readonly grown = new Map<string, { rows: number; cols: number }>();

@@ -200,7 +200,7 @@ function SlideViewImpl({ slide, master, number, media = "static", playableId, hi
   );
 }
 
-function sameSlide(a: SlideData, b: SlideData): boolean {
+export function sameSlide(a: SlideData, b: SlideData): boolean {
   if (a === b) return true;
   if (a.id !== b.id || a.background !== b.background || a.elements.length !== b.elements.length) return false;
   // Element objects are never changed in place, so identity is enough.

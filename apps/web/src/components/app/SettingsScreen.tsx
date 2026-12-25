@@ -81,7 +81,7 @@ export function SettingsScreen() {
           </button>
         </div>
         <p className="app-hint px-[22px] pt-2 text-center">
-          {branding.workspaceName} on the phone is a preview. Documents, spreadsheets and presentations open in the web version for now. Nothing you ask is stored on this phone.
+          {branding.workspaceName} on the phone is a preview. Nothing you ask is stored on this phone, and no file, except one you change without a connection, until it is sent.
         </p>
       </div>
     </>

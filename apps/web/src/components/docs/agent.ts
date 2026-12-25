@@ -5,6 +5,7 @@ import { DOMSerializer, type Fragment, type Node as PMNode } from "@tiptap/pm/mo
 import type { Transaction } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { DocCopy, MAX_PICTURES, contentOf, docTools, insertMatching as insertContent, placeIn, readPageSetup, writePageSetup, type DocAgentHost, type HtmlReader } from "@gleamsuite/core/docs";
+import type { FilePlace } from "@gleamsuite/core/agent";
 import type { Collab } from "@/lib/collab";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { drawingsOf } from "@/lib/drawings";
@@ -99,6 +100,12 @@ function previewed(before: PMNode, after: PMNode): React.ReactNode {
   return React.createElement(DocAgentPreview, { blocks: diffBlocks(before, after, html) });
 }
 
+/** Where the cursor is, or what is marked, for a request that is worked on elsewhere. */
+export function hereIn(doc: Y.Doc, editor: Editor): FilePlace {
+  const { binding } = (ySyncPluginKey.getState(editor.state) ?? {}) as { binding?: { mapping: Parameters<typeof placeIn>[1] } | null };
+  return binding ? placeIn(doc, binding.mapping, editor.state.selection) : {};
+}
+
 /** The editing assistant of a document that is open in this browser. */
 export function createDocAgent(collab: Collab, editor: Editor): AgentConfig {
   const { fileId, doc } = collab;
@@ -113,10 +120,7 @@ export function createDocAgent(collab: Collab, editor: Editor): AgentConfig {
   const tools = docTools({ ...host(doc), state: () => editor.state, dispatch: (tr) => editor.view.dispatch(tr.scrollIntoView()) });
   return {
     ...tools,
-    here: () => {
-      const { binding } = (ySyncPluginKey.getState(editor.state) ?? {}) as { binding?: { mapping: Parameters<typeof placeIn>[1] } | null };
-      return binding ? placeIn(doc, binding.mapping, editor.state.selection) : {};
-    },
+    here: () => hereIn(doc, editor),
     previewOf: (made, calls) => {
       const copy = new Y.Doc();
       Y.applyUpdate(copy, made);

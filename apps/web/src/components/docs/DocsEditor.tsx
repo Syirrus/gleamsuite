@@ -8,7 +8,7 @@ import {
   Video,
   Languages, ListTree, PanelTop, Search, Omega, CalendarDays,
 } from "lucide-react";
-import { DOC_PAGE, newId } from "@gleamsuite/core";
+import { newId } from "@gleamsuite/core";
 import { Button, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
 import { EditorChrome, type AIConfig, type CommentsConfig } from "@/components/editor/EditorChrome";
 import { useCollab, type Collab } from "@/lib/collab";
@@ -18,17 +18,13 @@ import { useTemplateOnOpen } from "@/lib/templates";
 import {
   addCommentMark, commentRange, hasSuggestions, removeCommentMark, resolveSuggestions, suggestionAt, type SuggestionMode } from "./extensions";
 import { FindBar } from "./FindBar";
-import { PAGE_ORIGIN } from "@gleamsuite/core/docs";
-import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
 import { PageGuides, PageSetupDialog, PageStrips, paperVars, usePageSetup, type PageLayout } from "./pageSetup";
-import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
 import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import { DocsToolbar } from "./DocsToolbar";
 import { useDocCommands, type DocCommands } from "./useDocCommands";
 import { createDocAgent, insertMatching } from "./agent";
-import { docExtensions } from "./docExtensions";
+import { docExtensions, docUndo } from "./docExtensions";
 import { useTranslation, type TranslationUI } from "./Translation";
 import { useFileActions } from "@/components/editor/fileActions";
 import { useDocZoom } from "./zoom";
@@ -88,15 +84,8 @@ function DocSurface({
     return () => onEditor(null);
   }, [editor, onEditor]);
 
-  // Undo covers the header, footer and page numbers too.
   React.useEffect(() => {
-    if (!editor || editor.isDestroyed) return;
-    const undo = (yUndoPluginKey.getState(editor.state) as { undoManager?: Y.UndoManager } | undefined)?.undoManager;
-    if (!undo) return;
-    undo.addToScope(collab.doc.getMap(DOC_PAGE));
-    undo.addTrackedOrigin(PAGE_ORIGIN);
-    // What the assistant did here for this person, on the server.
-    undo.addTrackedOrigin(ASSISTANT_ORIGIN);
+    if (editor && !editor.isDestroyed) docUndo(editor, collab.doc);
   }, [editor, collab]);
 
   // Find opens with the usual shortcut in place of the browser's own search, which cannot replace.

@@ -1,7 +1,6 @@
 "use client";
 import * as React from "react";
 import { WorkspaceLogo } from "@gleamsuite/ui";
-import { useJobs } from "@/components/jobs/JobsHost";
 import { useTasks, type TaskRow } from "@/lib/jobs";
 import { Slide, type Part } from "@/lib/motion";
 import { sawRun } from "@/lib/presence";
@@ -28,12 +27,12 @@ interface Item {
 
 /**
  * Other chats go on while the person looks at this one. When one of them is answered or waits for something, it says
- * so in a banner at the top: a tap goes there, a swipe up puts it away. `front` is the chat being looked at, if any.
+ * so in a banner at the top: a tap goes there, a swipe up puts it away. `front` is the chat being looked at, if any,
+ * and `file` the open file, which tells of its own work.
  */
-export function News({ front }: { front: Chat | null }) {
+export function News({ front, file: open }: { front: Chat | null; file: string | null }) {
   const { rows } = useTasks();
   const app = useApp();
-  const jobs = useJobs();
   const [items, setItems] = React.useState<Item[]>([]);
   const before = React.useRef<Map<string, TaskRow["status"]> | null>(null);
   React.useEffect(() => {
@@ -50,11 +49,11 @@ export function News({ front }: { front: Chat | null }) {
           const chat = from ? from.research : file ? null : research?.id;
           if (!chat && !file) return;
           if (chat && file && chat === front?.view.id) return;
+          if (!chat && file!.id === open) return;
           sawRun(run, true);
           const about = chat ?? file!.id;
           const go = () => {
             if (chat) return nav.chat(chat);
-            jobs?.openWith(file!.id, run);
             app.openFile(file!);
           };
           const words = file && status === "done" ? "Done" : WORDS[status as Told];
@@ -63,7 +62,7 @@ export function News({ front }: { front: Chat | null }) {
         () => {},
       );
     }
-  }, [rows, front, app, jobs]);
+  }, [rows, front, open, app]);
   const item = items[0];
   const gone = React.useCallback((key: string) => setItems((l) => l.filter((i) => i.key !== key)), []);
   return (

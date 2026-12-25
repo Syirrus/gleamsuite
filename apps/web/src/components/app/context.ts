@@ -18,6 +18,8 @@ export interface App {
   begin: (text: string, o?: { research?: boolean; web?: boolean; folderId?: string | null; refs?: Attached[] }) => void;
   /** Opens a file: in the app what it can show, the rest in the web version. */
   openFile: (file: { id: string; name: string; kind: string; mime?: string | null }) => void;
+  /** Opens a file in the web version, with everything that has. Its way back leads here again. */
+  openFull: (file: { id: string; name: string; kind: string }) => void;
 }
 
 export const AppContext = React.createContext<App | null>(null);

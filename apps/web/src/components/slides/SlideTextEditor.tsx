@@ -352,7 +352,7 @@ const COMMIT_AFTER_MS = 600;
  * others see them and closing the tab does not lose them.
  */
 export function SlideTextEditor({
-  el, master, at, onEditor, onCommit, onLink, onMove, onPasteCells, onDone,
+  el, master, at, onEditor, onCommit, onLink, onMove, onPasteCells, onDone, plain,
 }: {
   el: SlideElement;
   master: MasterSlide;
@@ -368,6 +368,8 @@ export function SlideTextEditor({
   /** Spreads copied cells over the table, from this cell on. False when it is ordinary text. */
   onPasteCells?: (data: DataTransfer) => boolean;
   onDone: () => void;
+  /** Apart from the slide, as text in the size of the page around it. Its look is kept, and seen on the slide. */
+  plain?: boolean;
 }) {
   const [spell] = useSpellcheck();
   const frame = React.useRef<HTMLDivElement>(null);
@@ -475,7 +477,10 @@ export function SlideTextEditor({
     else if (at === "start" || at === "end") editor.commands.setTextSelection(at === "start" ? 1 : editor.state.doc.content.size - 1);
     const point = at && typeof at === "object" && editor.view.posAtCoords({ left: at.x, top: at.y });
     if (point) editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(point.pos))));
-    else if (!editor.isEmpty && (!at || typeof at === "object")) editor.commands.selectAll();
+    else if (!editor.isEmpty && (!at || typeof at === "object")) {
+      // From the first letter to the last, and not "everything": what is typed over that would lose its size and weight.
+      editor.commands.setTextSelection({ from: 1, to: editor.state.doc.content.size - 1 });
+    }
     editor.view.focus();
   }, [editor]);
 
@@ -515,6 +520,13 @@ export function SlideTextEditor({
     editor.view.dispatch(editor.state.tr);
   }, [editor, look]);
 
+  if (plain) {
+    return (
+      <div ref={frame} className="slides-words" onKeyDown={(e) => e.stopPropagation()}>
+        <EditorContent editor={editor} />
+      </div>
+    );
+  }
   const { l, t, r, b } = textPads(el);
   const css = { ...textCss({ ...el, bold: undefined, italic: undefined }, master), "--link": linkColor(el, master) ?? "inherit" };
   return (

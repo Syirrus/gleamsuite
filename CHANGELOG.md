@@ -2,6 +2,15 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.
+- "Ask for a change" below every file: the assistant proposes, you say yes or no, and what it changed comes into view. Undo at the top takes back your last change, also one made by the assistant.
+- "Open full editor", behind the three dots, leads to the web version with all its tools.
+- PDFs show page by page in the app. Plain text, video and sound open there too.
+- On a slide, typing over the text of a title keeps its size and weight. Before, the new words came out plain.
+- If the connection goes while you change a file on the phone, a copy of that file waits there until your changes are sent, and is then deleted. Nothing else of your files is stored on the phone.
+
 ## 0.9.6
 
 - The assistants in presentations, spreadsheets and documents work on your server too. Ask, close the page or put the phone away, and the proposed changes are there when you come back. This goes for work that Drive hands to a file as well: from your phone, "add a total to my budget" is ready for your OK with the app closed. An admin switches it on under Settings → AI: "Let the server do the assistant's work", the same switch as for Drive and Re:Search. If it was on, it stays on.

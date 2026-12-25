@@ -43,5 +43,7 @@ export const letGo = (key: string) => void kept.delete(key);
 
 /** How far a screen was scrolled when a file was opened from it. */
 export const places = new Map<string, number>();
+/** Files that were tapped: their screen has a name and the right shape from the first moment. */
+export const tapped = new Map<string, { name: string; kind: string }>();
 /** Names of folders that were tapped, so that a folder has its title from the first moment. */
 export const names = new Map<string, string>();

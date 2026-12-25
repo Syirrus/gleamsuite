@@ -11,12 +11,12 @@ import { ChatScreen } from "./ChatScreen";
 import { AppContext, type App } from "./context";
 import { DevicesScreen } from "./DevicesScreen";
 import { DriveScreen, warmDrive } from "./DriveScreen";
-import { FileScreen } from "./FileScreen";
+import { FileScreen, isLive } from "./FileScreen";
 import { carriesOn, EdgeStrip, useSwipe } from "./gestures";
 import { InstallScreen } from "./InstallScreen";
 import { LockScreen } from "./LockScreen";
 import { LookScreen } from "./LookScreen";
-import { names, places, warm } from "./kept";
+import { names, places, tapped, warm } from "./kept";
 import { Slide, comeFrom, still, type Part } from "@/lib/motion";
 import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
@@ -174,6 +174,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   /* ---------------- screens on top ---------------- */
 
   const top = stack.slice(1);
+  const front = top.length ? screenOf(top.at(-1)!) : null;
   /** With those that are still sliding away. */
   const [shown, setShown] = React.useState(top);
   if (shown.length < top.length || shown.slice(0, top.length).join() !== top.join()) setShown(top);
@@ -368,8 +369,12 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
       nav.chat(null);
       again();
     };
+    const openFull: App["openFull"] = (file) => {
+      for (const [n, el] of layers.current) places.set(act.current.stack[n] ?? "", el.querySelector(".app-scroll")?.scrollTop ?? 0);
+      setOpening((was) => was ?? { href: itemHref(file), name: file.name });
+    };
     return {
-      user, branding, status, online, newChat,
+      user, branding, status, online, newChat, openFull,
       openMenu: () => act.current.showMenu(true),
       back: () => act.current.leave(),
       begin: (text, o = {}) => {
@@ -384,10 +389,9 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
           names.set(file.id, file.name);
           return nav.open(folderPath(file.id));
         }
-        const href = itemHref(file);
-        if (href.startsWith("/api/")) return nav.open(`${HOME}/file/${file.id}`);
-        for (const [n, el] of layers.current) places.set(act.current.stack[n] ?? "", el.querySelector(".app-scroll")?.scrollTop ?? 0);
-        setOpening((was) => was ?? { href, name: file.name });
+        if (!isLive(file.kind) && !itemHref(file).startsWith("/api/")) return openFull(file);
+        tapped.set(file.id, { name: file.name, kind: file.kind });
+        nav.open(`${HOME}/file/${file.id}`);
       },
     };
   }, [user, branding, status, online, router]);
@@ -418,7 +422,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
         )}
         <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => closeMenu()} />
         <SideMenu ref={menuBox} on={menu} current={chat.view.id} onClose={closeMenu} />
-        <News front={top.length ? null : chat} />
+        <News front={top.length ? null : chat} file={front?.at === "file" ? front.id : null} />
         <EdgeStrip />
       </div>
     </AppContext.Provider>

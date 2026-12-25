@@ -75,7 +75,20 @@ export function handleEditorKey(store: SheetStore, e: React.KeyboardEvent<HTMLTe
   }
 }
 
-export function Grid({ store }: { store: SheetStore }) {
+/** On a phone more is drawn around what is seen, and only anew every so many rows and columns: it keeps up with a flick. */
+const TOUCH = { rows: 14, cols: 3, step: 8, colStep: 2 };
+
+export interface GridProps {
+  store: SheetStore;
+  /**
+   * For fingers, in the app on the phone: a tap marks a cell and is told of here, with whether it was marked before.
+   * Dragging scrolls, and there is nothing to pull at edges and corners.
+   */
+  onTap?: (again: boolean) => void;
+}
+
+export function Grid({ store, onTap }: GridProps) {
+  const touch = !!onTap;
   const layoutV = useTopic(store, "layout");
   const selV = useTopic(store, "sel");
   useTopic(store, "data");
@@ -132,7 +145,12 @@ export function Grid({ store }: { store: SheetStore }) {
     store.pinned = { rows: m.frozen, cols: m.frozenCols, w: m.pinnedW, h: m.pinnedH };
     if (w > 0 && h > 0) setRoom((r) => (r && r.w === w && r.h === h ? r : { w, h }));
     store.pageRows = Math.max(1, m.rows.at(top + h) - m.rows.at(top + m.pinnedH) - 1);
-    const next: View = {
+    const next: View = touch ? {
+      r0: Math.max(m.frozen, Math.floor((m.rows.at(top + m.pinnedH) - TOUCH.rows) / TOUCH.step) * TOUCH.step),
+      r1: Math.min(m.rowCount - 1, Math.ceil((m.rows.at(top + h) + TOUCH.rows) / TOUCH.step) * TOUCH.step),
+      c0: Math.max(m.frozenCols, Math.floor((colAt(m.offsets, left + m.pinnedW) - TOUCH.cols) / TOUCH.colStep) * TOUCH.colStep),
+      c1: Math.min(m.colCount - 1, Math.ceil((colAt(m.offsets, left + w) + TOUCH.cols) / TOUCH.colStep) * TOUCH.colStep),
+    } : {
       r0: Math.max(m.frozen, m.rows.at(top + m.pinnedH) - 4),
       r1: Math.min(m.rowCount - 1, m.rows.at(top + h) + 5),
       c0: Math.max(m.frozenCols, colAt(m.offsets, left + m.pinnedW) - 1),
@@ -142,7 +160,7 @@ export function Grid({ store }: { store: SheetStore }) {
     // Infinite scroll: add rows and columns when the viewport reaches the end.
     if (h > 0 && top + h >= m.totalH - ROW_H * 2) store.growRows();
     if (w > 0 && left + w >= m.totalW - 40) store.growCols();
-  }, [store]);
+  }, [store, touch]);
 
   React.useLayoutEffect(updateView, [metrics, updateView]);
 
@@ -152,12 +170,12 @@ export function Grid({ store }: { store: SheetStore }) {
     const observer = new ResizeObserver(updateView);
     observer.observe(el);
     store.focusGrid = () => el.focus({ preventScroll: true });
-    el.focus({ preventScroll: true });
+    if (!touch) el.focus({ preventScroll: true });
     return () => {
       observer.disconnect();
       store.focusGrid = () => {};
     };
-  }, [store, updateView]);
+  }, [store, touch, updateView]);
 
   React.useLayoutEffect(() => {
     const pos = store.reveal;
@@ -233,9 +251,11 @@ export function Grid({ store }: { store: SheetStore }) {
     // While a formula is being typed, clicking or dragging over cells inserts their reference.
     if (store.canPointRef()) {
       store.pointRef(normalizeRange(pos, pos));
-      drag((p) => store.pointRef(normalizeRange(pos, p)));
+      if (!touch) drag((p) => store.pointRef(normalizeRange(pos, p)));
       return;
     }
+    // The rest of a tap is the click.
+    if (touch) return;
     store.commitEdit();
     grab();
     store.select(pos.row, pos.col, e.shiftKey);
@@ -247,8 +267,21 @@ export function Grid({ store }: { store: SheetStore }) {
     );
   };
 
+  const onCellsClick = (e: React.MouseEvent) => {
+    if (!onTap || (e.target as HTMLElement).closest("[data-nogrid]") || store.canPointRef() || store.editing?.pick) return;
+    const pos = cellFromPoint(e.clientX, e.clientY);
+    const here = store.mergesOf().at(pos.row, pos.col);
+    const [row, col] = [here?.r1 ?? pos.row, here?.c1 ?? pos.col];
+    const again = store.anchor.row === row && store.anchor.col === col && store.oneCell(store.range);
+    if (!again) {
+      store.commitEdit();
+      store.select(row, col);
+    }
+    onTap(again);
+  };
+
   const onCellsDoubleClick = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest("[data-nogrid]")) return;
+    if (touch || (e.target as HTMLElement).closest("[data-nogrid]")) return;
     store.startEdit();
   };
 
@@ -444,10 +477,10 @@ export function Grid({ store }: { store: SheetStore }) {
     if (!w || !h) return null;
     const within = { w: kind === "top" ? Infinity : pinnedW, h: kind === "left" ? Infinity : pinnedH };
     return (
-      <div className="gs-cells absolute" style={{ left: HEAD_W, top: 0, width: w, height: h }} onMouseDown={onCellsMouseDown} onDoubleClick={onCellsDoubleClick}>
+      <div className="gs-cells absolute" style={{ left: HEAD_W, top: 0, width: w, height: h }} onMouseDown={onCellsMouseDown} onClick={onCellsClick} onDoubleClick={onCellsDoubleClick}>
         <div data-pane={kind} className={cn("absolute inset-0 overflow-hidden bg-surface", kind !== "top" && "shadow-[2px_0_0_var(--border)]")}>
-          <CellLayer store={store} view={views[kind]} metrics={metrics} onPopup={openPopup} />
-          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={startFill} />
+          <CellLayer store={store} view={views[kind]} metrics={metrics} onPopup={touch ? undefined : openPopup} />
+          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={touch ? undefined : startFill} />
           <ChartLayer store={store} within={within} />
           <PictureLayer store={store} within={within} />
         </div>
@@ -485,8 +518,8 @@ export function Grid({ store }: { store: SheetStore }) {
           onColumn={selectColumns}
           onRow={selectRows}
           onAll={selectAll}
-          onResize={store.readOnly ? undefined : startResize}
-          onRowResize={store.readOnly ? undefined : startRowResize}
+          onResize={touch || store.readOnly ? undefined : startResize}
+          onRowResize={touch || store.readOnly ? undefined : startRowResize}
           onRowFit={(row) => store.setRowHeight(...rowsWith(row), null)}
           top={pane("top")}
           left={pane("left")}
@@ -498,10 +531,11 @@ export function Grid({ store }: { store: SheetStore }) {
           className="gs-cells absolute"
           style={{ left: HEAD_W, top: HEAD_H, width: metrics.totalW, height: metrics.totalH }}
           onMouseDown={onCellsMouseDown}
+          onClick={onCellsClick}
           onDoubleClick={onCellsDoubleClick}
         >
-          <CellLayer store={store} view={view} metrics={metrics} onPopup={openPopup} />
-          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={startFill} />
+          <CellLayer store={store} view={view} metrics={metrics} onPopup={touch ? undefined : openPopup} />
+          <Overlay store={store} metrics={metrics} peers={peers} fillPreview={fillPreview} onFillStart={touch ? undefined : startFill} />
           <EditorAt store={store} metrics={metrics} inRows={false} inCols={false} />
           <ChartLayer store={store} />
           <PictureLayer store={store} />
@@ -641,7 +675,8 @@ interface CellLayerProps {
   store: SheetStore;
   view: View;
   metrics: Metrics;
-  onPopup: (target: PopupTarget) => void;
+  /** Without it there are no small buttons in the cells for filters and choices. */
+  onPopup?: (target: PopupTarget) => void;
 }
 
 const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup }: CellLayerProps) {
@@ -666,7 +701,7 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
       }}
       onClick={(e) => {
         const box = e.currentTarget.getBoundingClientRect();
-        onPopup({ kind, row: r, col: c, x: box.left, y: box.bottom + 2 });
+        onPopup?.({ kind, row: r, col: c, x: box.left, y: box.bottom + 2 });
       }}
     >
       {kind === "filter" ? <ListFilter size={11} /> : <ChevronDown size={12} />}
@@ -688,11 +723,11 @@ const CellLayer = React.memo(function CellLayer({ store, view, metrics, onPopup 
     if (m && (right === left || !height)) return null;
     const data = store.getCell(r, c);
     const value = store.getValue(r, c);
-    if (filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
+    if (onPopup && filter && r === filter.range.r1 && c >= filter.range.c1 && c <= filter.range.c2) {
       extras.push(cellButton(r, c, "filter", !!filter.hide[String(c)]?.length, right, bottom));
     } else if (validations.length && !store.readOnly) {
       const rule = store.validationAt(r, c);
-      if (rule?.kind === "list") extras.push(cellButton(r, c, "list", false, right, bottom));
+      if (onPopup && rule?.kind === "list") extras.push(cellButton(r, c, "list", false, right, bottom));
       if (rule && store.isInvalid(r, c)) {
         extras.push(
           <span
@@ -862,7 +897,7 @@ interface OverlayProps {
   metrics: Metrics;
   peers: PeerCell[];
   fillPreview: CellRange | null;
-  onFillStart: () => void;
+  onFillStart?: () => void;
 }
 
 /** Where the outline of a range is drawn: over the grid lines around it. */
@@ -922,7 +957,7 @@ function Overlay({ store, metrics, peers, fillPreview, onFillStart }: OverlayPro
           ) : null;
         })}
       {previewBox && <div className="pointer-events-none absolute z-[2] border border-dashed border-accent" style={previewBox} />}
-      {rangeBox && !store.readOnly && !editing && (
+      {rangeBox && onFillStart && !store.readOnly && !editing && (
         <div
           data-nogrid
           aria-hidden

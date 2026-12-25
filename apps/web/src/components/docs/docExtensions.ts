@@ -2,10 +2,12 @@ import { Collaboration, type CollaborationOptions, type CollaborationStorage } f
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import { Placeholder, Selection } from "@tiptap/extensions";
 import { Plugin } from "@tiptap/pm/state";
-import type { Extensions } from "@tiptap/react";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { DOC_FRAGMENT } from "@gleamsuite/core";
-import { docContent } from "@gleamsuite/core/docs";
+import type { Editor, Extensions } from "@tiptap/react";
+import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
+import type * as Y from "yjs";
+import { DOC_FRAGMENT, DOC_PAGE } from "@gleamsuite/core";
+import { PAGE_ORIGIN, docContent } from "@gleamsuite/core/docs";
+import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
 import type { Collab } from "@/lib/collab";
 import { TableOfContents, createSuggestions, type SuggestionMode } from "./extensions";
 import { SmoothCaret } from "../editor/smoothCaret";
@@ -63,6 +65,16 @@ const DocCollaboration = Collaboration.extend<CollaborationOptions, Collaboratio
     next(transaction);
   },
 });
+
+/** What can be undone in a document: also its header, footer and page numbers, and what the assistant did on the server. */
+export function docUndo(editor: Editor, doc: Y.Doc): Y.UndoManager | null {
+  const undo = (yUndoPluginKey.getState(editor.state) as { undoManager?: Y.UndoManager } | undefined)?.undoManager;
+  if (!undo) return null;
+  undo.addToScope(doc.getMap(DOC_PAGE));
+  undo.addTrackedOrigin(PAGE_ORIGIN);
+  undo.addTrackedOrigin(ASSISTANT_ORIGIN);
+  return undo;
+}
 
 /**
  * Everything a document is made of, for the editor on screen and for the copy a background task works in.

@@ -237,6 +237,14 @@ Chats use the existing `research` tables, with a new `kind`: `chat` or `research
 - Undo takes back your own last change, also one made by the assistant.
 - Pages, borders, formulas and layouts have no buttons on the phone. **Open full editor** leads to the web version.
 
+How it works (`apps/web/src/components/app`):
+
+- `LiveFile.tsx` is the frame: the live document, its states, Undo and the way to the full editor. `DocFile.tsx`, `SheetFile.tsx` and `SlidesFile.tsx` show the content and are loaded when first needed; they use the web editors' own parts, so both draw a file the same way. `FileScreen.tsx` and `PdfPages.tsx` show uploads.
+- `AskFile.tsx` is the box below. The request runs on the server like one from the web panel, and always waits for an OK. The box is one line while nobody writes in it, as the file is what the screen is for.
+- Typing by hand is saved as it is typed. "Done" only puts the keyboard away.
+- What the assistant changed for you is scrolled into sight.
+- A file is not kept on the phone. The one exception is what the web version does too: changes that cannot be sent, because the connection is gone, wait in the browser's storage together with that document, until the server has them. Then the copy is deleted.
+
 ## Notifications
 
 They work out of the box. The server makes its own keys (VAPID) the first time it starts and keeps them encrypted. There is nothing to configure and no account to make.
@@ -325,7 +333,7 @@ The same on the web and on the phone, in every place with a microphone.
 | --- | --- |
 | Someone picks up an unlocked phone | The lock, enforced by the server |
 | A phone is lost | Remove the device from a computer: its session, notifications and lock end at once |
-| Chats left behind on the phone | **Built.** Chats and files are not stored on the phone. The service worker (`apps/web/public/app-worker.js`) keeps only the app's own code, and answers nothing else from memory. Unsent text is kept in memory only |
+| Chats left behind on the phone | **Built.** Chats and files are not stored on the phone, except a file with changes that could not be sent yet: it waits in the browser's storage and is deleted once they are. The service worker (`apps/web/public/app-worker.js`) keeps only the app's own code, and answers nothing else from memory. Unsent text is kept in memory only |
 | A lock screen or push service reveals something | Generic wording unless the person switches that off for the device, and encrypted either way |
 | Someone sends the server a false push address, to reach machines inside the network | Only the known push services are accepted, over https, with no redirects |
 | Passkey requests are replayed or forged | One-time challenges, a check of origin and name, and user verification required |
@@ -396,7 +404,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were. **Built, and tested in Chromium** with a stand-in for the push service that decrypts what it gets. Still to do: a real iPhone and Android phone |
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time. **Built, and tested in Chromium** with a software Face ID. Still to do: a real iPhone and Android phone |
 | **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval. **Built, and tested in Chromium** with a stand-in for the AI model, for all three kinds of file. Still to do: a real model, on a real phone |
-| **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |
+| **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live. **Built, and tested in Chromium at phone size**, with a second browser watching and with long files on a slowed-down processor. Still to do: a real iPhone and Android phone, above all the keyboard |
 | **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request. **Built ahead of stages 5 and 6, and tested in Chromium at phone size** with an artificial voice. Still to do: a way back to your exact words in the app, and the app switch on a real iPhone and Android phone |
 | **8. Polish and release** | Every state of every screen, accessibility, speed, a security review, README and website | See below |
 

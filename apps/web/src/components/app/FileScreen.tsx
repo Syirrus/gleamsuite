@@ -3,27 +3,61 @@ import * as React from "react";
 import { File as FileIcon, Share } from "lucide-react";
 import { formatBytes, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
-import { api, errorMessage } from "@/lib/api";
-import { Composer } from "./Composer";
-import { useApp } from "./context";
-import { useKept } from "./kept";
+import { ApiError, api, errorMessage } from "@/lib/api";
+import { FileGhost } from "@/components/editor/FileCover";
+import { AskAbout } from "./AskFile";
+import { tapped, useKept } from "./kept";
+import { LiveFile, type LiveKind } from "./LiveFile";
 import { Failed, ScreenBar } from "./parts";
+import "./files.css";
 
-const SHOWN = /^image\/(png|jpeg|gif|webp|avif)$/;
-const drafts = new Map<string, string>();
+const PICTURE = /^image\/(png|jpeg|gif|webp|avif)$/;
+const PLAYED = /^(video|audio)\//;
+/** Longer texts are for the phone's own programs. */
+const TEXT_MOST = 400_000;
+const PdfPages = React.lazy(() => import("./PdfPages"));
+
+/** What is made in GleamSuite itself, and opens as the live file. */
+export const isLive = (kind: string): kind is LiveKind => kind === "doc" || kind === "sheet" || kind === "slides";
+
+/** Any file that is opened in the app. */
+export function FileScreen({ id }: { id: string }) {
+  const known = tapped.get(id);
+  if (known && isLive(known.kind)) return <LiveFile id={id} kind={known.kind} name={known.name} />;
+  return <Upload id={id} name={known?.name ?? ""} />;
+}
+
+/** The words of a plain text. */
+function PlainText({ src, onFail }: { src: string; onFail: () => void }) {
+  const [text, setText] = React.useState<string | null>(null);
+  const fail = React.useRef(onFail);
+  React.useEffect(() => {
+    fail.current = onFail;
+  });
+  React.useEffect(() => {
+    const stop = new AbortController();
+    fetch(src, { credentials: "same-origin", signal: stop.signal })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error("The text could not be loaded"))))
+      .then(setText)
+      .catch(() => stop.signal.aborted || fail.current());
+    return () => stop.abort();
+  }, [src]);
+  return text === null ? <FileGhost kind="docs" /> : <div className="app-plain">{text}</div>;
+}
 
 /**
- * A picture, a PDF or another upload. Pictures are shown; the rest goes to the phone's own share sheet, from where it
- * can be looked at, saved or sent on.
+ * A picture, a PDF or another upload. What the browser can show is shown here; everything can go to the phone's own
+ * share sheet, from where it is opened in another app, saved or sent on.
  */
-export function FileScreen({ id }: { id: string }) {
-  const app = useApp();
+function Upload({ id, name }: { id: string; name: string }) {
   const toast = useToast();
   const { data, error: failed, reload: load } = useKept(`file:${id}`, () => api<{ file: FileMeta }>(`/files/${id}`));
   const file = data?.file ?? null;
   const [busy, setBusy] = React.useState(false);
+  /** It is not what its name says, or damaged. */
+  const [unseen, setUnseen] = React.useState(false);
+  const noLook = React.useCallback(() => setUnseen(true), []);
   const got = React.useRef<File | null>(null);
-  const picture = !!file?.mime && SHOWN.test(file.mime);
   const share = async () => {
     if (!file) return;
     setBusy(true);
@@ -50,22 +84,44 @@ export function FileScreen({ id }: { id: string }) {
       setBusy(false);
     }
   };
+  // It came by a link or a notification, and only now it is known what it is.
+  if (file && isLive(file.kind)) return <LiveFile id={id} kind={file.kind} name={file.name} />;
+  const denied = failed instanceof ApiError && (failed.status === 403 || failed.status === 404);
+  const mime = file?.mime ?? "";
+  const src = `/api/files/${id}/download?inline=1`;
+  const look = !file || unseen ? null : PICTURE.test(mime) ? (
+    <div className="grid min-h-full place-items-center p-4">
+      <img src={src} alt={file.name} onError={noLook} className="max-h-full max-w-full rounded-2xl" />
+    </div>
+  ) : mime === "application/pdf" ? (
+    <React.Suspense fallback={null}>
+      <PdfPages src={src} onFail={noLook} />
+    </React.Suspense>
+  ) : PLAYED.test(mime) ? (
+    <div className="grid min-h-full place-items-center p-4">
+      {mime.startsWith("video/") ? <video src={src} controls playsInline preload="metadata" onError={noLook} className="max-h-full w-full rounded-2xl" /> : <audio src={src} controls preload="metadata" onError={noLook} className="w-full" />}
+    </div>
+  ) : mime === "text/plain" && file.size <= TEXT_MOST ? (
+    <PlainText src={src} onFail={noLook} />
+  ) : null;
   return (
     <>
-      <ScreenBar title={file?.name ?? ""}>
+      <ScreenBar title={file?.name ?? name}>
         <button type="button" className="app-ic" aria-label="Open or share" disabled={!file || busy} onClick={() => void share()}>
           <Share size={22} strokeWidth={1.75} />
         </button>
       </ScreenBar>
       <div className="app-scroll">
-        {failed ? (
-          <Failed what="The file" again={load} />
-        ) : picture ? (
-          <div className="grid min-h-full place-items-center p-4">
-            <img src={`/api/files/${id}/download?inline=1`} alt={file!.name} className="max-h-full max-w-full rounded-2xl" />
+        {denied ? (
+          <div className="app-empty">
+            <h2>You do not have access to this file</h2>
+            <p>It may have been deleted, or its owner no longer shares it with you.</p>
           </div>
+        ) : failed && !file ? (
+          <Failed what="The file" again={load} />
         ) : (
-          file && (
+          look ??
+          (file && (
             <div className="app-empty">
               <FileIcon size={54} strokeWidth={1.2} className="text-accent" />
               <h2 className="max-w-full break-words">{file.name}</h2>
@@ -74,14 +130,10 @@ export function FileScreen({ id }: { id: string }) {
                 {busy ? "Fetching it" : "Open or share"}
               </button>
             </div>
-          )
+          ))
         )}
       </div>
-      {file && app.status?.configured && app.status.refsAllowed && (
-        <footer className="app-dock">
-          <Composer placeholder="Ask about this file" draft={{ get: () => drafts.get(id) ?? "", set: (t) => void drafts.set(id, t) }} onSend={(text) => app.begin(text, { refs: [{ id, name: file.name, mime: file.mime, kind: file.kind }] })} />
-        </footer>
-      )}
+      {file && !denied && <AskAbout file={file} />}
     </>
   );
 }

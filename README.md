@@ -202,7 +202,8 @@ GleamSuite can be an app on an iPhone or Android phone: chats with the assistant
 - **Face ID, Touch ID, or your phone's fingerprint or face unlock.** Switch it on in the app under Settings > Face ID and lock. The server itself keeps the lock: after the time you choose it gives that phone nothing until you unlock. Your password always works too.
 - **Lost the phone?** Sign it out from any other device, under Settings > Signing in.
 - **Sign in without typing your password on the phone.** Settings > Phone app on your computer makes a code that works once: scan it, then agree on the computer.
-- **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection.
+- **Documents, spreadsheets and presentations open in the app.** Read them in comfort, tap a paragraph, a cell or the words on a slide to change them, and ask the assistant for everything else. Others see your changes at once, and Undo takes back your last one, also the assistant's. **Open full editor**, behind the three dots, has all the tools.
+- **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection. The one exception: if the connection goes while you change a file, a copy of that file waits on the phone until your changes are sent, and is then deleted.
 - **Speak instead of typing**, with [Ramble](#dictation) too, when a speech service is connected.
 - Not there yet: editing made for a small screen. Files open in the web version until then.
 

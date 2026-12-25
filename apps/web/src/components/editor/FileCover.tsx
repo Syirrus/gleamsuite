@@ -7,9 +7,15 @@ import { uncover, useBackFromFile, useCover, useHome, type Covered } from "@/lib
 /** A file that is taking this long shows itself how it stands. */
 const LONGEST = 10_000;
 
+/** Where the content of a file will be. */
+export const FileGhost = ({ kind }: { kind: string }) => (
+  <div className="gs-file-ghost min-h-0 flex-1 overflow-hidden" data-kind={kind} aria-hidden>
+    {kind === "slides" ? <i style={{ width: "100%", height: "auto", aspectRatio: "16 / 9" }} /> : ["62%", "94%", "88%", "91%", "47%", "93%", "85%", "70%"].map((width, i) => <i key={i} style={{ width: kind === "sheets" ? "100%" : width }} />)}
+  </div>
+);
+
 /** The screen of a file that is on its way: its name, the way back, and where the content will be. */
 export function FileScreenGhost({ file, onBack }: { file: Covered; onBack: () => void }) {
-  const kind = file.href.split("/")[1];
   return (
     <div className="flex h-full flex-col bg-bg text-text" role="status" aria-label={`Opening ${file.name}`}>
       <header className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 border-b border-border bg-surface px-2 py-1.5">
@@ -18,9 +24,7 @@ export function FileScreenGhost({ file, onBack }: { file: Covered; onBack: () =>
         </button>
         <span className="truncate px-2 text-[15px] font-medium">{file.name}</span>
       </header>
-      <div className="gs-file-ghost min-h-0 flex-1 overflow-hidden" data-kind={kind} aria-hidden>
-        {kind === "slides" ? <i style={{ width: "100%", height: "auto", aspectRatio: "16 / 9" }} /> : ["62%", "94%", "88%", "91%", "47%", "93%", "85%", "70%"].map((width, i) => <i key={i} style={{ width: kind === "sheets" ? "100%" : width }} />)}
-      </div>
+      <FileGhost kind={file.href.split("/")[1]!} />
     </div>
   );
 }

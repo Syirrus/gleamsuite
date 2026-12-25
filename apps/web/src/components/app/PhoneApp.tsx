@@ -16,14 +16,17 @@ import { InstallScreen } from "./InstallScreen";
 import { LookScreen } from "./LookScreen";
 import { names, places, warm } from "./kept";
 import { Slide, comeFrom, still, type Part } from "@/lib/motion";
+import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
 import { HOME, alreadyShown, folderPath, nav, screenOf, useStack } from "./nav";
 import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
-import { keepCode } from "./install";
+import { keepCode, ownSignIn } from "./install";
+import { NotifyScreen } from "./NotifyScreen";
 import { getReady } from "./openFile";
+import { clearTold, pushNow } from "./push";
 import "./app.css";
 
 /* The screens are drawn again only when something in them changes, never because one of them moves. */
@@ -43,6 +46,8 @@ const Screen = React.memo(function Screen({ path }: { path: string }) {
       return <LookScreen />;
     case "install":
       return <InstallScreen />;
+    case "notify":
+      return <NotifyScreen />;
     default:
       return null;
   }
@@ -113,7 +118,10 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
     return () => void delete document.documentElement.dataset.app;
   }, []);
   React.useEffect(() => setInApp(stack.at(-1)!), [stack]);
-  React.useEffect(keepCode, []);
+  React.useEffect(() => {
+    keepCode();
+    void ownSignIn().then(() => pushNow(user.id)).catch(() => {});
+  }, [user.id]);
   // A question says which time zone it is from. Browsers read those in at first use, which takes a moment: not while one is sent.
   React.useEffect(() => {
     const timer = setTimeout(() => void still().then(usesMiles), 600);
@@ -134,6 +142,28 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
       chat.onNamed = null;
     };
   }, [chat]);
+
+  // A tap on a notification, while the app is open somewhere.
+  React.useEffect(() => {
+    const go = (e: Event) => {
+      const to = (e as CustomEvent<string>).detail;
+      if (to !== HOME && !to.startsWith(`${HOME}/`)) return;
+      e.preventDefault();
+      const s = screenOf(to);
+      if (s.at === "chat") nav.chat(s.id);
+      else nav.open(to);
+    };
+    window.addEventListener(GO, go);
+    return () => window.removeEventListener(GO, go);
+  }, []);
+  const facing = stack.length === 1 ? id : null;
+  React.useEffect(() => {
+    if (!facing) return;
+    const look = () => void (document.hidden || clearTold(facing).catch(() => {}));
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => document.removeEventListener("visibilitychange", look);
+  }, [facing]);
 
   /* ---------------- screens on top ---------------- */
 

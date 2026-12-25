@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { api } from "@/lib/api";
 
 /** The phone's own question whether to install the app: Android offers it, an iPhone does not. */
 interface InstallPrompt extends Event {
@@ -34,8 +35,8 @@ const subscribe = (fn: () => void) => {
 };
 
 /** Opened from the home screen, and not in a browser. */
-export const useInstalled = () =>
-  React.useSyncExternalStore(subscribe, () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true, () => true);
+export const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
+export const useInstalled = () => React.useSyncExternalStore(subscribe, isInstalled, () => true);
 
 /** Asks to install, where the phone lets an app ask. */
 export function useInstallOffer(): (() => Promise<boolean>) | null {
@@ -54,10 +55,17 @@ export function useInstallOffer(): (() => Promise<boolean>) | null {
   );
 }
 
-/** Lets the service worker keep the app's own code, so it opens fast. While developing, code changes too often for that. */
+/** Lets the service worker keep the app's own code, so it opens fast, and show notifications. While developing, code changes too often for that. */
 export function keepCode() {
   if (process.env.NODE_ENV === "production" && "serviceWorker" in navigator) navigator.serviceWorker.register("/app-worker.js", { scope: "/m", updateViaCache: "none" }).catch(() => {});
 }
+
+let own: Promise<unknown> | null = null;
+/**
+ * The app from the home screen says that it is one, and stays signed in for as long as it is used. On an iPhone it
+ * starts with Safari's sign-in and gets one of its own; on Android it goes on sharing the browser's.
+ */
+export const ownSignIn = () => (own ??= isInstalled() ? api("/auth/app", { body: { apart: phoneOf(navigator.userAgent, navigator.maxTouchPoints) === "iphone" } }).catch(() => (own = null)) : Promise.resolve());
 
 export type Phone = "iphone" | "android" | "computer";
 export function phoneOf(agent: string, touches: number): Phone {

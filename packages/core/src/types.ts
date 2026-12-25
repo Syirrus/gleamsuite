@@ -103,6 +103,8 @@ export interface UserPrefs {
   effect?: import("./text-effects").TextEffect;
   /** What is said is tidied up into a request. */
   ramble?: boolean;
+  /** An email about long tasks, when no device of theirs can get notifications. */
+  mailTasks?: boolean;
 }
 
 /** Identity used for presence; guests arriving through a share link have no id. */

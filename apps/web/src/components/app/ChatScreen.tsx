@@ -11,6 +11,7 @@ import { Glide } from "@/lib/glide";
 import { comeFrom } from "@/lib/motion";
 import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
+import { BellOffer } from "./Bell";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
 import { Composer } from "./Composer";
 import { keepWeb, useApp, webKept } from "./context";
@@ -416,6 +417,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
             ))}
           </ul>
         )}
+        {busy && run && <BellOffer key={run.id} />}
         <Composer
           placeholder={run?.question && !busy ? "Your answer" : busy ? "Add something" : view.research ? "Ask a follow-up" : "Ask anything"}
           draft={{ get: () => chat.draft, set: (t) => (chat.draft = t) }}

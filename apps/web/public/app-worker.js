@@ -1,7 +1,8 @@
-/* global self, caches, fetch, Response, URL */
+/* global self, caches, fetch, navigator, Response, URL */
 /*
  * The service worker of the app on the phone. It keeps the app's own code, whose addresses change with every version,
- * and nothing else: no page, no chat, no file and no answer of the server is ever stored on the phone.
+ * and nothing else: no page, no chat, no file and no answer of the server is ever stored on the phone. And it shows
+ * the notifications that the server sends.
  */
 const CODE = "gleamsuite-code-1";
 /** More than two versions of the app. The oldest go first. */
@@ -41,4 +42,41 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/_next/static/")) return e.respondWith(code(request).catch(() => fetch(request)));
   if (request.mode === "navigate") e.respondWith(fetch(request).catch(() => new Response(AWAY, { status: 503, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } })));
+});
+
+/** A page of GleamSuite, whatever the message says. */
+const own = (path) => (typeof path === "string" && /^\/(?!\/)/.test(path) ? new URL(path, self.location.origin).href : new URL("/m", self.location.origin).href);
+
+self.addEventListener("push", (e) => {
+  let news = {};
+  try {
+    news = e.data.json();
+  } catch {
+    // Something came that cannot be read. A phone takes the permission away from apps that then show nothing.
+  }
+  const shown = self.registration.showNotification(news.title || "GleamSuite", {
+    body: news.body || "",
+    // A new one about the same chat takes the place of the last one, and is heard all the same.
+    tag: news.about || "news",
+    renotify: true,
+    icon: "/m/icon/192",
+    data: { url: own(news.url) },
+  });
+  const count = news.count > 0 && navigator.setAppBadge ? navigator.setAppBadge(news.count).catch(() => {}) : null;
+  e.waitUntil(Promise.all([shown, count]));
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = own(new URL(e.notification.data?.url || "/m", self.location.origin).pathname);
+  e.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // The app itself, before a tab with a document in it.
+      const page = open.find((c) => new URL(c.url).pathname.startsWith("/m")) ?? open.find((c) => c.visibilityState === "visible");
+      if (!page) return self.clients.openWindow(url);
+      page.postMessage({ go: new URL(url).pathname });
+      return page.focus().catch(() => self.clients.openWindow(url));
+    })(),
+  );
 });

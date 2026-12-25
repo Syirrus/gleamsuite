@@ -1,5 +1,6 @@
 "use client";
 import { clearRecent } from "@/components/assistant/recentSearches";
+import { turnOff } from "@/components/app/push";
 import { api } from "./api";
 import { clearTabs } from "./research";
 import { dropCopies, listCopies } from "./unsent";
@@ -18,6 +19,7 @@ export async function signOutHere(userId: string, next?: string): Promise<void> 
   clearRecent();
   clearTabs();
   keepWhereabouts(null);
+  await turnOff().catch(() => {});
   await api("/auth/logout", { method: "POST" }).catch(() => {});
   window.location.href = `/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 }

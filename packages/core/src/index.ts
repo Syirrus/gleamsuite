@@ -36,3 +36,4 @@ export * from "./request-plan";
 export * from "./model-faults";
 export * from "./fingerprint";
 export * from "./phone";
+export * from "./devices";

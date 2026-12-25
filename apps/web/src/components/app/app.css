@@ -311,6 +311,14 @@ html[data-app] .gs-toasts button { min-height: 44px; margin-block: -8px; padding
 .app-news b, .app-news small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-news b { font-size: 1rem; font-weight: 600; line-height: 1.3; }
 .app-news small { margin-top: 1px; color: var(--muted); font-size: 0.9375rem; line-height: 1.35; }
+/* The wording of a notification, shown on something like a lock screen. */
+.app-lockscreen { margin: 4px 16px 0; padding: 34px 14px; border: 1px solid var(--border); border-radius: 22px; background: linear-gradient(160deg, color-mix(in srgb, var(--accent) 34%, var(--surface-2)), var(--surface-2)); }
+.app-news[data-still] { margin: 0 auto; box-shadow: 0 8px 26px -14px rgb(0 0 0 / 0.4); animation: app-in 0.35s var(--ease); }
+@keyframes app-in { from { opacity: 0; transform: scale(0.97); } }
+/* Above the box while a request takes its time. */
+.app-bell { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 44px; margin-bottom: 10px; color: var(--muted); font-size: 0.9375rem; animation: app-rise 0.45s var(--ease); }
+.app-bell .app-chip { color: var(--text); }
+.app-bell .app-ic { width: 44px; height: 44px; margin-left: -6px; }
 @keyframes app-drop { from { opacity: 0; transform: translateY(-60%); } }
 
 @media (prefers-reduced-motion: reduce) {

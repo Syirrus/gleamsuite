@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ChevronRight, Globe, LogOut, Palette, Server, Smartphone } from "lucide-react";
+import { BellRing, ChevronRight, Globe, LogOut, Palette, Server, Smartphone } from "lucide-react";
 import { signOutHere } from "@/lib/signOut";
 import { useApp } from "./context";
 import { useInstalled } from "./install";
@@ -30,6 +30,14 @@ export function SettingsScreen() {
             <span>
               Appearance
               <small>Colours, font, text size and text effect</small>
+            </span>
+            {more}
+          </button>
+          <button type="button" className="app-row" onClick={() => nav.open(`${HOME}/settings/notifications`)}>
+            <BellRing size={23} strokeWidth={1.75} className="shrink-0" />
+            <span>
+              Notifications
+              <small>When an answer is ready, and what they show</small>
             </span>
             {more}
           </button>

@@ -16,6 +16,8 @@ import { aiRoutes } from "./routes/ai";
 import { jobRoutes } from "./routes/jobs";
 import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
+import { startTelling } from "./tell";
+import { deviceRoutes } from "./routes/devices";
 import { changeRoutes } from "./routes/changes";
 import { chatRoutes } from "./routes/chats";
 import { researchRoutes } from "./routes/research";
@@ -69,6 +71,10 @@ export async function buildApp() {
   app.decorate("runner", new Runner(app));
   app.addHook("onReady", () => app.runner.open());
   app.addHook("preClose", () => app.runner.close());
+  // What came of them is told to the person's devices.
+  let hush = () => {};
+  app.addHook("onReady", async () => void (hush = startTelling(app)));
+  app.addHook("preClose", async () => hush());
 
   app.get("/healthz", async () => {
     await db.query("select 1");
@@ -78,6 +84,7 @@ export async function buildApp() {
   await app.register(
     async (api) => {
       await api.register(authRoutes);
+      await api.register(deviceRoutes);
       await api.register(fileRoutes);
       await api.register(sharingRoutes);
       await api.register(commentRoutes);

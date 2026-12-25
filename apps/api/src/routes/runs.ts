@@ -3,7 +3,8 @@ import { z } from "zod";
 import { MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
 import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
-import { getCtx, requireUser, stillSignedIn } from "../auth";
+import { getCtx, holdLine, requireUser, stillSignedIn } from "../auth";
+import { db } from "../db";
 import { appOn, serverRunsOn } from "../jobs";
 import { HttpError } from "../util";
 
@@ -113,6 +114,7 @@ export async function runRoutes(app: FastifyInstance) {
       wake();
     };
     raw.on("close", end);
+    const letGo = holdLine((await getCtx(req)).session, end);
     const guest = { runId, end, look: () => wake() };
     app.runner.guests.add(guest);
     const send = (event: RunEvent) => {
@@ -159,6 +161,7 @@ export async function runRoutes(app: FastifyInstance) {
       req.log.error(err);
     } finally {
       clearInterval(ping);
+      letGo();
       app.runner.guests.delete(guest);
       if (!raw.writableEnded) raw.end();
     }
@@ -179,6 +182,17 @@ export async function runRoutes(app: FastifyInstance) {
     if (!all) throw new HttpError(404, "That request is gone");
     const { job, research, folderId, page, quick, chat } = all.state;
     return { job, research, folderId, page, quick, chat };
+  });
+
+  /**
+   * The person had its end, or what it waits for, on their screen: no device needs to tell them. Only `told` of it in
+   * passing, they are not told again, and may still get to it later.
+   */
+  app.post("/ai/runs/:id/seen", async (req) => {
+    const user = await requireUser(req);
+    const { told } = z.object({ told: z.boolean().optional() }).parse(req.body ?? {});
+    await db.query(`update ai_runs set told_at = coalesce(told_at, now())${told ? "" : ", looked_at = coalesce(looked_at, now())"} where id = $1 and user_id = $2 and phase = 'ended'`, [runIdOf(req), user.id]);
+    return { ok: true };
   });
 
   app.post("/ai/runs/:id/handoffs", async (req) => {

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { db, getSetting, setSetting } from "../db";
-import { SESSION_COOKIE, createSession, destroySession, getCtx, requireUser, toUser } from "../auth";
+import { createSession, destroySession, endSessions, getCtx, requireUser, toUser } from "../auth";
 import { handOverAccount } from "../handover";
 import { mailReady, sendMail, sendResetLink } from "../mail";
 import { storage } from "../storage";
@@ -109,19 +109,19 @@ export async function authRoutes(app: FastifyInstance) {
        select $1, $2, $3, $4, not exists (select 1 from users), $5`,
       [userId, body.email, body.name, await hashPassword(body.password), config.defaultQuotaBytes],
     );
-    await createSession(reply, userId);
+    await createSession(req, reply, userId);
     const rows = await db.query("select * from users where id = $1", [userId]);
     return { user: await toUser(rows[0]) };
   });
 
   app.post("/auth/login", async (req, reply) => {
-    const body = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200) }).parse(req.body);
+    const body = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200), app: z.boolean().optional() }).parse(req.body);
     if (!allowAttempt(`login:${req.ip}:${body.email}`) || !allowAccount(`login:${body.email}`)) throw new HttpError(429, "Too many attempts. Try again in a few minutes.");
     const rows = await db.query("select * from users where email = $1", [body.email]);
     const ok = await verifyPassword(body.password, rows[0]?.password_hash ?? null);
     if (!rows[0] || !ok) throw new HttpError(401, "Wrong email or password");
     if (rows[0].disabled_at) throw new HttpError(403, "This account has been deactivated. Ask a workspace admin.");
-    await createSession(reply, rows[0].id);
+    await createSession(req, reply, rows[0].id, { app: body.app });
     return { user: await toUser(rows[0]) };
   });
 
@@ -147,7 +147,7 @@ export async function authRoutes(app: FastifyInstance) {
         theme: z.record(z.string(), z.unknown()).nullable().optional(),
         notifyComments: z.boolean().optional(),
         /** Only what is named changes. */
-        prefs: z.object({ effect: z.enum(TEXT_EFFECTS).optional(), ramble: z.boolean().optional() }).optional(),
+        prefs: z.object({ effect: z.enum(TEXT_EFFECTS).optional(), ramble: z.boolean().optional(), mailTasks: z.boolean().optional() }).optional(),
         /** Wallpaper choices; the stored picture itself only changes through its own upload. */
         wallpaper: z
           .object({
@@ -183,8 +183,7 @@ export async function authRoutes(app: FastifyInstance) {
       }
       await db.query("update users set password_hash = $2 where id = $1", [user.id, await hashPassword(body.newPassword)]);
       // The old password stops working everywhere else: other browsers are signed out and pending reset links die.
-      const current = req.cookies[SESSION_COOKIE];
-      await db.query("delete from sessions where user_id = $1 and id <> $2", [user.id, current ? sha256(current) : ""]);
+      await endSessions("user_id = $1 and id <> $2", [user.id, (await getCtx(req)).session ?? ""]);
       await db.query("delete from password_resets where user_id = $1", [user.id]);
     }
     const rows = await db.query("select * from users where id = $1", [user.id]);
@@ -269,13 +268,13 @@ export async function authRoutes(app: FastifyInstance) {
       if (userId === me.id) throw new HttpError(400, "You cannot deactivate your own account");
       await db.query("update users set disabled_at = case when $2 then now() else null end where id = $1", [userId, body.disabled]);
       // Deactivating signs the person out everywhere.
-      if (body.disabled) await db.query("delete from sessions where user_id = $1", [userId]);
+      if (body.disabled) await endSessions("user_id = $1", [userId]);
     }
     if (body.password !== undefined) {
       await db.query("update users set password_hash = $2 where id = $1", [userId, await hashPassword(body.password)]);
       await db.query("delete from password_resets where user_id = $1", [userId]);
       // Other people are signed out so the old password stops working at once; an admin changing their own stays in.
-      if (userId !== me.id) await db.query("delete from sessions where user_id = $1", [userId]);
+      if (userId !== me.id) await endSessions("user_id = $1", [userId]);
     }
     if (body.quotaBytes !== undefined) await db.query("update users set quota_bytes = $2 where id = $1", [userId, body.quotaBytes]);
     if (body.isAdmin !== undefined) {

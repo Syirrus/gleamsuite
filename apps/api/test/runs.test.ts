@@ -1,4 +1,5 @@
 import "./own-data";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
@@ -8,6 +9,7 @@ import { buildApp } from "../src/app";
 import { config } from "../src/config";
 import { db } from "../src/db";
 import { docStateFromMarkdown } from "../src/docState";
+import { post, type PushMessage } from "../src/push";
 
 /* Requests the server works on by itself: nobody has to watch, and a restart loses and repeats nothing. */
 
@@ -726,4 +728,64 @@ it("gives up on a document made to keep it busy, and answers others meanwhile", 
 it("turns Markdown into the same kind of document as the browser does", async () => {
   const { file } = (await req("POST", "/files", { name: "Made", kind: "doc", state: await docStateFromMarkdown("# Title\n\nSome **bold** words.\n\n- [x] done\n- [ ] open\n\n| A | B |\n| --- | --- |\n| 1 | 2 |") })).json;
   expect((await req("POST", "/ai/read", { ids: [file.id] })).json.files[0].text).toMatch(/Title[\s\S]*bold[\s\S]*done[\s\S]*open/);
+});
+
+describe("telling the person's devices", () => {
+  const told: PushMessage[] = [];
+  const send = post.send;
+  beforeAll(async () => {
+    await person("tom");
+    post.send = async (_, text) => void told.push(JSON.parse(text) as PushMessage);
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const p256dh = Buffer.from(publicKey.export({ type: "spki", format: "der" }).subarray(-65)).toString("base64url");
+    const keys = { p256dh, auth: randomBytes(16).toString("base64url") };
+    expect((await req("PUT", "/push", { address: { endpoint: "https://web.push.apple.com/tom", keys } })).status).toBe(200);
+  });
+  afterAll(() => void (post.send = send));
+  afterEach(() => void (told.length = 0));
+  const quiet = () => new Promise((r) => setTimeout(r, 250));
+
+  it("when an answer is there, and not when the person stopped it", async () => {
+    const { id } = await ask("Hello there", { chat: true });
+    const { research } = await settled(id);
+    await until(() => told.length, "the notification");
+    const stopped = await ask("Tell me a long story");
+    await until(() => model.held.length, "the model");
+    await req("POST", `/ai/runs/${stopped.id}/stop`, {});
+    await settled(stopped.id);
+    await quiet();
+    expect(told).toMatchObject([{ title: "Your answer is ready", body: "", url: `/m/c/${research!.id}` }]);
+  });
+
+  it("when a change needs their OK, and when it is asking something", async () => {
+    await settled((await ask("Make two files")).id);
+    await until(() => told.length, "the notification");
+    await settled((await ask("Please ask me")).id);
+    await until(() => told.length > 1, "the second one");
+    expect(told.map((t) => t.title)).toEqual(["Something needs your OK", "The assistant has a question"]);
+  });
+
+  it("when it waits for them on the way", async () => {
+    await req("PUT", "/settings/ai/web", { url: `http://127.0.0.1:${port}`, enabled: true });
+    app.runner.patience = 60_000;
+    const { id } = await ask("Find a cafe near me", { web: true });
+    const w = new Watcher(id);
+    await until(() => w.state?.where, "the question where they are");
+    await until(() => told.length, "the notification");
+    expect(told).toMatchObject([{ title: "The assistant has a question", body: "" }]);
+    await req("POST", `/ai/runs/${id}/stop`, {});
+    await settled(id);
+    await w.done;
+  });
+
+  it("once for messages that wait in line: with the last answer", async () => {
+    const first = await ask("Tell me a long story", { queue: [{ id: "q1", text: "And hello again" }] });
+    await until(() => model.held.length, "the model");
+    letGo();
+    const { next } = await until(async () => { const v = (await stateOf(first.id)).view; return v.next ? v : null; }, "the next one");
+    await settled(next!);
+    await until(() => told.length, "the notification");
+    await quiet();
+    expect(told).toHaveLength(1);
+  });
 });

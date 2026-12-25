@@ -1,5 +1,6 @@
 import { patched, type Handoff, type RunEffect, type RunEvent, type RunRequest, type RunState, type RunWord } from "@gleamsuite/core/agent";
 import { ApiError, api } from "./api";
+import { sawRun } from "./presence";
 
 /*
  * Requests that the server works on, from the browser: asking, and following along. Following goes on through lost
@@ -133,6 +134,7 @@ export async function followRun(id: string, signal: AbortSignal, onScreen: () =>
       cut();
     }
     if (signal.aborted) return;
+    if (over && front()) sawRun(id);
     if (over) {
       do await wait(null, signal);
       while (!front() && !signal.aborted);

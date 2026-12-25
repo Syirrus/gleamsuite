@@ -3,6 +3,7 @@ import * as React from "react";
 import { WorkspaceLogo } from "@gleamsuite/ui";
 import { useTasks, type TaskRow } from "@/lib/jobs";
 import { Slide, type Part } from "@/lib/motion";
+import { sawRun } from "@/lib/presence";
 import { aboutRun } from "@/lib/serverRun";
 import type { Chat } from "./chat";
 import { useApp } from "./context";
@@ -39,7 +40,11 @@ export function News({ front }: { front: Chat | null }) {
       const old = was.get(id);
       if (module !== "drive" || !run || (old !== "running" && old !== "queued") || !(status in WORDS) || id === front?.view.run?.job) continue;
       aboutRun(run).then(
-        ({ research }) => research && setItems((l) => [...l.filter((i) => i.chat !== research.id), { key: `${id} ${status}`, chat: research.id, title: research.title || request, words: WORDS[status as Told] }]),
+        ({ research }) => {
+          if (!research) return;
+          sawRun(run, true);
+          setItems((l) => [...l.filter((i) => i.chat !== research.id), { key: `${id} ${status}`, chat: research.id, title: research.title || request, words: WORDS[status as Told] }]);
+        },
         () => {},
       );
     }

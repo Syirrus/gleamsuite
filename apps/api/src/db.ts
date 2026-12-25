@@ -402,6 +402,32 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     create index research_chats on research(user_id, updated_at desc) where kind = 'chat';
     alter table users add column prefs jsonb not null default '{}'::jsonb`,
   },
+  {
+    // A session is a device: what it is, when it was last here, whether it is in front (and which window of it), and when it locks. The lock
+    // counts from when the app was left (`away_at`) or last used (`used_at`); `sure_at` is when the person last proved who
+    // they are. A device that gets notifications has its address here, encrypted. And of each run: whether its end was
+    // looked at, told of, and written about by email.
+    id: "018_devices",
+    sql: `alter table sessions add column app boolean not null default false, add column device text, add column browser text,
+      add column created_at timestamptz not null default now(), add column seen_at timestamptz not null default now(), add column made_from text,
+      add column front_at timestamptz, add column front_page text, add column used_at timestamptz not null default now(), add column away_at timestamptz,
+      add column lock_after integer, add column locked_at timestamptz, add column sure_at timestamptz;
+    create index sessions_user on sessions(user_id);
+    create table push_devices (
+      id text primary key,
+      session_id text not null unique references sessions(id) on delete cascade,
+      user_id text not null references users(id) on delete cascade,
+      address_hash text not null unique,
+      address text not null,
+      detail boolean not null default false,
+      created_at timestamptz not null default now()
+    );
+    create index push_devices_user on push_devices(user_id);
+    alter table ai_runs add column looked_at timestamptz, add column told_at timestamptz, add column mailed_at timestamptz;
+    update ai_runs set told_at = now(), mailed_at = now() where phase = 'ended';
+    create index ai_runs_untold on ai_runs(updated_at) where phase = 'ended' and told_at is null;
+    create index ai_runs_unmailed on ai_runs(updated_at) where phase = 'ended' and mailed_at is null`,
+  },
 ];
 
 export let db: Db;

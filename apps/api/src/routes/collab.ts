@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { canEdit, colorFor, isEditorKind, type Collaborator, type Role } from "@gleamsuite/core";
 import { CLOSE_UNAUTHORIZED, CLOSE_RELOAD, type SyncConnection } from "@gleamsuite/core/sync";
-import { getCtx } from "../auth";
+import { getCtx, holdLine, standsStill } from "../auth";
 import { liveRole, requireAccess, toMeta } from "../access";
 import { config } from "../config";
 import { currentEpoch, getRoom, noteEditor, receive } from "../rooms";
@@ -11,6 +11,8 @@ interface Ticket {
   fileId: string;
   role: Role;
   userId: string | null;
+  /** The device it was given to: signed out or locked, its connections end. */
+  session?: string;
   /** The share links this browser had unlocked, so access can be checked again without its cookies. */
   linkIds: string[];
   /** Who this is, as other people see them. Set here, never taken from the client. */
@@ -38,7 +40,7 @@ export async function collabRoutes(app: FastifyInstance) {
       ? { id: ctx.user.id, name: ctx.user.name, color: ctx.user.color }
       : { id: null, name: "Guest", color: colorFor(id(4)) };
     const ticket: Ticket = {
-      fileId, role, userId: ctx.user?.id ?? null, linkIds: ctx.linkIds.slice(0, 50), user,
+      fileId, role, userId: ctx.user?.id ?? null, ...(ctx.session ? { session: ctx.session } : {}), linkIds: ctx.linkIds.slice(0, 50), user,
       epoch: await currentEpoch(fileId), exp: Date.now() + TICKET_TTL_MS,
     };
     // The epoch tells a client that was away whether its copy still belongs to this document, or to one since replaced.
@@ -95,8 +97,10 @@ export async function collabRoutes(app: FastifyInstance) {
     }, 30_000);
 
     // Access can be taken away while the document is open: look it up again every minute.
+    const mayBeHere = async () => ((!ticket.session || (await standsStill(ticket.session))) ? liveRole(ticket.userId, ticket.linkIds ?? [], fileId) : null);
+    const letGo = holdLine(ticket.session, () => socket.close(CLOSE_UNAUTHORIZED, "signed out or locked"));
     const recheck = setInterval(() => {
-      void liveRole(ticket.userId, ticket.linkIds ?? [], fileId)
+      void mayBeHere()
         .then((role) => {
           if (closed) return;
           if (!role) socket.close(CLOSE_UNAUTHORIZED, "access removed");
@@ -110,6 +114,7 @@ export async function collabRoutes(app: FastifyInstance) {
       closed = true;
       clearInterval(alive);
       clearInterval(recheck);
+      letGo();
       room?.room.disconnect(conn);
     });
     socket.on("error", () => socket.terminate());
@@ -117,7 +122,7 @@ export async function collabRoutes(app: FastifyInstance) {
     void (async () => {
       try {
         // The ticket says who this is; what they may do is looked up now, so a kept ticket stops working with the access.
-        const role = await liveRole(ticket.userId, ticket.linkIds ?? [], fileId);
+        const role = await mayBeHere();
         if (closed) return;
         if (!role) return socket.close(CLOSE_UNAUTHORIZED, "access removed");
         writable = canEdit(role);

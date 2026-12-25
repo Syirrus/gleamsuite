@@ -8,6 +8,7 @@ import { AssistantHost } from "@/components/assistant/AssistantHost";
 import { FileCover } from "@/components/editor/FileCover";
 import { BarColour } from "@/lib/barColour";
 import { AccountPrefs } from "@/lib/accountPrefs";
+import { Presence } from "@/lib/presence";
 import { SmoothFields } from "@/lib/fieldCaret";
 import { JobsHost } from "@/components/jobs/JobsHost";
 import { TasksPill } from "@/components/jobs/TaskList";
@@ -53,6 +54,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <SmoothFields />
         <BarColour />
         <FileCover />
+        {user && <Presence key={`here ${user.id}`} />}
         {user && <AccountPrefs key={user.id} id={user.id} prefs={user.prefs ?? {}} />}
         <ToastProvider>
           {/* Background tasks wrap the Drive assistant too, so its requests are tasks like any other. */}

@@ -18,6 +18,7 @@ import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { modelContextTokens, runAgentStep } from "./routes/ai";
 import { HttpError, id } from "./util";
 import { config } from "./config";
+import { tellAsking, tellSoon } from "./tell";
 
 /*
  * Requests to the assistant that this server works on itself, in Drive and Re:Search. The loop is the one the browser
@@ -298,6 +299,7 @@ class Run {
     return new Promise((resolve) => {
       const end = (v: T | null) => {
         clearTimeout(timer);
+        quiet();
         signal.removeEventListener("abort", stop);
         this.asking.delete(hear);
         resolve(v);
@@ -308,6 +310,7 @@ class Run {
         if (v !== undefined) end(v);
       };
       const timer = setTimeout(stop, this.runner.patience);
+      const quiet = tellAsking(this.runner.app, this.userId, () => this.state);
       if (signal.aborted) return stop();
       signal.addEventListener("abort", stop, { once: true });
       this.asking.add(hear);
@@ -471,13 +474,18 @@ class Run {
       if (this.phase === "finish") await this.finish();
       if (this.phase === "apply") await this.apply();
       if (this.phase !== "ended") return;
+      // Someone who is away hears of it, unless the next message goes on from here.
+      const goesOn = this.goesOn;
+      if (!goesOn) tellSoon(this.runner.app, this.id);
       await this.offerNext();
       await this.goOn();
+      if (goesOn && !this.state.next) tellSoon(this.runner.app, this.id);
     } catch (err) {
       if (this.why === "lost" || this.why === "leave") return;
       this.runner.app.log.error(err, "a run of the assistant broke off");
       this.set({ status: "failed", ended: "failed", notices: [...this.state.notices, { kind: "error", text: "Something went wrong on the server, so this request was not finished. Ask again." }] });
       await this.keep({ phase: "ended", status: "failed" }).catch(() => {});
+      tellSoon(this.runner.app, this.id);
     }
   }
 
@@ -759,10 +767,13 @@ class Run {
   }
 
   /** The next message in the queue is asked as soon as nothing here waits on the person. */
-  private async goOn(): Promise<void> {
+  private get goesOn(): boolean {
     const s = this.state;
-    const [first, ...rest] = s.queue;
-    if (!first || s.ended !== "done" || s.question || s.staged.length || s.next) return;
+    return !!s.queue.length && s.ended === "done" && !s.question && !s.staged.length && !s.next;
+  }
+  private async goOn(): Promise<void> {
+    if (!this.goesOn) return;
+    const [first, ...rest] = this.state.queue as [QueuedMessage, ...QueuedMessage[]];
     // Refused, as when too much is going on already: it stays in the queue, for the person to send on.
     const next = await this.runner.follow(this.id, first.text, { queue: rest, key: `q:${this.id}:${first.id}`.slice(0, 64) }).catch(() => null);
     if (!next) return;

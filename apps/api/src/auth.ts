@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { cleanTheme, cleanWallpaper, colorFor, type User } from "@gleamsuite/core";
+import { cleanTheme, cleanWallpaper, colorFor, deviceOf, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, type Query } from "./db";
 import { HttpError, id, sha256, sign, verify } from "./util";
@@ -13,7 +13,31 @@ export interface Ctx {
   linkIds: string[];
   /** The call comes from a run of the assistant on this server. */
   run?: boolean;
+  /** The signed-in device that asks. */
+  session?: string;
 }
+
+/** A signed-in device, as the database has it. */
+export interface Session {
+  id: string;
+  userId: string;
+  app: boolean;
+  /** Seconds away after which it locks; null when it does not. */
+  lockAfter: number | null;
+  locked: boolean;
+  /** The person proved who they are a moment ago. */
+  sure: boolean;
+}
+
+/** An app that lies open untouched locks too, but not sooner than this many seconds: someone may be reading. */
+export const IDLE_LOCK = 300;
+/** Whether session `s` is locked now. Only a passkey or the password opens it again. */
+export const LOCKED = `coalesce(s.lock_after is not null and (s.locked_at is not null
+  or s.away_at + make_interval(secs => s.lock_after) <= now() or s.used_at + make_interval(secs => greatest(s.lock_after, ${IDLE_LOCK})) <= now()), false)`;
+/** For changes to how someone signs in: this long after they last proved who they are, they are not asked again. */
+const SURE = "10 minutes";
+/** What a locked device hears, whatever it asks. */
+export const isLocked = () => new HttpError(423, "Locked");
 
 const cookieOptions = (maxAgeDays: number) => ({
   path: "/",
@@ -54,20 +78,73 @@ export async function toUser(row: any): Promise<User> {
   };
 }
 
-export async function createSession(reply: FastifyReply, userId: string): Promise<void> {
+const agentOf = (req: FastifyRequest) => deviceOf(String(req.headers["user-agent"] ?? "").slice(0, 500));
+const sessionIdOf = (req: FastifyRequest) => (req.cookies[SESSION_COOKIE] ? sha256(req.cookies[SESSION_COOKIE]) : null);
+
+/** Signs in on the device that asks. `app` is the app on a phone's home screen; `from` the browser it was added from. */
+export async function createSession(req: FastifyRequest, reply: FastifyReply, userId: string, o: { app?: boolean; from?: string } = {}): Promise<string> {
   const token = id(32);
-  await db.query("insert into sessions (id, user_id, expires_at) values ($1, $2, now() + make_interval(days => $3))", [
-    sha256(token),
-    userId,
-    config.sessionDays,
-  ]);
+  const session = sha256(token);
+  const { name, browser } = agentOf(req);
+  await db.query(
+    `insert into sessions (id, user_id, expires_at, app, device, browser, made_from, sure_at)
+     values ($1, $2, now() + make_interval(days => $3), $4, $5, $6, $7, case when $7::text is null then now() else (select o.sure_at from sessions o where o.id = $7) end)`,
+    [session, userId, config.sessionDays, !!o.app, name, browser, o.from ?? null],
+  );
+  reply.setCookie(SESSION_COOKIE, token, cookieOptions(config.sessionDays));
+  return session;
+}
+
+/** An app that is used stays signed in: its time starts anew each time it is opened. */
+export async function renewSession(req: FastifyRequest, reply: FastifyReply): Promise<void> {
+  const token = req.cookies[SESSION_COOKIE];
+  if (!token) return;
+  await db.query("update sessions set expires_at = now() + make_interval(days => $2) where id = $1", [sha256(token), config.sessionDays]);
   reply.setCookie(SESSION_COOKIE, token, cookieOptions(config.sessionDays));
 }
 
 export async function destroySession(req: FastifyRequest, reply: FastifyReply): Promise<void> {
-  const token = req.cookies[SESSION_COOKIE];
-  if (token) await db.query("delete from sessions where id = $1", [sha256(token)]);
+  const session = sessionIdOf(req);
+  if (session) await endSessions("id = $1", [session]);
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
+}
+
+/** Live connections of signed-in devices, each with how it is ended when its device is signed out or locks. */
+const lines = new Map<string, Set<() => void>>();
+export function holdLine(session: string | null | undefined, end: () => void): () => void {
+  if (!session) return () => {};
+  const set = lines.get(session) ?? new Set();
+  lines.set(session, set.add(end));
+  return () => {
+    set.delete(end);
+    if (!set.size && lines.get(session) === set) lines.delete(session);
+  };
+}
+/** Ends them at once here. On other servers they are found out by the checks each connection makes now and then. */
+export const cutLines = (session: string) => [...(lines.get(session) ?? [])].forEach((end) => end());
+
+/** Signs devices out: their notifications end with them. */
+export async function endSessions(where: string, params: unknown[]): Promise<number> {
+  const rows = await db.query<{ id: string }>(`delete from sessions where ${where} returning id`, params);
+  for (const r of rows) cutLines(r.id);
+  return rows.length;
+}
+
+/** The device that asks, locked or not. */
+export async function sessionOf(req: FastifyRequest): Promise<Session | null> {
+  const session = sessionIdOf(req);
+  if (!session) return null;
+  const [row] = await db.query(
+    `select s.id, s.user_id, s.app, s.lock_after, ${LOCKED} as locked, coalesce(s.sure_at > now() - interval '${SURE}', false) as sure
+     from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null`,
+    [session],
+  );
+  return row ? { id: row.id, userId: row.user_id, app: row.app, lockAfter: row.lock_after, locked: row.locked, sure: row.sure } : null;
+}
+
+/** Whether a session that a live connection was opened with still stands. */
+export async function standsStill(session: string): Promise<boolean> {
+  return (await db.query(`select 1 from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null and not ${LOCKED}`, [session])).length > 0;
 }
 
 /** The header a run of the assistant shows on the server's calls to itself. */
@@ -83,11 +160,10 @@ export function actAs(userId: string, linkIds: string[]): { token: string; end: 
   return { token, end: () => void runs.delete(token) };
 }
 
-/** Whether the person who opened a long-lived answer is still signed in with that session. */
+/** Whether the person who opened a long-lived answer is still signed in with that session, and it is not locked. */
 export async function stillSignedIn(req: FastifyRequest): Promise<boolean> {
-  const token = req.cookies[SESSION_COOKIE];
-  if (!token) return false;
-  return (await db.query("select 1 from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null", [sha256(token)])).length > 0;
+  const session = sessionIdOf(req);
+  return !!session && standsStill(session);
 }
 
 export async function getCtx(req: FastifyRequest): Promise<Ctx> {
@@ -101,16 +177,26 @@ export async function getCtx(req: FastifyRequest): Promise<Ctx> {
     (req as any).ctx = ctx;
     return ctx;
   }
-  const token = req.cookies[SESSION_COOKIE];
-  if (token) {
+  const session = sessionIdOf(req);
+  let known = false;
+  if (session) {
     const rows = await db.query(
-      "select u.* from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null",
-      [sha256(token)],
+      `select u.*, ${LOCKED} as session_locked, (s.device is null or s.seen_at < now() - interval '10 minutes') as session_stale
+       from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null`,
+      [session],
     );
-    if (rows[0]) user = await toUser(rows[0]);
+    if (rows[0]?.session_locked) throw isLocked();
+    if (rows[0]) {
+      known = true;
+      user = await toUser(rows[0]);
+      if (rows[0].session_stale) {
+        const { name, browser } = agentOf(req);
+        void db.query("update sessions set seen_at = now(), device = coalesce(device, $2), browser = coalesce(browser, $3) where id = $1", [session, name, browser]).catch(() => {});
+      }
+    }
   }
   const links = verify<{ ids: string[] }>(req.cookies[LINKS_COOKIE]);
-  const ctx: Ctx = { user, linkIds: links?.ids ?? [] };
+  const ctx: Ctx = { user, linkIds: links?.ids ?? [], ...(known ? { session: session! } : {}) };
   (req as any).ctx = ctx;
   return ctx;
 }

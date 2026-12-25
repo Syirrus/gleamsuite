@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fileHref, type FileKind } from "@gleamsuite/core";
-import { getCtx, requireAdmin, requireUser } from "../auth";
+import { endSessions, getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { config } from "../config";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
@@ -93,7 +93,7 @@ export async function mailRoutes(app: FastifyInstance) {
     if (!rows[0]) throw new HttpError(400, "This link has expired or was already used. Ask for a new one.");
     await db.query("update users set password_hash = $2 where id = $1", [rows[0].user_id, await hashPassword(body.password)]);
     // Everyone signed in with the old password is signed out.
-    await db.query("delete from sessions where user_id = $1", [rows[0].user_id]);
+    await endSessions("user_id = $1", [rows[0].user_id]);
     return { ok: true };
   });
 

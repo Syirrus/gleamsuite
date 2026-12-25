@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.4
 
 - Notifications from the app on your phone, also when it is closed: when an answer is ready, a change needs your OK, the assistant has a question, or a task could not finish. There is nothing to set up and no account to make. They do not say what it is about, unless you switch on "Show what it is about" for that phone. They stay away while you are looking at GleamSuite on any device. The app offers them during a longer answer, and you find them in its Settings → Notifications. On an iPhone, the app must be on the home screen.
 - If none of your devices can get notifications, an email can tell you about a longer task instead. It is off until you switch it on.

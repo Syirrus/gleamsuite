@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, Download, RotateCw, ShieldAlert } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
 import { Button, Spinner } from "@gleamsuite/ui";
-import { useHome } from "@/lib/inApp";
+import { linkTo, useFileThere, useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 
 /**
@@ -19,6 +19,7 @@ export function PageViewer({ id }: { id: string }) {
   const [round, setRound] = React.useState(0);
   const frame = React.useRef<HTMLIFrameElement>(null);
   const loads = React.useRef(0);
+  useFileThere(!!file || !!error);
   const [left, setLeft] = React.useState(false);
 
   React.useEffect(() => {
@@ -46,7 +47,7 @@ export function PageViewer({ id }: { id: string }) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="text-sm">{error}</p>
-        <Link href={home.href} className="text-sm font-medium text-accent hover:underline">
+        <Link {...linkTo(home)} className="text-sm font-medium text-accent hover:underline">
           {home.label}
         </Link>
       </div>
@@ -60,9 +61,9 @@ export function PageViewer({ id }: { id: string }) {
     );
   }
   return (
-    <div className="flex h-dvh flex-col bg-bg text-text">
+    <div data-file-page className="flex h-dvh flex-col bg-bg text-text">
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-2">
-        <Link href={home.href} aria-label={home.label} className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
+        <Link {...linkTo(home)} aria-label={home.label} className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-text">
           <ArrowLeft size={16} />
         </Link>
         <h1 className="min-w-0 truncate text-sm font-semibold max-md:flex-1">{file.name}</h1>

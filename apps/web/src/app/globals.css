@@ -691,3 +691,22 @@ html[data-tasks-pill] .gs-assistant-pill { bottom: 4.25rem; }
 @media (prefers-reduced-motion: reduce) {
   .gs-map-pin > span { transition: none; }
 }
+
+/* From a file back to the app on the phone: a picture of the file slides away over the app. See lib/inApp.ts. */
+html[data-way="back"]::view-transition { background: var(--bg); }
+html[data-way="back"]::view-transition-group(root) { animation: none; }
+html[data-way="back"]::view-transition-image-pair(root) { isolation: auto; animation: none; }
+html[data-way="back"]::view-transition-old(root),
+html[data-way="back"]::view-transition-new(root) { mix-blend-mode: normal; animation: none; }
+html[data-way="back"]::view-transition-old(root) { z-index: 1; }
+
+/* Where the content of a file will be, while it is on its way. See FileCover.tsx. */
+.gs-file-ghost { display: flex; flex-direction: column; gap: 16px; padding: 34px 22px; background: var(--surface); }
+.gs-file-ghost > i { flex: none; height: 13px; border-radius: 7px; background: var(--surface-2); animation: gs-file-ghost 1.6s ease-in-out infinite; }
+/* The lines of a table. */
+.gs-file-ghost[data-kind="sheets"] { gap: 0; padding: 0; background: linear-gradient(90deg, transparent calc(100% - 1px), var(--border) 0) 0 0 / 88px 100%, linear-gradient(transparent calc(100% - 1px), var(--border) 0) 0 0 / 100% 32px, var(--surface); }
+.gs-file-ghost[data-kind="sheets"] > i { display: none; }
+.gs-file-ghost[data-kind="slides"] { background: var(--bg); }
+.gs-file-ghost[data-kind="slides"] > i { border-radius: 14px; }
+@keyframes gs-file-ghost { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .gs-file-ghost > i { animation: none; } }

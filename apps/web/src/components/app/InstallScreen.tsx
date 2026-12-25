@@ -15,7 +15,7 @@ export function InstallScreen() {
   const icon = { size: 25, strokeWidth: 1.75 } as const;
   return (
     <>
-      <ScreenBar />
+      <ScreenBar big="Add to your phone" />
       <div className="app-scroll pb-10">
         <h1 className="app-big">Add {branding.workspaceName} to your phone</h1>
         <div className="app-column px-[22px]">

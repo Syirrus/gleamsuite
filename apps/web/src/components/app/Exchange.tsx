@@ -42,7 +42,7 @@ function Fold({ className, label, children }: { className: string; label: React.
   );
 }
 
-function Question({ text, added, files }: { text: string; added: string[]; files: Attached[] }) {
+export function Question({ text, added, files }: { text: string; added: string[]; files: Attached[] }) {
   const [whole, setWhole] = React.useState(false);
   const { request } = splitRequest(text);
   const long = request.length > LONG && !whole;
@@ -316,7 +316,7 @@ export interface ExchangeProps {
 }
 
 /** One question and its answer: at work, just finished, or from long ago, always drawn the same. */
-export function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
+export const Exchange = React.memo(function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
   const toast = useToast();
   const busy = working(run);
   const said = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
@@ -476,5 +476,7 @@ export function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onL
       </div>
     </>
   );
-}
-
+}, (a, b) =>
+  // One that is over, and not the last, only changes with what is said in it.
+  !a.run && !b.run && !a.last && !b.last && a.turn === b.turn && a.steps === b.steps && a.files === b.files && a.chat === b.chat && a.view.research === b.view.research,
+);

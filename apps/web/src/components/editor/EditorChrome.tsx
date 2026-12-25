@@ -8,7 +8,7 @@ import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } 
 import type { AgentTools } from "@gleamsuite/core/agent";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
-import { useHome } from "@/lib/inApp";
+import { linkTo, useFileThere, useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 import { watchChanges, type Logged } from "@/lib/changeLog";
 import { usePeers, type Collab, type CollabState } from "@/lib/collab";
@@ -186,6 +186,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
   const [shareOpen, setShareOpen] = React.useState(false);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [name, setName] = React.useState("");
+  useFileThere((!!collab && synced) || !!error);
 
   React.useEffect(() => {
     if (collab) {
@@ -210,7 +211,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
             ? "Ask the owner to share it with you, or check that you are signed in with the right account."
             : error.message}
         </p>
-        <Link href={home.href} className="text-sm font-medium text-accent hover:underline">
+        <Link {...linkTo(home)} className="text-sm font-medium text-accent hover:underline">
           {home.label}
         </Link>
       </div>
@@ -238,11 +239,11 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
   const uniquePeers = peers.filter((p, i) => peers.findIndex((q) => (q.id ?? q.clientId) === (p.id ?? p.clientId)) === i);
 
   return (
-    <div className="flex h-dvh flex-col bg-bg">
+    <div data-file-page className="flex h-dvh flex-col bg-bg">
       {/* On phones the menus drop to a row of their own, starting under the file name, whatever the logo's width. */}
       <header className="no-print shrink-0 items-center gap-x-2 gap-y-0 border-b border-border bg-surface px-2 py-1.5 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] md:flex md:gap-3 md:px-3">
-        <Link href={home.href} aria-label={home.label} className="my-1 flex rounded-md p-1 hover:bg-surface-2 max-md:[&_img]:!max-w-9">
-          <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
+        <Link {...linkTo(home)} aria-label={home.label} className={cn("my-1 flex rounded-md hover:bg-surface-2 max-md:[&_img]:!max-w-9", home.app ? "size-11 items-center justify-center !rounded-full" : "p-1")}>
+          {home.app ? <ChevronLeft size={26} strokeWidth={1.75} /> : <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />}
         </Link>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
           <input
@@ -321,7 +322,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
       {collab && emailOpen && (
         <EmailDialog fileId={collab.fileId} fileName={name} attachment={email?.attachment} attachmentLabel={email?.label} onClose={() => setEmailOpen(false)} />
       )}
-      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} onClose={() => setShareOpen(false)} onLeft={() => router.push(home.href)} />}
+      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} onClose={() => setShareOpen(false)} onLeft={home.go} />}
       {collab && historyOpen && (
         <VersionHistory fileId={collab.fileId} kind={collab.file.kind} canEdit={!collab.readOnly} onClose={() => setHistoryOpen(false)} />
       )}

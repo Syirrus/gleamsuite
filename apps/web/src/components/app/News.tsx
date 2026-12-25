@@ -2,15 +2,15 @@
 import * as React from "react";
 import { WorkspaceLogo } from "@gleamsuite/ui";
 import { useTasks, type TaskRow } from "@/lib/jobs";
+import { Slide, type Part } from "@/lib/motion";
 import { aboutRun } from "@/lib/serverRun";
 import type { Chat } from "./chat";
 import { useApp } from "./context";
 import { useSwipe } from "./gestures";
 import { nav } from "./nav";
 
-/** How long one stays, and how long it takes to go. The second is kept in step with `.app-news` in app.css. */
+/** How long one stays. */
 const STAYS_MS = 6_000;
-const LEAVES_MS = 320;
 const WORDS = { asking: "Has a question for you", review: "Needs your OK", done: "Your answer is ready", failed: "Could not finish" } as const;
 type Told = keyof typeof WORDS;
 
@@ -56,22 +56,35 @@ export function News({ front }: { front: Chat | null }) {
 function Banner({ item, onGone }: { item: Item; onGone: (key: string) => void }) {
   const { branding } = useApp();
   const box = React.useRef<HTMLButtonElement>(null);
-  const [leaving, setLeaving] = React.useState(false);
   const { key } = item;
-  React.useEffect(() => {
-    const t = setTimeout(leaving ? () => onGone(key) : () => setLeaving(true), leaving ? LEAVES_MS : STAYS_MS);
-    return () => clearTimeout(t);
-  }, [leaving, key, onGone]);
+  const [slide] = React.useState(() => new Slide(0));
+  const parts = (): Part[] => [{ el: box.current!, pose: (at) => ({ transform: `translateY(${at * -150}%)`, opacity: String(1 - at * at) }) }];
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const go = (to: 0 | 1, o: { from?: number; speed?: number } = {}) => {
+    clearTimeout(timer.current);
+    slide.go(parts(), to, { ...o, then: () => (to ? onGone(key) : slide.rest(0)) });
+    if (!to) timer.current = setTimeout(() => act.current(1), STAYS_MS);
+  };
+  const act = React.useRef(go);
+  React.useLayoutEffect(() => {
+    act.current = go;
+  });
+  React.useLayoutEffect(() => {
+    act.current(0, { from: 1 });
+    return () => {
+      clearTimeout(timer.current);
+      slide.rest();
+    };
+  }, [slide]);
   useSwipe(box, "y", (direction) => {
     const el = box.current!;
     if (direction > 0) return null;
-    el.style.transition = "none";
+    clearTimeout(timer.current);
+    const size = el.offsetHeight * 1.5;
+    const start = slide.hold(parts());
     return {
-      move: (by) => void (el.style.transform = `translateY(${Math.min(0, by)}px)`),
-      end: (by, speed) => {
-        el.style.transition = el.style.transform = "";
-        if (by < -24 || speed < -0.3) setLeaving(true);
-      },
+      move: (by) => slide.move(start - by / size),
+      end: (by, speed) => go(by < -24 || speed < -0.3 ? 1 : 0, { speed: (-speed * 1000) / size }),
     };
   });
   return (
@@ -79,9 +92,8 @@ function Banner({ item, onGone }: { item: Item; onGone: (key: string) => void })
       ref={box}
       type="button"
       className="app-news"
-      data-leaving={leaving || undefined}
       onClick={() => {
-        setLeaving(true);
+        go(1);
         nav.chat(item.chat);
       }}
     >

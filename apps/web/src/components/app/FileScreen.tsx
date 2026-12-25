@@ -6,6 +6,7 @@ import { useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { Composer } from "./Composer";
 import { useApp } from "./context";
+import { useKept } from "./kept";
 import { Failed, ScreenBar } from "./parts";
 
 const SHOWN = /^image\/(png|jpeg|gif|webp|avif)$/;
@@ -18,14 +19,10 @@ const drafts = new Map<string, string>();
 export function FileScreen({ id }: { id: string }) {
   const app = useApp();
   const toast = useToast();
-  const [file, setFile] = React.useState<FileMeta | null>(null);
-  const [failed, setFailed] = React.useState(false);
+  const { data, error: failed, reload: load } = useKept(`file:${id}`, () => api<{ file: FileMeta }>(`/files/${id}`));
+  const file = data?.file ?? null;
   const [busy, setBusy] = React.useState(false);
   const got = React.useRef<File | null>(null);
-  const load = React.useCallback(() => {
-    api<{ file: FileMeta }>(`/files/${id}`).then((r) => (setFile(r.file), setFailed(false)), () => setFailed(true));
-  }, [id]);
-  React.useEffect(load, [load]);
   const picture = !!file?.mime && SHOWN.test(file.mime);
   const share = async () => {
     if (!file) return;
@@ -55,7 +52,7 @@ export function FileScreen({ id }: { id: string }) {
   };
   return (
     <>
-      <ScreenBar title={file?.name}>
+      <ScreenBar title={file?.name ?? ""}>
         <button type="button" className="app-ic" aria-label="Open or share" disabled={!file || busy} onClick={() => void share()}>
           <Share size={22} strokeWidth={1.75} />
         </button>

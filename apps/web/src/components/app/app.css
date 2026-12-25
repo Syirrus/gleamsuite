@@ -8,6 +8,7 @@
   --top: env(safe-area-inset-top, 0px);
   --bot: env(safe-area-inset-bottom, 0px);
   --side: 22px;
+  --bar: calc(60px + var(--top));
   position: fixed;
   inset: var(--app-y, 0) 0 auto;
   height: var(--app-h, 100dvh);
@@ -25,15 +26,69 @@
 .app button, .app a, .app-sheet button, .app-sheet a { touch-action: manipulation; }
 .app :focus-visible, .app-sheet :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .app h1, .app h2, .app h3, .app p, .app-sheet h2, .app-sheet p { margin: 0; }
+/* A long press is for text: what someone wrote and what was answered can be selected, buttons and titles cannot. */
+.app, .app-sheet { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+:is(.app, .app-sheet) :is(input, textarea, .app-said, .app-me, .app-card, .app-note, .app-sources) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+:is(.app, .app-sheet) button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* Pressed shows at once, and fades when let go. */
+:is(.app-ic, .app-chip, .app-btn, .app-row, .app-nav, .app-chat, .app-send, .app-tiles > *):active { transition-duration: 0s !important; }
+.app-row, .app-nav, .app-chat, .app-tiles > * { transition: background 0.35s; }
+/* See EdgeStrip in gestures.ts. */
+.app-edge { position: absolute; inset: 0 auto 0 0; z-index: 7; width: 16px; touch-action: none; }
+/* Lists give way at the ends also when they are short: this makes every one a pixel longer than its place. */
+.app-view[data-over] > .app-scroll::before { float: left; width: 0; height: calc(100% + 1px); content: ""; }
 
 /* ---------------- screens on top of each other ---------------- */
 
-.app-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); transition: transform 0.42s var(--ease), opacity 0.3s; }
-.app-view[data-over] { animation: app-in 0.42s var(--ease); box-shadow: 0 0 40px rgb(0 0 0 / 0.12); }
-.app-view[data-leaving] { transform: translateX(104%); box-shadow: none; }
-.app-view[data-below] { transform: translateX(-24%); opacity: 0.6; }
-@keyframes app-in { from { transform: translateX(100%); } }
-.app-bar { display: flex; align-items: center; gap: 4px; min-height: calc(60px + var(--top)); padding: calc(8px + var(--top)) 10px 6px; }
+.app-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); will-change: transform; }
+/* Where things are at rest. The way there is in motion.ts, which moves finished pictures and leaves the page alone. */
+.app-view[data-leaving] { transform: translateX(104%); }
+.app-view[data-below] { transform: translateX(-28%); }
+.app-view[hidden] { display: none; }
+.app-view[data-over]::before { position: absolute; inset: 0 100% 0 auto; width: 18px; background: linear-gradient(to left, rgb(0 0 0 / 0.09), transparent); content: ""; pointer-events: none; }
+.app-shade { position: absolute; inset: 0; z-index: 20; background: rgb(0 0 0 / 0.12); opacity: 0; pointer-events: none; will-change: opacity; }
+.dark .app-shade { background: rgb(0 0 0 / 0.4); }
+.app-view[data-below] > .app-shade { opacity: 1; }
+/*
+ * The bar is frosted glass: what is scrolled goes on behind it, blurred more and more towards the top, where it ends in
+ * the colour of the phone's own bar. Blurring is work for the phone, so it is only done while there is something behind
+ * the bar, and once: the buttons lie on glass already.
+ */
+.app-bar { position: absolute; inset: 0 0 auto; z-index: 3; display: flex; align-items: center; gap: 4px; height: var(--bar); padding: calc(8px + var(--top)) 14px 8px; pointer-events: none; }
+.app-bar > * { pointer-events: auto; }
+.app-bar::before, .app-bar::after { position: absolute; z-index: -1; content: ""; pointer-events: none; }
+.app-bar::before {
+  inset: 0 0 -20px;
+  background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 78%, transparent) 38%, color-mix(in srgb, var(--bg) 46%, transparent) 74%, color-mix(in srgb, var(--bg) 0%, transparent));
+  -webkit-mask-image: linear-gradient(#000 62%, transparent);
+  mask-image: linear-gradient(#000 62%, transparent);
+}
+.app-bar::after {
+  inset: 0;
+  -webkit-mask-image: linear-gradient(#000 40%, transparent);
+  mask-image: linear-gradient(#000 40%, transparent);
+}
+.app-bar[data-behind]::before { -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.app-bar[data-behind]::after { -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.app-view[data-covered] > .app-bar::before, .app-view[data-covered] > .app-bar::after { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.app-bar > button.app-ic {
+  width: 44px;
+  height: 44px;
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 11%, transparent), 0 4px 14px -6px rgb(0 0 0 / 0.18);
+}
+.app-bar > button.app-ic:active { background: var(--surface-2); }
+.app-bar > button.app-ic:disabled { opacity: 1; color: color-mix(in srgb, var(--text) 32%, transparent); }
+.app-view > .app-scroll, .app-feedbox > .app-scroll { padding-top: var(--bar); scroll-padding-top: var(--bar); }
+/* The large title goes under the glass, and comes back in the bar in small. */
+.app-bar-title[data-small] { opacity: 0; transform: translateY(7px); transition: opacity 0.2s, transform 0.3s var(--ease); }
+.app-bar[data-past] > .app-bar-title[data-small] { opacity: 1; transform: none; }
+.app-offline { position: absolute; inset: calc(var(--bar) + 2px) 14px auto; z-index: 3; width: fit-content; margin-inline: auto; padding: 8px 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); color: var(--muted); font-size: 0.875rem; line-height: 1.35; text-align: center; animation: app-rise 0.3s var(--ease); }
+@media (prefers-reduced-transparency: reduce) {
+  .app-bar::before { background: linear-gradient(var(--bg) 78%, transparent); }
+  .app-bar[data-behind]::before, .app-bar[data-behind]::after { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .app-bar > button.app-ic { background: var(--surface); }
+}
 .app-bar-title { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0 6px; font-size: 1rem; font-weight: 600; }
 .app-bar-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-ic { display: grid; flex: none; place-items: center; width: 46px; height: 46px; border-radius: 50%; transition: background 0.2s, transform 0.2s; }
@@ -49,6 +104,8 @@
 /* What fills a screen while there is nothing else to show. */
 .app-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 100%; padding: 0 34px 40px; text-align: center; }
 .app-empty > p { max-width: 21rem; color: var(--muted); font-size: 1rem; }
+.app-bye { position: absolute; inset: 0; pointer-events: none; animation: app-bye 0.11s ease-out both; }
+@keyframes app-bye { to { visibility: hidden; opacity: 0; } }
 .app-empty h2 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.18; text-wrap: balance; }
 .app-ghost { border-radius: 10px; background: var(--surface-2); animation: app-ghost 1.6s ease-in-out infinite; }
 @keyframes app-ghost { 50% { opacity: 0.45; } }
@@ -56,14 +113,13 @@
 /* ---------------- the chat ---------------- */
 
 .app-feedbox { position: relative; display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.app-feedbox::before, .app-feedbox::after { position: absolute; right: 0; left: 0; z-index: 1; height: 20px; content: ""; pointer-events: none; }
-.app-feedbox::before { top: 0; background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 0%, transparent)); }
-.app-feedbox::after { bottom: 0; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), var(--bg)); }
+.app-feedbox::after { position: absolute; right: 0; bottom: 0; left: 0; z-index: 1; height: 20px; content: ""; pointer-events: none; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), var(--bg)); }
 .app-feed-scroll { overflow-anchor: none; }
 .app-feed { display: flex; flex-direction: column; gap: 26px; padding: 14px var(--side) 34px; }
-.app-turn { display: flex; flex-direction: column; gap: 26px; }
+/* What changes in one does not make the browser look at the others again. */
+.app-turn { contain: layout style; }
+.app-turn > div { display: flex; flex-direction: column; gap: 26px; }
 .app-me { align-self: flex-end; max-width: 86%; padding: 11px 17px; border-radius: 22px; background: var(--surface-2); overflow-wrap: anywhere; white-space: pre-wrap; }
-.app-turn[data-new] > .app-me { animation: app-rise 0.4s var(--ease); }
 .app-me-files { display: flex; flex-wrap: wrap; align-self: flex-end; justify-content: flex-end; gap: 6px; max-width: 86%; margin-bottom: -16px; }
 .app-me-files > img { width: 168px; height: 168px; border-radius: 20px; object-fit: cover; }
 .app-me-files > span { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--border); border-radius: 14px; color: var(--muted); font-size: 0.875rem; }
@@ -129,6 +185,9 @@
 .app-dock { position: relative; z-index: 2; width: 100%; max-width: 48rem; margin-inline: auto; padding: 6px 14px calc(12px + var(--bot)); }
 .app-chips { display: flex; gap: 8px; margin: 0 -14px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; }
 .app-chips::-webkit-scrollbar { display: none; }
+.app-chips { transition: opacity 0.2s; }
+/* Someone who writes needs no suggestions. Their place stays, so that nothing moves under the fingers. */
+.app-dock[data-typing] > .app-chips { opacity: 0; pointer-events: none; }
 .app-box { padding: 6px; border: 1px solid var(--border); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); transition: border-color 0.2s; }
 .app-box:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .app-box textarea { display: block; width: 100%; max-height: 156px; padding: 10px 14px 4px; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
@@ -144,9 +203,13 @@
 .app-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-file > i { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--accent); transition: width 0.2s; }
 .app-file button { display: grid; flex: none; place-items: center; width: 36px; height: 44px; color: var(--muted); }
-.app-send { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); transition: transform 0.25s var(--ease), opacity 0.2s, background 0.2s; }
-.app-send:active { transform: scale(0.9); }
+.app-send { position: relative; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); transition: transform 0.3s var(--ease), background 0.2s, color 0.2s; }
+.app-send:active { transform: scale(0.88); }
 .app-send:disabled { background: var(--surface-2); color: var(--muted); }
+/* The arrow turns into the square, on the same button. */
+.app-send > svg { position: absolute; inset: 0; margin: auto; transition: transform 0.24s var(--ease), opacity 0.16s; }
+.app-send > svg:last-child, .app-send[data-stop] > svg:first-child { opacity: 0; transform: scale(0.4); }
+.app-send[data-stop] > svg:last-child { opacity: 1; transform: none; }
 .app-down { position: absolute; top: -52px; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.35); opacity: 0; pointer-events: none; transform: translateY(10px) scale(0.9); transition: opacity 0.3s, transform 0.3s var(--ease); }
 .app-down[data-on] { opacity: 1; pointer-events: auto; transform: none; }
 .app-queue { display: grid; gap: 6px; margin: 0; padding: 0 4px 10px; list-style: none; }
@@ -156,10 +219,10 @@
 
 /* ---------------- side menu and sheets ---------------- */
 
-.app-veil { position: absolute; inset: 0; z-index: 5; background: rgb(0 0 0 / 0.34); opacity: 0; pointer-events: none; transition: opacity 0.35s; }
+.app-veil { position: absolute; inset: 0; z-index: 5; background: rgb(0 0 0 / 0.34); opacity: 0; pointer-events: none; will-change: opacity; }
 .app-veil[data-on] { opacity: 1; pointer-events: auto; }
-.app-menu { position: absolute; inset: 0 auto 0 0; z-index: 6; display: flex; flex-direction: column; width: min(85%, 24rem); overflow: hidden; border-radius: 0 30px 30px 0; background: var(--bg); transform: translateX(-102%); transition: transform 0.42s var(--ease), visibility 0s 0.42s; visibility: hidden; }
-.app-menu[data-on] { transform: none; transition: transform 0.42s var(--ease); visibility: visible; }
+.app-menu { position: absolute; inset: 0 auto 0 0; z-index: 6; display: flex; flex-direction: column; width: min(85%, 24rem); border-radius: 0 30px 30px 0; background: var(--bg); transform: translateX(-102%); will-change: transform; }
+.app-menu[data-on] { transform: none; }
 .app-find { display: flex; align-items: center; gap: 10px; margin: calc(14px + var(--top)) 16px 10px; padding: 0 16px; border-radius: 23px; background: var(--surface-2); color: var(--muted); }
 .app-find input { flex: 1; min-width: 0; height: 46px; border: 0; background: none; color: var(--text); font-size: max(16px, 1rem); outline: none; }
 .app-find input::-webkit-search-cancel-button { display: none; }
@@ -176,12 +239,11 @@
 .app-who > i { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 1rem; font-style: normal; }
 .app-who > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.app-sheet { --ease: cubic-bezier(0.22, 1, 0.36, 1); --wash: color-mix(in srgb, var(--accent) 14%, var(--bg)); position: fixed; inset: auto 0 0; width: 100%; max-width: 34rem; max-height: 92dvh; margin: 0 auto; padding: 0 18px calc(20px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 32px 32px 0 0; background: var(--bg); color: var(--text); font-size: 1.0625rem; line-height: 1.5; animation: app-up 0.45s var(--ease); transition: transform 0.3s var(--ease); -webkit-tap-highlight-color: transparent; }
-.app-sheet::backdrop { background: rgb(0 0 0 / 0.34); animation: app-fade 0.35s; transition: opacity 0.3s; }
-.app-sheet[data-closing] { transform: translateY(104%) !important; }
-.app-sheet[data-closing]::backdrop { opacity: 0; }
-@keyframes app-up { from { transform: translateY(100%); } }
-@keyframes app-fade { from { opacity: 0; } }
+.app-sheet-place { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--text); }
+.app-sheet-place::backdrop { background: none; }
+.app-sheet-place[data-leaving] { z-index: 30; pointer-events: none; }
+.app-sheet-veil { position: absolute; inset: 0; background: rgb(0 0 0 / 0.34); will-change: opacity; }
+.app-sheet { --ease: cubic-bezier(0.22, 1, 0.36, 1); --wash: color-mix(in srgb, var(--accent) 14%, var(--bg)); position: fixed; inset: auto 0 0; width: 100%; max-width: 34rem; max-height: 92dvh; margin: 0 auto; padding: 0 18px calc(20px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border-radius: 32px 32px 0 0; background: var(--bg); color: var(--text); font-size: 1.0625rem; line-height: 1.5; -webkit-tap-highlight-color: transparent; will-change: transform; }
 .app-grab { position: sticky; top: 0; z-index: 1; display: grid; place-items: center; height: 30px; margin: 0 -18px; background: var(--bg); outline: none !important; }
 .app-grab::before { width: 40px; height: 5px; border-radius: 3px; background: var(--border); content: ""; }
 .app-sheet h2 { padding: 0 6px 10px; font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; overflow-wrap: anywhere; }
@@ -210,7 +272,17 @@
 .app-pals [aria-checked="true"] i { box-shadow: 0 0 0 2.5px var(--accent); }
 .app-seg { display: flex; margin: 0 var(--side); padding: 4px; border-radius: 24px; background: var(--surface-2); }
 .app-seg button { flex: 1; min-height: 44px; border-radius: 21px; font-size: 0.9375rem; font-weight: 550; text-align: center; }
-.app-seg [aria-checked="true"] { background: var(--surface); box-shadow: 0 2px 8px -3px rgb(0 0 0 / 0.3); }
+.app-seg { position: relative; --n: 3; --i: 0; }
+.app-seg:has(> :nth-child(2):last-child) { --n: 2; }
+.app-seg:has(> :nth-child(4):last-child) { --n: 4; }
+.app-seg:has(> :nth-child(5):last-child) { --n: 5; }
+.app-seg:has(> :nth-child(2)[aria-checked="true"]) { --i: 1; }
+.app-seg:has(> :nth-child(3)[aria-checked="true"]) { --i: 2; }
+.app-seg:has(> :nth-child(4)[aria-checked="true"]) { --i: 3; }
+.app-seg:has(> :nth-child(5)[aria-checked="true"]) { --i: 4; }
+/* What marks the chosen one slides over to it. */
+.app-seg::before { position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--n)); border-radius: 21px; background: var(--surface); box-shadow: 0 2px 8px -3px rgb(0 0 0 / 0.3); content: ""; transform: translateX(calc(100% * var(--i))); transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
+.app-seg button { position: relative; flex-basis: 0; min-width: 0; }
 .app-try { display: grid; margin: 16px var(--side) 0; padding: 20px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
 .app-try > * { grid-area: 1 / 1; min-width: 0; }
 .app-how { margin: 6px 0 20px; padding: 0; list-style: none; counter-reset: n; }
@@ -222,17 +294,19 @@
 @keyframes app-rise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes app-pulse { 50% { opacity: 0.3; transform: scale(0.75); } }
 
-/* Messages come in at the top here: at the bottom they would cover the box to write in. */
-body:has(.app) { --app-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.14); }
-body:has(.app) .gs-toasts { top: calc(66px + env(safe-area-inset-top, 0px)); bottom: auto; width: max-content; max-width: calc(100vw - 24px); }
-body:has(.app) .gs-toasts > * { min-height: 44px; padding: 8px 20px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: var(--app-lift); color: var(--text); font-size: 0.9375rem; font-weight: 540; animation: app-drop 0.4s var(--ease, ease-out); }
-body:has(.app) .gs-toasts > .bg-danger { color: var(--danger); }
-body:has(.app) .gs-toasts button { min-height: 44px; margin-block: -8px; padding-inline: 10px; color: var(--accent); }
+/*
+ * Messages come in at the top here: at the bottom they would cover the box to write in. The page is marked by hand:
+ * with `body:has(.app)` the browser works out the styles of everything anew whenever anything goes from the page.
+ */
+html[data-app] { --app-lift: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.14); }
+html[data-app] .gs-toasts { top: calc(66px + env(safe-area-inset-top, 0px)); bottom: auto; width: max-content; max-width: calc(100vw - 24px); }
+html[data-app] .gs-toasts > * { min-height: 44px; padding: 8px 20px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: var(--app-lift); color: var(--text); font-size: 0.9375rem; font-weight: 540; animation: app-drop 0.4s var(--ease, ease-out); }
+html[data-app] .gs-toasts > .bg-danger { color: var(--danger); }
+html[data-app] .gs-toasts button { min-height: 44px; margin-block: -8px; padding-inline: 10px; color: var(--accent); }
 
 /* Another chat has something to say. */
 .app-news-place { position: absolute; inset: calc(8px + env(safe-area-inset-top, 0px)) 10px auto; z-index: 60; display: grid; justify-items: center; pointer-events: none; }
-.app-news { display: flex; align-items: center; gap: 13px; width: 100%; max-width: 460px; min-height: 68px; padding: 11px 16px 11px 13px; border: 1px solid var(--border); border-radius: 24px; background: var(--surface); box-shadow: var(--app-lift); text-align: left; pointer-events: auto; touch-action: none; transition: transform 0.32s var(--ease), opacity 0.32s; animation: app-drop 0.5s var(--ease); }
-.app-news[data-leaving] { opacity: 0; transform: translateY(-130%); }
+.app-news { display: flex; align-items: center; gap: 13px; width: 100%; max-width: 460px; min-height: 68px; padding: 11px 16px 11px 13px; border: 1px solid var(--border); border-radius: 24px; background: var(--surface); box-shadow: var(--app-lift); text-align: left; pointer-events: auto; touch-action: none; will-change: transform; }
 .app-news > span:last-child { flex: 1; min-width: 0; }
 .app-news b, .app-news small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-news b { font-size: 1rem; font-weight: 600; line-height: 1.3; }
@@ -240,7 +314,7 @@ body:has(.app) .gs-toasts button { min-height: 44px; margin-block: -8px; padding
 @keyframes app-drop { from { opacity: 0; transform: translateY(-60%); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .app, .app *, .app *::before, .app *::after, .app-sheet, .app-sheet *, .app-sheet::backdrop { animation: none !important; transition: none !important; }
+  .app, .app *, .app *::before, .app *::after, .app-sheet, .app-sheet *{ animation: none !important; transition: none !important; }
 }
 
 .app-bare p { font-size: 0.875rem; line-height: 1.5; }

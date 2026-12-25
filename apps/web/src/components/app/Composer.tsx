@@ -6,6 +6,8 @@ import type { Attach } from "./attach";
 /** With a real keyboard Enter sends; on glass it starts a new line, and the button sends. */
 const hasKeyboard = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
+const DOUBLE_TAP_MS = 450;
+
 export interface ComposerProps {
   placeholder: string;
   /** What is typed so far, kept by whoever outlives this box. */
@@ -33,6 +35,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     const el = box.current!;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    el.closest(".app-dock")?.toggleAttribute("data-typing", !!text);
   }, [text]);
   React.useImperativeHandle(fill, () => (more: string) => {
     const now = draft.get();
@@ -44,14 +47,20 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     if (!ready) return;
     onSend(text.trim());
     change("");
+    sentAt.current = performance.now();
+    // The answer gets the whole screen.
+    if (!hasKeyboard()) box.current?.blur();
   };
+  const sentAt = React.useRef(0);
   const stops = busy && !text.trim();
   return (
     <form
       className="app-box"
       onSubmit={(e) => {
         e.preventDefault();
-        send();
+        if (!stops) send();
+        // A second tap that belongs to the first does not stop what was just sent.
+        else if (performance.now() - sentAt.current > DOUBLE_TAP_MS) onStop?.();
       }}
     >
       {!!attach?.list.length && (
@@ -95,16 +104,14 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
             </button>
           ))}
         </span>
-        {stops ? (
-          <button type="button" className="app-send" aria-label="Stop" onClick={onStop}>
-            <Square size={16} fill="currentColor" />
-          </button>
-        ) : (
-          // Pressing it keeps the keyboard up until the words are gone.
-          <button type="submit" className="app-send" aria-label={busy ? "Send after this" : "Send"} disabled={!ready} onPointerDown={(e) => e.preventDefault()}>
-            <ArrowUp size={21} strokeWidth={2.2} />
-          </button>
-        )}
+        {/* Pressing it keeps the keyboard up until the words are gone: it would move away from under the finger. */}
+        <button
+          type="submit" className="app-send" data-stop={stops || undefined} aria-label={stops ? "Stop" : busy ? "Send after this" : "Send"} disabled={!ready && !stops}
+          onPointerDown={(e) => e.preventDefault()}
+        >
+          <ArrowUp size={21} strokeWidth={2.2} />
+          <Square size={16} fill="currentColor" />
+        </button>
       </div>
     </form>
   );

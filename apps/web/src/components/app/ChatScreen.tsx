@@ -8,12 +8,13 @@ import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
 import { useJobs } from "@/components/jobs/JobsHost";
 import { Glide } from "@/lib/glide";
+import { comeFrom } from "@/lib/motion";
 import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
 import { Composer } from "./Composer";
 import { keepWeb, useApp, webKept } from "./context";
-import { Exchange } from "./Exchange";
+import { Exchange, Question } from "./Exchange";
 import { MenuIcon } from "./MenuIcon";
 import { PlusSheet } from "./PlusSheet";
 import { Sheet } from "./Sheet";
@@ -188,6 +189,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   const feed = React.useRef<HTMLDivElement>(null);
   const newest = React.useRef<HTMLDivElement>(null);
   const end = React.useRef<HTMLDivElement>(null);
+  const dock = React.useRef<HTMLElement>(null);
   const glide = React.useRef<Glide | null>(null);
   const isBusy = React.useRef(busy);
   isBusy.current = busy;
@@ -206,11 +208,9 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       busy: () => isBusy.current,
       onAway: setAway,
     }));
-    const size = () => el.style.setProperty("--feed-h", `${el.clientHeight}px`);
-    size();
     g.jump();
     const watch = new ResizeObserver(() => {
-      size();
+      room.current();
       g.kick();
     });
     watch.observe(el);
@@ -223,12 +223,30 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     };
   }, [empty]);
 
-  // A new question glides to the top; what was saved and just came in stands at its end at once.
+  // The newest question can go all the way to the top: its exchange is as high as the feed.
+  const roomy = React.useRef<HTMLElement | null>(null);
+  const room = React.useRef(() => {});
+  React.useLayoutEffect(() => {
+    room.current = () => {
+      const now = view.fresh ? newest.current : null;
+      if (roomy.current && roomy.current !== now) roomy.current.style.minHeight = "";
+      roomy.current = now;
+      if (now && box.current) now.style.minHeight = `${Math.max(0, box.current.clientHeight - parseFloat(getComputedStyle(box.current).paddingTop) - 54)}px`;
+    };
+    room.current();
+  }, [count, view.fresh]);
+
+  // A new question rises from the box it was written in, and the feed glides along until it is at the top. What was
+  // saved and just came in stands at its end at once.
   const seen = React.useRef(count);
   React.useLayoutEffect(() => {
     const more = count - seen.current;
     seen.current = count;
-    if (more === 1 && view.fresh) glide.current?.follow();
+    if (more === 1 && view.fresh) {
+      const [item, below] = [newest.current, dock.current];
+      if (item?.firstElementChild && below) comeFrom(item.firstElementChild, Math.max(14, below.getBoundingClientRect().top - 56 - item.getBoundingClientRect().top), true);
+      glide.current?.follow();
+    }
     else if (more) glide.current?.jump();
   }, [count, view.fresh]);
 
@@ -249,6 +267,66 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
 
   const kept = status?.research !== false;
   const unset = status?.configured === false;
+  // One list with the one on its way at the end: when the server has taken it, the same place on the page goes on.
+  const items = list.slice(from).map(({ turn, mine }, i) => {
+    const n = from + i;
+    const last = n === count - 1;
+    return (
+      <article key={n} ref={last ? newest : undefined} className="app-turn">
+        <div>
+          <Exchange
+            chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} files={chat.went.get(n) ?? NONE} last={last}
+            onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setChecking} end={last ? end : null}
+          />
+        </div>
+      </article>
+    );
+  });
+  if (sending) {
+    items.push(
+      <article key={list.length} ref={newest} className="app-turn">
+        <div>
+          <Question text={sending.text} added={[]} files={chat.went.get(list.length) ?? NONE} />
+          <div ref={end} className="app-ai">
+            {sending.problem ? (
+              <>
+                <p role="alert" className="app-note" data-bad>
+                  {sending.problem}
+                </p>
+                <div className="app-more">
+                  <button type="button" className="app-chip" onClick={() => send(sending.text, chat.went.get(list.length) ?? [])}>
+                    Send again
+                  </button>
+                  <button type="button" className="app-chip" onClick={() => fill.current?.(chat.takeBack())}>
+                    Change it
+                  </button>
+                </div>
+              </>
+            ) : (
+              <p className="app-work">
+                <span className="app-dot" data-busy /> <span role="status">{app.online ? "Sending" : "Waiting for a connection"}</span>
+              </p>
+            )}
+          </div>
+        </div>
+      </article>,
+    );
+  }
+  const ready = empty && view.load === "ready";
+  const greeted = React.useRef(ready);
+  if (ready) greeted.current = true;
+  const hello = (
+    <div className="app-empty">
+      <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
+      {/* The hour is the phone's own, which the server does not know. */}
+      <h2 suppressHydrationWarning>{greeting(app.user.name)}</h2>
+      {unset ? (
+        <p>The assistant is not set up yet. An admin can connect one in the web version, in Settings › AI.</p>
+      ) : (
+        !kept && <p>Chats are not kept in this workspace: this one is gone a day after its last answer.</p>
+      )}
+    </div>
+  );
   return (
     <>
       <header className="app-bar">
@@ -269,7 +347,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           <SquarePen size={22} strokeWidth={1.75} />
         </button>
       </header>
-      {!app.online && <p role="status" className="app-line">No connection. What is being worked on goes on without your phone.</p>}
+      {!app.online && <p role="status" className="app-offline">No connection. What is being worked on goes on without your phone.</p>}
       <div className="app-feedbox">
         {empty ? (
           <div className="app-scroll">
@@ -292,64 +370,23 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
                 </button>
               </div>
             ) : (
-              <div className="app-empty">
-                <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
-                {/* The hour is the phone's own, which the server does not know. */}
-                <h2 suppressHydrationWarning>{greeting(app.user.name)}</h2>
-                {unset ? (
-                  <p>The assistant is not set up yet. An admin can connect one in the web version, in Settings › AI.</p>
-                ) : (
-                  !kept && <p>Chats are not kept in this workspace: this one is gone a day after its last answer.</p>
-                )}
-              </div>
+              hello
             )}
           </div>
         ) : (
           <div ref={box} className="app-scroll app-feed-scroll" tabIndex={-1}>
             <div ref={feed} className="app-feed app-column">
-              {list.slice(from).map(({ turn, mine }, i) => {
-                const n = from + i;
-                const last = n === count - 1;
-                return (
-                  <article key={n} ref={last ? newest : undefined} className="app-turn" data-new={(last && view.fresh) || undefined} style={last && view.fresh ? { minHeight: "calc(var(--feed-h, 0px) - 54px)" } : undefined}>
-                    <Exchange
-                      chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} files={chat.went.get(n) ?? NONE} last={last}
-                      onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setChecking} end={last ? end : null}
-                    />
-                  </article>
-                );
-              })}
-              {sending && (
-                <article key={list.length} ref={newest} className="app-turn" data-new style={{ minHeight: "calc(var(--feed-h, 0px) - 54px)" }}>
-                  <div className="app-me">{sending.text}</div>
-                  <div ref={end} className="app-ai">
-                    {sending.problem ? (
-                      <>
-                        <p role="alert" className="app-note" data-bad>
-                          {sending.problem}
-                        </p>
-                        <div className="app-more">
-                          <button type="button" className="app-chip" onClick={() => send(sending.text, chat.went.get(list.length) ?? [])}>
-                            Send again
-                          </button>
-                          <button type="button" className="app-chip" onClick={() => fill.current?.(chat.takeBack())}>
-                            Change it
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <p className="app-work">
-                        <span className="app-dot" data-busy /> <span role="status">{app.online ? "Sending" : "Waiting for a connection"}</span>
-                      </p>
-                    )}
-                  </div>
-                </article>
-              )}
+              {items}
             </div>
           </div>
         )}
+        {greeted.current && count === 1 && view.fresh && (
+          <div className="app-bye" aria-hidden>
+            {hello}
+          </div>
+        )}
       </div>
-      <footer className="app-dock">
+      <footer ref={dock} className="app-dock">
         <button type="button" className="app-down" data-on={away || undefined} aria-label="Go to the end" inert={!away} onClick={() => glide.current?.follow()}>
           <ArrowDown size={21} strokeWidth={2} />
         </button>

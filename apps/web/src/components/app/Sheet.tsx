@@ -1,64 +1,80 @@
 "use client";
 import * as React from "react";
-import { useSwipe } from "./gestures";
-
-/** Kept in step with `.app-sheet[data-closing]` in app.css. */
-const LEAVE_MS = 300;
+import { Slide, type Part } from "@/lib/motion";
+import { carriesOn, useSwipe } from "./gestures";
 
 /**
  * A sheet from the bottom. It is a real dialog, so the rest is out of reach meanwhile, and Escape or Android's back
  * button closes it. It can also be pulled down.
  */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
-  const box = React.useRef<HTMLDialogElement>(null);
+  const place = React.useRef<HTMLDialogElement>(null);
+  const veil = React.useRef<HTMLDivElement>(null);
+  const box = React.useRef<HTMLDivElement>(null);
   const done = React.useRef(onClose);
-  done.current = onClose;
-  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    done.current = onClose;
+  });
+  const [slide] = React.useState(() => new Slide(0));
+  const parts = (): Part[] => [
+    { el: box.current!, pose: (at) => ({ transform: `translateY(${at * 104}%)` }) },
+    { el: veil.current!, pose: (at) => ({ opacity: String(1 - at) }) },
+  ];
+  const closing = React.useRef(false);
+  const go = (to: 0 | 1, o: { from?: number; speed?: number } = {}) => {
+    closing.current = to === 1;
+    const el = place.current!;
+    if (to) {
+      // On its way out it is only a picture: what lies below can be used again at once. Opening it by the attribute
+      // leaves it where it is, without the focus and without keeping the rest out of reach.
+      el.close();
+      el.setAttribute("open", "");
+      el.dataset.leaving = "";
+    }
+    slide.go(parts(), to, { ...o, then: () => (to ? done.current() : slide.rest(0)) });
+  };
+  const act = React.useRef(go);
+  React.useLayoutEffect(() => {
+    act.current = go;
+  });
   const close = React.useCallback(() => {
-    const el = box.current;
-    if (!el || timer.current) return;
-    el.dataset.closing = "";
-    timer.current = setTimeout(() => done.current(), LEAVE_MS);
+    if (!closing.current) act.current(1);
   }, []);
-  React.useEffect(() => {
-    const el = box.current!;
+  React.useLayoutEffect(() => {
+    const el = place.current!;
     if (!el.open) el.showModal();
+    act.current(0, { from: 1 });
     return () => {
-      clearTimeout(timer.current);
-      timer.current = undefined;
+      slide.rest();
       el.close();
     };
-  }, []);
+  }, [slide]);
   useSwipe(box, "y", (direction) => {
     const el = box.current!;
-    if (direction < 0 || el.scrollTop > 0) return null;
+    if (closing.current || direction < 0 || el.scrollTop > 0) return null;
+    const size = el.offsetHeight;
+    const start = slide.hold(parts());
     return {
-      move: (by) => {
-        el.style.transition = "none";
-        el.style.transform = `translateY(${Math.max(0, by)}px)`;
-      },
-      end: (by, speed) => {
-        el.style.transition = "";
-        if (speed > 0.5 || by > el.offsetHeight * 0.4) return close();
-        el.style.transform = "";
-      },
+      move: (by) => slide.move(start + by / size),
+      end: (by, speed) => go(carriesOn(by, speed, size) ? 1 : 0, { speed: (speed * 1000) / size }),
     };
   });
   return (
     <dialog
-      ref={box}
+      ref={place}
       aria-label={label}
-      className="app-sheet"
+      className="app-sheet-place"
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
-      // Beside the sheet is outside of it.
-      onClick={(e) => e.target === box.current && e.clientY < box.current.getBoundingClientRect().top && close()}
     >
-      {/* The focus starts here and not in a field, which would bring up the keyboard. */}
-      <div className="app-grab" tabIndex={-1} autoFocus />
-      {typeof children === "function" ? children(close) : children}
+      <div ref={veil} className="app-sheet-veil" onClick={close} />
+      <div ref={box} className="app-sheet">
+        {/* The focus starts here and not in a field, which would bring up the keyboard. */}
+        <div className="app-grab" tabIndex={-1} autoFocus />
+        {typeof children === "function" ? children(close) : children}
+      </div>
     </dialog>
   );
 }

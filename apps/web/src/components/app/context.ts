@@ -11,6 +11,8 @@ export interface App {
   status: AIPublicConfig | null;
   online: boolean;
   openMenu: () => void;
+  /** Takes the screen on top away. */
+  back: () => void;
   newChat: () => void;
   /** Starts a chat with a question, from wherever that was asked. */
   begin: (text: string, o?: { research?: boolean; web?: boolean; folderId?: string | null; refs?: Attached[] }) => void;

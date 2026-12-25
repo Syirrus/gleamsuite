@@ -4,6 +4,7 @@ import { BookOpen, Folder, Search, Settings2, SquarePen, X } from "lucide-react"
 import { dayHeading, type ChatInfo } from "@gleamsuite/core";
 import { api } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
+import { still } from "@/lib/motion";
 import { HOME, nav } from "./nav";
 import { useApp } from "./context";
 
@@ -16,10 +17,14 @@ const fetchChats = (q: string, before?: string | null) => {
   return api<List>(`/chats${query ? `?${query}` : ""}`);
 };
 
-export function SideMenu({ on, current, onClose, ref }: { on: boolean; current: string | null; onClose: () => void; ref: React.Ref<HTMLElement> }) {
+/** What it showed last, so that it is full from the first moment after coming back from a file. */
+let last: List | null = null;
+
+export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref }: { on: boolean; current: string | null; /** `goesOn`: a screen takes its place, which is there when the menu slides away. */
+  onClose: (goesOn?: boolean) => void; ref: React.Ref<HTMLElement> }) {
   const app = useApp();
   const [q, setQ] = React.useState("");
-  const [list, setList] = React.useState<List | null>(null);
+  const [list, setList] = React.useState<List | null>(() => last);
   const [failed, setFailed] = React.useState(false);
   const find = q.trim();
   const at = React.useRef(0);
@@ -27,8 +32,10 @@ export function SideMenu({ on, current, onClose, ref }: { on: boolean; current: 
     const mine = ++at.current;
     try {
       const got = await fetchChats(words);
+      if (!words) last = got;
+      await still();
       if (mine !== at.current) return;
-      setList(got);
+      setList((was) => (JSON.stringify(was) === JSON.stringify(got) ? was : got));
       setFailed(false);
     } catch {
       if (mine === at.current) setFailed(true);
@@ -68,12 +75,12 @@ export function SideMenu({ on, current, onClose, ref }: { on: boolean; current: 
   }, [on, list]);
 
   const go = (path: string) => {
-    onClose();
+    onClose(true);
     nav.open(path);
   };
   let day = "";
   return (
-    <nav ref={ref} className="app-menu" data-on={on || undefined} inert={!on} aria-label="Menu">
+    <nav ref={ref} className="app-menu" data-on={on || undefined} aria-label="Menu">
       <label className="app-find">
         <Search size={20} strokeWidth={1.75} className="shrink-0" />
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search your chats and topics" enterKeyHint="search" />
@@ -155,4 +162,4 @@ export function SideMenu({ on, current, onClose, ref }: { on: boolean; current: 
       </button>
     </nav>
   );
-}
+});

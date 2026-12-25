@@ -21,7 +21,7 @@ export function SettingsScreen() {
   const more = <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />;
   return (
     <>
-      <ScreenBar />
+      <ScreenBar big="Settings" />
       <div className="app-scroll pb-10">
         <h1 className="app-big">Settings</h1>
         <div className="app-group">

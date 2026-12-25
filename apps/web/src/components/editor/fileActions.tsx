@@ -97,7 +97,7 @@ export function useFileActions(collab: Collab | null): { items: MenuItem[]; dial
       await api(`/files/${fileId}`, { method: "PATCH", body: { trashed: true } });
       setOpen(null);
       toast(`"${file.name}" is in the trash`);
-      router.push(home.href);
+      home.go();
     });
 
   const items: MenuItem[] = [

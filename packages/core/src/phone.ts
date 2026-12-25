@@ -70,3 +70,47 @@ const HEAD = 20;
 
 /** Where the feed should be: the question at the top, or the last line in view once the answer is longer than that. */
 export const goalOf = (o: { question: number; end: number; height: number; max: number }) => Math.max(0, Math.min(o.max, Math.max(o.question - HEAD, o.end + FOOT - o.height)));
+
+/* ------------------------------ Motion ------------------------------ */
+
+/** How firmly a spring pulls, per second: most of the way in a quarter of a second. */
+const PULL = 17;
+/** Nearer than this, as a part of the way, it has arrived: less than a pixel. */
+const THERE = 0.0015;
+const LONGEST = 0.9;
+/** Nearer than this, nobody sees it move any more. */
+const NEAR = 0.02;
+/**
+ * How finely a way is worked out, per second. That is not how often it is drawn: the browser draws in between as often
+ * as the screen can, and this is as fine as the fastest phones.
+ */
+const FINE = 120;
+
+/**
+ * Where a spring is after `t` seconds, as the distance left to go, and its speed. It comes to rest without swinging.
+ * It goes by time alone: any number of small steps leads to the same place as one large one.
+ */
+export function spring(from: number, speed: number, t: number, pull = PULL): { at: number; speed: number } {
+  const push = speed + pull * from;
+  const fade = Math.exp(-pull * t);
+  const at = (from + push * t) * fade;
+  return { at, speed: push * fade - pull * at };
+}
+
+/**
+ * The way from one place to another, in even steps, and its milliseconds; `near` is when it is as good as there. It
+ * ends at the goal and never goes past it.
+ */
+export function way(from: number, to: number, speed: number): { steps: number[]; duration: number; near: number } {
+  const steps = [from];
+  const start = from - to;
+  let far = 0;
+  for (let i = 1; i < LONGEST * FINE; i++) {
+    const { at } = spring(start, speed, i / FINE);
+    if (Math.abs(at) < THERE || at * start <= 0) break;
+    steps.push(to + at);
+    if (Math.abs(at) > NEAR) far = i;
+  }
+  steps.push(to);
+  return { steps, duration: ((steps.length - 1) / FINE) * 1000, near: (far / FINE) * 1000 };
+}

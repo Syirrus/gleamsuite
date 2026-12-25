@@ -37,7 +37,7 @@ export function useSwipe(root: React.RefObject<HTMLElement | null>, axis: "x" | 
     let last: { at: number; t: number }[] = [];
     const along = (t: Touch) => (axis === "x" ? t.clientX - from!.x : t.clientY - from!.y);
     const start = (e: TouchEvent) => {
-      if (e.touches.length > 1) return drop();
+      if (e.touches.length > 1) return off();
       const t = e.touches[0]!;
       from = { x: t.clientX, y: t.clientY, target: e.target };
       drag = null;
@@ -64,18 +64,60 @@ export function useSwipe(root: React.RefObject<HTMLElement | null>, axis: "x" | 
       if (drag) drag.end(now?.at ?? 0, first && now && now.t > first.t ? (now.at - first.at) / (now.t - first.t) : 0);
       from = drag = null;
     };
+    // Taken over by the phone, or by a second finger: as if it had not been.
+    const off = () => {
+      drag?.end(0, 0);
+      from = drag = null;
+    };
     el.addEventListener("touchstart", start, { passive: true });
     el.addEventListener("touchmove", move, { passive: false });
     el.addEventListener("touchend", drop);
-    el.addEventListener("touchcancel", drop);
+    el.addEventListener("touchcancel", off);
     return () => {
       el.removeEventListener("touchstart", start);
       el.removeEventListener("touchmove", move);
       el.removeEventListener("touchend", drop);
-      el.removeEventListener("touchcancel", drop);
+      el.removeEventListener("touchcancel", off);
     };
   }, [root, axis]);
 }
 
 /** Whether a swipe that ended here carries on to the end. */
 export const carriesOn = (by: number, speed: number, size: number) => speed > 0.35 || (by > size * 0.42 && speed > -0.15);
+
+const apple = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/**
+ * The left edge of an iPhone belongs to its own back swipe, which shows an old picture of the screen below, and goes
+ * back even where a swipe should bring the menu. This keeps it from starting, so that the app's own swipe, with the
+ * real screens, works from the edge too. A tap there goes to what lies below.
+ */
+export function EdgeStrip() {
+  const box = React.useRef<HTMLDivElement>(null);
+  const [on, setOn] = React.useState(false);
+  React.useEffect(() => setOn(apple()), []);
+  React.useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let from: Touch | null = null;
+    const start = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      from = e.touches.length === 1 ? e.touches[0]! : null;
+    };
+    const end = (e: TouchEvent) => {
+      const at = e.changedTouches[0];
+      if (!from || !at || Math.hypot(at.clientX - from.clientX, at.clientY - from.clientY) > SLOP) return;
+      el.style.pointerEvents = "none";
+      const below = document.elementFromPoint(at.clientX, at.clientY);
+      el.style.pointerEvents = "";
+      if (below instanceof HTMLElement) below.click();
+    };
+    el.addEventListener("touchstart", start, { passive: false });
+    el.addEventListener("touchend", end);
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchend", end);
+    };
+  }, [on]);
+  return on ? React.createElement("div", { ref: box, className: "app-edge", "aria-hidden": true }) : null;
+}

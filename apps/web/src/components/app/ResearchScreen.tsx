@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
 import { BookOpen, ChevronRight } from "lucide-react";
-import { shortWhen, type ResearchInfo } from "@gleamsuite/core";
+import { shortWhen } from "@gleamsuite/core";
 import { RESEARCH_CHANGED, listResearch } from "@/lib/research";
 import { Composer } from "./Composer";
 import { useApp } from "./context";
+import { useKept } from "./kept";
 import { nav } from "./nav";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 
@@ -13,25 +14,20 @@ let draft = "";
 /** The topics, and a box to look into something new. */
 export function ResearchScreen() {
   const app = useApp();
-  const [list, setList] = React.useState<{ on: boolean; research: ResearchInfo[] } | null>(null);
-  const [failed, setFailed] = React.useState(false);
-  const load = React.useCallback(() => {
-    listResearch().then((l) => (setList(l), setFailed(false)), () => setFailed(true));
-  }, []);
+  const { data: list, error: failed, reload: load } = useKept("research", listResearch);
   React.useEffect(() => {
-    load();
     window.addEventListener(RESEARCH_CHANGED, load);
     return () => window.removeEventListener(RESEARCH_CHANGED, load);
   }, [load]);
   const searches = !app.status || (app.status.webSearch && !app.status.simple);
   return (
     <>
-      <ScreenBar />
+      <ScreenBar big="Re:Search" />
       <div className="app-scroll">
         <h1 className="app-big">
           <span className="text-accent">Re:</span>Search
         </h1>
-        {failed && !list ? (
+        {!!failed && !list ? (
           <Failed what="Your topics" again={load} />
         ) : !list ? (
           <ListGhost />

@@ -1,19 +1,29 @@
 "use client";
 import * as React from "react";
 import { ChevronLeft } from "lucide-react";
-import { nav } from "./nav";
+import { useApp } from "./context";
 
-/** The bar of a screen that lies on top of another. */
-export function ScreenBar({ title, children }: { title?: string; children?: React.ReactNode }) {
+/** The bar of a screen that lies on top of another. `big` is its large title, for when that is out of sight. */
+export function ScreenBar({ title, big, children }: { title?: string; big?: string; children?: React.ReactNode }) {
+  const { back } = useApp();
+  const bar = React.useRef<HTMLElement>(null);
+  React.useEffect(() => {
+    const el = bar.current!;
+    const large = el.parentElement?.querySelector(".app-scroll > .app-big");
+    if (!large) return;
+    const watch = new IntersectionObserver(([seen]) => el.toggleAttribute("data-past", !seen!.isIntersecting), { root: large.parentElement, rootMargin: `${-el.offsetHeight}px 0px 0px` });
+    watch.observe(large);
+    return () => watch.disconnect();
+  }, []);
   return (
-    <header className="app-bar">
-      <button type="button" className="app-ic" aria-label="Back" onClick={nav.back}>
+    <header ref={bar} className="app-bar">
+      <button type="button" className="app-ic" aria-label="Back" onClick={back}>
         <ChevronLeft size={26} strokeWidth={1.75} />
       </button>
-      <span className="app-bar-title">
-        <span>{title}</span>
+      <span className="app-bar-title" data-small={title === undefined || undefined} aria-hidden={title === undefined}>
+        <span>{title ?? big}</span>
       </span>
-      {children ?? <span className="app-ic" aria-hidden />}
+      {children ?? <span className="size-11 shrink-0" aria-hidden />}
     </header>
   );
 }

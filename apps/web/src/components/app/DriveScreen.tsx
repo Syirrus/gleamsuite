@@ -7,6 +7,7 @@ import { listingPath, type Listing } from "@/components/drive/query";
 import { ApiError, api } from "@/lib/api";
 import { Composer } from "./Composer";
 import { useApp } from "./context";
+import { letGo, names, useKept, warm } from "./kept";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 
 const VIEWS = [
@@ -18,23 +19,18 @@ const VIEWS = [
 const sorted = (files: FileMeta[]) => [...files].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || (a.kind === "folder" ? a.name.localeCompare(b.name) : b.updatedAt.localeCompare(a.updatedAt)));
 const drafts = new Map<string | null, string>();
 
+const listing = (folder: string | null, view: (typeof VIEWS)[number]["id"]) => api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view }));
+/** With the menu open, the next tap may well be Drive. */
+export const warmDrive = () => warm("drive:mine", () => listing(null, "mine"));
+
 /** One folder of Drive. What is asked here starts a chat that knows which folder it was. */
 export function DriveScreen({ folder }: { folder: string | null }) {
   const app = useApp();
   const [view, setView] = React.useState<(typeof VIEWS)[number]["id"]>("mine");
-  const [list, setList] = React.useState<Listing | null>(null);
-  const [failed, setFailed] = React.useState<"away" | "gone" | null>(null);
-  const load = React.useCallback(() => {
-    let live = true;
-    api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view })).then(
-      (l) => live && (setList(l), setFailed(null)),
-      (err) => live && setFailed(err instanceof ApiError && (err.status === 404 || err.status === 403) ? "gone" : "away"),
-    );
-    return () => {
-      live = false;
-    };
-  }, [folder, view]);
-  React.useEffect(() => load(), [load]);
+  const key = `drive:${folder ?? view}`;
+  const { data: list, error, reload: load } = useKept(key, () => listing(folder, view));
+  const failed = !error ? null : error instanceof ApiError && (error.status === 404 || error.status === 403) ? "gone" : "away";
+  if (failed === "gone") letGo(key);
   React.useEffect(() => {
     const again = () => void (document.hidden || load());
     window.addEventListener("gs:drive-changed", again);
@@ -45,15 +41,16 @@ export function DriveScreen({ folder }: { folder: string | null }) {
     };
   }, [load]);
   const files = list && (view === "recent" && !folder ? list.files : sorted(list.files));
+  const title = folder ? (list?.folder?.name ?? names.get(folder) ?? "\u00a0") : "Drive";
   return (
     <>
-      <ScreenBar />
+      <ScreenBar big={title} />
       <div className="app-scroll">
-        <h1 className="app-big break-words">{folder ? (list?.folder?.name ?? "\u00a0") : "Drive"}</h1>
+        <h1 className="app-big break-words">{title}</h1>
         {!folder && (
           <div className="app-seg app-column mb-3" style={{ width: "auto" }} role="radiogroup" aria-label="Which files">
             {VIEWS.map((v) => (
-              <button key={v.id} type="button" role="radio" aria-checked={view === v.id} onClick={() => (setList(null), setView(v.id))}>
+              <button key={v.id} type="button" role="radio" aria-checked={view === v.id} onClick={() => setView(v.id)}>
                 {v.label}
               </button>
             ))}

@@ -82,6 +82,23 @@ The feed glides instead of jumping:
 
 **Built** in `apps/web/src/lib/glide.ts`. The app does all four. The assistant on the web moves the same way, with one difference: it stays with the last line from the start, because there the question does not move to the top.
 
+### Movement
+
+Everything that slides moves by one spring, `spring()` and `way()` in `packages/core/src/phone.ts`, played by `apps/web/src/lib/motion.ts`:
+
+- It depends on time, not on frames, so it takes the same time and the same path at 60 and at 120 pictures a second.
+- It can be caught and turned round at any moment, and goes on at the speed of the finger.
+- The browser plays it by itself. Work such as loading an editor or updating a list waits until the movement is on its way or over.
+- With "less motion" on, everything is in its place at once.
+
+The app cannot choose the rate. Browsers on Android normally draw as fast as the screen. Safari holds pages near 60 a second unless that is switched off in its feature flags.
+
+### The top of the screen
+
+The bar is frosted glass (`.app-bar` in `app.css`). It only blurs while something is scrolled behind it, and not on a screen that is covered by another: blurring is the most expensive thing on the page.
+
+The glass starts below the clock. The app keeps the status bar style `default`, because developers report that iOS 26 puts its own blur behind the clock with `black-translucent`. The colour there follows the theme through `apps/web/src/lib/barColour.tsx`.
+
 ### Appearance
 
 - Colours come from `themeCss()` in `packages/core/src/theme.ts`, including own colours, custom accents, and a look the admin has locked.

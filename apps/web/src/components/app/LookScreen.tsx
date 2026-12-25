@@ -56,7 +56,7 @@ export function LookScreen() {
   };
   return (
     <>
-      <ScreenBar />
+      <ScreenBar big="Appearance" />
       <div className="app-scroll pb-10">
         <h1 className="app-big">Appearance</h1>
         {branding.themeLocked ? (

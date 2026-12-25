@@ -1,18 +1,42 @@
 "use client";
-import { goalOf } from "@gleamsuite/core";
+import { goalOf, spring } from "@gleamsuite/core";
 /*
  * A feed that glides. A new question moves to the top and the answer fills the space below it; once that is full, the
  * page follows the last line in one steady movement. Touching it lets go, and coming back to the end picks it up.
  */
 
-/** How fast it closes in on where it should be: 1/e of the way in about 0.15 seconds. */
-const PULL = 6.5;
+/** How firmly it is drawn to where it should be, per second. A line that comes in is caught up with in about a third of one. */
+const PULL = 14;
+/** The first step, before it is known how often the screen is drawn. */
+const FIRST = 1 / 120;
 /** How long it goes along after the end of an answer. */
 const LAST_MS = 2_500;
 /** This near to the end counts as being there. */
 const NEAR = 60;
-/** One step of the way to `goal`, `dt` seconds long. */
-const closer = (pos: number, goal: number, dt: number) => (Math.abs(goal - pos) < 0.4 ? goal : pos + (goal - pos) * (1 - Math.exp(-dt * PULL)));
+/**
+ * Where it is and how fast. It goes by the time that has passed and not by the number of steps, so it looks the same
+ * at 60 pictures a second and at 120; and as it keeps its speed when the goal moves on, it neither starts nor stops
+ * with a jerk.
+ */
+class Walk {
+  pos = 0;
+  private speed = 0;
+  /** The time of the last step; 0 before the first. */
+  private at = 0;
+  start(pos: number) {
+    this.pos = pos;
+    this.speed = this.at = 0;
+  }
+  step(goal: number, now: number): number {
+    const dt = this.at ? Math.min(0.05, Math.max(0, now - this.at) / 1000) : FIRST;
+    this.at = now;
+    const next = spring(this.pos - goal, this.speed, dt, PULL);
+    this.speed = next.speed;
+    this.pos = goal + next.at;
+    if (lessMotion() || (Math.abs(next.at) < 0.4 && Math.abs(next.speed) < 12)) this.start(goal);
+    return this.pos;
+  }
+}
 const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -21,25 +45,21 @@ const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").m
  */
 export function glideToEnd(box: HTMLElement, on: () => boolean): { kick: () => void; stop: () => void } {
   let raf = 0;
-  let prev = 0;
-  let pos = 0;
+  const walk = new Walk();
   const step = (at: number) => {
     raf = 0;
     if (!on()) return;
     const goal = Math.max(0, box.scrollHeight - box.clientHeight);
-    const dt = Math.min(0.05, Math.max(0, at - prev) / 1000);
-    prev = at;
     // Moved by something else meanwhile, it goes on from there.
-    if (Math.abs(box.scrollTop - pos) > 1.5) pos = box.scrollTop;
-    pos = goal - pos > 1.5 * box.clientHeight || goal < pos || lessMotion() ? goal : closer(pos, goal, dt);
-    box.scrollTop = pos;
-    if (pos !== goal) raf = requestAnimationFrame(step);
+    if (Math.abs(box.scrollTop - walk.pos) > 1.5) walk.start(box.scrollTop);
+    if (goal - walk.pos > 1.5 * box.clientHeight || goal < walk.pos) walk.start(goal);
+    box.scrollTop = walk.step(goal, at);
+    if (walk.pos !== goal) raf = requestAnimationFrame(step);
   };
   return {
     kick: () => {
       if (raf || !on()) return;
-      prev = performance.now();
-      pos = box.scrollTop;
+      walk.start(box.scrollTop);
       raf = requestAnimationFrame(step);
     },
     stop: () => cancelAnimationFrame(raf),
@@ -50,11 +70,12 @@ export class Glide {
   on = false;
   /** A finger is on it. */
   private held = false;
-  private pos = 0;
-  private prev = 0;
+  private readonly walk = new Walk();
   private raf = 0;
   private settle: ReturnType<typeof setTimeout> | undefined;
   private away = false;
+  /** What lies over the top of the box, such as a bar of glass: a question comes to rest below that. */
+  private cover = 0;
   /** Until then it goes along although nothing arrives any more: the last words are still being written, and pictures load. */
   private until = 0;
   private readonly gone = new AbortController();
@@ -87,7 +108,7 @@ export class Glide {
     });
     listen("scroll", () => {
       // Moved by something else than this: a key, a screen reader, the scroll bar.
-      if (this.on && !this.held && Math.abs(box.scrollTop - this.pos) > 3) this.letGo();
+      if (this.on && !this.held && Math.abs(box.scrollTop - this.walk.pos) > 3) this.letGo();
       if (!this.on) this.rest();
       this.look();
     });
@@ -99,24 +120,34 @@ export class Glide {
     const max = Math.max(0, box.scrollHeight - box.clientHeight);
     if (!marks) return max;
     const top = box.getBoundingClientRect().top - box.scrollTop;
-    return goalOf({ question: marks.question.getBoundingClientRect().top - top, end: marks.end.getBoundingClientRect().bottom - top, height: box.clientHeight, max });
+    return goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: marks.end.getBoundingClientRect().bottom - top, height: box.clientHeight, max });
+  }
+
+  private measure() {
+    this.cover = parseFloat(getComputedStyle(this.box).paddingTop) || 0;
   }
 
   /** Follows, gliding to where that is. */
   follow() {
+    this.measure();
     // Asked with a tap in the feed: the tap itself does not hold it back.
     clearTimeout(this.settle);
     this.on = true;
-    this.pos = this.box.scrollTop;
+    // From far away only the last bit is gone through: the rest would be a blur.
+    const { box } = this;
+    box.scrollTop = Math.max(box.scrollTop, this.goal() - box.clientHeight);
+    this.pause();
     this.kick();
     this.look();
   }
 
   /** Is there at once, as when a chat is opened. */
   jump() {
+    this.measure();
     this.on = true;
     this.until = performance.now() + LAST_MS;
-    this.pos = this.box.scrollTop = this.goal();
+    this.box.scrollTop = this.goal();
+    this.walk.start(this.box.scrollTop);
     this.look();
   }
 
@@ -129,14 +160,14 @@ export class Glide {
   /** What is in it, or its size, changed. */
   kick() {
     if (!this.on || this.held || this.raf) return void this.look();
-    this.prev = performance.now();
+    this.walk.start(this.box.scrollTop);
     this.raf = requestAnimationFrame(this.step);
   }
 
   /** Content came in above: what is being read stays where it is. */
   shift(by: number) {
     this.box.scrollTop += by;
-    this.pos = this.box.scrollTop;
+    this.walk.start(this.box.scrollTop);
   }
 
   destroy() {
@@ -153,14 +184,11 @@ export class Glide {
   private readonly step = (at: number) => {
     this.raf = 0;
     if (!this.on) return;
-    const dt = Math.min(0.05, Math.max(0, at - this.prev) / 1000);
-    this.prev = at;
     const goal = this.goal();
-    this.pos = lessMotion() ? goal : closer(this.pos, goal, dt);
-    this.box.scrollTop = this.pos;
+    this.box.scrollTop = this.walk.step(goal, at);
     if (this.o.busy()) this.until = at + LAST_MS;
     // Come to rest with nothing more to come, it stays put: what someone opens in it then does not move it.
-    if (this.pos !== goal || at < this.until) this.raf = requestAnimationFrame(this.step);
+    if (this.walk.pos !== goal || at < this.until) this.raf = requestAnimationFrame(this.step);
     else this.on = false;
     this.look();
   };

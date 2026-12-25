@@ -2,28 +2,32 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { Branding, User } from "@gleamsuite/core";
+import { FileScreenGhost } from "@/components/editor/FileCover";
 import { itemHref } from "@/lib/itemHref";
-import { setInApp } from "@/lib/inApp";
+import { listResearch } from "@/lib/research";
+import { appIsBack, openedFile, setInApp, type Covered } from "@/lib/inApp";
 import { chatOf, freshChat, keepOpen, startFresh, useAssistant } from "./chat";
 import { ChatScreen } from "./ChatScreen";
 import { AppContext, type App } from "./context";
-import { DriveScreen } from "./DriveScreen";
+import { DriveScreen, warmDrive } from "./DriveScreen";
 import { FileScreen } from "./FileScreen";
-import { carriesOn, useSwipe } from "./gestures";
+import { carriesOn, EdgeStrip, useSwipe } from "./gestures";
 import { InstallScreen } from "./InstallScreen";
 import { LookScreen } from "./LookScreen";
-import { HOME, folderPath, nav, screenOf, useStack } from "./nav";
+import { names, places, warm } from "./kept";
+import { Slide, comeFrom, still, type Part } from "@/lib/motion";
+import { HOME, alreadyShown, folderPath, nav, screenOf, useStack } from "./nav";
 import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
 import { keepCode } from "./install";
+import { getReady } from "./openFile";
 import "./app.css";
 
-/** How long a screen takes to leave. Kept in step with `.app-view` in app.css. */
-const LEAVE_MS = 420;
-
-function Screen({ path }: { path: string }) {
+/* The screens are drawn again only when something in them changes, never because one of them moves. */
+const Chat = React.memo(ChatScreen);
+const Screen = React.memo(function Screen({ path }: { path: string }) {
   const s = screenOf(path);
   switch (s.at) {
     case "research":
@@ -41,7 +45,18 @@ function Screen({ path }: { path: string }) {
     default:
       return null;
   }
-}
+});
+
+/** How a screen slides over the one below: 0 is there, 1 is away to the right. */
+const over = (top: HTMLElement | undefined, below: HTMLElement | undefined): Part[] => {
+  const shade = below?.querySelector<HTMLElement>(":scope > .app-shade");
+  below?.removeAttribute("data-covered");
+  return [
+    ...(top ? [{ el: top, pose: (at: number) => ({ transform: `translateX(${at * 104}%)` }) }] : []),
+    ...(below ? [{ el: below, pose: (at: number) => ({ transform: `translateX(${(at - 1) * 28}%)` }) }] : []),
+    ...(shade ? [{ el: shade, pose: (at: number) => ({ opacity: String(1 - at) }) }] : []),
+  ];
+};
 
 /**
  * Keeps the app as high as what can be seen of it: on an iPhone the keyboard lies over the page and pushes it up,
@@ -55,8 +70,12 @@ function useVisibleHeight(root: React.RefObject<HTMLElement | null>) {
       const el = root.current;
       // Zoomed in with two fingers, it stays as it is.
       if (!el || seen.scale > 1.01) return;
+      const height = parseFloat(el.style.getPropertyValue("--app-h"));
+      // The keyboard goes: the box to write in slides down after it, where it would jump otherwise.
+      const docks = seen.height - height > 120 ? [...el.querySelectorAll(".app-dock")].map((dock) => ({ dock, top: dock.getBoundingClientRect().top })) : [];
       el.style.setProperty("--app-h", `${seen.height}px`);
       el.style.setProperty("--app-y", `${seen.offsetTop}px`);
+      for (const { dock, top } of docks) comeFrom(dock, top - dock.getBoundingClientRect().top);
       el.toggleAttribute("data-keyboard", document.documentElement.clientHeight - seen.height > 120 || window.innerHeight - seen.height > 120);
     };
     fit();
@@ -67,28 +86,6 @@ function useVisibleHeight(root: React.RefObject<HTMLElement | null>) {
       seen.removeEventListener("scroll", fit);
     };
   }, [root]);
-}
-
-/** The phone's own bar at the top takes the colour of the app, whichever look the person has. */
-function useBarColour() {
-  React.useEffect(() => {
-    const root = document.documentElement;
-    const set = () => {
-      const colour = getComputedStyle(root).getPropertyValue("--bg").trim();
-      let tag = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-      if (!tag) document.head.append((tag = Object.assign(document.createElement("meta"), { name: "theme-color" })));
-      if (colour && tag.content !== colour) tag.content = colour;
-    };
-    set();
-    const watch = new MutationObserver(set);
-    watch.observe(root, { attributes: true, attributeFilter: ["class", "style"] });
-    const style = document.getElementById("user-theme");
-    if (style) watch.observe(style, { childList: true, characterData: true, subtree: true });
-    return () => {
-      watch.disconnect();
-      document.querySelector('meta[name="theme-color"]')?.remove();
-    };
-  }, []);
 }
 
 const onLine = (fn: () => void) => {
@@ -108,11 +105,13 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   const [menu, setMenu] = React.useState(false);
   const [, again] = React.useReducer((n: number) => n + 1, 0);
   const root = React.useRef<HTMLDivElement>(null);
-  const drawer = React.useRef<HTMLElement>(null);
-  const veil = React.useRef<HTMLDivElement>(null);
   useVisibleHeight(root);
+  // For what lies outside of the app but looks different with it: see the end of app.css.
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.app = "";
+    return () => void delete document.documentElement.dataset.app;
+  }, []);
   React.useEffect(() => setInApp(stack.at(-1)!), [stack]);
-  useBarColour();
   React.useEffect(keepCode, []);
 
   /* ---------------- the chat at the bottom of everything ---------------- */
@@ -133,68 +132,165 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   /* ---------------- screens on top ---------------- */
 
   const top = stack.slice(1);
+  /** With those that are still sliding away. */
   const [shown, setShown] = React.useState(top);
-  const [swiped, setSwiped] = React.useState(false);
   if (shown.length < top.length || shown.slice(0, top.length).join() !== top.join()) setShown(top);
-  React.useEffect(() => {
-    if (shown.length <= top.length) return;
-    const t = setTimeout(() => setShown((s) => s.slice(0, top.length)), swiped ? 0 : LEAVE_MS);
-    setSwiped(false);
-    return () => clearTimeout(t);
-  }, [shown.length, top.length]);
+  /** The file whose screen slides in; its page follows when that has come to rest. */
+  const [opening, setOpening] = React.useState<Covered | null>(null);
   const layers = React.useRef(new Map<number, HTMLElement>());
   const layer = (n: number) => (el: HTMLElement | null) => void (el ? layers.current.set(n, el) : layers.current.delete(n));
-  // What a finger moved is put back in place together with the screen it belonged to.
+  const [side] = React.useState(() => new Slide(0));
+  const [drawer] = React.useState(() => new Slide(0));
+  const menuBox = React.useRef<HTMLElement>(null);
+  const veil = React.useRef<HTMLDivElement>(null);
+  const menuParts = (): Part[] => [
+    { el: menuBox.current!, pose: (at) => ({ transform: `translateX(${(at - 1) * 102}%)` }) },
+    { el: veil.current!, pose: (at) => ({ opacity: String(at) }) },
+  ];
+
+  /** The way back begins with the tap. Everything that has to be drawn anew for it follows when it is done. */
+  const gone = React.useRef(false);
+  const fromMenu = React.useRef(false);
+  const leave = (speed?: number) => {
+    const n = stack.length - 1;
+    if (gone.current) return;
+    gone.current = true;
+    const below = layers.current.get(n - 1);
+    side.go(over(layers.current.get(n), below), 1, { speed, then: nav.back });
+    // The screen below can be used before the last pixel has come to rest.
+    void still().then(() => gone.current && below && (below.inert = false));
+  };
+  const showMenu = (open: boolean, speed?: number) => {
+    // Can be tapped from its first moment, and the keyboard goes away.
+    menuBox.current!.inert = false;
+    if (open && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    drawer.go(menuParts(), open ? 1 : 0, { speed, then: () => drawer.rest() });
+    setMenu(open);
+    if (!open) return;
+    warmDrive();
+    warm("research", listResearch);
+  };
+
+  const before = React.useRef(stack);
   React.useLayoutEffect(() => {
-    for (const el of layers.current.values()) el.style.cssText = "";
-  }, [stack]);
+    const was = before.current;
+    before.current = stack;
+    if (was === stack) return;
+    const [n, old] = [stack.length, was.length];
+    const done = gone.current || alreadyShown();
+    gone.current = false;
+    if (n > old && stack.slice(0, old).join() === was.join()) {
+      // From the menu it is there already when the menu slides away: one movement, not two that cross.
+      if (alreadyShown() || fromMenu.current) side.rest(0);
+      else side.go(over(layers.current.get(n - 1), layers.current.get(n - 2)), 0, { from: 1, then: () => side.rest(0) });
+    } else if (n < old && !done) {
+      const away = () => {
+        side.rest(0);
+        setShown(stack.slice(1));
+      };
+      side.go(over(layers.current.get(old - 1), layers.current.get(n - 1)), 1, { from: 0, then: away });
+    } else {
+      side.rest(0);
+      setShown(stack.slice(1));
+    }
+    fromMenu.current = false;
+  }, [stack, side]);
+
+  // What is covered is out of reach for a keyboard and a screen reader. With a long chat that takes a moment, so it
+  // waits until nothing moves; a finger cannot reach it anyway.
+  const depth = opening ? shown.length + 1 : top.length;
+  React.useEffect(() => {
+    let live = true;
+    void still().then(() => {
+      if (!live) return;
+      for (const [n, el] of layers.current) {
+        el.inert = menu || n !== depth;
+        el.toggleAttribute("data-covered", n < depth);
+      }
+      menuBox.current!.inert = !menu;
+    });
+    return () => {
+      live = false;
+    };
+  }, [menu, depth, shown]);
+
+  /** On second thoughts: the file's screen turns round. Once its page is asked for, the cover sees to that. */
+  const turnBack = () => {
+    const n = shown.length + 1;
+    const away = () => {
+      side.rest(0);
+      setOpening(null);
+    };
+    side.go(over(layers.current.get(n), layers.current.get(n - 1)), 1, { then: away });
+  };
+  React.useLayoutEffect(() => {
+    if (!opening) return;
+    const n = shown.length + 1;
+    const go = () => {
+      openedFile(opening);
+      router.push(opening.href);
+    };
+    side.go(over(layers.current.get(n), layers.current.get(n - 1)), 0, { from: 1, then: go });
+    // The program for the file comes once the screen is on its way: reading it in keeps the page busy for a moment.
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        router.prefetch(opening.href);
+        getReady(opening.href);
+      });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [opening, shown.length, side, router]);
+
+  // Back from a file: as it was, and only now the picture of the file slides away.
+  React.useLayoutEffect(() => {
+    for (const [n, el] of layers.current) {
+      const box = el.querySelector(".app-scroll");
+      const at = places.get(before.current[n] ?? "");
+      if (n && box && at) box.scrollTop = at;
+    }
+    places.clear();
+    appIsBack();
+    return () => {
+      side.rest();
+      drawer.rest();
+    };
+  }, [side, drawer]);
+
+  // The bar of a screen is glass while something is scrolled behind it.
+  React.useEffect(() => {
+    const el = root.current!;
+    const look = ({ target }: Event) => {
+      if (!(target instanceof HTMLElement) || !target.matches(".app-view .app-scroll")) return;
+      const bar = target.closest(".app-view")!.querySelector(":scope > .app-bar");
+      const behind = target.scrollTop > 0;
+      if (bar && bar.hasAttribute("data-behind") !== behind) bar.toggleAttribute("data-behind", behind);
+    };
+    el.addEventListener("scroll", look, { capture: true, passive: true });
+    return () => el.removeEventListener("scroll", look, { capture: true });
+  }, []);
 
   /* ---------------- fingers ---------------- */
 
-  const loose = (el: HTMLElement | null, on: boolean) => el && (el.style.transition = on ? "none" : "");
   useSwipe(root, "x", (direction) => {
     const width = root.current!.clientWidth;
+    if (gone.current || opening) return null;
     if (menu || (direction > 0 && !top.length)) {
       if (menu && direction > 0) return null;
-      const el = drawer.current!;
-      const size = el.offsetWidth;
-      loose(el, true);
-      loose(veil.current, true);
-      el.style.visibility = "visible";
-      const at = (by: number) => Math.max(0, Math.min(1, (menu ? size : 0) / size + by / size));
+      const size = menuBox.current!.offsetWidth;
+      const start = drawer.hold(menuParts());
       return {
-        move: (by) => {
-          el.style.transform = `translateX(${(at(by) - 1) * 100}%)`;
-          veil.current!.style.opacity = String(at(by));
-        },
-        end: (by, speed) => {
-          const open = menu ? !carriesOn(-by, -speed, size) : carriesOn(by, speed, size);
-          // The stylesheet takes it from where the finger left it.
-          for (const x of [el, veil.current!]) x.style.cssText = "";
-          setMenu(open);
-        },
+        move: (by) => drawer.move(start + by / size),
+        end: (by, speed) => showMenu(menu ? !carriesOn(-by, -speed, size) : carriesOn(by, speed, size), (speed * 1000) / size),
       };
     }
     if (direction < 0 || !top.length) return null;
-    const over = layers.current.get(top.length);
-    const under = layers.current.get(top.length - 1);
-    if (!over) return null;
-    loose(over, true);
-    loose(under ?? null, true);
+    const start = side.hold(over(layers.current.get(top.length), layers.current.get(top.length - 1)));
     return {
-      move: (by) => {
-        const to = Math.max(0, by);
-        over.style.transform = `translateX(${to}px)`;
-        if (under) under.style.cssText = `transition:none;transform:translateX(${-24 * (1 - to / width)}%);opacity:${0.6 + 0.4 * (to / width)}`;
-      },
+      move: (by) => side.move(start + by / width),
       end: (by, speed) => {
-        const goes = carriesOn(by, speed, width);
-        for (const el of [over, under]) if (el) el.style.transition = "transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.26s";
-        over.style.transform = goes ? "translateX(104%)" : "";
-        if (under) Object.assign(under.style, goes ? { transform: "none", opacity: "1" } : { transform: "", opacity: "" });
-        if (!goes) return;
-        setSwiped(true);
-        setTimeout(nav.back, 240);
+        const pace = (speed * 1000) / width;
+        if (carriesOn(by, speed, width)) leave(pace);
+        else side.go(over(layers.current.get(top.length), layers.current.get(top.length - 1)), 0, { speed: pace, then: () => side.rest(0) });
       },
     };
   });
@@ -202,7 +298,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   // Escape and Android's back button put the menu away.
   React.useEffect(() => {
     if (!menu) return;
-    const close = () => setMenu(false);
+    const close = () => act.current.showMenu(false);
     const Watcher = (window as unknown as { CloseWatcher?: new () => EventTarget & { destroy: () => void } }).CloseWatcher;
     if (Watcher) {
       const watch = new Watcher();
@@ -216,6 +312,14 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
 
   /* ---------------- what the screens can do ---------------- */
 
+  const act = React.useRef({ leave, showMenu, shown, stack });
+  React.useLayoutEffect(() => {
+    act.current = { leave, showMenu, shown, stack };
+  });
+  const closeMenu = React.useCallback((goesOn = false) => {
+    fromMenu.current = goesOn;
+    act.current.showMenu(false);
+  }, []);
   const app = React.useMemo<App>(() => {
     const newChat = () => {
       startFresh();
@@ -224,7 +328,8 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
     };
     return {
       user, branding, status, online, newChat,
-      openMenu: () => setMenu(true),
+      openMenu: () => act.current.showMenu(true),
+      back: () => act.current.leave(),
       begin: (text, o = {}) => {
         const next = startFresh();
         next.folderId = o.folderId ?? null;
@@ -233,32 +338,46 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
         again();
       },
       openFile: (file) => {
-        if (file.kind === "folder") return nav.open(folderPath(file.id));
+        if (file.kind === "folder") {
+          names.set(file.id, file.name);
+          return nav.open(folderPath(file.id));
+        }
         const href = itemHref(file);
         if (href.startsWith("/api/")) return nav.open(`${HOME}/file/${file.id}`);
-        router.push(href);
+        for (const [n, el] of layers.current) places.set(act.current.stack[n] ?? "", el.querySelector(".app-scroll")?.scrollTop ?? 0);
+        setOpening((was) => was ?? { href, name: file.name });
       },
     };
   }, [user, branding, status, online, router]);
 
-  const covered = menu || top.length > 0;
   return (
     <AppContext.Provider value={app}>
       <div ref={root} className="app">
-        <main ref={layer(0)} className="app-view" data-below={top.length > 0 || undefined} inert={covered}>
-          <ChatScreen key={chat.uid} chat={chat} front={!top.length} />
+        <main ref={layer(0)} className="app-view" data-below={top.length > 0 || undefined}>
+          <Chat key={chat.uid} chat={chat} front={!top.length} />
+          <i className="app-shade" aria-hidden />
         </main>
-        {shown.map((path, i) => {
-          const leaving = i >= top.length;
-          return (
-            <section key={`${i}:${path}`} ref={layer(i + 1)} className="app-view" data-over data-below={i < top.length - 1 || undefined} data-leaving={leaving || undefined} inert={menu || leaving || i < top.length - 1}>
-              <Screen path={path} />
-            </section>
-          );
-        })}
-        <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => setMenu(false)} />
-        <SideMenu ref={drawer} on={menu} current={chat.view.id} onClose={() => setMenu(false)} />
+        {shown.map((path, i) => (
+          <section
+            key={`${i}:${path}`} ref={layer(i + 1)} className="app-view" data-over data-below={i < top.length - 1 || undefined}
+            // Of several that go at once, only the one on top is seen going.
+            data-leaving={i >= top.length || undefined} hidden={i >= top.length && i < shown.length - 1}
+          >
+            <Screen path={path} />
+            <i className="app-shade" aria-hidden />
+          </section>
+        ))}
+        {/* Taps meant for a file's screen do not go to the one it slides over. */}
+        {opening && <div className="absolute inset-0" />}
+        {opening && (
+          <section ref={layer(shown.length + 1)} className="app-view" data-over>
+            <FileScreenGhost file={opening} onBack={turnBack} />
+          </section>
+        )}
+        <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => closeMenu()} />
+        <SideMenu ref={menuBox} on={menu} current={chat.view.id} onClose={closeMenu} />
         <News front={top.length ? null : chat} />
+        <EdgeStrip />
       </div>
     </AppContext.Provider>
   );

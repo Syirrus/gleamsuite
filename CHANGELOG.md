@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- The app on your phone moves more smoothly. The menu, screens that slide over, sheets, files opening and closing, and sending a question now start at once and move in one line, at whatever rate your phone's browser draws. You can turn a movement round halfway.
+- In the app, a file opens on a screen with its name straight away, and leaving it slides back to where you were.
+- In the app, what you scroll now passes under a bar of frosted glass at the top.
+- The top of an iPhone's screen, with the time and battery, should now follow when you change the colours in Appearance.
+
 ## 0.9.2
 
 - GleamSuite as an app on your phone (preview). It opens to a new chat, with your chats, Re:Search and Drive in the menu. Ask about anything, look things up on the web, attach photos, and have your files sorted: changes are shown first, and you can undo them. Several chats can be at work at once, and a banner tells you when another one is done or has a question. It goes on answering while the phone is away. Colours, fonts and text effect follow your Appearance. It comes from your own server, not from an app store, and no chat or file is stored on the phone. An admin switches it on in Settings → Phone app, where there is a code to scan. Notifications while it is closed, Face ID, dictation and editing on the phone are not in it yet.

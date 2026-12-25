@@ -53,6 +53,9 @@ let stack: string[] | null = null;
 let settled: string | null = null;
 /** How it was when the person went to a file in the web version: the way back leads to the same. */
 let left: string[] | null = null;
+/** The browser moved the last step by itself already, as the back swipe of an iPhone does. */
+let shown = false;
+let asked = false;
 const listeners = new Set<() => void>();
 const inside = () => /^\/m(\/|$)/.test(window.location.pathname);
 
@@ -66,12 +69,16 @@ const tell = (next: string[]) => {
   listeners.forEach((fn) => fn());
 };
 const write = (how: "pushState" | "replaceState", next: string[], below = false) => {
+  shown = false;
   window.history[how]({ gsStack: next, gsBelow: below } satisfies Entry, "", next.at(-1));
   tell(next);
 };
 const now = () => (stack ??= read());
 
-function onBack() {
+function onBack(e: PopStateEvent) {
+  // Only newer browsers say so. On an older iPhone, a step nobody asked the app for was the back swipe.
+  shown = (e as PopStateEvent & { hasUAVisualTransition?: boolean }).hasUAVisualTransition ?? (!asked && /iP(hone|ad|od)/.test(navigator.userAgent));
+  asked = false;
   // Out of the app, to a page that is none of its screens.
   if (!inside()) return;
   const next = read();
@@ -113,10 +120,14 @@ export const nav = {
   },
   back: () => {
     if (now().length < 2) return;
-    if (entry().gsBelow) window.history.back();
-    else write("replaceState", now().slice(0, -1));
+    if (entry().gsBelow) {
+      asked = true;
+      window.history.back();
+    } else write("replaceState", now().slice(0, -1));
   },
 };
+
+export const alreadyShown = () => shown;
 
 /** The screens, bottom to top. */
 export function useStack(): string[] {

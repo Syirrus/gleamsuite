@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approveLabel, dayHeading, goalOf, greeting, shortWhen } from "../src/phone";
+import { approveLabel, dayHeading, goalOf, greeting, shortWhen, spring, way } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -58,5 +58,45 @@ describe("where the feed should be", () => {
   it("never leaves the feed", () => {
     expect(goalOf({ question: 5, end: 90, height: 600, max: 0 })).toBe(0);
     expect(goalOf({ question: 1000, end: 1100, height: 600, max: 700 })).toBe(700);
+  });
+});
+
+describe("motion", () => {
+  /** Where a feed that is 500 pixels away is after 100, 200 and 300 ms, drawn so often a second. */
+  const drawn = (hz: number) => {
+    let [at, speed] = [500, 0];
+    const seen: number[] = [];
+    for (let i = 1; i <= 0.3 * hz; i++) {
+      ({ at, speed } = spring(at, speed, 1 / hz, 14));
+      if (i % (hz / 10) === 0) seen.push(at);
+    }
+    return seen;
+  };
+  it("is the same on every screen, however often it draws", () => {
+    const slow = drawn(60);
+    for (const hz of [30, 90, 120, 240]) drawn(hz).forEach((at, i) => expect(at).toBeCloseTo(slow[i]!, 6));
+  });
+  it("sets off gently and comes to rest without swinging", () => {
+    const { steps, duration, near } = way(0, 1, 0);
+    const by = steps.slice(1).map((at, i) => at - steps[i]!);
+    expect(steps[0]).toBe(0);
+    expect(steps.at(-1)).toBe(1);
+    expect(by.every((step) => step > 0)).toBe(true);
+    // On a screen 390 pixels wide, no step is a jump.
+    expect(by[0]! * 390).toBeLessThan(5);
+    expect(Math.max(...by) * 390).toBeLessThan(22);
+    expect(duration).toBeLessThan(600);
+    expect(near).toBeLessThan(duration * 0.7);
+  });
+  it("goes on at the speed of the finger that let go", () => {
+    const { steps } = way(0.6, 1, 4);
+    expect((steps[1]! - steps[0]!) * 120).toBeCloseTo(4, 0);
+  });
+  it("never leaves the way, whatever the finger did", () => {
+    for (const speed of [-14, -4, 0, 4, 14]) {
+      expect(Math.max(...way(0.5, 1, speed).steps)).toBeLessThanOrEqual(1);
+      expect(Math.min(...way(0.5, 0, speed).steps)).toBeGreaterThanOrEqual(0);
+    }
+    expect(way(1, 1, 0).steps).toEqual([1, 1]);
   });
 });

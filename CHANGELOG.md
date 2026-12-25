@@ -5,6 +5,9 @@ What changed in each version, newest first. The version an install runs is shown
 ## Not released yet
 
 - After Ramble has summed up what you said in the app, "My exact words" in the message box brings back what you really said, and "Summary" swaps it again.
+- Reading further up in a chat, the text no longer moves by a line when older messages come in above.
+- Screen readers can tell rows, columns, charts and pictures of a spreadsheet apart.
+- With very large text, the tiles behind the plus take two rows instead of running into the edge.
 
 ## 0.9.7
 

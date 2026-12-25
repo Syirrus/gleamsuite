@@ -256,18 +256,20 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   }, [count, view.fresh]);
 
   // The older ones come in above, while nothing moves.
-  const height = React.useRef<number | null>(null);
+  const before = React.useRef<{ el: HTMLElement; top: number } | null>(null);
   React.useEffect(() => {
     if (!from || busy) return;
     const t = setTimeout(() => {
-      height.current = box.current?.scrollHeight ?? null;
+      const el = newest.current;
+      before.current = el && { el, top: el.offsetTop };
       setFrom(Math.max(0, from - THEN));
     }, 250);
     return () => clearTimeout(t);
   }, [from, busy]);
   React.useLayoutEffect(() => {
-    if (height.current !== null && box.current) glide.current?.shift(box.current.scrollHeight - height.current);
-    height.current = null;
+    // By how far the newest one moved, not by how much there is: a line of its answer may have come in at the same time.
+    if (before.current?.el.isConnected) glide.current?.shift(before.current.el.offsetTop - before.current.top);
+    before.current = null;
   }, [from]);
 
   const kept = status?.research !== false;

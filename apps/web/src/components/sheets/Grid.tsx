@@ -589,26 +589,26 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, onRow
   const pinnedCols: React.ReactNode[] = [];
   for (let c = 0; c < metrics.frozenCols; c++) if (!hiddenCols.has(c)) pinnedCols.push(colHead(c));
   const rowHead = (r: number, key: string) => (
-    <div
-      key={key}
-      role="rowheader"
-      aria-rowindex={r + 1}
-      className="gs-head"
-      data-on={r >= range.r1 && r <= range.r2}
-      // A row number that follows hidden rows is marked, so the gap can be seen.
-      data-gap={r > 0 && store.isHidden(r - 1) ? true : undefined}
-      style={{ left: 0, top: metrics.rows.top(r), width: HEAD_W, height: metrics.rows.height(r) }}
-      onMouseDown={(e) => onRow(e, r)}
-    >
-      {metrics.rows.height(r) >= 12 && r + 1}
-      {onRowResize && (
-        <span
-          className="gs-resize-row"
-          title="Drag to change the height, double-click to fit the text"
-          onMouseDown={(e) => onRowResize(e, r)}
-          onDoubleClick={() => onRowFit(r)}
-        />
-      )}
+    <div key={key} role="row" aria-rowindex={r + 1} className="contents">
+      <div
+        role="rowheader"
+        className="gs-head"
+        data-on={r >= range.r1 && r <= range.r2}
+        // A row number that follows hidden rows is marked, so the gap can be seen.
+        data-gap={r > 0 && store.isHidden(r - 1) ? true : undefined}
+        style={{ left: 0, top: metrics.rows.top(r), width: HEAD_W, height: metrics.rows.height(r) }}
+        onMouseDown={(e) => onRow(e, r)}
+      >
+        {metrics.rows.height(r) >= 12 && r + 1}
+        {onRowResize && (
+          <span
+            className="gs-resize-row"
+            title="Drag to change the height, double-click to fit the text"
+            onMouseDown={(e) => onRowResize(e, r)}
+            onDoubleClick={() => onRowFit(r)}
+          />
+        )}
+      </div>
     </div>
   );
   const rows: React.ReactNode[] = [];
@@ -625,15 +625,17 @@ function Headers({ store, view, metrics, onColumn, onRow, onAll, onResize, onRow
       <div role="row" className="sticky top-0 z-30" style={{ height: HEAD_H, width: metrics.totalW + HEAD_W }}>
         {cols}
         <div className="sticky left-0 z-10" style={{ width: HEAD_W, height: HEAD_H }}>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Select all cells"
-            className="gs-head left-0 top-0"
-            style={{ width: HEAD_W, height: HEAD_H }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={onAll}
-          />
+          <div role="columnheader" className="contents">
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Select all cells"
+              className="gs-head left-0 top-0"
+              style={{ width: HEAD_W, height: HEAD_H }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onAll}
+            />
+          </div>
           {pinnedW > 0 && <div aria-hidden className="pointer-events-none absolute top-0 bg-border" style={{ left: HEAD_W + pinnedW, width: 2, height: HEAD_H }} />}
           {pinnedCols}
         </div>

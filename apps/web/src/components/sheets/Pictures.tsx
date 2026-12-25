@@ -4,6 +4,7 @@ import { Trash2 } from "lucide-react";
 import type { SheetPicture } from "@gleamsuite/core";
 import { IconButton } from "@gleamsuite/ui";
 import type { Box, SheetStore, Within } from "@gleamsuite/core/sheets";
+import { InGrid } from "./Charts";
 import { useFloating, useTopic } from "./store";
 
 const MIN_SIZE = 24;
@@ -106,7 +107,9 @@ export function PictureLayer({ store, within }: { store: SheetStore; within?: Wi
   return (
     <>
       {store.picturesOn().map((p) => (
-        <PictureCard key={p.id} store={store} picture={p} within={within} />
+        <InGrid key={p.id}>
+          <PictureCard store={store} picture={p} within={within} />
+        </InGrid>
       ))}
     </>
   );

@@ -19,7 +19,7 @@ export function FindBox({ value, onChange, placeholder, label, style }: { value:
             <X size={18} />
           </button>
         )}
-        {voice && (!value || spoken.state !== "off") && <SpeakButton spoken={spoken} label="Say what to search for" size={19} className={spoken.state === "on" ? "h-9" : "size-11 rounded-full"} />}
+        {voice && (!value || spoken.state !== "off") && <SpeakButton spoken={spoken} label="Say what to search for" size={19} className={spoken.state === "on" ? "h-9" : "size-[44px]! rounded-full"} />}
       </span>
       <SpokenMark spoken={spoken} />
     </label>

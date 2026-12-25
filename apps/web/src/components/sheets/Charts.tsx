@@ -352,13 +352,24 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
  * Charts of the active sheet, floating over the cells and scrolling with them. A frozen pane draws those that reach
  * into it as well, so they are not cut off by it.
  */
+/** What floats over the cells is a cell as well to a screen reader, which knows nothing else in a grid. */
+export const InGrid = ({ children }: { children: React.ReactNode }) => (
+  <div role="row" className="contents">
+    <div role="gridcell" className="contents">
+      {children}
+    </div>
+  </div>
+);
+
 export function ChartLayer({ store, within }: { store: SheetStore; within?: Within }) {
   useTopic(store, "charts");
   useTopic(store, "data");
   return (
     <>
       {store.sheetCharts.map((def) => (
-        <ChartCard key={def.id} store={store} def={def} within={within} />
+        <InGrid key={def.id}>
+          <ChartCard store={store} def={def} within={within} />
+        </InGrid>
       ))}
     </>
   );

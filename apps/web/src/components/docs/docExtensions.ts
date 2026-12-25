@@ -1,5 +1,5 @@
 import StarterKit from "@tiptap/starter-kit";
-import { Collaboration } from "@tiptap/extension-collaboration";
+import { Collaboration, type CollaborationOptions, type CollaborationStorage } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import { TableCell, TableHeader, TableKit } from "@tiptap/extension-table";
 import { Subscript } from "@tiptap/extension-subscript";
@@ -10,7 +10,8 @@ import { Highlight } from "@tiptap/extension-highlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Youtube } from "@tiptap/extension-youtube";
 import { Placeholder, Selection } from "@tiptap/extensions";
-import { Extension, type Extensions } from "@tiptap/react";
+import { Plugin } from "@tiptap/pm/state";
+import type { Extensions } from "@tiptap/react";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { DOC_FRAGMENT } from "@gleamsuite/core";
 import type { Collab } from "@/lib/collab";
@@ -46,17 +47,48 @@ const SafeYoutube = Youtube.extend({
 });
 
 /**
- * Saves a first change that empties the document. The sync plugin holds back an empty document until it has seen one
- * with text in it, so that opening a file writes nothing. A copy that was just opened has not shown it the text yet, and
- * it would take the emptied document for one that is still loading: blank here, and unchanged for everyone else.
- * The plugin is therefore shown the text right before it goes, and not on opening, when that could count as an edit.
+ * The link with the shared document, which only writes to it when the text here changes. The sync plugin writes on every
+ * update, a moved cursor included, and what the editor adds by itself, such as the empty line to type on below a table
+ * at the end, would then be saved by merely opening a file. That line is saved with the first change someone makes.
  */
-const SaveEmptied = Extension.create({
-  name: "saveEmptied",
+const DocCollaboration = Collaboration.extend<CollaborationOptions, CollaborationStorage & { emptying: boolean }>({
+  addStorage() {
+    return { isDisabled: false, ...this.parent?.(), emptying: false };
+  },
+  addProseMirrorPlugins() {
+    return (this.parent?.() ?? []).map((plugin) => {
+      const { view } = plugin.spec;
+      if (plugin.spec.key !== ySyncPluginKey || !view) return plugin;
+      return new Plugin({
+        ...plugin.spec,
+        view: (editorView) => {
+          const sync = view(editorView);
+          return {
+            ...sync,
+            update: (v, before) => {
+              if (this.storage.emptying || v.state.doc !== before.doc) sync.update?.(v, before);
+            },
+          };
+        },
+      });
+    });
+  },
+  /**
+   * The sync plugin holds back an empty document until it has seen one with text in it. A copy that was just opened has
+   * not shown it the text yet, so a first change that empties the document would be taken for one that is still loading:
+   * blank here, and unchanged for everyone else. The plugin is therefore shown the text right before it goes.
+   */
   dispatchTransaction({ transaction, next }) {
     const { view } = this.editor;
     const blank = transaction.docChanged && !transaction.getMeta(ySyncPluginKey) ? view.state.schema.topNodeType.createAndFill() : null;
-    if (blank && transaction.doc.eq(blank) && !transaction.before.eq(blank)) view.updateState(view.state);
+    if (blank && transaction.doc.eq(blank) && !transaction.before.eq(blank)) {
+      this.storage.emptying = true;
+      try {
+        view.updateState(view.state);
+      } finally {
+        this.storage.emptying = false;
+      }
+    }
     next(transaction);
   },
 });
@@ -97,8 +129,7 @@ export function docExtensions(collab: Collab, opts: { mode: { current: Suggestio
     Selection,
     CommentMark,
     createSuggestions(opts.mode),
-    Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
-    SaveEmptied,
+    DocCollaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
     // The whole user object is published: the header's presence list relies on its id.
     ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret, LetterFade, FocusMode, SpokenText.configure({ write: (editor, tr, from, to, text) => insertMatching(editor, tr, from, to, unwrapSingleParagraph(markdownToHtml(text))) })]),
   ];

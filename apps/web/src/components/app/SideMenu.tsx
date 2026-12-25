@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Folder, Search, Settings2, SquarePen, X } from "lucide-react";
+import { BookOpen, Folder, Settings2, SquarePen } from "lucide-react";
 import { dayHeading, type ChatInfo } from "@gleamsuite/core";
 import { api } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
 import { still } from "@/lib/motion";
+import { FindBox } from "./FindBox";
 import { HOME, nav } from "./nav";
 import { useApp } from "./context";
 
@@ -81,15 +82,7 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
   let day = "";
   return (
     <nav ref={ref} className="app-menu" data-on={on || undefined} aria-label="Menu">
-      <label className="app-find">
-        <Search size={20} strokeWidth={1.75} className="shrink-0" />
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search your chats and topics" enterKeyHint="search" />
-        {q && (
-          <button type="button" aria-label="Clear the search" className="-mr-2 grid size-11 shrink-0 place-items-center" onClick={() => setQ("")}>
-            <X size={18} />
-          </button>
-        )}
-      </label>
+      <FindBox value={q} onChange={setQ} placeholder="Search" label="Search your chats and topics" />
       <div className="app-scroll" style={{ paddingBottom: 16 }}>
         {!find && (
           <>

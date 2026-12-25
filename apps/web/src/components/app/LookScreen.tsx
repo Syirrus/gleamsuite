@@ -1,12 +1,14 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { TEXT_EFFECTS, THEME_FONTS, THEME_PRESETS, THEME_SIZES, cleanTheme, type TextEffect, type UserTheme } from "@gleamsuite/core";
+import { TEXT_EFFECTS, THEME_FONTS, THEME_PRESETS, THEME_SIZES, VOICE_SHAPES, cleanTheme, type TextEffect, type UserTheme } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { EFFECTS, SAMPLE } from "@/components/settings/AnswerEffectForm";
+import { SHAPES, VoiceSample } from "@/components/settings/VoiceSample";
 import { api, errorMessage } from "@/lib/api";
-import { useLessMotion, useTextEffect } from "@/lib/textEffect";
+import { useVoice } from "@/lib/dictation";
+import { useLessMotion, useTextEffect, useVoiceShape } from "@/lib/textEffect";
 import { showTheme, useTheme, type Theme } from "@/lib/theme";
 import { useApp } from "./context";
 import { ScreenBar } from "./parts";
@@ -35,6 +37,8 @@ export function LookScreen() {
   const [theme, setTheme] = React.useState<UserTheme>(user.theme ?? branding.theme ?? { preset: "default" });
   const [effect, setEffect] = useTextEffect();
   const [round, setRound] = React.useState(0);
+  const [shape, setShape] = useVoiceShape();
+  const { voice } = useVoice();
   const calm = useLessMotion();
   const [dark, setDark] = React.useState(false);
   React.useEffect(() => setDark(document.documentElement.classList.contains("dark")), [mode, theme]);
@@ -122,6 +126,21 @@ export function LookScreen() {
           <Sample key={`${effect}-${round}`} effect={effect} />
         </div>
         {calm && <p className="app-hint px-[22px] pt-3">This phone is set to show less motion, so answers simply appear.</p>}
+        {voice && (
+          <>
+            <h2 className="app-sec">Voice</h2>
+            <div className="app-seg" role="radiogroup" aria-label="How your voice looks while you speak">
+              {VOICE_SHAPES.map((s) => (
+                <button key={s} type="button" role="radio" aria-checked={shape === s} onClick={() => setShape(s)}>
+                  {SHAPES[s]}
+                </button>
+              ))}
+            </div>
+            <div className="app-try">
+              <VoiceSample shape={shape} />
+            </div>
+          </>
+        )}
       </div>
     </>
   );

@@ -25,6 +25,8 @@ class Take {
   /** How long a voice was heard in it, and when last. */
   voiced = 0;
   lastVoice = now();
+  /** When it was over. */
+  endedAt = 0;
   /** How much of it was sent to be read already. */
   readSize = 0;
   private parts: Blob[] = [];
@@ -97,14 +99,9 @@ export class LiveSpeech {
     private stream: MediaStream,
     private meter: Meter,
     private live: boolean,
-    private on: { words: (all: string, settled: number) => void; failed: (err: unknown) => void },
+    private on: { words: (all: string, settled: number, until: number) => void; failed: (err: unknown) => void },
   ) {
     this.take = new Take(stream);
-  }
-
-  /** Something was said that is not written down yet. */
-  get waiting(): boolean {
-    return this.ended.length > 0 || (!this.closed && this.take.voiced >= SPOKEN_MS);
   }
 
   private look(): void {
@@ -131,7 +128,10 @@ export class LiveSpeech {
     this.take = new Take(this.stream);
     if (keep) this.ended.push(done);
     this.early?.abort();
+    done.endedAt = now();
     void done.stop();
+    // A cough: no words will come for it.
+    if (!keep && !this.ended.length) this.on.words(this.settled, this.settled.length, done.endedAt);
   }
 
   /** Reads one piece at a time, finished sentences first, so words never come in the wrong order. */
@@ -153,8 +153,9 @@ export class LiveSpeech {
         const text = await read(sound).catch(() => new Promise((r) => setTimeout(r, 500)).then(() => read(sound)));
         this.settled = joinSpoken(this.settled, text);
         this.reading = this.shown = "";
-        this.on.words(this.settled, this.settled.length);
+        this.on.words(this.settled, this.settled.length, done.endedAt);
       } else {
+        const asked = now();
         const sound = await take.soFar();
         // The sentence ended meanwhile: it is read as a whole next.
         if (this.closed || take !== this.take) return;
@@ -166,7 +167,8 @@ export class LiveSpeech {
         this.shown = sureWords(this.reading, text, this.shown ? this.shown.split(" ").length : 0);
         this.reading = text;
         if (now() - began <= TOO_SLOW_MS) this.misses = 0;
-        if (this.shown) this.on.words(joinSpoken(this.settled, this.shown), this.settled.length);
+        // The words that are not sure yet leave their part of the voice for later.
+        if (this.shown) this.on.words(joinSpoken(this.settled, this.shown), this.settled.length, take.began + (asked - take.began) * Math.min(1, this.shown.length / Math.max(1, text.length)));
       }
     } catch (err) {
       if (done) this.on.failed(err);
@@ -187,6 +189,7 @@ export class LiveSpeech {
   async finish(): Promise<string> {
     clearInterval(this.timer);
     this.closed = true;
+    this.take.endedAt = now();
     if (this.take.voiced > 0) this.ended.push(this.take);
     this.early?.abort();
     void this.take.stop();

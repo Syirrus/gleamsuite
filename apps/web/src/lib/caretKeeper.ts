@@ -88,7 +88,8 @@ export abstract class CaretKeeper {
     try {
       const off = !smoothTyping() || !this.editable() || this.composing;
       let spot: CaretSpot | null | "none" = off ? null : "none";
-      if (!off && dom.ownerDocument.activeElement === dom && document.hasFocus()) {
+      // While someone speaks into it, the cursor is the microphone (lib/voiceInk.ts).
+      if (!off && !dom.hasAttribute("data-voiced") && dom.ownerDocument.activeElement === dom && document.hasFocus()) {
         try {
           spot = this.spot();
         } catch {

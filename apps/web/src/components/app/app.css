@@ -188,9 +188,10 @@
 .app-chips { transition: opacity 0.2s; }
 /* Someone who writes needs no suggestions. Their place stays, so that nothing moves under the fingers. */
 .app-dock[data-typing] > .app-chips { opacity: 0; pointer-events: none; }
-.app-box { padding: 6px; border: 1px solid var(--border); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); transition: border-color 0.2s; }
+.app-box { position: relative; padding: 6px; border: 1px solid var(--border); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); transition: border-color 0.2s; }
 .app-box:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-.app-box textarea { display: block; width: 100%; max-height: 156px; padding: 10px 14px 4px; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
+/* Always three lines high, so that nothing around it moves. More text scrolls inside. */
+.app-box textarea { display: block; width: 100%; height: calc(3lh + 14px); padding: 10px 14px 4px; overflow-y: auto; scrollbar-width: none; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
 /* The frame around it shows the focus. */
 .app-box textarea:focus-visible, .app-find input:focus-visible, .app-field:focus-visible { outline: none; }
 .app-box textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -203,13 +204,16 @@
 .app-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-file > i { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--accent); transition: width 0.2s; }
 .app-file button { display: grid; flex: none; place-items: center; width: 36px; height: 44px; color: var(--muted); }
-.app-send { position: relative; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); transition: transform 0.3s var(--ease), background 0.2s, color 0.2s; }
+.app-send { position: relative; flex: none; min-width: 44px; height: 44px; border-radius: 22px; background: var(--accent); color: var(--accent-fg); transition: transform 0.3s var(--ease), background 0.2s, color 0.2s; }
 .app-send:active { transform: scale(0.88); }
 .app-send:disabled { background: var(--surface-2); color: var(--muted); }
-/* The arrow turns into the square, on the same button. */
-.app-send > svg { position: absolute; inset: 0; margin: auto; transition: transform 0.24s var(--ease), opacity 0.16s; }
-.app-send > svg:last-child, .app-send[data-stop] > svg:first-child { opacity: 0; transform: scale(0.4); }
-.app-send[data-stop] > svg:last-child { opacity: 1; transform: none; }
+.app-send[data-kind="mic"] { background: transparent; color: var(--muted); }
+/* The arrow, the square and the microphone turn into one another, on the same button. */
+.app-send > svg { position: absolute; inset: 0; margin: auto; opacity: 0; transform: scale(0.4); transition: transform 0.24s var(--ease), opacity 0.16s; }
+.app-send[data-kind="send"] > svg:nth-of-type(1), .app-send[data-kind="stop"] > svg:nth-of-type(2), .app-send[data-kind="mic"] > svg:nth-of-type(3) { opacity: 1; transform: none; }
+.app-send > span { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; font-size: 0.9375rem; font-weight: 600; animation: app-in 0.2s both; }
+.app-send > span > i { width: 11px; height: 11px; border-radius: 2px; background: currentColor; }
+.app-say { width: 40px; height: 44px; color: var(--muted); }
 .app-down { position: absolute; top: -52px; left: 50%; display: grid; place-items: center; width: 44px; height: 44px; margin-left: -22px; border: 1px solid var(--border); border-radius: 50%; background: var(--surface); box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.35); opacity: 0; pointer-events: none; transform: translateY(10px) scale(0.9); transition: opacity 0.3s, transform 0.3s var(--ease); }
 .app-down[data-on] { opacity: 1; pointer-events: auto; transform: none; }
 .app-queue { display: grid; gap: 6px; margin: 0; padding: 0 4px 10px; list-style: none; }
@@ -223,7 +227,7 @@
 .app-veil[data-on] { opacity: 1; pointer-events: auto; }
 .app-menu { position: absolute; inset: 0 auto 0 0; z-index: 6; display: flex; flex-direction: column; width: min(85%, 24rem); border-radius: 0 30px 30px 0; background: var(--bg); transform: translateX(-102%); will-change: transform; }
 .app-menu[data-on] { transform: none; }
-.app-find { display: flex; align-items: center; gap: 10px; margin: calc(14px + var(--top)) 16px 10px; padding: 0 16px; border-radius: 23px; background: var(--surface-2); color: var(--muted); }
+.app-find { position: relative; display: flex; align-items: center; gap: 10px; margin: calc(14px + var(--top)) 16px 10px; padding: 0 16px; border-radius: 23px; background: var(--surface-2); color: var(--muted); }
 .app-find input { flex: 1; min-width: 0; height: 46px; border: 0; background: none; color: var(--text); font-size: max(16px, 1rem); outline: none; }
 .app-find input::-webkit-search-cancel-button { display: none; }
 .app-find:focus-within { box-shadow: 0 0 0 2px var(--accent); }

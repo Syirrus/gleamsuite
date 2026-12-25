@@ -130,6 +130,11 @@
   resize: none;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 }
+/* Room for the voice behind the words. */
+.gs-editor[data-voiced] {
+  width: var(--speak-w) !important;
+  min-height: var(--speak-h);
+}
 
 /* Paint format is armed: the next selection receives the copied formatting. */
 [data-painting] .gs-cells {

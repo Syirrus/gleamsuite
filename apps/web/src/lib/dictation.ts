@@ -1,10 +1,12 @@
 "use client";
 import * as React from "react";
+import { VOICE_SHAPES } from "@gleamsuite/core";
 import { choosePrefs, keptPrefs } from "./accountPrefs";
 import { runAI } from "./ai";
 import { api } from "./api";
 import { LiveSpeech } from "./liveSpeech";
 import { Writer, type SpeakTarget } from "./speakInto";
+import { VoiceInk } from "./voiceInk";
 
 /** "starting" lasts until the microphone really listens: the browser may first ask for permission. "busy" is after it, until the
     last words are written, and "summing" while Ramble's summary is being made. */
@@ -88,8 +90,8 @@ function listenTo(stream: MediaStream, context: AudioContext | null): Meter {
 interface Session {
   target: SpeakTarget | null;
   writer: Writer | null;
+  ink: VoiceInk | null;
   speech: LiveSpeech | null;
-  waiting: (() => boolean) | null;
   stream: MediaStream | null;
   context: AudioContext | null;
   meter: Meter;
@@ -103,6 +105,8 @@ interface Session {
 
 /** There is one microphone: speaking into one place ends speaking into another. */
 let endOther: (() => void) | null = null;
+/** The voice of the last time is still leaving its line. */
+let clear: (() => void) | null = null;
 
 export interface DictationOptions {
   /** Finds where the words go, or says why there is no such place. Called when the microphone is pressed. */
@@ -118,6 +122,10 @@ export interface DictationOptions {
 export function useDictation(options: DictationOptions) {
   const [state, setState] = React.useState<DictationState>("off");
   const [target, setTarget] = React.useState<SpeakTarget | null>(null);
+  /** The voice as it is drawn into the line. It is there a moment longer than the recording. */
+  const [ink, setInk] = React.useState<VoiceInk | null>(null);
+  /** How many recordings came to their end with words. */
+  const [done, setDone] = React.useState(0);
   const [ramble, setRambleState] = React.useState(false);
   const rambling = React.useRef(false);
   const session = React.useRef<Session | null>(null);
@@ -144,7 +152,18 @@ export function useDictation(options: DictationOptions) {
   const close = React.useCallback((s: Session) => {
     release(s);
     s.writer?.stop();
-    s.target?.end();
+    const { ink, target } = s;
+    s.ink = s.target = null;
+    const gone = () => {
+      if (clear === gone) clear = null;
+      ink?.destroy();
+      target?.end();
+      setInk((now) => (now === ink ? null : now));
+    };
+    if (ink && target?.alive()) {
+      clear = gone;
+      void ink.leave().then(gone);
+    } else gone();
     if (session.current !== s) return;
     session.current = null;
     setTarget(null);
@@ -156,6 +175,7 @@ export function useDictation(options: DictationOptions) {
     if (!s?.speech || !s.writer || !s.target || s.dropped) return;
     const { speech, writer, target } = s;
     s.speech = null;
+    s.ink?.hush();
     setState("busy");
     const heard = s.meter()?.heard;
     const all = speech.finish();
@@ -168,6 +188,10 @@ export function useDictation(options: DictationOptions) {
       if (!s.told) told.current.onProblem(heard === false ? "Nothing was heard in the recording" : "No words were heard in the recording");
       return close(s);
     }
+    // A search starts while its last words still rise.
+    if (target.kind === "text") told.current.onDone?.();
+    await s.ink?.settled();
+    if (s.dropped) return;
     if (rambling.current && target.kind !== "text" && target.alive()) {
       target.working(true);
       setState("summing");
@@ -176,14 +200,16 @@ export function useDictation(options: DictationOptions) {
         const short = (await runAI("speech.ramble", { instruction: said, meta: { place: target.kind } }, { signal: s.summing.signal })).trim();
         if (s.dropped) return;
         if (!short) throw new Error("The assistant sent nothing back");
-        if (target.alive()) writer.swap(short);
+        if (target.alive()) await writer.swap(short);
       } catch (err) {
         if (!s.dropped && !s.summing.signal.aborted) told.current.onProblem(`${err instanceof Error ? err.message : "The assistant did not answer"}. Your words are kept as you said them.`);
       }
       if (target.alive()) target.working(false);
     }
+    if (s.dropped) return;
+    setDone((n) => n + 1);
     close(s);
-    told.current.onDone?.();
+    if (target.kind !== "text") told.current.onDone?.();
   }, [close]);
 
   /** Does without the summary. */
@@ -207,7 +233,8 @@ export function useDictation(options: DictationOptions) {
   const start = React.useCallback(async () => {
     if (session.current) return;
     endOther?.();
-    const s: Session = { target: null, writer: null, speech: null, waiting: null, stream: null, context: null, meter: () => null, forgotten: undefined, dropped: false, summing: null, told: false };
+    clear?.();
+    const s: Session = { target: null, writer: null, ink: null, speech: null, stream: null, context: null, meter: () => null, forgotten: undefined, dropped: false, summing: null, told: false };
     session.current = s;
     endOther = () => (s.speech ? void finish() : s === session.current && s.stream === null && cancel());
     const problem = (message: string) => {
@@ -234,24 +261,28 @@ export function useDictation(options: DictationOptions) {
       s.stream = stream;
       if (s.dropped) return release(s);
       s.meter = listenTo(stream, s.context);
-      const writer = (s.writer = new Writer(found, (words) => problem(`The place you spoke into is gone. This was left over: “${words}”`)));
       const kept = setup.ramble && found.kind !== "text" && !!keptPrefs().ramble;
-      rambling.current = writer.stay = kept;
+      rambling.current = kept;
+      // In a document the microphone stands in the text. In a cell or on a slide there is no room for it: it is in a bar below.
+      const seat = found.kind !== "cell" && found.kind !== "slide";
+      const ink = (s.ink = new VoiceInk(found.paper(), { meter: () => s.meter(), shape: keptPrefs().voice ?? VOICE_SHAPES[0], twist: () => rambling.current, seat }));
+      const writer = (s.writer = new Writer(found, ink, (words) => problem(`The place you spoke into is gone. This was left over: “${words}”`)));
+      writer.stay = kept;
       setRambleState(kept);
       const speech = (s.speech = new LiveSpeech(stream, s.meter, setup.live, {
-        words: (all, settled) => !s.dropped && writer.say(all, settled),
+        words: (all, settled, until) => !s.dropped && writer.say(all, settled, until),
         failed: (err) => {
           if (s.dropped || s.told) return;
           problem(err instanceof Error ? err.message : "Voice input failed");
           void finish();
         },
       }));
-      s.waiting = () => speech.waiting;
       s.forgotten = setInterval(() => {
         if (!found.alive() || performance.now() - speech.heardAt > FORGOTTEN_MS) void finish();
       }, 400);
       stream.getAudioTracks()[0]?.addEventListener("ended", () => void finish());
       setTarget(found);
+      setInk(ink);
       setState("on");
     } catch (err) {
       if (!s.dropped) problem(micProblem(err));
@@ -259,8 +290,5 @@ export function useDictation(options: DictationOptions) {
     }
   }, [finish, cancel, close]);
 
-  const meter = React.useCallback<Meter>(() => session.current?.meter() ?? null, []);
-  /** Whether words were spoken that are not written yet. */
-  const waiting = React.useCallback(() => session.current?.waiting?.() ?? false, []);
-  return { state, target, start, finish, cancel, meter, waiting, ramble, setRamble, keepWords };
+  return { state, target, ink, done, start, finish, cancel, ramble, setRamble, keepWords };
 }

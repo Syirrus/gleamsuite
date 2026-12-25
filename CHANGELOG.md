@@ -2,6 +2,18 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- Speaking looks new, wherever there is a microphone. A line of light runs round the box while it listens. Your voice is written into the line as a wave, and the words rise out of it as they are understood. In a document, the cursor opens into the microphone.
+- With Ramble on, a second light runs the other way and a second strand twists through the wave. When you finish, your words melt back into a wave and the clean text rises out of it.
+- Waves or bars: choose how your voice looks under Settings → Appearance → Voice, or in the app's Appearance. The choice belongs to your account.
+- The Ramble button slides out of the microphone when you press it, and is gone again when you finish.
+- Microphone and Ramble in the app on your phone, in the message box and the search boxes. They show when your install has a speech service. The keyboard stays away while you speak.
+- The assistant's boxes and the app's message box keep their size: always three lines, and longer text scrolls inside.
+- If a notification could not be delivered, the app's Settings → Notifications now says why.
+
+This version adds a column to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
+
 ## 0.9.4
 
 - Notifications from the app on your phone, also when it is closed: when an answer is ready, a change needs your OK, the assistant has a question, or a task could not finish. There is nothing to set up and no account to make. They do not say what it is about, unless you switch on "Show what it is about" for that phone. They stay away while you are looking at GleamSuite on any device. The app offers them during a longer answer, and you find them in its Settings → Notifications. On an iPhone, the app must be on the home screen.

@@ -1,9 +1,10 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Camera, Check, Folder, Globe, Image as ImageIcon, Paperclip, Search } from "lucide-react";
+import { BookOpen, Camera, Check, Folder, Globe, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { api } from "@/lib/api";
+import { FindBox } from "./FindBox";
 import { PHONE_FOLDER, type Attach } from "./attach";
 import { Sheet } from "./Sheet";
 
@@ -45,10 +46,7 @@ function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
   return (
     <>
       <h2>Add from Drive</h2>
-      <label className="app-find" style={{ margin: "0 0 8px" }}>
-        <Search size={20} strokeWidth={1.75} className="shrink-0" />
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your files" aria-label="Search your files" enterKeyHint="search" />
-      </label>
+      <FindBox value={q} onChange={setQ} placeholder="Search your files" label="Search your files" style={{ margin: "0 0 8px" }} />
       <div style={{ minHeight: "42dvh" }}>
         {files?.map((f) => {
           const on = attach.list.some((a) => a.id === f.id);

@@ -2,6 +2,10 @@
 export const TEXT_EFFECTS = ["soft", "slot", "fire", "rain", "assemble", "ember", "ripple", "scramble", "glitch"] as const;
 export type TextEffect = (typeof TEXT_EFFECTS)[number];
 
+/** How a voice is drawn while someone speaks. The first is what people get who never chose. */
+export const VOICE_SHAPES = ["waves", "bars"] as const;
+export type VoiceShape = (typeof VOICE_SHAPES)[number];
+
 /** Scripts whose letters stand on their own. In the others, such as Arabic or Hindi, letters join up and moving one alone would break the word. */
 const SEPARATE =
   /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Common}\p{Script=Inherited}]+$/u;

@@ -203,7 +203,8 @@ GleamSuite can be an app on an iPhone or Android phone: chats with the assistant
 - **Lost the phone?** Sign it out from any other device, under Settings > Signing in.
 - **Sign in without typing your password on the phone.** Settings > Phone app on your computer makes a code that works once: scan it, then agree on the computer.
 - **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection.
-- Not there yet: dictation, and editing made for a small screen. Files open in the web version until then.
+- **Speak instead of typing**, with [Ramble](#dictation) too, when a speech service is connected.
+- Not there yet: editing made for a small screen. Files open in the web version until then.
 
 Face ID and other passkeys belong to one address. `PUBLIC_WEB_URL` must be exactly the `https://` address you open, with a name and not an IP address. If it is not, the app says so, and the lock opens with your password instead. Changing the name later means making new passkeys.
 
@@ -238,7 +239,7 @@ docker compose --profile convert up -d --build
 
 ### Dictation
 
-With a speech service connected, a microphone appears in Docs, Slides and Sheets, in the assistant's boxes and in Drive's search. Click it and speak: the words are written at the cursor as you talk, and a small microphone below the cursor moves with your voice. Click it again to finish. **Ramble**, next to it, has the assistant sum up what you said once you finish; one Undo brings back your exact words.
+With a speech service connected, a microphone appears in Docs, Slides and Sheets, in the assistant's boxes, in Drive's search and in the app on your phone. Click it and speak: a light runs round the box, your voice is written into the line as a wave, and the words rise out of it as they are understood. Click it again to finish. **Ramble** slides out of the microphone while it is on. It has the assistant sum up what you said once you finish; on a computer, one Undo brings back your exact words. Under **Settings → Appearance → Voice** you choose between waves and bars.
 
 The optional speech service (its own container, about 470 MB) does this on your own machine with [Whisper](https://github.com/ggml-org/whisper.cpp), in about a hundred languages, which it recognises by itself. Nothing that is said leaves the machine, and recordings are not kept. One service is enough for everyone who uses the install; nobody has to install anything on their own computer or phone. It is off by default. To switch it on, add `STT_BASE_URL=http://speech:8080` to `.env` and run:
 

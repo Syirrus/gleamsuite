@@ -652,11 +652,12 @@ describe("a chat in the app", () => {
     }
   });
 
-  it("keeps how answers come in and Ramble with the account", async () => {
+  it("keeps how answers come in, how a voice is drawn, and Ramble with the account", async () => {
     expect((await req("GET", "/auth/me")).json.user.prefs).toEqual({});
     await req("PATCH", "/auth/me", { prefs: { effect: "rain" } });
     expect((await req("PATCH", "/auth/me", { prefs: { ramble: true } })).json.user.prefs).toEqual({ effect: "rain", ramble: true });
-    expect((await req("PATCH", "/auth/me", { prefs: { effect: "confetti" } })).status).toBe(400);
+    expect((await req("PATCH", "/auth/me", { prefs: { voice: "bars" } })).json.user.prefs).toEqual({ effect: "rain", ramble: true, voice: "bars" });
+    for (const prefs of [{ effect: "confetti" }, { voice: "sparks" }]) expect((await req("PATCH", "/auth/me", { prefs })).status).toBe(400);
   });
 });
 

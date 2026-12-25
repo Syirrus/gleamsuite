@@ -1,10 +1,12 @@
 "use client";
 import * as React from "react";
 import { RotateCcw } from "lucide-react";
-import { TEXT_EFFECTS, type TextEffect } from "@gleamsuite/core";
+import { TEXT_EFFECTS, VOICE_SHAPES, type TextEffect } from "@gleamsuite/core";
 import { Button, cn } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
-import { useLessMotion, useTextEffect } from "@/lib/textEffect";
+import { useVoice } from "@/lib/dictation";
+import { useLessMotion, useTextEffect, useVoiceShape } from "@/lib/textEffect";
+import { SHAPES, VoiceSample } from "./VoiceSample";
 
 export const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
   soft: { name: "Soft", about: "Words fade in gently. This is the standard effect." },
@@ -33,6 +35,40 @@ function Sample({ effect }: { effect: TextEffect }) {
   return <StreamedMarkdown lively effect={effect} text={SAMPLE} streaming={writing} className="gs-answer text-sm leading-6 text-text" />;
 }
 
+// A label holds its hidden radio button: on its own that would land outside the scrolling area, and the browser would move the whole page to reach it.
+const choice = (on: boolean) =>
+  cn(
+    "relative cursor-pointer rounded-full border px-3 py-1.5 text-sm transition-colors has-focus-visible:ring-2 has-focus-visible:ring-accent",
+    on ? "border-accent bg-accent/10 text-text" : "border-border text-muted hover:bg-surface-2 hover:text-text",
+  );
+
+/** How the person's voice is drawn into the line. Only where this workspace can listen at all. */
+export function VoiceShapeForm() {
+  const [shape, setShape] = useVoiceShape();
+  if (!useVoice().voice) return null;
+  return (
+    <section className="space-y-4 border-t border-border pt-8" aria-labelledby="voice-shape-heading">
+      <div className="space-y-1">
+        <h2 id="voice-shape-heading" className="text-sm font-medium">
+          Voice
+        </h2>
+        <p className="text-sm text-muted">How your voice looks in the text while you speak, until its words are there.</p>
+      </div>
+      <div role="radiogroup" aria-labelledby="voice-shape-heading" className="flex max-w-xl flex-wrap gap-2">
+        {VOICE_SHAPES.map((s) => (
+          <label key={s} className={choice(s === shape)}>
+            <input type="radio" name="voice-shape" value={s} checked={s === shape} onChange={() => setShape(s)} className="sr-only" />
+            {SHAPES[s]}
+          </label>
+        ))}
+      </div>
+      <div className="max-w-xl rounded-xl border border-border bg-surface p-4">
+        <VoiceSample shape={shape} />
+      </div>
+    </section>
+  );
+}
+
 /** How the assistant's answers come in. Takes effect at once, so there is nothing to save. */
 export function AnswerEffectForm() {
   const [effect, setEffect] = useTextEffect();
@@ -48,14 +84,7 @@ export function AnswerEffectForm() {
       </div>
       <div role="radiogroup" aria-labelledby="answer-effect-heading" className="flex max-w-xl flex-wrap gap-2">
         {TEXT_EFFECTS.map((e) => (
-          <label
-            key={e}
-            className={cn(
-              // Holds the hidden radio button: on its own it would land outside the scrolling area, and the browser would move the whole page to reach it.
-              "relative cursor-pointer rounded-full border px-3 py-1.5 text-sm transition-colors has-focus-visible:ring-2 has-focus-visible:ring-accent",
-              e === effect ? "border-accent bg-accent/10 text-text" : "border-border text-muted hover:bg-surface-2 hover:text-text",
-            )}
-          >
+          <label key={e} className={choice(e === effect)}>
             <input
               type="radio"
               name="answer-effect"

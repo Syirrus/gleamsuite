@@ -1,6 +1,9 @@
 "use client";
 import * as React from "react";
-import { ArrowUp, FileText, Image as ImageIcon, Plus, Square, X } from "lucide-react";
+import { ArrowUp, FileText, Image as ImageIcon, Mic, Plus, Square, X } from "lucide-react";
+import { cn } from "@gleamsuite/ui";
+import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import { useVoice } from "@/lib/dictation";
 import type { Attach } from "./attach";
 
 /** With a real keyboard Enter sends; on glass it starts a new line, and the button sends. */
@@ -32,17 +35,18 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     setText(next);
   };
   React.useLayoutEffect(() => {
-    const el = box.current!;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-    el.closest(".app-dock")?.toggleAttribute("data-typing", !!text);
+    box.current!.closest(".app-dock")?.toggleAttribute("data-typing", !!text);
   }, [text]);
+  const { voice } = useVoice();
+  /** Spoken words land in the box first, so they can be checked before anything is sent. */
+  const spoken = useSpokenField(box);
+  const speaking = spoken.state !== "off";
   React.useImperativeHandle(fill, () => (more: string) => {
     const now = draft.get();
     change(now.trim() ? `${more}\n\n${now}` : more);
     box.current?.focus();
   });
-  const ready = !!text.trim() && !disabled && !attach?.uploading;
+  const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking;
   const send = () => {
     if (!ready) return;
     onSend(text.trim());
@@ -52,13 +56,20 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     if (!hasKeyboard()) box.current?.blur();
   };
   const sentAt = React.useRef(0);
-  const stops = busy && !text.trim();
+  const stops = busy && !text.trim() && !speaking;
+  const listens = spoken.state === "on";
+  // An empty box has nothing to send, so the button takes speech.
+  const kind = listens ? "listening" : stops ? "stop" : voice && !text.trim() && !disabled ? "mic" : "send";
+  const NAMES = { listening: "Stop recording", stop: "Stop", mic: spoken.state === "starting" ? "Waiting for the microphone" : "Speak", send: busy ? "Send after this" : "Send" };
   return (
     <form
       className="app-box"
+      {...spoken.boxProps}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!stops) send();
+        if (kind === "listening") void spoken.finish();
+        else if (kind === "mic") void spoken.start();
+        else if (!stops) send();
         // A second tap that belongs to the first does not stop what was just sent.
         else if (performance.now() - sentAt.current > DOUBLE_TAP_MS) onStop?.();
       }}
@@ -79,18 +90,20 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       )}
       <textarea
         ref={box}
-        rows={1}
+        className="gs-three"
         value={text}
         placeholder={placeholder}
         aria-label={placeholder}
         enterKeyHint={onPlus ? "enter" : "send"}
         onChange={(e) => change(e.target.value)}
+        onScroll={(e) => e.currentTarget.toggleAttribute("data-more", e.currentTarget.scrollTop > 1)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || (onPlus && !hasKeyboard())) return;
           e.preventDefault();
           send();
         }}
       />
+      <SpokenMark spoken={spoken} />
       <div className="app-box-row">
         {onPlus && (
           <button type="button" className="app-ic" style={{ width: 44, height: 44 }} aria-label="Add files and options" onClick={onPlus}>
@@ -104,14 +117,28 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
             </button>
           ))}
         </span>
-        {/* Pressing it keeps the keyboard up until the words are gone: it would move away from under the finger. */}
-        <button
-          type="submit" className="app-send" data-stop={stops || undefined} aria-label={stops ? "Stop" : busy ? "Send after this" : "Send"} disabled={!ready && !stops}
-          onPointerDown={(e) => e.preventDefault()}
-        >
-          <ArrowUp size={21} strokeWidth={2.2} />
-          <Square size={16} fill="currentColor" />
-        </button>
+        <SpeakSlot spoken={spoken}>
+          {voice && !speaking && kind !== "mic" && !disabled && (
+            <button type="button" className="app-ic app-say" aria-label="Speak" onPointerDown={(e) => e.preventDefault()} onClick={spoken.start}>
+              <Mic size={21} strokeWidth={1.9} />
+            </button>
+          )}
+          {/* Pressing it keeps the keyboard up until the words are gone: it would move away from under the finger. */}
+          <button
+            type="submit" className={cn("app-send", spoken.state === "starting" && "gs-pulse")} data-kind={kind} aria-label={NAMES[kind]}
+            disabled={kind === "send" ? !ready : kind === "mic" && speaking}
+            onPointerDown={(e) => e.preventDefault()}
+          >
+            <ArrowUp size={21} strokeWidth={2.2} />
+            <Square size={16} fill="currentColor" />
+            <Mic size={22} strokeWidth={1.9} />
+            {listens && (
+              <span>
+                <i /> <Elapsed />
+              </span>
+            )}
+          </button>
+        </SpeakSlot>
       </div>
     </form>
   );

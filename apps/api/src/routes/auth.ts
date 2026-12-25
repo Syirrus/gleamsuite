@@ -1,4 +1,4 @@
-import { TEXT_EFFECTS, WALLPAPER_PHOTO_NAME, cleanTheme, cleanWallpaper } from "@gleamsuite/core";
+import { TEXT_EFFECTS, VOICE_SHAPES, WALLPAPER_PHOTO_NAME, cleanTheme, cleanWallpaper } from "@gleamsuite/core";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../config";
@@ -154,7 +154,7 @@ export async function authRoutes(app: FastifyInstance) {
         theme: z.record(z.string(), z.unknown()).nullable().optional(),
         notifyComments: z.boolean().optional(),
         /** Only what is named changes. */
-        prefs: z.object({ effect: z.enum(TEXT_EFFECTS).optional(), ramble: z.boolean().optional(), mailTasks: z.boolean().optional() }).optional(),
+        prefs: z.object({ effect: z.enum(TEXT_EFFECTS).optional(), voice: z.enum(VOICE_SHAPES).optional(), ramble: z.boolean().optional(), mailTasks: z.boolean().optional() }).optional(),
         /** Wallpaper choices; the stored picture itself only changes through its own upload. */
         wallpaper: z
           .object({

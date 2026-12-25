@@ -103,7 +103,7 @@ The glass starts below the clock. The app keeps the status bar style `default`, 
 
 - Colours come from `themeCss()` in `packages/core/src/theme.ts`, including own colours, custom accents, and a look the admin has locked.
 - The nine text effects are the existing ones (`StreamedMarkdown.tsx`, `letterEffects.ts`).
-- **Text effect and the Ramble switch move to the account.** Today both are kept per browser, so the phone would not know them. The first time a signed-in browser has a choice and the account has none, the browser's choice is saved to the account.
+- **Text effect, the Ramble switch and the look of the voice belong to the account.** The first time a signed-in browser has a choice and the account has none, the browser's choice is saved to the account.
 
 ## The assistant on the server
 
@@ -287,6 +287,18 @@ Talk the way you think. The assistant turns it into a clear request, which you c
 - **Recording stops when you leave the app.** Phones do not let a web app record in the background. So speech is sent in short pieces as you talk, and what was said so far is still there when you come back.
 - A call or another app taking the microphone ends the recording in the same careful way.
 
+### What speaking looks like
+
+The same on the web and on the phone, in every place with a microphone.
+
+- **The microphone takes the arrow's place while the message box is empty.** Ramble slides out of it when it is pressed, so the line itself is left to the voice.
+- **A line of light runs round the box.** With Ramble a second one, in a second colour, runs the other way. Both are moved by `transform` alone (`VoiceLight.tsx`).
+- **The voice is written into the line, and the words rise out of it.** `apps/web/src/lib/voiceInk.ts` draws both on one canvas over the text. Layout is read only when the line has changed, never for a picture alone. On a phone slowed down four times, a picture takes about 2 ms of script, and 7 ms at most; a 120 Hz screen allows 8.3 ms.
+- **The drawing is never part of the text.** Nothing of it is saved, and others in the same document see only the words.
+- **Waves or bars** is a choice in Appearance, kept with the account.
+- **Boxes do not grow.** They are three lines high, and longer text scrolls inside with a soft upper edge.
+- With reduced motion, words appear at once and the wave stands still.
+
 ## Installing it
 
 | | How |
@@ -377,7 +389,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time. **Built, and tested in Chromium** with a software Face ID. Still to do: a real iPhone and Android phone |
 | **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |
 | **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |
-| **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request |
+| **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request. **Built ahead of stages 5 and 6, and tested in Chromium at phone size** with an artificial voice. Still to do: a way back to your exact words in the app, and the app switch on a real iPhone and Android phone |
 | **8. Polish and release** | Every state of every screen, accessibility, speed, a security review, README and website | See below |
 
 Until stage 5 is done, work that Drive hands to a file runs as today: in the open app, and paused when it closes. The app says so. It is therefore a **preview, behind an admin switch**, until stage 8.

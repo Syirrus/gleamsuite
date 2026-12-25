@@ -1,14 +1,15 @@
 "use client";
 import * as React from "react";
-import { TEXT_EFFECTS, type TextEffect, type UserPrefs } from "@gleamsuite/core";
+import { TEXT_EFFECTS, VOICE_SHAPES, type TextEffect, type UserPrefs, type VoiceShape } from "@gleamsuite/core";
 import { api } from "./api";
 
 /*
- * Choices that belong to the person and follow them to every device: how answers come in, and whether what they say is
- * tidied up. The browser keeps a copy, so the choice is there before the account is known and for visitors without one.
+ * Choices that belong to the person and follow them to every device: how answers come in, how their voice is drawn, and
+ * whether what they say is tidied up. The browser keeps a copy, so the choice is there before the account is known and for visitors without one.
  */
 
 const EFFECT = "gleamsuite.text-effect";
+const VOICE = "gleamsuite.voice-shape";
 const RAMBLE = "gleamsuite.ramble";
 /** Whose choices the copy holds: on a shared computer the next person does not take them over. */
 const WHOSE = "gleamsuite.prefs-of";
@@ -33,12 +34,14 @@ const put = (key: string, value: string | null) => {
 /** What this browser has, without what was never chosen. */
 export function keptPrefs(): UserPrefs {
   const effect = get(EFFECT) as TextEffect | null;
+  const voice = get(VOICE) as VoiceShape | null;
   const ramble = get(RAMBLE);
-  return { ...(effect && TEXT_EFFECTS.includes(effect) ? { effect } : {}), ...(ramble ? { ramble: ramble === "on" } : {}) };
+  return { ...(effect && TEXT_EFFECTS.includes(effect) ? { effect } : {}), ...(voice && VOICE_SHAPES.includes(voice) ? { voice } : {}), ...(ramble ? { ramble: ramble === "on" } : {}) };
 }
 
 function copy(prefs: UserPrefs) {
   if (prefs.effect !== undefined) put(EFFECT, prefs.effect);
+  if (prefs.voice !== undefined) put(VOICE, prefs.voice);
   if (prefs.ramble !== undefined) put(RAMBLE, prefs.ramble ? "on" : "off");
   window.dispatchEvent(new Event(EVENT));
 }
@@ -70,10 +73,10 @@ export function AccountPrefs({ id, prefs }: { id: string; prefs: UserPrefs }) {
   React.useEffect(() => {
     signedIn = true;
     const whose = get(WHOSE);
-    if (whose && whose !== id) for (const key of [EFFECT, RAMBLE]) put(key, null);
+    if (whose && whose !== id) for (const key of [EFFECT, VOICE, RAMBLE]) put(key, null);
     put(WHOSE, id);
     const here = keptPrefs();
-    const only: UserPrefs = { ...(prefs.effect === undefined && here.effect ? { effect: here.effect } : {}), ...(prefs.ramble === undefined && here.ramble !== undefined ? { ramble: here.ramble } : {}) };
+    const only = Object.fromEntries(Object.entries(here).filter(([name]) => prefs[name as keyof UserPrefs] === undefined)) as UserPrefs;
     copy(prefs);
     if (Object.keys(only).length) tell(only);
     return () => {

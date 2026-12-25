@@ -988,15 +988,21 @@ function CellEditor({ store, left, top, minWidth, minHeight, still }: { store: S
     const grid = el?.closest<HTMLElement>("[role=grid]");
     if (!el || !grid) return;
     const room = (still ? 0 : grid.scrollLeft) + grid.clientWidth - HEAD_W - left - 4;
-    el.style.width = `${wraps ? minWidth : Math.max(minWidth, Math.min(room, longest * 7.6 + 18))}px`;
-    el.style.height = "0";
+    const width = wraps ? minWidth : Math.max(minWidth, Math.min(room, longest * 7.6 + 18));
+    el.style.width = `${width}px`;
+    // Someone who speaks into it gets a little more room behind the words (sheets.css).
+    el.style.setProperty("--speak-w", `${wraps ? minWidth : Math.max(width, Math.min(room, width + 110))}px`);
+    // The text alone counts here, not the room for a voice.
+    el.style.minHeight = el.style.height = "0";
     el.style.height = `${Math.max(minHeight, el.scrollHeight + 4)}px`;
+    el.style.minHeight = "";
   }, [editing.text, longest, wraps, left, minWidth, minHeight, still]);
 
   return (
     <textarea
       ref={ref}
       data-nogrid
+      data-wraps={wraps || undefined}
       rows={1}
       aria-label="Cell editor"
       className="gs-editor"

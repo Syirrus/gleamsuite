@@ -125,7 +125,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
               name="q"
               type="search"
               defaultValue={params.get("q") ?? ""}
-              placeholder={spoken.state === "on" ? "Listening…" : "Search file names and contents"}
+              placeholder="Search file names and contents"
               aria-label="Search files"
               className="h-10 w-full rounded-lg border border-transparent text-ellipsis bg-surface-2 pl-9 text-sm placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
               style={{ paddingRight: !voice ? 12 : spoken.state === "on" ? 76 : 44 }}

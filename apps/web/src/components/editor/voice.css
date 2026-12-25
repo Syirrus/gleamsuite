@@ -1,0 +1,161 @@
+/* Speaking into a text. The voice itself and its letters are drawn by lib/voiceInk.ts, the light by VoiceLight.tsx.
+   What moves here moves by transform and opacity alone, so the browser needs no new layout for a picture. */
+:root { --second: var(--accent); }
+@supports (color: oklch(from red l c h)) {
+  :root { --second: oklch(from var(--accent) l calc(c + 0.03) calc(h + 75)); }
+}
+.gs-voice-colour { color: var(--accent); background-color: var(--second); }
+
+/* ---------------- over the text ---------------- */
+
+.gs-voice { position: absolute; z-index: 5; pointer-events: none; }
+/* In an editor it only marks the corner that everything is counted from, and its width says how far the page is zoomed. */
+.gs-voice-page { top: 0; left: 0; width: 100px; height: 0; }
+.gs-voice-window { position: absolute; inset: 0; overflow: hidden; }
+.gs-voice-copy { position: absolute; top: 0; left: 0; will-change: transform; }
+.gs-voice-drawing { position: absolute; top: 0; left: 0; max-width: none; pointer-events: none; }
+/* Text that scrolls inside a box fades out at its upper edge. */
+.gs-voice-window[data-more], .gs-three[data-more] {
+  -webkit-mask-image: linear-gradient(transparent, #000 12px);
+  mask-image: linear-gradient(transparent, #000 12px);
+}
+/* While someone speaks into a field its text is shown by the copy over it, which has room for the voice. */
+[data-voiced]:is(input, textarea) { -webkit-text-fill-color: transparent !important; }
+[data-voiced]:is(input, textarea)::placeholder { opacity: 0 !important; }
+[data-voiced] { caret-color: transparent !important; }
+.gs-voice-fresh { -webkit-text-fill-color: transparent; }
+[data-speaking] > .is-editor-empty::before { content: none !important; }
+
+/* The room in the line: one piece for each stretch of voice, which break into lines like words, and a seat for the microphone. */
+.gs-voice-tail { user-select: none; }
+.gs-voice-tail[data-apart] { margin-left: 0.28em; }
+.gs-voice-tail[data-before] { margin-right: 0.28em; }
+.gs-voice-end { white-space: nowrap; }
+/* Lower than the letters, so that it never makes the line higher. */
+.gs-voice-room { display: inline-block; height: 0.5em; }
+.gs-voice-tail > .gs-voice-room { margin-right: 0.28em; }
+.gs-voice-room[hidden] { display: none; }
+
+/* ---------------- the microphone ---------------- */
+
+.gs-voice-mark { position: absolute; top: 0; left: 0; z-index: 6; margin-top: -13px; will-change: transform; transform-origin: 0 50%; }
+.gs-voice-mark[data-on] { pointer-events: auto; }
+.gs-beat { position: relative; display: block; flex: none; width: 26px; height: 26px; border-radius: 50%; color: var(--accent-fg); cursor: pointer; }
+/* A finger gets more than the eye sees. */
+.gs-beat::after { content: ""; position: absolute; inset: -9px; }
+.gs-beat:disabled { cursor: default; }
+.gs-beat b { position: absolute; inset: 0; border-radius: 50%; background: var(--accent); opacity: 0; will-change: transform, opacity; }
+.gs-beat em { position: relative; display: grid; place-items: center; width: 100%; height: 100%; border-radius: inherit; background: var(--accent); transition: border-radius 0.3s; }
+.gs-beat svg { grid-area: 1 / 1; transition: opacity 0.25s, transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.gs-beat svg + svg, [data-sum] > .gs-beat svg:first-child, [data-sum] > div > .gs-beat svg:first-child { opacity: 0; transform: scale(0.3); }
+[data-sum] > .gs-beat svg + svg, [data-sum] > div > .gs-beat svg + svg { opacity: 1; transform: none; animation: gs-summing-star 1.7s ease-in-out infinite; }
+[data-busy] .gs-beat em { animation: gs-voice-wait 1.7s ease-in-out infinite; }
+/* The cursor is a thin line, which opens into the microphone and closes again. */
+.gs-voice-mark > .gs-beat { transform-origin: 0 50%; transition: transform 0.46s cubic-bezier(0.3, 1.35, 0.6, 1), opacity 0.15s; }
+.gs-voice-mark:not([data-on]) > .gs-beat { transform: scale(0.08, 0.74); }
+.gs-voice-mark:not([data-on]) > .gs-beat em { border-radius: 2px; }
+.gs-voice-mark:not([data-on]) > .gs-beat svg { opacity: 0; }
+.gs-voice-lit {
+  height: 32px; margin: -16px 0 0 -3px; padding: 2px; border: 1px solid transparent; border-radius: 16px;
+  transition: background-color 0.3s, border-color 0.3s, box-shadow 0.3s;
+}
+.gs-voice-lit[data-on] { border-color: var(--border); background: var(--surface); box-shadow: 0 3px 12px -4px rgb(0 0 0 / 0.3); }
+.gs-voice-lit:not([data-on]) > .gs-ring { opacity: 0; transition: opacity 0.12s; }
+
+/* ---------------- the light ---------------- */
+
+/* A soft spot travels along the edge, and the ring lets only the edge of it through. */
+.gs-ring {
+  position: absolute; inset: -1px; z-index: 3; overflow: hidden; padding: 2px; border-radius: inherit; pointer-events: none;
+  opacity: 0; transition: opacity 0.4s;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+@starting-style { .gs-ring[data-on] { opacity: 0; } }
+.gs-ring[data-on], .gs-ring[data-done] { opacity: 1; }
+.gs-ring::before, .gs-ring::after { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0.28; }
+.gs-ring::after { opacity: 0; }
+.gs-ring[data-done] { animation: gs-ring-out 0.8s ease-out both; }
+.gs-ring[data-done]::after { animation: gs-ring-flash 0.8s ease-out; }
+@keyframes gs-ring-out { 0%, 40% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes gs-ring-flash { 0% { opacity: 0; } 18% { opacity: 1; } 100% { opacity: 0; } }
+.gs-ring > i {
+  --c: var(--accent);
+  position: absolute; top: 0; left: 0; width: var(--d); height: var(--d); margin: calc(var(--d) / -2) 0 0 calc(var(--d) / -2);
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--c) 45%, #fff), var(--c) 30%, transparent);
+  will-change: transform; transition: opacity 0.5s;
+}
+.gs-ring > i + i { --c: var(--second); opacity: 0; }
+.gs-ring[data-twist] > i + i { opacity: 1; }
+/* A cell and a box on a slide have a stronger edge of their own, which the light runs on. */
+.gs-voice > .gs-ring { inset: -2px; }
+
+/* ---------------- the bar below a cell ---------------- */
+
+.gs-voice-bar { position: fixed; top: 0; left: 0; z-index: 40; width: 250px; max-width: calc(100vw - 20px); }
+.gs-voice-bar > div {
+  display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 6px 0 8px;
+  border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: 0 8px 24px -10px rgb(0 0 0 / 0.4);
+  animation: gs-voice-bar 0.34s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes gs-voice-bar { from { opacity: 0; transform: translateY(-6px) scale(0.94); } }
+.gs-voice-bar .gs-beat { z-index: 2; }
+.gs-voice-waves {
+  position: relative; flex: 1; height: 34px; overflow: hidden; color: var(--accent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12% 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12% 88%, transparent);
+}
+.gs-voice-waves::before { content: ""; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: currentColor; opacity: 0.3; }
+.gs-voice-waves > span, .gs-voice-waves > span > span { position: absolute; inset: 0; }
+.gs-voice-waves > span > span { will-change: transform; transform: scaleY(0.02); }
+.gs-voice-waves > span > span > i { position: absolute; inset: 0 auto 0 0; will-change: transform; }
+.gs-voice-waves svg { display: block; max-width: none; overflow: visible; fill: none; stroke: currentColor; stroke-width: 2.75; stroke-linejoin: round; }
+.gs-voice-waves canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* While it is summed up, a thread runs through. */
+.gs-voice-waves > i {
+  position: absolute; top: calc(50% - 1.5px); left: 0; width: 45%; height: 3px; opacity: 0; transition: opacity 0.3s 0.25s;
+  background: linear-gradient(90deg, transparent, currentColor, transparent);
+}
+.gs-voice-waves[data-working] > i { opacity: 1; animation: gs-voice-thread 1.1s cubic-bezier(0.45, 0.1, 0.55, 0.9) infinite; }
+@keyframes gs-voice-thread { from { transform: translateX(-100%); } to { transform: translateX(225%); } }
+
+/* ---------------- Ramble, and the button it slides out of ---------------- */
+
+.gs-ramble {
+  position: relative; display: inline-flex; flex: none; align-items: center; gap: 6px; height: 30px; padding: 0 11px;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--surface); color: var(--muted);
+  font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: color 0.18s, background-color 0.18s, border-color 0.18s;
+}
+.gs-ramble:hover { color: var(--text); }
+.gs-ramble[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.gs-ramble[data-sum] svg { animation: gs-summing-star 1.7s ease-in-out infinite; }
+@keyframes gs-summing-star { 50% { transform: scale(1.18) rotate(18deg); } }
+.gs-speak { position: relative; display: inline-flex; flex: none; align-items: center; }
+/* The pill gets its place at once and slides into it from behind the button, so nothing beside it is laid out anew while it moves. */
+.gs-speak-out { display: flex; overflow: hidden; margin-right: 6px; border-radius: 16px; }
+.gs-speak-out > .gs-ramble { opacity: 0; transform: translateX(105%); transition: transform 0.26s cubic-bezier(0.4, 0, 0.8, 0.4), opacity 0.2s, color 0.18s, background-color 0.18s, border-color 0.18s; }
+.gs-speak-out[data-out] > .gs-ramble { opacity: 1; transform: none; transition-duration: 0.38s, 0.2s, 0.18s, 0.18s, 0.18s; transition-timing-function: cubic-bezier(0.2, 0.9, 0.25, 1), ease-out; }
+@starting-style { .gs-speak-out[data-out] > .gs-ramble { opacity: 0; transform: translateX(105%); } }
+.gs-speak-hint {
+  position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 30; width: max-content; max-width: min(18rem, 80vw); padding: 0.35rem 0.75rem;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text);
+  font-size: 12.5px; line-height: 1.35; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); animation: gs-rise 0.25s ease-out both;
+}
+.gs-speak-below { top: calc(100% + 10px); bottom: auto; }
+/* Where there is little room the star says it alone. */
+@container (max-width: 25rem) { .gs-speak-out .gs-ramble > span { display: none; } }
+@media (max-width: 640px) { header .gs-speak-out .gs-ramble > span { display: none; } }
+
+/* Words waiting for their summary breathe, and stay readable. */
+.gs-summing { animation: gs-voice-wait 1.7s ease-in-out infinite; }
+@keyframes gs-voice-wait { 50% { opacity: 0.45; } }
+
+@media (prefers-reduced-motion: reduce) {
+  /* The ring stays lit, the microphone still answers to the voice, and nothing else moves. */
+  .gs-ring > i { display: none; }
+  .gs-ring::before { opacity: 1; }
+  .gs-ring, .gs-ring::after, .gs-voice-bar > div, .gs-voice-waves > i, .gs-beat *, .gs-ramble *, .gs-speak-hint, .gs-summing { animation: none !important; }
+  .gs-voice-mark, .gs-voice-mark *, .gs-speak-out > .gs-ramble { transition: none; }
+}

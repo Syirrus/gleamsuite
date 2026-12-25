@@ -27,8 +27,15 @@ const KINDS = new Set(["text", "search", "tel", "url"]);
 const isPlainField = (el: Element | null): el is Field =>
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && KINDS.has(el.type) && !/password|one-time-code/.test(el.autocomplete));
 
+/** Makes an element lay out its text as this field does. */
+export function takeLook(field: Field, copy: HTMLElement): CSSStyleDeclaration {
+  const look = getComputedStyle(field);
+  for (const name of LOOK) copy.style[name] = look[name];
+  return look;
+}
+
 /** Adds something to the page beside a field, over it when the field itself lies over others. */
-function putBeside(field: Field, part: HTMLElement, host: HTMLElement): void {
+export function putBeside(field: Field, part: HTMLElement, host: HTMLElement): void {
   // Before the last child: page styles space out all children but the last, and that has to stay the same one.
   host.insertBefore(part, host.lastChild);
   const { position, zIndex } = getComputedStyle(field);
@@ -39,7 +46,7 @@ function putBeside(field: Field, part: HTMLElement, host: HTMLElement): void {
  * Finds where the cursor of a text field stands. Browsers do not say, so its text is laid out a second time, unseen, in
  * an element that looks the same, and measured there.
  */
-export class FieldRuler {
+class FieldRuler {
   private copy = document.createElement("div");
   private text = document.createTextNode("");
 
@@ -61,8 +68,7 @@ export class FieldRuler {
     if (at !== field.selectionEnd) return "none";
     if (value.length > LONG || RIGHT_TO_LEFT.test(value) || !field.parentElement) return null;
 
-    const look = getComputedStyle(field);
-    for (const name of LOOK) copy.style[name] = look[name];
+    const look = takeLook(field, copy);
     const oneLine = field instanceof HTMLInputElement;
     if (oneLine) copy.style.whiteSpace = "pre";
     // A scrollbar that takes room leaves less of it for the text.

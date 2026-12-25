@@ -4,8 +4,8 @@ import { Fragment, Slice, type Mark, type Node as PMNode } from "@tiptap/pm/mode
 import { AllSelection, Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
-import { roomOf, type SpeakTarget } from "@/lib/speakInto";
-import { spokenChange } from "./letterFade";
+import type { SpeakTarget } from "@/lib/speakInto";
+import type { Paper } from "@/lib/voiceInk";
 
 /** The stretch of text that was spoken. Until the first word is there, `text` is null and the stretch is what is selected. */
 interface Stretch {
@@ -13,6 +13,12 @@ interface Stretch {
   to: number;
   text: string | null;
   working?: boolean;
+  /** Stands behind the stretch and keeps room for the voice. Only on this screen. */
+  tail?: HTMLElement;
+  /** How many letters of it can be seen; the others are being drawn over the page. */
+  shown?: number | null;
+  /** The paragraph is at least this high, so that what stands below it does not go up and down while the last line fills. */
+  hold?: number;
 }
 
 const key = new PluginKey<Stretch | null>("spokenText");
@@ -44,6 +50,10 @@ function findAgain(state: EditorState, was: Stretch): Stretch | null {
 interface SpokenOptions {
   /** What the editor is part of, which decides how Ramble writes. */
   kind: SpeakTarget["kind"];
+  /** What the light runs around, when that is not the page. */
+  box: () => HTMLElement | null;
+  /** The box around the text when it is turned, as on a slide. */
+  turned: () => HTMLElement | null;
   /** Writes the summed up text in place of a stretch, with lists where it has them. */
   write: (editor: Editor, tr: Transaction, from: number, to: number, text: string) => void;
 }
@@ -77,7 +87,7 @@ const newUndoStep = (state: EditorState) => (yUndoPluginKey.getState(state) as {
 /** Lets an editor take spoken words (see `spokenTarget`). Only where they are is kept, on screen. */
 export const SpokenText = Extension.create<SpokenOptions>({
   name: "spokenText",
-  addOptions: () => ({ kind: "document" as const, write: writeLines }),
+  addOptions: () => ({ kind: "document" as const, box: () => null, turned: () => null, write: writeLines }),
   onCreate() {
     editors.set(this.editor.view.dom, { editor: this.editor, options: this.options });
   },
@@ -98,11 +108,22 @@ export const SpokenText = Extension.create<SpokenOptions>({
           },
         },
         props: {
-          // The hint in an empty document makes way for the words.
-          attributes: (state): Record<string, string> => (key.getState(state) ? { "data-speaking": "" } : {}),
+          // The hint in an empty document makes way for the words, and the cursor for the microphone.
+          attributes(state): Record<string, string> {
+            const at = key.getState(state);
+            return at ? { "data-speaking": "", ...(at.tail && state.selection.empty && state.selection.head === at.to ? { "data-voiced": "" } : {}) } : {};
+          },
           decorations(state) {
             const at = key.getState(state);
-            return at?.working && at.from < at.to ? DecorationSet.create(state.doc, [Decoration.inline(at.from, at.to, { class: "gs-summing" })]) : null;
+            if (!at) return null;
+            const { tail, shown } = at;
+            const $to = state.doc.resolve(at.to);
+            const all: Decoration[] = [];
+            if (at.working && at.from < at.to) all.push(Decoration.inline(at.from, at.to, { class: "gs-summing" }));
+            if (shown != null && at.from + shown < at.to) all.push(Decoration.inline(at.from + shown, at.to, { class: "gs-voice-fresh" }));
+            if (tail) all.push(Decoration.widget(at.to, () => tail, { key: "voice", side: 1, ignoreSelection: true, marks: $to.nodeBefore?.marks ?? state.storedMarks ?? $to.marks() }));
+            if (at.hold && $to.depth) all.push(Decoration.node($to.before(), $to.after(), { style: `min-height: ${at.hold}px` }));
+            return all.length ? DecorationSet.create(state.doc, all) : null;
           },
         },
       }),
@@ -120,6 +141,13 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
   const get = () => (view.isDestroyed ? null : (key.getState(view.state) ?? null));
   /** How the first words look: as if typed. The later ones look like the first. */
   let look: readonly Mark[] | null = null;
+  let paper: (Paper & { close(): void }) | null = null;
+  let tail: HTMLElement | undefined;
+  /** Says something about the stretch that is no part of the text. */
+  const tell = (more: Partial<Stretch>) => {
+    const at = get();
+    if (at) view.dispatch(view.state.tr.setMeta(key, { ...at, ...more } satisfies Stretch).setMeta("addToHistory", false));
+  };
 
   const anchor = () => {
     let { selection } = view.state;
@@ -128,32 +156,89 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
     else if (!(selection instanceof TextSelection)) selection = TextSelection.near(selection.$to, 1);
     look = view.state.storedMarks;
     const { from, to } = selection;
-    view.dispatch(view.state.tr.setSelection(selection).setStoredMarks(look).setMeta(key, { from, to, text: null } satisfies Stretch));
+    view.dispatch(view.state.tr.setSelection(selection).setStoredMarks(look).setMeta(key, { from, to, text: null, tail } satisfies Stretch));
   };
   /** Text written while suggesting goes the way typed text goes, so it becomes a suggestion like any other. */
-  const suggest = (at: Stretch, add: string, space: string): boolean => {
+  const suggest = (at: Stretch, add: string, space: string, shown: number | null): boolean => {
     if (!view.state.plugins.some((p) => (p.spec as { suggestMode?: { current: { enabled: boolean } } }).suggestMode?.current.enabled)) return false;
     view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at.from, at.to)));
-    if (!spokenChange(() => view.someProp("handleTextInput", (f) => f(view, at.from, at.to, add + space, () => view.state.tr.insertText(add + space))))) return false;
+    if (!view.someProp("handleTextInput", (f) => f(view, at.from, at.to, add + space, () => view.state.tr.insertText(add + space)))) return false;
     const to = view.state.selection.head - space.length;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to)).setMeta(key, { from: to - add.length, to, text: add } satisfies Stretch));
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to)).setMeta(key, { from: to - add.length, to, text: add, tail, shown } satisfies Stretch));
     return true;
   };
 
+  const makePaper = (): Paper & { close(): void } => {
+    const layer = document.createElement("div");
+    layer.className = "gs-voice gs-voice-page no-print";
+    layer.setAttribute("data-text-tools", "");
+    view.dom.parentElement!.append(layer);
+    tail = document.createElement("span");
+    tail.className = "gs-voice-tail";
+    const text = tail;
+    const beside = () => {
+      const { before, after } = target.around();
+      text.toggleAttribute("data-apart", /\S$/.test(before + (get()?.text ?? "")));
+      text.toggleAttribute("data-before", /\S/.test(after));
+    };
+    beside();
+    tell({ tail });
+    let scroller: HTMLElement | null = null;
+    for (let at = view.dom.parentElement; at && at !== document.body && !scroller; at = at.parentElement) if (/auto|scroll/.test(getComputedStyle(at).overflowY)) scroller = at;
+    return {
+      layer,
+      tail,
+      box: options.box() ?? layer,
+      shows: { page: view.dom, scroller },
+      origin() {
+        const r = layer.getBoundingClientRect();
+        return { x: r.left, y: r.top, scale: r.width / layer.offsetWidth || 1 };
+      },
+      upright(run) {
+        const turned = options.turned();
+        const angle = turned?.style.transform ?? "";
+        if (turned) turned.style.transform = "none";
+        try {
+          return run();
+        } finally {
+          if (turned) turned.style.transform = angle;
+        }
+      },
+      range(from, to) {
+        const at = get();
+        if (!at || at.from === at.to) return null;
+        try {
+          const [start, end] = [view.domAtPos(at.from + from, 1), view.domAtPos(Math.min(at.to, at.from + to), -1)];
+          const range = document.createRange();
+          range.setStart(start.node, start.offset);
+          range.setEnd(end.node, end.offset);
+          return range;
+        } catch {
+          return null; // Not on the page.
+        }
+      },
+      veil(from) {
+        if ((get()?.shown ?? null) !== from) tell({ shown: from });
+      },
+      measured() {
+        beside();
+        const block = text.closest<HTMLElement>("p, h1, h2, h3, h4, h5, h6");
+        // Where a page ends inside a paragraph, its height says nothing about its lines.
+        if (!block || options.kind !== "document" || block.querySelector(".docs-gap-spacer")) return;
+        const high = block.offsetHeight;
+        if (high > (get()?.hold ?? 0) + 1) tell({ hold: high });
+      },
+      close() {
+        layer.remove();
+        tail = undefined;
+      },
+    };
+  };
+
   anchor();
-  return {
+  const target: SpeakTarget = {
     kind: options.kind,
-    place() {
-      const at = get();
-      if (!at) return null;
-      try {
-        const { left, top, bottom } = view.coordsAtPos(at.to, at.text === null ? 1 : -1);
-        return { x: left, top, height: bottom - top };
-      } catch {
-        return null;
-      }
-    },
-    room: () => roomOf(view.dom),
+    paper: () => (paper ??= makePaper()),
     alive: () => !view.isDestroyed && view.dom.isConnected && view.editable && !!get(),
     around() {
       const at = get();
@@ -161,20 +246,18 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
       const [$from, $to] = [view.state.doc.resolve(at.from), view.state.doc.resolve(at.to)];
       return { before: $from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc"), after: $to.parent.textBetween($to.parentOffset, $to.parent.content.size, "\n", "\ufffc") };
     },
-    ends() {
-      const at = get();
-      return !!at && view.state.doc.resolve(at.to).parentOffset === view.state.doc.resolve(at.to).parent.content.size;
-    },
-    put(cut, add, apart) {
+    put(cut, add, apart, veil) {
       let at = get();
       const space = apart === "add" ? " " : "";
-      if (!at) return;
+      if (!at) return 0;
       if (!holds(view.state.doc, at)) {
         // Someone wrote into the stretch itself: it is theirs now, and the words go on after it.
-        at = { from: at.to, to: at.to, text: null };
+        at = { from: at.to, to: at.to, text: null, tail };
         cut = 0;
       }
-      if (at.text === null && add && suggest(at, add, space)) return;
+      const begins = (at.text?.length ?? 0) - cut;
+      const shown = veil?.(begins) ?? null;
+      if (at.text === null && add && suggest(at, add, space, shown)) return begins;
       const { tr, schema, doc, selection } = view.state;
       const start = at.text === null ? at.from : at.to - cut;
       const $start = doc.resolve(start);
@@ -184,9 +267,10 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
       if (add) tr.replaceWith(start, stop, schema.text(add + space, $start.parent.type.spec.code ? [] : marks));
       else if (start < stop) tr.delete(start, stop);
       const to = start + add.length;
-      if (follows) tr.setSelection(TextSelection.create(tr.doc, to)).scrollIntoView();
-      tr.setMeta(key, { from: at.from, to, text: (at.text ?? "").slice(0, (at.text?.length ?? 0) - cut) + add } satisfies Stretch);
-      spokenChange(() => view.dispatch(tr));
+      if (follows) tr.setSelection(TextSelection.create(tr.doc, to));
+      tr.setMeta(key, { from: at.from, to, text: (at.text ?? "").slice(0, begins) + add, tail, shown, hold: at.hold } satisfies Stretch);
+      view.dispatch(tr);
+      return begins;
     },
     moved() {
       const at = get();
@@ -194,11 +278,8 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
       return !!at && at.text !== null && selection.empty && selection.head !== at.to;
     },
     anchor,
-    working(on) {
-      const at = get();
-      if (at) view.dispatch(view.state.tr.setMeta(key, { ...at, working: on }).setMeta("addToHistory", false));
-    },
-    swap(text) {
+    working: (on) => tell({ working: on }),
+    swap(text, veiled) {
       const all = get();
       if (!all?.text?.trim() || !holds(view.state.doc, all)) throw new Error("The text was changed in the meantime");
       const at = { from: all.from + /^\s*/.exec(all.text)![0].length, to: all.to - /\s*$/.exec(all.text)![0].length };
@@ -212,13 +293,16 @@ export function spokenTarget(el: Element | null): SpeakTarget | null {
       const to = tr.doc.content.size - after;
       if (own) tr.addMark(at.from, to, own);
       if (follows) tr.setSelection(TextSelection.near(tr.doc.resolve(to), -1));
-      tr.setMeta(key, null);
-      spokenChange(() => view.dispatch(tr));
+      tr.setMeta(key, { from: at.from, to, text: null, tail, shown: veiled ? 0 : null } satisfies Stretch);
+      view.dispatch(tr);
       newUndoStep(view.state);
       if (!view.isDestroyed) view.dispatch(closeHistory(view.state.tr));
     },
     end() {
-      if (get()) view.dispatch(view.state.tr.setMeta(key, null));
+      if (get()) view.dispatch(view.state.tr.setMeta(key, null).setMeta("addToHistory", false));
+      paper?.close();
+      paper = null;
     },
   };
+  return target;
 }

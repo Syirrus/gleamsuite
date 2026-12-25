@@ -43,7 +43,7 @@ import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
 import { DeepButton, SearchModeSwitch, depthOf } from "./SearchMode";
-import { SpeakButton, SpokenMark, useSpokenField, listening } from "./DictationMark";
+import { SpeakButton, SpokenMark, useSpokenField } from "./DictationMark";
 import { useVoice } from "@/lib/dictation";
 import { mod } from "./Shortcuts";
 
@@ -584,6 +584,7 @@ function mentionParts(text: string, mentions: { id: string; name: string }[]): {
 }
 
 /** The text box's own spacing and type, copied onto the layer behind it so the two line up letter for letter. */
+const PILL_LOOK = "gs-mention-pill rounded-[5px] text-accent";
 const MIRRORED = ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "tabSize"] as const;
 
 /** How many files the @ list offers at once. */
@@ -642,7 +643,7 @@ function ReferencePicker({ exclude, without, chosen, onPick, onBring, onClose }:
   return (
     <Dialog open onClose={onClose} title="Attach files as reference" footer={<Button onClick={onClose}>Done</Button>}>
       <div {...spoken.boxProps} className="gs-speakable rounded-md">
-        <Input ref={field} autoFocus placeholder={spoken.state === "on" ? "Listening…" : "Search your Drive and your research"} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" style={voice ? { paddingRight: 76 } : undefined} />
+        <Input ref={field} autoFocus placeholder="Search your Drive and your research" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search files" style={voice ? { paddingRight: 76 } : undefined} />
         {voice && (
           <div className="absolute inset-y-0 right-0.5 flex items-center">
             <SpeakButton spoken={spoken} label="Say what to search for" />
@@ -1118,29 +1119,14 @@ export function AIPanel({
     layer.style.height = `${ta.clientHeight}px`;
     layer.scrollTop = ta.scrollTop;
   };
-  React.useLayoutEffect(() => {
+  // A narrower panel breaks the text into other lines.
+  React.useEffect(() => {
     const ta = box.current;
-    if (!ta) return;
-    /** As high as its text, between its rows and its largest height, so nothing is written behind the buttons. */
-    const fit = () => {
-      const at = ta.scrollTop;
-      ta.style.height = "auto";
-      const need = ta.scrollHeight;
-      ta.style.height = need ? `${need}px` : "";
-      ta.scrollTop = at;
-    };
-    fit();
-    // A narrower panel breaks the text into more lines.
-    let width = ta.clientWidth;
-    const watch = new ResizeObserver(() => {
-      if (ta.clientWidth === width) return;
-      width = ta.clientWidth;
-      fit();
-      alignPills();
-    });
+    if (!pills || !ta) return;
+    const watch = new ResizeObserver(alignPills);
     watch.observe(ta);
     return () => watch.disconnect();
-  }, [instruction, page, turns.length, running]);
+  }, [pills]);
   React.useLayoutEffect(() => {
     if (pills) alignPills();
   });
@@ -1259,7 +1245,9 @@ export function AIPanel({
     setRefInfos((r) => ({ ...r, files: r.files.map((o) => (o.id === f.id && o.scan ? { ...o, scan: { ...o.scan, problem: undefined, state: "waiting" } } : o)) }));
   };
   /** Spoken words land in the box first, so they can be checked and corrected before anything runs. */
-  const spoken = useSpokenField(box);
+  const spoken = useSpokenField(box, { dress: (text) => mentionParts(text, mentions).map((p) => ({ text: p.text, look: p.file && PILL_LOOK })) });
+  /** Its last words are still on their way. */
+  const writing = spoken.state === "busy" || spoken.state === "summing";
   const settle = (outcome: Turn["outcome"]) => setTurns((t) => (t.length ? [...t.slice(0, -1), { ...t[t.length - 1]!, outcome }] : t));
 
   /** How the last assistant run ended; the closing line is written from this, not from the model's own claim. */
@@ -1660,6 +1648,7 @@ export function AIPanel({
     e.preventDefault();
     // Sending while still speaking first writes down what was said, to be looked over.
     if (spoken.state === "on") return void spoken.finish();
+    if (writing) return;
     if (busy.current) {
       if (mode === "agent") enqueue(instruction, false);
       return;
@@ -2195,11 +2184,11 @@ export function AIPanel({
         )}
       >
         {pills && (
-          <div ref={mirror} aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words text-text">
+          <div ref={mirror} aria-hidden className="gs-pills pointer-events-none absolute left-0 top-0 overflow-hidden whitespace-pre-wrap break-words text-text">
             {mentionParts(instruction, mentions).map((p, i) =>
               p.file ? (
                 // The pill's padding is drawn as a shadow, so the letters stay exactly where the text box has them.
-                <span key={i} className="gs-mention-pill rounded-[5px] text-accent">
+                <span key={i} className={PILL_LOOK}>
                   {p.text}
                 </span>
               ) : (
@@ -2212,9 +2201,8 @@ export function AIPanel({
         )}
         <Textarea
           ref={box}
-          rows={hero ? 2 : page ? 1 : 2}
           aria-label={page ? "Search or ask" : "Ask the assistant"}
-          placeholder={spoken.state === "on" ? listening() : placeholder(hero)}
+          placeholder={placeholder(hero)}
           value={instruction}
           aria-autocomplete={mentionsOn ? "list" : undefined}
           aria-expanded={mentionsOn ? mentionOpen : undefined}
@@ -2236,7 +2224,9 @@ export function AIPanel({
             }
           }}
           onScroll={(e) => {
-            if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+            const { scrollTop } = e.currentTarget;
+            e.currentTarget.toggleAttribute("data-more", scrollTop > 1);
+            if (mirror.current) mirror.current.scrollTop = scrollTop;
           }}
           // With pills, the layer behind draws the text and the box keeps only the caret and selection.
           style={pills ? { color: "transparent", caretColor: "var(--text)" } : undefined}
@@ -2272,9 +2262,9 @@ export function AIPanel({
             else form.current?.requestSubmit();
           }}
           className={cn(
-            "max-h-48 resize-none border-0 bg-transparent shadow-none focus:ring-0",
-            page ? "px-5 pb-1 pt-4 text-base" : "px-3.5 pb-0.5 pt-3 text-sm",
-            hero && "min-h-20",
+            // Always three lines high, so that nothing around it moves. More text scrolls inside.
+            "gs-three block resize-none border-0 bg-transparent shadow-none focus:ring-0",
+            page ? "h-[calc(3lh+1.25rem)] px-5 pb-1 pt-4 text-base" : "h-[calc(3lh+0.875rem)] px-3.5 pb-0.5 pt-3 text-sm",
           )}
         />
         <SpokenMark spoken={spoken} />
@@ -2329,10 +2319,6 @@ export function AIPanel({
               <Paperclip size={15} />
             </IconButton>
           )}
-          {status?.voice && (!running || spoken.state !== "off") && (
-            // Beside the search choices a narrow row has no room for the clock.
-            <SpeakButton spoken={spoken} label="Speak your request" className={cn((page || webOn) && "@max-[24rem]:[&>span]:hidden")} />
-          )}
           {choices.length > 0 && (
             <Menu
               items={choices}
@@ -2374,6 +2360,11 @@ export function AIPanel({
             <SearchDepthButton depth={depth} contextTokens={status?.contextTokens} disabled={running} page={page} onChange={chooseDepth} />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
+          <span className="ml-auto" />
+          {status?.voice && (!running || spoken.state !== "off") && (
+            // Beside the search choices a narrow row has no room for the clock.
+            <SpeakButton spoken={spoken} label="Speak your request" className={cn((page || webOn) && "@max-[24rem]:[&>span]:hidden")} />
+          )}
           {running && mode === "agent" && instruction.trim() && (
             <button
               key="queue"
@@ -2392,7 +2383,7 @@ export function AIPanel({
               <Button
                 key="stop"
                 type="button"
-                className="ml-auto rounded-full"
+                className="rounded-full"
                 onClick={(e) => {
                   e.preventDefault();
                   halt();
@@ -2406,7 +2397,7 @@ export function AIPanel({
                 type="button"
                 aria-label="Stop"
                 title="Stop"
-                className="ml-auto flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
+                className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
                 onClick={(e) => {
                   e.preventDefault();
                   halt();
@@ -2416,17 +2407,17 @@ export function AIPanel({
               </button>
             )
           ) : page ? (
-            <Button key="ask" type="submit" variant="primary" className="ml-auto rounded-full" disabled={!instruction.trim()} title="Send (Enter)">
+            <Button key="ask" type="submit" variant="primary" className="rounded-full" disabled={!instruction.trim() || writing} title="Send (Enter)">
               {hero ? <Search size={14} /> : <ArrowUp size={14} />} {hero ? "Search" : "Ask"}
             </Button>
           ) : (
             <button
               key="ask"
               type="submit"
-              disabled={!instruction.trim()}
+              disabled={!instruction.trim() || writing}
               aria-label={mode === "agent" ? "Ask" : "Generate"}
               title="Send (Enter)"
-              className="ml-auto flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105"
+              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105"
             >
               <ArrowUp size={15} strokeWidth={2.5} />
             </button>

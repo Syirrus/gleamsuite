@@ -399,7 +399,7 @@ export function SlideTextEditor({
       SlideParagraph, TextStyle, Color, FontFamily, FontSize, Selection,
       SmoothCaret.configure({ turned: () => (live.current.el.rotation ? frame.current : null) }),
       LetterFade,
-      SpokenText.configure({ kind: "slide" }),
+      SpokenText.configure({ kind: "slide", box: () => frame.current, turned: () => (live.current.el.rotation ? frame.current : null) }),
       SlideText.configure({ el: () => live.current.el, look: () => live.current.look, onLink: () => live.current.onLink(), onDone: () => finish.current(),
         onMove: (to) => {
           if (!live.current.onMove) return false;

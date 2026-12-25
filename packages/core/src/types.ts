@@ -101,6 +101,8 @@ export interface User {
 export interface UserPrefs {
   /** How the assistant's answers come in. */
   effect?: import("./text-effects").TextEffect;
+  /** How their voice is drawn while they speak. */
+  voice?: import("./text-effects").VoiceShape;
   /** What is said is tidied up into a request. */
   ramble?: boolean;
   /** An email about long tasks, when no device of theirs can get notifications. */

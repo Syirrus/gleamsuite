@@ -428,6 +428,34 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     create index ai_runs_untold on ai_runs(updated_at) where phase = 'ended' and told_at is null;
     create index ai_runs_unmailed on ai_runs(updated_at) where phase = 'ended' and mailed_at is null`,
   },
+  {
+    // Passkeys: Face ID and the like. Only the public half is here, which is of no use to anyone. Each question to a
+    // device is asked once and answered within minutes. A code lets a phone sign in with the consent of a computer.
+    id: "019_passkeys",
+    sql: `create table passkeys (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      public_key text not null,
+      counter bigint not null default 0,
+      transports jsonb not null default '[]'::jsonb,
+      name text not null,
+      synced boolean not null default false,
+      created_at timestamptz not null default now(),
+      used_at timestamptz
+    );
+    create index passkeys_user on passkeys(user_id);
+    create table auth_challenges (hash text primary key, purpose text not null, session_id text references sessions(id) on delete cascade, expires_at timestamptz not null);
+    create table device_codes (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      session_id text not null references sessions(id) on delete cascade,
+      code_hash text not null unique,
+      wait_hash text unique,
+      device text, browser text,
+      agreed boolean,
+      expires_at timestamptz not null
+    )`,
+  },
 ];
 
 export let db: Db;

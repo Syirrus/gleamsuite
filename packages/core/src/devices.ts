@@ -24,6 +24,21 @@ export function deviceOf(agent: string): { name: string; browser: string } {
   return { name, browser };
 }
 
+/** An iPhone with a home button has a screen of one of these heights, and a finger where others have a face. */
+const HOME_BUTTON = [568, 667, 736];
+
+/** What someone's device calls its way of knowing them. `height` is that of the screen, held upright. */
+export function unlockWay(agent: string, touches: number, height: number): { name: string; by: "face" | "finger" } {
+  const { name } = deviceOf(agent);
+  if (name === "iPhone") return HOME_BUTTON.includes(height) ? { name: "Touch ID", by: "finger" } : { name: "Face ID", by: "face" };
+  // An iPad says that it is a Mac.
+  if (name === "iPad" || (name === "Mac" && touches > 1)) return { name: "Face ID or Touch ID", by: "face" };
+  if (name === "Mac") return { name: "Touch ID", by: "finger" };
+  if (name.startsWith("Android")) return { name: "your fingerprint or face", by: "finger" };
+  if (name.startsWith("Windows")) return { name: "Windows Hello", by: "face" };
+  return { name: "a passkey", by: "finger" };
+}
+
 /** A device that is signed in. */
 export interface Device {
   id: string;
@@ -42,6 +57,17 @@ export interface Device {
   lock: number | null;
   /** Whether it gets notifications, and whether those say what they are about. */
   push: { detail: boolean } | null;
+}
+
+/** A passkey, as its owner sees it. */
+export interface Passkey {
+  id: string;
+  /** Where it was made, unless they gave it another name. */
+  name: string;
+  /** Goes along to their other devices, through iCloud Keychain for example. */
+  synced: boolean;
+  createdAt: string;
+  usedAt: string | null;
 }
 
 /** What a notification can be about. */

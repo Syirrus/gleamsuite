@@ -31,13 +31,20 @@ export interface Session {
 
 /** An app that lies open untouched locks too, but not sooner than this many seconds: someone may be reading. */
 export const IDLE_LOCK = 300;
+/** Going to another page looks like leaving for a moment, and so does taking a photo: "right away" means so many seconds. */
+export const LEAST_LOCK = 10;
+/** An app in front says so once a minute. When it falls silent without a word, it counts as left from then on. */
+const SILENT = "75 seconds";
 /** Whether session `s` is locked now. Only a passkey or the password opens it again. */
 export const LOCKED = `coalesce(s.lock_after is not null and (s.locked_at is not null
-  or s.away_at + make_interval(secs => s.lock_after) <= now() or s.used_at + make_interval(secs => greatest(s.lock_after, ${IDLE_LOCK})) <= now()), false)`;
+  or coalesce(s.away_at, s.front_at + interval '${SILENT}', s.used_at) + make_interval(secs => greatest(s.lock_after, ${LEAST_LOCK})) <= now()
+  or s.used_at + make_interval(secs => greatest(s.lock_after, ${IDLE_LOCK})) <= now()), false)`;
 /** For changes to how someone signs in: this long after they last proved who they are, they are not asked again. */
-const SURE = "10 minutes";
+const SURE = "5 minutes";
 /** What a locked device hears, whatever it asks. */
 export const isLocked = () => new HttpError(423, "Locked");
+/** What someone hears who wants to change how they sign in, until they have shown who they are. */
+export const notSure = () => new HttpError(428, "Please confirm that it is you");
 
 const cookieOptions = (maxAgeDays: number) => ({
   path: "/",

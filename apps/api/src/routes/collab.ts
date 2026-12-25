@@ -24,6 +24,8 @@ interface Ticket {
 const TICKET_TTL_MS = 12 * 60 * 60 * 1000;
 /** How often an open connection's access is looked up again. */
 const RECHECK_MS = 60_000;
+/** The same for the device itself: whether it was signed out or has locked. */
+const SESSION_CHECK_MS = 15_000;
 /** Per connection, in any ten seconds. Far above what editing produces. */
 const MAX_MESSAGES = 4000;
 const MAX_BYTES = 48 * 1024 * 1024;
@@ -97,8 +99,11 @@ export async function collabRoutes(app: FastifyInstance) {
     }, 30_000);
 
     // Access can be taken away while the document is open: look it up again every minute.
-    const mayBeHere = async () => ((!ticket.session || (await standsStill(ticket.session))) ? liveRole(ticket.userId, ticket.linkIds ?? [], fileId) : null);
+    const mayBeHere = async () => (!ticket.session || (await standsStill(ticket.session)) ? liveRole(ticket.userId, ticket.linkIds ?? [], fileId) : null);
     const letGo = holdLine(ticket.session, () => socket.close(CLOSE_UNAUTHORIZED, "signed out or locked"));
+    // Signed out or locked on another server, or locked by itself after a while.
+    const session = ticket.session;
+    const guard = session && setInterval(() => void standsStill(session).then((ok) => ok || socket.close(CLOSE_UNAUTHORIZED, "signed out or locked"), () => {}), SESSION_CHECK_MS);
     const recheck = setInterval(() => {
       void mayBeHere()
         .then((role) => {
@@ -114,6 +119,7 @@ export async function collabRoutes(app: FastifyInstance) {
       closed = true;
       clearInterval(alive);
       clearInterval(recheck);
+      if (guard) clearInterval(guard);
       letGo();
       room?.room.disconnect(conn);
     });

@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type RouteOptions } from "fastify";
 import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import { ZodError } from "zod";
@@ -18,6 +18,7 @@ import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
 import { startTelling } from "./tell";
 import { deviceRoutes } from "./routes/devices";
+import { passkeyRoutes } from "./routes/passkeys";
 import { changeRoutes } from "./routes/changes";
 import { chatRoutes } from "./routes/chats";
 import { researchRoutes } from "./routes/research";
@@ -26,7 +27,8 @@ import { mailRoutes } from "./routes/mail";
 import { translationRoutes } from "./routes/translations";
 
 /** Builds the HTTP + WebSocket server without listening. */
-export async function buildApp() {
+/** `onRoute` hears of every address the server answers at, for a test that asks them all. */
+export async function buildApp(onRoute?: (route: RouteOptions) => void) {
   await initDb();
   await initStorage();
   await initRooms();
@@ -46,6 +48,7 @@ export async function buildApp() {
     trustProxy: true,
     bodyLimit: 1024 * 1024,
   });
+  if (onRoute) app.addHook("onRoute", onRoute);
 
   // Uploads arrive as raw bytes with their real content type.
   app.addContentTypeParser("*", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
@@ -85,6 +88,7 @@ export async function buildApp() {
     async (api) => {
       await api.register(authRoutes);
       await api.register(deviceRoutes);
+      await api.register(passkeyRoutes);
       await api.register(fileRoutes);
       await api.register(sharingRoutes);
       await api.register(commentRoutes);

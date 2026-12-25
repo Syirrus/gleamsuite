@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Device } from "@gleamsuite/core";
-import { LOCKED, createSession, endSessions, getCtx, isLocked, renewSession, requireUser, sessionOf } from "../auth";
+import { LOCKED, createSession, cutLines, endSessions, getCtx, isLocked, notSure, renewSession, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
 import { mailReady } from "../mail";
 import { addPushDevice, pushKeys, sendPush, testMessage } from "../push";
@@ -92,6 +92,30 @@ export async function deviceRoutes(app: FastifyInstance) {
     const { user } = await here(req);
     const id = shortId.parse((req.params as { id: string }).id);
     if (!(await endSessions(`user_id = $1 and left(id, ${SHORT}) = $2`, [user.id, id]))) throw new HttpError(404, "That device is signed out already");
+    return { ok: true };
+  });
+
+  /* ---------------- the lock ---------------- */
+
+  /**
+   * After how many seconds away this device locks; null for never. Making it stricter is always possible. Making it
+   * weaker takes the person themselves, and not just their unlocked phone.
+   */
+  app.put("/auth/lock", async (req) => {
+    const { session } = await here(req);
+    const { after } = z.object({ after: z.union([z.literal(0), z.literal(60), z.literal(300), z.literal(900), z.literal(3600), z.null()]) }).parse(req.body);
+    const now = (await sessionOf(req))!;
+    const weaker = now.lockAfter !== null && (after === null || after > now.lockAfter);
+    if (weaker && !now.sure) throw notSure();
+    await db.query("update sessions set lock_after = $2, locked_at = null, away_at = null, used_at = now(), front_at = now() where id = $1", [session, after]);
+    return { after };
+  });
+
+  app.post("/auth/lock", async (req) => {
+    const { session } = await here(req);
+    const rows = await db.query("update sessions set locked_at = now(), sure_at = null where id = $1 and lock_after is not null returning id", [session]);
+    if (!rows.length) throw new HttpError(400, "This device has no lock");
+    cutLines(session);
     return { ok: true };
   });
 

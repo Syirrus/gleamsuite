@@ -4,9 +4,10 @@ import { z } from "zod";
 import { config } from "../config";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { db, getSetting, setSetting } from "../db";
-import { createSession, destroySession, endSessions, getCtx, requireUser, toUser } from "../auth";
+import { createSession, destroySession, endSessions, getCtx, requireUser, sessionOf, toUser } from "../auth";
 import { handOverAccount } from "../handover";
 import { mailReady, sendMail, sendResetLink } from "../mail";
+import { home } from "../passkeys";
 import { storage } from "../storage";
 import { HttpError, hashPassword, id, rateLimiter, sha256, verifyPassword } from "../util";
 
@@ -40,7 +41,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/status", async () => {
     const rows = await db.query<{ n: number }>("select count(*)::int as n from users");
     const first = (rows[0]?.n ?? 0) === 0;
-    return { signupOpen: first || (await signupOpen()), firstUser: first, setupCode: first && !!config.setupCode, mail: await mailReady() };
+    return { signupOpen: first || (await signupOpen()), firstUser: first, setupCode: first && !!config.setupCode, mail: await mailReady(), passkeys: home().origin };
   });
 
   /** Admin: whether people may create their own accounts. */
@@ -130,10 +131,16 @@ export async function authRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get("/auth/me", async (req) => {
+  app.get("/auth/me", async (req, reply) => {
+    const s = await sessionOf(req);
+    if (s?.locked) {
+      // Of the person only the look of their app, so that the lock looks like it too.
+      const [row] = await db.query("select theme from users where id = $1", [s.userId]);
+      return reply.code(423).send({ error: "Locked", theme: cleanTheme(row?.theme) });
+    }
     const { user } = await getCtx(req);
     if (!user) throw new HttpError(401, "Not signed in");
-    return { user };
+    return { user, lock: s?.lockAfter ?? null };
   });
 
   app.patch("/auth/me", async (req) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLAIN_NEWS, deviceOf, newsWords, openingWords, type NewsKind } from "../src/devices";
+import { PLAIN_NEWS, deviceOf, newsWords, openingWords, unlockWay, type NewsKind } from "../src/devices";
 
 describe("devices", () => {
   it.each([
@@ -13,6 +13,16 @@ describe("devices", () => {
     ["Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0", "Linux computer", "Firefox"],
     ["", "Unknown device", ""],
   ])("%s", (agent, name, browser) => expect(deviceOf(agent)).toEqual({ name, browser }));
+});
+
+it("says Face ID where there is one", () => {
+  const iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.4 Mobile/15E148 Safari/604.1";
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15";
+  expect(unlockWay(iphone, 5, 852)).toEqual({ name: "Face ID", by: "face" });
+  expect(unlockWay(iphone, 5, 667)).toEqual({ name: "Touch ID", by: "finger" });
+  expect(unlockWay(mac, 0, 900).name).toBe("Touch ID");
+  expect(unlockWay(mac, 5, 1180).name).toBe("Face ID or Touch ID");
+  expect(unlockWay("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36", 5, 915).name).toBe("your fingerprint or face");
 });
 
 describe("notifications", () => {

@@ -94,6 +94,8 @@ export async function mailRoutes(app: FastifyInstance) {
     await db.query("update users set password_hash = $2 where id = $1", [rows[0].user_id, await hashPassword(body.password)]);
     // Everyone signed in with the old password is signed out.
     await endSessions("user_id = $1", [rows[0].user_id]);
+    // Passkeys go as well: one that somebody else added would still open the account.
+    await db.query("delete from passkeys where user_id = $1", [rows[0].user_id]);
     return { ok: true };
   });
 

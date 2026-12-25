@@ -3,7 +3,8 @@
 export const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-const safeUrl = (url: string) => /^(https?:\/\/|mailto:|\/|#)/i.test(url);
+/** `//name` leads to another site without looking like it. */
+const safeUrl = (url: string) => /^(https?:\/\/|mailto:|\/(?![/\\])|#)/i.test(url);
 
 function inline(src: string): string {
   const codes: string[] = [];

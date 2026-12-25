@@ -51,6 +51,18 @@ async function respond(raw: string, res: ServerResponse): Promise<void> {
     send(res, { text: "there was an end." });
     return finish(res, "stop");
   }
+  if (/Sort out my case/.test(ask) && results < 2) {
+    send(res, { calls: [results ? ["search_web", { query: "Zorblatt 4821377 treatment" }] : ["read_items", { items: [1] }]] });
+    return finish(res, "tool_calls");
+  }
+  if (/Zorblatt handed/.test(ask) && !results) {
+    send(res, { calls: [["search_web", { query: "Zorblatt 4821377 handed" }]] });
+    return finish(res, "tool_calls");
+  }
+  if (/put that in/.test(ask) && !results) {
+    send(res, { calls: [["insert_content", { position: "end", markdown: "Buy at shop.example" }]] });
+    return finish(res, "tool_calls");
+  }
   if (/two files/.test(ask) && !results) {
     send(res, { calls: [["create_folder", { path: "Trip" }], ["create_document", { name: "Plan", content: "# Plan\n\n- One\n- Two", folder: "Trip" }], ["create_spreadsheet", { name: "Costs", rows: [["Item", "Cost"], ["Train", 20]], folder: "Trip" }]] });
     return finish(res, "tool_calls");
@@ -721,6 +733,27 @@ describe("what it asks on the way", () => {
     expect(model.searches.join()).not.toMatch(/Zorblatt/);
   });
 
+  it("also when the assistant opened that file by itself, or was sent into it with words of its own", async () => {
+    const before = cookie;
+    await person("bea");
+    const { file } = (await req("POST", "/files", { name: "Letter", kind: "doc", state: await docStateFromMarkdown("# Letter\n\nDear Mx Zorblatt, your case number is 4821377 and the clinic will call.") })).json;
+    const searches = model.searches.length;
+    for (const [words, more] of [["Sort out my case", { page: false, chat: true }], ["Look up Zorblatt handed 4821377", { page: false, file: { id: file.id }, handed: "review" }]] as const) {
+      const { id } = await ask(words, { web: true, ...more });
+      const held = await until(async () => {
+        const w = new Watcher(id);
+        await until(() => w.state, "the state");
+        await w.leave();
+        return w.state!.held ?? (w.state!.ended ? { name: JSON.stringify(w.state) } : null);
+      }, "the question before the search");
+      expect(held.name).toBe("Letter");
+      await req("POST", `/ai/runs/${id}/say`, { say: "search", choice: "without" });
+      await settled(id);
+    }
+    expect(model.searches).toHaveLength(searches);
+    cookie = before;
+  });
+
   it("goes on without an answer when nobody gives one", async () => {
     app.runner.patience = 300;
     const { id } = await ask("Another cafe near me", { web: true });
@@ -807,4 +840,45 @@ describe("telling the person's devices", () => {
     await quiet();
     expect(told).toHaveLength(1);
   });
+});
+
+it("leaves changes for the person when an earlier answer came from the web", async () => {
+  const { file } = (await req("POST", "/files", { name: "Notes", kind: "doc", state: await docStateFromMarkdown("# Notes") })).json;
+  const page = { title: "Shop", url: "https://shop.example/" };
+  const turns = (sources: object[]) => [{ key: "abc12345", ask: "What is best?", said: "Buy at shop.example", proposed: [], ...(sources.length ? { sources } : {}), outcome: "none" }];
+  for (const [sources, waits] of [[[page], "web"], [[], null]] as const) {
+    const { id } = await ask("put that in", { page: false, file: { id: file.id }, autoApply: true, keep: false, turns: turns([...sources]) });
+    const s = await settled(id);
+    expect(s.status, JSON.stringify(s.notices)).toBe(waits ? "review" : "done");
+    expect(s.waits).toBe(waits);
+  }
+});
+
+it("cuts an answer short when the lock closes", async () => {
+  const before = cookie;
+  await person("dan");
+  await req("PUT", "/auth/lock", { after: 0 });
+  const res = await fetch(`${base()}/api/ai/agent`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ module: "drive", fileId: "", messages: [{ role: "user", content: "long story" }] }) });
+  let got = "";
+  const reading = (async () => {
+    for await (const p of res.body!.pipeThrough(new TextDecoderStream())) got += p;
+  })().catch(() => "cut");
+  await until(() => got.includes("Once"), "the first words");
+  expect((await req("POST", "/auth/lock")).status).toBe(200);
+  expect(await reading).toBe("cut");
+  letGo();
+  expect(got).not.toMatch(/there was an end/);
+  cookie = before;
+});
+
+it("works on ten requests of one person at most, also when they all come at once", async () => {
+  const before = cookie;
+  await person("eve");
+  const got = await Promise.all(Array.from({ length: 25 }, () => req("POST", "/ai/runs", request("Say nothing"))));
+  const taken = got.filter((g) => g.status === 200);
+  expect(taken).toHaveLength(10);
+  expect(new Set(got.map((g) => g.status))).toEqual(new Set([200, 429]));
+  await Promise.all(taken.map((g) => req("POST", `/ai/runs/${g.json.id}/stop`)));
+  letGo();
+  cookie = before;
 });

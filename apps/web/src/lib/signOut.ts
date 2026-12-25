@@ -1,7 +1,7 @@
 "use client";
 import { clearRecent } from "@/components/assistant/recentSearches";
 import { dropPush } from "@/components/app/push";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { keepPasskeyHere } from "./passkeys";
 import { clearTabs } from "./research";
 import { dropCopies, listCopies } from "./unsent";
@@ -17,14 +17,21 @@ export async function signOutHere(userId: string | null, next?: string): Promise
   if (unsent.length) {
     const names = [...new Set(unsent.map((c) => c.name))].slice(0, 5).join(", ");
     if (!window.confirm(`Some of your edits have not been sent yet: ${names}. Signing out removes them from this browser. Sign out anyway?`)) return;
-    await dropCopies(unsent.map((c) => c.key));
   }
+  try {
+    await api("/auth/logout", { method: "POST" });
+  } catch (err) {
+    // Signed out from elsewhere already is as good. Anything else must not look as if it had worked, and removes nothing.
+    if (!(err instanceof ApiError && err.status === 401)) return window.alert("You are still signed in, because the server could not be reached. Try again when there is a connection.");
+  }
+  await dropCopies(unsent.map((c) => c.key));
   // Recent searches stay in this browser; the next person to sign in here must not see them.
   clearRecent();
   clearTabs();
   keepWhereabouts(null);
   keepPasskeyHere(false);
   await dropPush().catch(() => {});
-  await api("/auth/logout", { method: "POST" }).catch(() => {});
+  // Requests on their way from one file to the next, and whatever else this window kept.
+  sessionStorage.clear();
   window.location.href = `/login${next ? `?next=${encodeURIComponent(next)}` : ""}`;
 }

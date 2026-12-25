@@ -48,6 +48,12 @@ export const config = {
     : null,
   publicWebUrl: (env.PUBLIC_WEB_URL || "http://localhost:3000").replace(/\/+$/, ""),
   publicWsUrl: (env.PUBLIC_WS_URL || `ws://localhost:${num(env.API_PORT ?? env.PORT, 4000)}/ws`).replace(/\/+$/, ""),
+  /**
+   * How many proxies stand between the network and the web app or the API's live connection: that many of the last
+   * addresses in X-Forwarded-For are believed, as anyone can write the ones before. Too low a number only makes
+   * people share the limits on sign-in tries.
+   */
+  trustedProxies: num(env.TRUSTED_PROXIES, 1),
   defaultQuotaBytes: num(env.DEFAULT_QUOTA_BYTES, 5 * 1024 ** 3),
   chunkBytes: num(env.UPLOAD_CHUNK_BYTES, 5 * 1024 ** 2),
   /** Longest one AI request may run before it is stopped; 0 means no limit. */

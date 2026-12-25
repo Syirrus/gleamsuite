@@ -34,6 +34,8 @@ web:
 
 config:
   allowSignup: "false"
+  # How many proxies people come through: 2 with a CDN in front of the ingress. Limits on sign-in tries go by it.
+  trustedProxies: "1"
   defaultQuotaBytes: "5368709120"
   s3Region: us-east-1
   s3Bucket: gleamsuite

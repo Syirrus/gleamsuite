@@ -3,7 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
-  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
+  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   type AIAgentMessage, type AIReferenceInfo, type AIReferences, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
@@ -445,7 +445,10 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   let turnedBack = false;
   const findStart = async (ask: MapAsk): Promise<MapView["from"] | null> => (start !== undefined ? start : (start = await host.start(ask, signal)));
   /** What the person wrote themselves, without passages from their files: those never count as said. */
-  const saidByUser = () => messages.flatMap((m) => (m.role === "user" ? [withoutSaved(m.content)] : [])).join("\n").slice(-40_000);
+  // A request handed over from another place was written by the assistant, so its words are not the user's.
+  const saidByUser = () => messages.flatMap((m) => (m.role === "user" && !(handed && m.content.includes(instruction)) ? [withoutSaved(m.content)] : [])).join("\n").slice(-40_000);
+  /** Files the assistant has read by itself, and the one it works in: searches are checked against those as well. */
+  const opened = () => [...new Set([...(host.opened?.() ?? []), ...(agent.opened?.() ?? []), ...(module !== "drive" && fileId ? [fileId] : [])])].filter((f) => !refs.includes(f)).slice(-MAX_OPENED);
   let looks = 0;
   /** Looks up what a search wants on a map and shows it. Returns what the model should know about it; it never fails. */
   const showPlaces = async (ask: MapAsk, hint: string): Promise<string> => {
@@ -462,9 +465,10 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
           ...(ask.also ? { also: ask.also } : {}),
           lang: host.person.language,
           ...(refs.length ? { references: refs } : {}),
+          ...(opened().length ? { opened: opened() } : {}),
           ...(keeper?.id ? { research: keeper.id } : {}),
           ...(books.length ? { with: books.map((b) => b.id) } : {}),
-          ...(refs.length || keeper?.id || books.length ? { allowed: [...allowed], said: saidByUser() } : {}),
+          ...(refs.length || keeper?.id || books.length || opened().length ? { allowed: [...allowed], said: saidByUser() } : {}),
         },
         signal,
       });
@@ -833,7 +837,8 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
                     ...(kept ? { research: kept } : {}),
                     ...(books.length ? { with: books.map((b) => b.id) } : {}),
                     ...(refs.length ? { references: refs } : {}),
-                    ...(refs.length || kept || books.length ? { allowed: [...allowed], said } : {}),
+                    ...(opened().length ? { opened: opened() } : {}),
+                    ...(refs.length || kept || books.length || opened().length ? { allowed: [...allowed], said } : {}),
                   },
                 });
               let res = await ask().catch((err) => {

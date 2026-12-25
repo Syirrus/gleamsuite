@@ -23,7 +23,7 @@ import {
   type Role,
   type SheetTab,
 } from "@gleamsuite/core";
-import { getCtx, requireUser, usedBytes, type Ctx } from "../auth";
+import { getCtx, holdReply, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
 import { db } from "../db";
@@ -836,6 +836,7 @@ export async function fileRoutes(app: FastifyInstance) {
       "content-disposition": contentDisposition(`${label}.zip`),
       "cache-control": "private, no-store",
     });
+    holdReply(req, reply);
     zip.outputStream.pipe(reply.raw);
     // One file at a time, so a large Drive never holds more than one open stream.
     void (async () => {

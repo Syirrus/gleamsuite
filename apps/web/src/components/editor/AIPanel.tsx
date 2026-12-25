@@ -1773,7 +1773,7 @@ export function AIPanel({
           setNotices((n) => [...n, { kind: "warn", text: `Check the wording: what you put in quotation marks (“${changed.slice(0, 60)}${changed.length > 60 ? "…" : ""}”) is not in the proposed changes word for word.` }]);
         }
         outcome = record.proposed.length ? "pending" : "none";
-        const review = mustWait(record, agent);
+        const review = mustWait(record, agent, turns);
         const wanted = autoApply || handed === "apply";
         if (wanted && review && record.proposed.length) {
           heldNow = review;

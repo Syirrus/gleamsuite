@@ -3,9 +3,9 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
-import { getCtx, requireAdmin, requireUser, type Ctx } from "../auth";
+import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
 import { fileDetails } from "../details";
 import { currentState } from "../rooms";
@@ -96,6 +96,7 @@ function isLocalEndpoint(c: Pick<AIProviderConfig, "baseUrl"> | null): boolean {
 }
 
 const REF_FILES = MAX_ATTACHED;
+const MAX_ALLOWED = 200;
 const REF_CHARS_EACH = 20_000;
 const REF_CHARS_ALL = 60_000;
 /** The most of one file's text that is sent to the browser for checking an answer. */
@@ -505,6 +506,7 @@ function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running
   };
   reply.raw.on("close", gone);
   req.raw.socket.on("close", gone);
+  holdReply(req, reply);
   return {
     ...stream,
     finish: () => {
@@ -776,6 +778,21 @@ export async function aiRoutes(app: FastifyInstance) {
     return rows.map((r) => ({ attached: r.file_id ?? r.id, name: r.title, text: r.text })).filter((r) => !skip.includes(r.attached));
   };
 
+  /**
+   * The text of all files a request knows, without those the person allowed in searches: attached ones, those the
+   * assistant opened by itself, and those kept with the research it belongs to.
+   */
+  const knownTexts = async (req: FastifyRequest, userId: string, body: { references?: string[]; opened?: string[]; allowed?: string[]; research?: string; with?: string[] }) => {
+    const allowed = new Set(body.allowed ?? []);
+    const [attached, opened] = [body.references ?? [], body.opened ?? []].map((ids) => ids.filter((f) => !allowed.has(f)));
+    const ctx = await getCtx(req);
+    const texts: { attached: string; name: string; text: string }[] = attached!.length ? (await readReferences(ctx, attached!)).texts : [];
+    // A few at a time: there is a limit to how much text one reading gives.
+    for (let i = 0; i < opened!.length; i += 4) texts.push(...(await readReferences(ctx, opened!.slice(i, i + 4), { gone: [] })).texts);
+    texts.push(...(await keptFiles(userId, [...(body.research ? [body.research] : []), ...(body.with ?? [])], [...attached!, ...opened!, ...allowed])));
+    return texts;
+  };
+
   /** One web search for the assistant, through the workspace's SearXNG instance. */
   app.post("/ai/search", async (req) => {
     const user = await requireUser(req);
@@ -796,7 +813,9 @@ export async function aiRoutes(app: FastifyInstance) {
         discover: z.enum(["also", "only"]).optional(),
         // Attached files, to check the query against; those the user allowed in searches; and what the user wrote.
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
-        allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        allowed: z.array(z.string().max(64)).max(MAX_ALLOWED).optional(),
+        // Files the assistant opened by itself.
+        opened: z.array(z.string().max(64)).max(MAX_OPENED).optional(),
         said: z.string().max(40_000).optional(),
         // The research this belongs to: what is read is kept with it, whole.
         research: z.string().max(64).optional(),
@@ -806,9 +825,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     // A query that would carry details out of an attached file is held back, before anything leaves, until the user
     // allows it. Files the user already allowed are not checked again.
-    const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
-    const texts: { attached: string; name: string; text: string }[] = checked.length ? (await readReferences(await getCtx(req), checked)).texts : [];
-    texts.push(...(await keptFiles(user.id, [...(body.research ? [body.research] : []), ...(body.with ?? [])], [...checked, ...(body.allowed ?? [])])));
+    const texts = await knownTexts(req, user.id, body);
     for (const t of texts) {
       const pieces = searchLeaks(body.query, t.text, body.said ?? "");
       if (pieces.length) return { results: [], held: { id: t.attached, name: t.name, pieces: pieces.slice(0, 6) } };
@@ -911,7 +928,9 @@ export async function aiRoutes(app: FastifyInstance) {
         also: z.array(z.string().trim().min(1).max(40)).max(5).optional(),
         lang,
         references: z.array(z.string().max(64)).max(REF_FILES).optional(),
-        allowed: z.array(z.string().max(64)).max(REF_FILES).optional(),
+        allowed: z.array(z.string().max(64)).max(MAX_ALLOWED).optional(),
+        // Files the assistant opened by itself.
+        opened: z.array(z.string().max(64)).max(MAX_OPENED).optional(),
         said: z.string().max(40_000).optional(),
         research: z.string().max(64).optional(),
         // Other research the person brought in.
@@ -920,9 +939,7 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
     if (!allowPlaces(user.id)) throw new HttpError(429, "Too many map lookups. Wait a minute and try again.");
-    const checked = (body.references ?? []).filter((id) => !(body.allowed ?? []).includes(id));
-    const texts: { attached: string; text: string }[] = checked.length ? (await readReferences(await getCtx(req), checked)).texts : [];
-    texts.push(...(await keptFiles(user.id, [...(body.research ? [body.research] : []), ...(body.with ?? [])], [...checked, ...(body.allowed ?? [])])));
+    const texts = await knownTexts(req, user.id, body);
     const words = [body.of, typeof body.near === "string" ? body.near : "", ...(body.also ?? [])].join(" ");
     for (const t of texts) if (searchLeaks(words, t.text, body.said ?? "").length) return { map: null, private: true };
     return { map: await findPlaces({ of: body.of, near: body.near, one: body.one, hint: body.hint, also: body.also, lang: body.lang, ...(isPlaceKind(body.kind) ? { kind: body.kind } : {}) }) };

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { config } from "../config";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { db, getSetting, setSetting } from "../db";
-import { createSession, destroySession, endSessions, getCtx, requireUser, sessionOf, toUser } from "../auth";
+import { createSession, destroySession, endSessions, getCtx, notSure, requireUser, sessionOf, toUser } from "../auth";
 import { handOverAccount } from "../handover";
 import { mailReady, sendMail, sendResetLink } from "../mail";
 import { home } from "../passkeys";
@@ -271,6 +271,8 @@ export async function authRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     if (!(await db.query("select 1 from users where id = $1", [userId]))[0]) throw new HttpError(404, "Not found");
+    // How someone signs in, and who may do everything here, takes the admin themselves and not just their open browser.
+    if ((body.password !== undefined || body.isAdmin) && !(await sessionOf(req))?.sure) throw notSure();
     if (body.disabled !== undefined) {
       if (userId === me.id) throw new HttpError(400, "You cannot deactivate your own account");
       await db.query("update users set disabled_at = case when $2 then now() else null end where id = $1", [userId, body.disabled]);
@@ -281,7 +283,11 @@ export async function authRoutes(app: FastifyInstance) {
       await db.query("update users set password_hash = $2 where id = $1", [userId, await hashPassword(body.password)]);
       await db.query("delete from password_resets where user_id = $1", [userId]);
       // Other people are signed out so the old password stops working at once; an admin changing their own stays in.
-      if (userId !== me.id) await endSessions("user_id = $1", [userId]);
+      // Passkeys go as well: one that somebody else added would still open the account.
+      if (userId !== me.id) {
+        await endSessions("user_id = $1", [userId]);
+        await db.query("delete from passkeys where user_id = $1", [userId]);
+      }
     }
     if (body.quotaBytes !== undefined) await db.query("update users set quota_bytes = $2 where id = $1", [userId, body.quotaBytes]);
     if (body.isAdmin !== undefined) {

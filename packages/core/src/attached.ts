@@ -4,6 +4,8 @@ import type { ScanProgress } from "./scans";
 
 /** The most files that go with one request, and so the most things that can be attached. */
 export const MAX_ATTACHED = 12;
+/** So many of the files the assistant read by itself, the latest ones, are looked at before a web search. */
+export const MAX_OPENED = 48;
 
 /** Picture files a browser can open, by name. */
 export const PICTURE_FILE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;

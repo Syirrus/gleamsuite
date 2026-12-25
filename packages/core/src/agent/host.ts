@@ -22,6 +22,8 @@ export interface AgentTools {
    * the scanned pages of files read and waits for it. May throw with a message for the model.
    */
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
+  /** Files whose text the tools have read, by id. */
+  opened?: () => string[];
   /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
   describe: (call: AIToolCall) => string;
   /** Applies approved edits in order, as one undo step. */
@@ -323,6 +325,8 @@ export interface AgentHost {
   status: () => Promise<AIPublicConfig | null>;
   /** The files attached right now: one attached later joins with a message sent into the running work. */
   attached: () => { ids: string[]; info: AIReferenceInfo[] };
+  /** Files read for this request so far, also before a restart. */
+  opened?: () => string[];
   /** Goes on with what was read of the scans so far. */
   enoughScans: { current: boolean };
   /** The mark of the file that the proposed changes count slides or paragraphs in. */

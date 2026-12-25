@@ -158,6 +158,12 @@ export interface Home {
   go: () => void;
 }
 
+/** Whether the page this window loaded first was one of the app's: its policy (proxy.ts) stays for all that follow. */
+function beganInApp(): boolean {
+  const [first] = performance.getEntriesByType("navigation");
+  return !first || /^\/m(\/|$)/.test(new URL(first.name).pathname);
+}
+
 /** Where a file's way back leads: the app, or Drive. */
 export function useHome(): Home {
   const router = useRouter();
@@ -171,6 +177,8 @@ export function useHome(): Home {
     const go = () => {
       const below = opened?.href === here() && opened.steps === window.history.length;
       if (below) window.history.back();
+      // A window that began with a document has the wider policy of those pages, which the app must not go on with.
+      else if (!beganInApp()) window.location.assign(app);
       else slideBack(() => router.push(app));
     };
     return { href: app, label: "Back to the app", app: true, go };

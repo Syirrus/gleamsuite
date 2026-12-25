@@ -38,7 +38,7 @@ export function ResetForm({ token }: { token?: string }) {
         <h1 className="text-lg font-semibold">{token !== undefined ? "Password changed" : "Check your email"}</h1>
         <p className="text-muted">
           {token !== undefined
-            ? "You can sign in with your new password now. Other devices were signed out."
+            ? "You can sign in with your new password now. Other devices were signed out, and passkeys were removed: add them again in Settings if you use them."
             : "If an account uses that address, a link to choose a new password is on its way. It works for one hour."}
         </p>
         {back}

@@ -50,7 +50,8 @@ export async function deviceRoutes(app: FastifyInstance) {
   app.post("/auth/away", async (req) => {
     const s = await sessionOf(req);
     const body = z.object({ page }).parse(req.body ?? {});
-    if (s) await db.query("update sessions set front_at = null, away_at = coalesce(away_at, now()) where id = $1 and front_page is not distinct from $2", [s.id, body.page ?? null]);
+    // One that has locked in the meantime stays locked: a word that comes late does not start its time anew.
+    if (s) await db.query(`update sessions s set front_at = null, away_at = coalesce(away_at, now()) where s.id = $1 and front_page is not distinct from $2 and not ${LOCKED}`, [s.id, body.page ?? null]);
     return { ok: true };
   });
 

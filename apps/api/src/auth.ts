@@ -94,8 +94,10 @@ export async function createSession(req: FastifyRequest, reply: FastifyReply, us
   const session = sha256(token);
   const { name, browser } = agentOf(req);
   await db.query(
-    `insert into sessions (id, user_id, expires_at, app, device, browser, made_from, sure_at)
-     values ($1, $2, now() + make_interval(days => $3), $4, $5, $6, $7, case when $7::text is null then now() else (select o.sure_at from sessions o where o.id = $7) end)`,
+    // The app takes over the browser's lock: a phone that is unlocked for a moment must not give a sign-in without one.
+    `insert into sessions (id, user_id, expires_at, app, device, browser, made_from, sure_at, lock_after)
+     values ($1, $2, now() + make_interval(days => $3), $4, $5, $6, $7, case when $7::text is null then now() else (select o.sure_at from sessions o where o.id = $7) end,
+       (select o.lock_after from sessions o where o.id = $7))`,
     [session, userId, config.sessionDays, !!o.app, name, browser, o.from ?? null],
   );
   reply.setCookie(SESSION_COOKIE, token, cookieOptions(config.sessionDays));
@@ -114,6 +116,9 @@ export async function destroySession(req: FastifyRequest, reply: FastifyReply): 
   const session = sessionIdOf(req);
   if (session) await endSessions("id = $1", [session]);
   reply.clearCookie(SESSION_COOKIE, { path: "/" });
+  // The next person in this browser gets neither the share links that were opened here nor the pictures it kept.
+  reply.clearCookie(LINKS_COOKIE, { path: "/" });
+  reply.header("clear-site-data", '"cache"');
 }
 
 /** Live connections of signed-in devices, each with how it is ended when its device is signed out or locks. */
@@ -129,6 +134,12 @@ export function holdLine(session: string | null | undefined, end: () => void): (
 }
 /** Ends them at once here. On other servers they are found out by the checks each connection makes now and then. */
 export const cutLines = (session: string) => [...(lines.get(session) ?? [])].forEach((end) => end());
+
+/** The same for an answer that takes long, such as a zip or what the assistant writes. */
+export function holdReply(req: FastifyRequest, reply: FastifyReply): void {
+  const letGo = holdLine(((req as any).ctx as Ctx | undefined)?.session, () => reply.raw.destroy());
+  reply.raw.once("close", letGo);
+}
 
 /** Signs devices out: their notifications end with them. */
 export async function endSessions(where: string, params: unknown[]): Promise<number> {

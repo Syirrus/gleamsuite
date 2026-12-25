@@ -9,6 +9,15 @@ What changed in each version, newest first. The version an install runs is shown
 - Screen readers can tell rows, columns, charts and pictures of a spreadsheet apart.
 - With very large text, the tiles behind the plus take two rows instead of running into the edge.
 
+From a security review of the whole app. It found nothing serious; these are the gaps that are closed now:
+
+- The lock stays closed when the app reports late that it was left, and it goes along when the app on the home screen takes over the browser's sign-in. Locking or signing out also cuts answers and downloads that are still on their way.
+- Before a web search, the assistant now also checks for details from files it opened by itself and from the file it works in, not only from attached ones. You may be asked more often whether a search may use them; your answer counts for the rest of that conversation.
+- Changes based on an earlier answer from the web wait for your OK, even when changes are applied by themselves.
+- Setting someone's password or making them an admin asks the admin to confirm that it is them. A new password from an admin or from the mailed link also removes the account's passkeys.
+- Signing out clears what the browser kept of your files, and says so when the server could not be reached instead of looking done.
+- Limits on sign-in tries go by the address your proxy saw. With more than one proxy, such as a CDN in front of your own, set the new `TRUSTED_PROXIES`.
+
 ## 0.9.7
 
 - Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.

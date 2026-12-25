@@ -1,7 +1,7 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
-import { getCtx, requireAdmin, requireUser } from "../auth";
+import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting } from "../db";
 import { SOURCE_COLUMNS, fileResearch, listResearch, ownResearch, passOnResearch, purgeResearch, requireResearchOn, researchOn, roomLeft, saveSource, toSource, type SourceRow } from "../research";
@@ -448,7 +448,7 @@ export async function researchRoutes(app: FastifyInstance) {
     return reply
       .header("content-type", source.mime ?? "application/octet-stream")
       .header("content-disposition", contentDisposition(pdf ? `${source.title.replace(/\.pdf$/i, "")}.pdf` : source.title, true))
-      .header("cache-control", "private, max-age=86400")
+      .header("cache-control", "private, no-store")
       .header("x-content-type-options", "nosniff")
       .send(await storage.get(source.blob_key).catch(() => Promise.reject(notFound())));
   });
@@ -463,8 +463,9 @@ export async function researchRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  const sendZip = (reply: FastifyReply, name: string, ids: string[], warn: (err: unknown) => void) => {
+  const sendZip = (req: FastifyRequest, reply: FastifyReply, name: string, ids: string[], warn: (err: unknown) => void) => {
     reply.hijack();
+    holdReply(req, reply);
     reply.raw.writeHead(200, { "content-type": "application/zip", "content-disposition": contentDisposition(`${name}.zip`), "cache-control": "private, no-store" });
     void researchZip(reply.raw, ids, ids.length > 1 || name === "Research").catch(warn);
   };
@@ -473,7 +474,7 @@ export async function researchRoutes(app: FastifyInstance) {
   app.get("/research/:id/zip", async (req, reply) => {
     const user = await requireUser(req);
     const row = await ownResearch(user.id, (req.params as { id: string }).id);
-    sendZip(reply, row.title, [row.id], (err) => req.log.warn({ err }, "A research download failed"));
+    sendZip(req, reply, row.title, [row.id], (err) => req.log.warn({ err }, "A research download failed"));
   });
 
   /** The whole Research folder as a zip. */
@@ -481,7 +482,7 @@ export async function researchRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const all = (await listResearch(user.id, false)).filter((r) => r.questions > 0);
     if (!all.length) throw new HttpError(404, "There is no research to download yet");
-    sendZip(reply, "Research", all.map((r) => r.id), (err) => req.log.warn({ err }, "A research download failed"));
+    sendZip(req, reply, "Research", all.map((r) => r.id), (err) => req.log.warn({ err }, "A research download failed"));
   });
 
   /** Whether this workspace keeps research at all. What was kept stays until its owner deletes it. */

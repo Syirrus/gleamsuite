@@ -59,6 +59,8 @@ services:
       REDIS_URL: redis://redis:6379
       DATA_DIR: /data
       PUBLIC_WEB_URL: *web_url
+      # How many proxies people come through: 2 with a CDN in front of your own. Limits on sign-in tries go by it.
+      TRUSTED_PROXIES: "1"
       PUBLIC_WS_URL: *ws_url
       # After the first account, only admins add people (Settings > People).
       ALLOW_SIGNUP: "false"

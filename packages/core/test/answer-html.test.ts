@@ -29,3 +29,8 @@ describe("an answer loads nothing by itself", () => {
     for (const to of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", " javascript:alert(1)", "data:text/html,<script>1</script>", "vbscript:x"]) expect(markdownToHtml(`[a](${to})`)).not.toMatch(/href="\s*(javascript|data|vbscript):/i);
   });
 });
+
+it("links to a place in the app only when it is one", () => {
+  expect(markdownToHtml("[a](/m/c/abc)")).toContain('href="/m/c/abc"');
+  for (const url of ["//other.example/x", "/\\other.example/x"]) expect(markdownToHtml(`[a](${url})`)).not.toContain("href");
+});

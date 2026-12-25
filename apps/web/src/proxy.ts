@@ -44,5 +44,5 @@ export function proxy(req: NextRequest) {
   return res;
 }
 
-// Pages only: no part of the program, no picture, and nothing that goes on to the API.
-export const config = { matcher: ["/((?!api/|_next/|healthz|m/icon/|.*\\.[a-z0-9]+$).*)"] };
+// Pages only: no part of the program, no picture, and nothing that goes on to the API. Under /m every other address is the app.
+export const config = { matcher: ["/((?!api/|_next/|healthz|m/icon/|m/app.webmanifest$|(?!m/).*\\.[a-z0-9]+$).*)"] };

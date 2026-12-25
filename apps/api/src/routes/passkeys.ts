@@ -29,8 +29,8 @@ const allowAsk = rateLimiter(60, 10 * MIN);
 const allowProof = rateLimiter(10, 10 * MIN);
 const allowSignIn = rateLimiter(20, 10 * MIN);
 const allowCode = rateLimiter(10, 10 * MIN);
-/** Whoever guesses may come from many addresses. */
-const allowCodes = rateLimiter(200, 10 * MIN);
+/** Whoever guesses may come from many addresses. Far too few for the billions of codes there are, and too many to keep others out by. */
+const allowCodes = rateLimiter(5_000, 10 * MIN);
 const tooMany = () => new HttpError(429, "Too many attempts. Try again in a few minutes.");
 
 /** Nothing that looks like something else, and no vowels, so that it makes no words. */

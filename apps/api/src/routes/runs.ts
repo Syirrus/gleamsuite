@@ -6,7 +6,7 @@ import { requireAccess } from "../access";
 import { getCtx, holdLine, requireUser, stillSignedIn } from "../auth";
 import { db } from "../db";
 import { appOn, serverRunsOn } from "../jobs";
-import { HttpError } from "../util";
+import { HttpError, rateLimiter } from "../util";
 
 /*
  * Requests to the assistant that the server works on, for whoever asks, watches and answers them: see runner.ts.
@@ -91,6 +91,8 @@ const LOOK_MS = 1_500;
 /** What a slow connection may have waiting before it is dropped: it comes back for all there is to see. */
 const BACKLOG = 4 * 1024 * 1024;
 
+const allowAsk = rateLimiter(60, 60_000);
+
 export async function runRoutes(app: FastifyInstance) {
   const runIdOf = (req: { params: unknown }) => (req.params as { id: string }).id;
 
@@ -99,6 +101,7 @@ export async function runRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const ctx = await getCtx(req);
     if (!(await serverRunsOn()) && !(await appOn())) throw new HttpError(403, "The assistant does not run on the server here. An admin can change that in Settings › AI.");
+    if (!allowAsk(user.id)) throw new HttpError(429, "Too many requests in a short time. Wait a minute and try again.");
     const body = request.parse(req.body) as RunRequest;
     if (body.folderId) await requireAccess(ctx, body.folderId, "viewer");
     return app.runner.ask(user.id, ctx.linkIds, body);

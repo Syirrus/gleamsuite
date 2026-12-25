@@ -130,6 +130,24 @@ describe("the lock", () => {
     expect((await idle.phone.req("POST", "/auth/use", { touched: true })).status).toBe(423);
   });
 
+  it("stays closed when a silent app says late that it was left", async () => {
+    const { phone } = await locks(60);
+    await phone.later(75 + 61);
+    await phone.req("POST", "/auth/away");
+    expect((await phone.req("GET", "/auth/me")).status).toBe(423);
+  });
+
+  it("goes along when the browser's sign-in becomes the app's own", async () => {
+    const { phone } = await locks(60);
+    const browser = phone.cookie;
+    expect((await phone.req("POST", "/auth/app", { apart: true })).status).toBe(200);
+    expect(phone.cookie).not.toBe(browser);
+    expect((await phone.req("GET", "/auth/me")).json).toMatchObject({ lock: 60 });
+    await phone.req("POST", "/auth/away");
+    await phone.later(61);
+    expect((await phone.req("GET", "/auth/me")).status).toBe(423);
+  });
+
   it("right away means ten seconds, enough to go to another page", async () => {
     const { phone } = await locks(0);
     await phone.req("POST", "/auth/away");
@@ -336,5 +354,42 @@ describe("a code from the computer", () => {
     await use(mine.code, "10.2.0.4");
     const other = await new Browser().signIn((await person()).email);
     expect((await other.req("POST", `/auth/code/${mine.id}`, { agree: true })).status).toBe(410);
+  });
+});
+
+describe("an account", () => {
+  it("is not handed out by an admin's open browser alone", async () => {
+    const { id } = await person();
+    const admin = await new Browser().signIn("admin@example.com");
+    await admin.later(6 * 60);
+    for (const body of [{ password: "another one" }, { isAdmin: true }]) expect((await admin.req("PATCH", `/users/${id}`, body)).status).toBe(428);
+    expect((await admin.req("PATCH", `/users/${id}`, { quotaBytes: 5_000_000 })).status).toBe(200);
+    expect((await admin.req("POST", "/auth/confirm", { password: "correct horse" })).status).toBe(200);
+    expect((await admin.req("PATCH", `/users/${id}`, { isAdmin: true })).status).toBe(200);
+  });
+
+  it("loses its passkeys with its old password", async () => {
+    const { id, chain, phone } = await locks();
+    const admin = await new Browser().signIn("admin@example.com");
+    expect((await admin.req("PATCH", `/users/${id}`, { password: "another one" })).status).toBe(200);
+    expect((await phone.req("GET", "/auth/me")).status).toBe(401);
+    const thief = new Browser();
+    const question = (await thief.req("POST", "/auth/passkeys/ask", { to: "signin" })).json;
+    expect((await thief.req("POST", "/auth/passkeys/signin", { passkey: chain.get(question) })).status).toBe(401);
+  });
+
+  it("leaves nothing in the browser when it signs out", async () => {
+    const { phone } = await locks();
+    const res = await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie: phone.cookie } });
+    expect(res.headers["clear-site-data"]).toBe('"cache"');
+    expect(res.cookies.filter((c) => !c.value).map((c) => c.name).sort()).toEqual(["gs_links", "gs_session"]);
+  });
+
+  it("counts tries by the address the proxy saw, not by one that was made up", async () => {
+    const attempt = (forwarded: string) => app.inject({ method: "POST", url: "/api/auth/code/use", remoteAddress: "10.3.0.1", headers: { "x-forwarded-for": forwarded }, payload: { code: "22222222" } });
+    let last = 0;
+    for (let i = 0; i < 12; i++) last = (await attempt(`1.2.3.${i}, 203.0.113.9`)).statusCode;
+    expect(last).toBe(429);
+    expect((await attempt("1.2.3.4, 203.0.113.10")).statusCode).toBe(400);
   });
 });

@@ -45,7 +45,7 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
         }),
       },
     },
-    trustProxy: true,
+    trustProxy: (_address, hop) => hop < config.trustedProxies,
     bodyLimit: 1024 * 1024,
   });
   if (onRoute) app.addHook("onRoute", onRoute);

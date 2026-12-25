@@ -46,6 +46,9 @@ const PATIENCE_MS = 15 * 60_000;
 const LONGEST_MS = 2 * 3600_000;
 /** Runs of one person that work or wait for room. */
 const MOST_AT_ONCE = 10;
+const TOO_MANY = `${MOST_AT_ONCE} requests are being worked on already. Wait until one of them is done.`;
+/** What may be kept of one person's requests. */
+const MOST_KEPT_BYTES = 256 * 1024 * 1024;
 const VIEW_LIMIT = 4 * 1024 * 1024;
 
 type Phase = "run" | "finish" | "apply" | "ended";
@@ -107,9 +110,10 @@ async function editable(ctx: Ctx, fileId: string) {
 }
 
 const clean = <T,>(value: T): string => JSON.stringify(value).replaceAll("\\u0000", "");
+/** What the database says has a severity. Such words, like a step this server does not accept from itself, are for the log. */
+const inside = (err: unknown) => err instanceof ZodError || (err instanceof Error && "severity" in err);
 const messageOf = (err: unknown) =>
-  // A step this server does not accept from itself is a mistake in GleamSuite. Its details are for the log.
-  err instanceof ZodError ? "Something in this request did not fit, so it was not finished. That is a mistake in GleamSuite, not yours." : err instanceof Error ? err.message : String(err);
+  inside(err) ? "Something in this request did not fit, so it was not finished. That is a mistake in GleamSuite, not yours." : err instanceof Error ? err.message : String(err);
 
 /** One run, while this server works on it. */
 class Run {
@@ -606,7 +610,7 @@ class Run {
       else {
         how = "failed";
         const words = this.why === "long" ? "This took longer than a request may, so it was stopped. What it had until then is kept." : messageOf(err);
-        if (!(err instanceof Refused || err instanceof Unfit) && !this.why && (err instanceof ZodError || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
+        if (!(err instanceof Refused || err instanceof Unfit) && !this.why && (inside(err) || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
         this.show("notices", (n) => [...n, { kind: "error", text: words }]);
       }
     } finally {
@@ -664,6 +668,7 @@ class Run {
         return config;
       },
       attached: () => ({ ids: this.state.refs, info: this.refInfo }),
+      opened: () => [...this.reading],
       enoughScans: this.enough,
       madeFor: { current: "" },
       keeper: q.keep
@@ -758,7 +763,7 @@ class Run {
     if (how === "done") {
       const changed = wordingChanged(q.instruction, record, q.handed);
       if (changed !== null) this.show("notices", (n) => [...n, { kind: "warn", text: `Check the wording: what you put in quotation marks (“${changed.slice(0, 60)}${changed.length > 60 ? "…" : ""}”) is not in the proposed changes word for word.` }]);
-      if ((q.autoApply || q.handed === "apply") && record.proposed.length) this.set({ waits: mustWait(record, tools && { ...tools, apply: () => {} }) });
+      if ((q.autoApply || q.handed === "apply") && record.proposed.length) this.set({ waits: mustWait(record, tools && { ...tools, apply: () => {} }, q.turns) });
     }
     const taken = this.state.added.filter((a) => a.when !== "next").map((a) => a.text);
     // Broken off in the middle of a step, what stands on the screen is what was said.
@@ -1093,7 +1098,10 @@ export class Runner {
     if (there) return { id: there.id, job: there.job_id };
     if (this.closed) throw new HttpError(503, "The server is restarting. Try again in a moment.");
     const [busy] = await db.query<{ n: number }>("select count(*)::int as n from ai_runs where user_id = $1 and phase <> 'ended'", [userId]);
-    if (busy!.n >= MOST_AT_ONCE) throw new HttpError(429, `${MOST_AT_ONCE} requests are being worked on already. Wait until one of them is done.`);
+    if (busy!.n >= MOST_AT_ONCE) throw new HttpError(429, TOO_MANY);
+    // Requests are kept for a while after they end, so that a phone finds them again. Whoever fills the disk with them waits.
+    const [kept] = await db.query<{ bytes: number }>("select coalesce(sum(pg_column_size(request) + coalesce(pg_column_size(view), 0) + coalesce(pg_column_size(snapshot), 0)), 0)::float8 as bytes from ai_runs where user_id = $1", [userId]);
+    if (kept!.bytes > MOST_KEPT_BYTES) throw new HttpError(429, "Your recent requests take up too much room. They are cleared away after a week; ask with less text until then.");
     // The next question in a conversation: what could have been asked next is not wanted any more.
     for (const r of this.active.values()) if (r.userId === userId && r.state.ended && ((q.research && r.state.research?.id === q.research) || r.id === q.previous)) r.after.abort();
     // The changes that the last request proposed go away with this one: nothing there waits on the person any more.
@@ -1106,6 +1114,11 @@ export class Runner {
     const runId = id();
     const reserve = Math.max(JOB_MIN_RESERVE, Math.round(q.used));
     const made = await db.tx(async (query) => {
+      // One at a time for each person, so that many sent at the same moment are counted as well.
+      await query("select pg_advisory_xact_lock(hashtext($1))", [`ask:${userId}`]);
+      const [open] = await query<{ n: number; twice: boolean }>("select count(*) filter (where phase <> 'ended')::int as n, coalesce(bool_or(client_key = $2), false) as twice from ai_runs where user_id = $1", [userId, q.key]);
+      if (open!.twice) throw new Error("asked twice");
+      if (open!.n >= MOST_AT_ONCE) throw new HttpError(429, TOO_MANY);
       let jobId: string | null = null;
       if (q.continue) {
         const rows = await query<{ id: string }>(

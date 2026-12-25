@@ -42,9 +42,9 @@ export function wordingChanged(asked: string, record: RunRecord, handed: "apply"
 }
 
 /** Why a person has to look at the proposed changes, whatever the setting says; null when they need not. */
-export function mustWait(record: RunRecord, tools: AgentTools | undefined): AIHeldReason | null {
-  // What came from the web is checked by a person before it lands in a file.
-  if (record.searched) return "web";
+export function mustWait(record: RunRecord, tools: AgentTools | undefined, earlier: Turn[] = []): AIHeldReason | null {
+  // What came from the web is checked by a person before it lands in a file, also when an earlier answer brought it.
+  if (record.searched || earlier.some((t) => t.sources?.length || t.seen?.length)) return "web";
   return tools?.alwaysReview || tools?.mustReview?.(record.proposed.map((p) => p.call)) ? "always" : null;
 }
 

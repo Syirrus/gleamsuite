@@ -80,7 +80,7 @@ The feed glides instead of jumping:
 3. Scroll up and it lets go. An arrow appears; tapping it, or scrolling back to the end, picks it up again.
 4. Text that is still arriving never moves what you are reading.
 
-`AIPanel.tsx` sets `scrollTop = scrollHeight` each time the answer grows today. The new behaviour becomes one shared hook, used by the app and by the assistant on the web.
+**Built** in `apps/web/src/lib/glide.ts`. The app does all four. The assistant on the web moves the same way, with one difference: it stays with the last line from the start, because there the question does not move to the top.
 
 ### Appearance
 
@@ -285,14 +285,14 @@ Talk the way you think. The assistant turns it into a clear request, which you c
 | --- | --- |
 | Someone picks up an unlocked phone | The lock, enforced by the server |
 | A phone is lost | Remove the device from a computer: its session, notifications and lock end at once |
-| Chats left behind on the phone | Chats and files are not stored on the phone. The service worker keeps only the app's own code. Unsent text is kept in memory only |
+| Chats left behind on the phone | **Built.** Chats and files are not stored on the phone. The service worker (`apps/web/public/app-worker.js`) keeps only the app's own code, and answers nothing else from memory. Unsent text is kept in memory only |
 | A lock screen or push service reveals something | Generic wording unless the person switches that off for the device, and encrypted either way |
 | Someone sends the server a false push address, to reach machines inside the network | Only the known push services are accepted, over https, with no redirects |
 | Passkey requests are replayed or forged | One-time challenges, a check of origin and name, and user verification required |
 | Sign-in codes are guessed or passed on | Single use, five minutes, limited tries, confirmed on the computer |
 | A web page tries to steer the assistant while nobody watches | Changes from the web wait for a person; a run can never do more than its owner |
 | Runs pile up | The existing pool and buckets, plus limits on time and steps |
-| A script is slipped into the app | A strict content security policy on the app's pages; answers are cleaned before they are shown |
+| A script is slipped into the app | **Built.** A strict content security policy on everything under `/m` (`apps/web/src/proxy.ts`): only scripts the server marked for this one visit run. Pictures from the web and live connections to another address stay possible, because documents opened from the app need them. An answer can hold no picture and no HTML of its own, so its words cannot send anything out by loading one; a test guards that |
 
 **What "encrypted" means here.** Everything between phone and server is encrypted (https), and so are push messages. The server itself can read chats, because the assistant works on them there. On the server's disk they are as safe as the disk, so use disk encryption. If an admin connects an outside AI service, that service sees what it is sent. The app says which kind is in use: *on your network* or *an outside service*.
 
@@ -304,14 +304,15 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | --- | --- |
 | `research` | New `kind` |
 | `ai_runs` | **Built.** One request on the server: what was asked, how far it is, what there is to see of it, its lease and its last event number. Apart from `ai_jobs`, because one task may take several requests: its answer to a question is the next one. The working copy is cleared a day after the end |
-| `users` | Text effect, Ramble, lock time, email fallback |
+| `users` | **Built:** text effect and Ramble. Later: lock time, email fallback |
 | `sessions` | Device name, last real use, whether it locks, last passkey check |
 | `passkeys` | New: public key, counter, name, last used |
 | `push_devices` | New: address and keys for one device, encrypted, and whether it shows what a message is about; tied to its session |
 
 | Method and path | Does |
 | --- | --- |
-| `GET /api/chats` | Your chats, newest first, with search |
+| `GET /api/chats` | Your chats, newest first, with search. Opening, renaming, deleting and restoring one is the same as for research |
+| `PUT /api/settings/app` | Switches the app on or off for everyone. Admins only |
 | `POST /api/ai/runs` | Starts a run, in a new or existing chat. Answers with its id at once. The client sends a key, so a retry on a bad connection does not ask twice |
 | `GET /api/ai/runs/:id/events` | What has happened since event *n*, then live. With `once=1` only what there is |
 | `GET /api/ai/runs?research=…` | The request in a chat that is still open |
@@ -331,7 +332,8 @@ New libraries, both for the API: `web-push` and `@simplewebauthn/server`, with `
 - `packages/core/src/agent/`: the loop and the tools, without React.
 - `apps/api/src/runner.ts`, `routes/runs.ts`: runs, leases, live events. `push.ts`, `passkeys.ts`: as named.
 - `apps/web/src/app/m/`: the app's screens, in the existing web project, sharing `packages/ui` and the same sign-in.
-- `apps/web/src/app/manifest.ts` and a small hand-written service worker for push and the app's own code.
+- `apps/web/src/components/app/`: what the screens are made of. `nav.ts` is the way through them, `chat.ts` a chat and its request, `Glide` (in `src/lib/`) the feed.
+- `apps/web/src/app/m/app.webmanifest/` and `m/icon/`: name, colours and icon, from the workspace's branding. `public/app-worker.js`: a small hand-written service worker, for the app's own code now and for push in stage 3.
 
 ## Build order
 
@@ -341,7 +343,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | --- | --- | --- |
 | **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried, at the latest before stage 3 |
 | **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice. **Built and tested**, also with the server killed instead of restarted. Off until an admin switches it on in Settings › AI |
-| **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
+| **2. The app and chat** | App screens, chats that are kept, several at work at once with a banner when one needs you, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version. **Built, and tested in Chromium at phone size** with a stand-in for the AI model. Still to do: that day, on a real iPhone, and Safari's engine in the automatic tests |
 | **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were |
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time |
 | **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |

@@ -36,6 +36,8 @@ export const tokensOf = (text: string) => Math.ceil(text.length / 4);
  * longer on a home computer, and the model took a similar answer for the right one, which stood in the middle.
  */
 export const WHOLE_CONVERSATION = 12_000;
+/** Nor are more exchanges than this, however short they are: a request holds a limited number of messages, and the work on it needs most of them. */
+export const WHOLE_EXCHANGES = 40;
 /** Without knowing how much the model holds, a conversation gets this much. */
 export const UNKNOWN_CONVERSATION = 8_000;
 /** An answer that was read by the person is never longer than this in a request. */
@@ -362,7 +364,7 @@ export function planConversation(turns: Exchange[], ask: string, budget: number,
   const all = turns.map((t, i) => exchangeMessages(t, ANSWER_CHARS, i === turns.length - 1));
   const summary = aboutAll(ask, turns.slice(0, -1));
   const needed = all.reduce((n, m) => n + cost(m), 0);
-  if (needed <= room) {
+  if (needed <= room && turns.length <= WHOLE_EXCHANGES) {
     // Even with all of it in front of them, models take a similar answer for the right one once there is a lot to read.
     const spare = Math.min(RECALL_CHARS, (room - needed) * 4 - FRAME);
     const found = needed > EASILY_READ && !summary && spare >= 400 ? recall(turns.slice(0, -1), ask, spare) : new Map<number, Recalled>();
@@ -393,7 +395,7 @@ export function planConversation(turns: Exchange[], ask: string, budget: number,
   if (!least) return { messages: last, whole: 1, ...none, older: turns.slice(0, newest).map((_, i) => i + 1), left: true };
   // What is still free goes to more whole exchanges, from new to old, as long as what was found keeps its place.
   let best = least;
-  for (let whole = 2; whole < turns.length; whole++) {
+  for (let whole = 2; whole < turns.length && whole <= WHOLE_EXCHANGES; whole++) {
     const spare = room - cost(best.messages) - tokensOf(best.block);
     if (cost(all[turns.length - whole]!) > spare) break;
     const next = plan(whole);

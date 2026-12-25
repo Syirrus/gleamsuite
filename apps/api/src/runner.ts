@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { ZodError } from "zod";
 import {
   JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, TEXT_SIDE, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
   type FileRead, type MapAsk, type MapView, type User,
@@ -84,7 +85,9 @@ class Refused extends Error {
 }
 
 const clean = <T,>(value: T): string => JSON.stringify(value).replaceAll("\\u0000", "");
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const messageOf = (err: unknown) =>
+  // A step this server does not accept from itself is a mistake in GleamSuite. Its details are for the log.
+  err instanceof ZodError ? "Something in this request did not fit, so it was not finished. That is a mistake in GleamSuite, not yours." : err instanceof Error ? err.message : String(err);
 
 /** One run, while this server works on it. */
 class Run {
@@ -511,7 +514,7 @@ class Run {
       else {
         how = "failed";
         const words = this.why === "long" ? "This took longer than a request may, so it was stopped. What it had until then is kept." : messageOf(err);
-        if (!(err instanceof Refused) && !this.why && !(err instanceof Error && /model|AI|request/i.test(err.message))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
+        if (!(err instanceof Refused) && !this.why && (err instanceof ZodError || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
         this.show("notices", (n) => [...n, { kind: "error", text: words }]);
       }
     } finally {

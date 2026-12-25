@@ -572,7 +572,7 @@ const agentStepBody = z
       )
       .min(1)
       // A request with messages added to it on the way runs for more steps than a plain one.
-      .max(200),
+      .max(400),
   });
 
 /**

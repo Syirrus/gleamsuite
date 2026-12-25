@@ -255,3 +255,8 @@ body:has(.app) .gs-toasts button { min-height: 44px; margin-block: -8px; padding
 .app-changes[data-off] { color: var(--muted); text-decoration: line-through; }
 .app-card > .app-row { padding-inline: 18px; }
 .app-how { display: grid; gap: 24px; }
+/* A phone on its side, or a keyboard on a small one: the words and the box are what matters. */
+@media (max-height: 430px) {
+  .app-empty { gap: 8px; padding-bottom: 12px; }
+  .app-empty > :not(h2, p, button) { display: none; }
+}

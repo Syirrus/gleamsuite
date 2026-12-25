@@ -12,13 +12,15 @@ export function proxy(req: NextRequest) {
     // React needs eval in development only.
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
+    // Documents opened from the app may hold pictures from the web. An answer cannot: markdownToHtml makes none.
     "img-src 'self' data: blob: https: http:",
     "media-src 'self' data: blob:",
     "font-src 'self' data:",
     // Files that are opened from the app are worked on live, over an address of the admin's choice.
     "connect-src 'self' data: blob: ws: wss:",
     "worker-src 'self' blob:",
-    "frame-src 'self' https:",
+    // The two players in packages/core/src/web-video.ts.
+    "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

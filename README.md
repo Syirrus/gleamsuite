@@ -189,7 +189,17 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 - **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. A version of the file is saved before anything is added to it, named after what was added, such as *Before the assistant added “GPU options” (214 words)*. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
 - It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
-Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it.
+Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it, unless an admin has switched on **Let the server do the work in Drive and Re:Search** in **Settings > AI**: then it goes on, and the answer is there when you come back.
+
+## On your phone (preview)
+
+GleamSuite can be an app on an iPhone or Android phone: chats with the assistant, Re:Search and Drive, with room to read. An admin switches it on in **Settings > Phone app**. Scan the code there with the phone, sign in, and add it to the home screen; the page says how.
+
+- **It comes from your server, not from an app store.** The phone has to reach the server at the same address, over Tailscale or another private network for example, and the address must be `https://` for it to install properly.
+- **Answers go on while the phone is away.** The server does the work, and several chats can be at work at once. In the app, a banner says when another chat is done or needs you.
+- **Changes to files wait for you**, with an Undo afterwards. Work inside a document, spreadsheet or presentation still needs the app to be open.
+- **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection.
+- Not there yet: notifications while the app is closed, Face ID, dictation, and editing made for a small screen. Files open in the web version until then.
 
 ## The assistant and your privacy
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agentTools, buildAgentSystem, type AIAgentMessage } from "../src/ai-tasks";
-import { WHOLE_CONVERSATION, addStep, exchangeMessages, lookFurther, newSubject, placeInConversation, planConversation, recall, shortenResults, tokenScale, tokensOf, withoutNotes, type Exchange } from "../src/conversation";
+import { WHOLE_CONVERSATION, WHOLE_EXCHANGES, addStep, exchangeMessages, lookFurther, newSubject, placeInConversation, planConversation, recall, shortenResults, tokenScale, tokensOf, withoutNotes, type Exchange } from "../src/conversation";
 import { fitOutline, planRequest, reserveOf } from "../src/request-plan";
 import { withSaved, withoutSaved } from "../src/saved-sources";
 
@@ -147,6 +147,16 @@ describe("the conversation a request gets", () => {
     planConversation(many, "What does thing 17 cost?", 6_000);
     expect(performance.now() - began).toBeLessThan(8_000);
   }, 20_000);
+
+  it("goes on for as long as someone likes, also with many short questions", () => {
+    // Far below what a model holds, so only their number counts.
+    const short = Array.from({ length: 150 }, (_, i) => turn(`Q${i + 1}`, i === 4 ? "The locker code is 7341." : `A${i + 1}`));
+    const p = planConversation(short, "What was the locker code?", 50_000);
+    expect(p.messages.length).toBeLessThanOrEqual(2 * WHOLE_EXCHANGES);
+    expect(p.messages.at(-1)!.content).toBe("A150");
+    expect(p.whole + p.older.length).toBe(150);
+    expect(p.block).toContain("7341");
+  });
 });
 
 describe("a question about something else", () => {

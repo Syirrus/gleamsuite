@@ -4,11 +4,15 @@ What changed in each version, newest first. The version an install runs is shown
 
 ## Not released yet
 
+- GleamSuite as an app on your phone (preview). It opens to a new chat, with your chats, Re:Search and Drive in the menu. Ask about anything, look things up on the web, attach photos, and have your files sorted: changes are shown first, and you can undo them. Several chats can be at work at once, and a banner tells you when another one is done or has a question. It goes on answering while the phone is away. Colours, fonts and text effect follow your Appearance. It comes from your own server, not from an app store, and no chat or file is stored on the phone. An admin switches it on in Settings → Phone app, where there is a code to scan. Notifications while it is closed, Face ID, dictation and editing on the phone are not in it yet.
+- The text effect and the Ramble switch now belong to your account, so they are the same on all your devices.
+- The assistant's answers glide up as they are written instead of jumping line by line. On Re:Search, the page now also follows the very first answer.
 - The assistant can work on the server. Close the page, let the phone sleep or restart the server in the middle of an answer from Drive or Re:Search: the work goes on, and the full answer is there when you come back, on any device. Changes to your files still wait for you, and are made once. It is off to begin with. An admin switches it on in Settings → AI → "Let the server do the work in Drive and Re:Search". The assistants in documents, spreadsheets and presentations work as before.
+- A conversation with more than about 100 questions could stop taking new ones. It now goes on, in Re:Search too.
 - Having the assistant delete everything in a document it had just opened in the background emptied only its own copy, and the text was still there afterwards. It is now really deleted.
 - Opening a document that ends with a table no longer adds an empty line to it. You can still click below the table and type, and the line is saved when you do.
 
-This version adds a table to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
+This version adds a table and some columns to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
 
 ## 0.9.1
 

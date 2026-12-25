@@ -14,7 +14,7 @@ import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
 import { BellOffer } from "./Bell";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
-import { Composer } from "./Composer";
+import { Composer, countOf } from "./Composer";
 import { keepWeb, useApp, webKept } from "./context";
 import { Exchange, Question } from "./Exchange";
 import { MenuIcon } from "./MenuIcon";
@@ -432,6 +432,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           onPlus={() => setSheet("plus")}
           attach={attach}
           fill={fill}
+          count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null } : {}) }}
           tags={[
             ...(study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []),
             ...(web && canWeb && !study && !view.research ? [{ label: "Web", off: () => (keepWeb(false), setWeb(false)) }] : []),

@@ -313,6 +313,7 @@ The same on the web and on the phone, in every place with a microphone.
 - **The drawing is never part of the text.** Nothing of it is saved, and others in the same document see only the words.
 - **Waves or bars** is a choice in Appearance, kept with the account.
 - **Boxes do not grow.** They are three lines high, and longer text scrolls inside with a soft upper edge.
+- **While the assistant works, a counter takes the box's place**, with tokens a second and the context used (`components/editor/Counter.tsx`, for the app and the web version). Both have the same height, and Stop is where Send was. A tap brings the box back for another message; left empty, it makes room again. A question or a change to approve brings it back at once. On the web the hidden box keeps the cursor, so typing goes straight on.
 - With reduced motion, words appear at once and the wave stands still.
 
 ## Installing it

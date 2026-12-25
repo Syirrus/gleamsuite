@@ -2,7 +2,9 @@
 import * as React from "react";
 import { ArrowUp, FileText, Image as ImageIcon, Mic, Plus, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
+import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
 import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import type { RunState } from "@gleamsuite/core/agent";
 import { useVoice } from "@/lib/dictation";
 import type { Attach } from "./attach";
 
@@ -10,6 +12,11 @@ import type { Attach } from "./attach";
 const hasKeyboard = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
 const DOUBLE_TAP_MS = 450;
+
+/** What the counter shows while it is at work, and whether it ended with something for the person. */
+export const countOf = (run: Pick<RunState, "rate" | "used" | "liveUsed" | "question" | "status"> | null, window: number | null | undefined): Figures & { asks: boolean } => ({
+  rate: run?.rate ?? null, used: run?.liveUsed ?? run?.used ?? 0, window: window ?? null, asks: !!run?.question || run?.status === "review",
+});
 
 export interface ComposerProps {
   placeholder: string;
@@ -25,9 +32,11 @@ export interface ComposerProps {
   tags?: { label: string; off: () => void }[];
   /** Puts text into the box from outside. */
   fill?: React.RefObject<((text: string) => void) | null>;
+  /** The figures that take the box's place while it is at work. `line`: the box is one line high. */
+  count?: Figures & { asks: boolean; line?: boolean };
 }
 
-export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, tags = [], fill }: ComposerProps) {
+export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, tags = [], fill, count }: ComposerProps) {
   const [text, setText] = React.useState(draft.get);
   const box = React.useRef<HTMLTextAreaElement>(null);
   const change = (next: string) => {
@@ -46,9 +55,11 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     change(now.trim() ? `${more}\n\n${now}` : more);
     box.current?.focus();
   });
+  const counter = useCounter({ on: !!busy && !!count, asks: !!count?.asks, empty: !text.trim() && !speaking && !attach?.list.length, field: box });
   const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking;
   const send = () => {
     if (!ready) return;
+    counter.sent();
     onSend(text.trim());
     change("");
     sentAt.current = performance.now();
@@ -61,7 +72,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
   // An empty box has nothing to send, so the button takes speech.
   const kind = listens ? "listening" : stops ? "stop" : voice && !text.trim() && !disabled ? "mic" : "send";
   const NAMES = { listening: "Stop recording", stop: "Stop", mic: spoken.state === "starting" ? "Waiting for the microphone" : "Speak", send: busy ? "Send after this" : "Send" };
-  return (
+  const form = (
     <form
       className="app-box"
       {...spoken.boxProps}
@@ -141,5 +152,19 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         </SpeakSlot>
       </div>
     </form>
+  );
+  if (!count) return form;
+  return (
+    <CounterPlace
+      counter={counter} figures={count} look={count.line ? "line" : "app"} hint="Tap to add something" className="app-box"
+      stop={
+        <button type="button" className="app-send" data-kind="stop" aria-label="Stop" onClick={onStop}>
+          <ArrowUp size={21} strokeWidth={2.2} />
+          <Square size={16} fill="currentColor" />
+        </button>
+      }
+    >
+      {form}
+    </CounterPlace>
   );
 }

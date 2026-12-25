@@ -8,7 +8,7 @@ import type { Collab } from "@/lib/collab";
 import { answerTo, askServer, openRunIn, stopRun, tellRun } from "@/lib/serverRun";
 import { pageLanguage, usesMiles } from "@/lib/whereabouts";
 import { working } from "./chat";
-import { Composer } from "./Composer";
+import { Composer, countOf } from "./Composer";
 import { useApp, webKept } from "./context";
 import { FileRunBody, runWords, useAttempt, useFileRun } from "./FileJob";
 import { UndoTask } from "@/components/jobs/UndoTask";
@@ -158,6 +158,7 @@ export function AskFile({ collab, place, undo }: { collab: Collab; place: React.
         draft={{ get: () => drafts.get(fileId) ?? "", set: (t) => void drafts.set(fileId, t) }}
         busy={busy}
         fill={fill}
+        count={{ ...countOf(sending ? null : run, app.status?.contextTokens), line: true }}
         disabled={!app.online}
         onSend={(text) => void ask(text)}
         onStop={() => id && void attempt(stopRun(id))}

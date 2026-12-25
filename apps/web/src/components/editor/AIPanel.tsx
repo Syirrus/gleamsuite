@@ -39,6 +39,7 @@ import { RESEARCH_CHECKED, fetchResearch, linkResearch, listResearch, markSenten
 import { inOrder, useBrought } from "./useBrought";
 import { AttachedFiles } from "./AttachedFiles";
 import { DrawingThumb, LiveDrawing } from "./DrawingView";
+import { CounterPlace, useCounter } from "./Counter";
 import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
@@ -966,6 +967,7 @@ export function AIPanel({
       }
     });
   };
+  const sentNow = React.useRef(() => {});
   const enqueue = (text: string, now: boolean) => {
     if (!text.trim()) return;
     if (queueRef.current.length >= MAX_QUEUED) return toast(`Up to ${MAX_QUEUED} messages can wait`, "error");
@@ -973,6 +975,7 @@ export function AIPanel({
     remote.current?.unsent.add(message.id);
     changeQueue((q) => nowFirst([...q, message]));
     tellQueue({ say: "message", id: message.id, text, now, refs: refIds });
+    sentNow.current();
     setInstruction("");
     setMention(null);
   };
@@ -1685,6 +1688,7 @@ export function AIPanel({
       if (mode === "agent") enqueue(instruction, false);
       return;
     }
+    sentNow.current();
     void execute(instruction);
   };
 
@@ -2104,6 +2108,9 @@ export function AIPanel({
   const unavailable = status && !status.configured;
   // The meter follows the run live, then settles on the model's own count.
   const shownUsed = running && liveUsed !== null ? liveUsed : used;
+  // The counter stands where the box is while it works. Something typed, or a click on it, brings the box back.
+  const counter = useCounter({ on: running, asks: !!question || staged.length > 0 || !!held || !!where, empty: !instruction.trim() && spoken.state === "off", field: box });
+  sentNow.current = counter.sent;
   const full = status?.contextTokens ? Math.min(100, Math.round((shownUsed / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
@@ -2192,6 +2199,34 @@ export function AIPanel({
   const mentionsOn = mode === "agent" && status?.refsAllowed !== false;
   // Hidden while nothing matches, so a stray @ in a sentence costs nothing.
   const mentionOpen = mentionsOn && mention !== null && !!mentionFiles?.length;
+  const stopButton =
+    page ? (
+      <Button
+        key="stop"
+        type="button"
+        className="rounded-full"
+        onClick={(e) => {
+          e.preventDefault();
+          halt();
+        }}
+      >
+        <Square size={13} /> Stop
+      </Button>
+    ) : (
+      <button
+        key="stop"
+        type="button"
+        aria-label="Stop"
+        title="Stop"
+        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
+        onClick={(e) => {
+          e.preventDefault();
+          halt();
+        }}
+      >
+        <Square size={12} className="fill-current" />
+      </button>
+    );
   const composer = (hero: boolean) => (
     // Above what follows it, so the @ list can open over it.
     <form ref={form} onSubmit={run} className="relative z-20 w-full">
@@ -2219,6 +2254,10 @@ export function AIPanel({
         }}
         onContinue={() => setPaused(false)}
       />
+      <CounterPlace
+        counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null }} look={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
+        className={cn("gs-glass border border-border shadow-sm", page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg")} stop={stopButton}
+      >
       <div
         {...spoken.boxProps}
         className={cn(
@@ -2421,33 +2460,7 @@ export function AIPanel({
           {running ? (
             // The key keeps this from being the same element as the send button: otherwise the click that stops a
             // run can land on it as the buttons swap, and start the request again.
-            page ? (
-              <Button
-                key="stop"
-                type="button"
-                className="rounded-full"
-                onClick={(e) => {
-                  e.preventDefault();
-                  halt();
-                }}
-              >
-                <Square size={13} /> Stop
-              </Button>
-            ) : (
-              <button
-                key="stop"
-                type="button"
-                aria-label="Stop"
-                title="Stop"
-                className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
-                onClick={(e) => {
-                  e.preventDefault();
-                  halt();
-                }}
-              >
-                <Square size={12} className="fill-current" />
-              </button>
-            )
+            stopButton
           ) : page ? (
             <Button key="ask" type="submit" variant="primary" className="gs-aside rounded-full" disabled={!instruction.trim() || writing} title="Send (Enter)">
               {hero ? <Search size={14} /> : <ArrowUp size={14} />} {hero ? "Search" : "Ask"}
@@ -2466,6 +2479,7 @@ export function AIPanel({
           )}
         </div>
       </div>
+      </CounterPlace>
       <AttachedFiles
         research={brought.list}
         onRemoveResearch={brought.drop}
@@ -2519,7 +2533,8 @@ export function AIPanel({
         <span />
       ) : (
         <span
-          className="flex shrink-0 items-center gap-2 tabular-nums"
+          // Said by the counter already, while that shows.
+          className={cn("flex shrink-0 items-center gap-2 tabular-nums transition-opacity duration-200", counter.shown && "opacity-0")}
           title={
             page
               ? "How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves."

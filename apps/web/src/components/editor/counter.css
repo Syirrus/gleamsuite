@@ -1,0 +1,49 @@
+/* The counter that takes the place of the box while the assistant works. See Counter.tsx. */
+.gs-place { display: grid; grid-template-columns: minmax(0, 1fr); }
+.gs-place > * { grid-area: 1 / 1; min-width: 0; }
+.gs-place[data-counting] > .gs-place-box { opacity: 0; pointer-events: none; }
+/* Only the field itself is still there for the keyboard, once the rest has faded. */
+.gs-place[data-counting] > .gs-place-box :is(button, input) { visibility: hidden; transition: visibility 0s 0.2s; }
+
+.gs-count { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; -webkit-user-select: none; user-select: none; }
+.gs-place:has(> .gs-place-box textarea:focus) > .gs-count { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.gs-count-figures { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.gs-count-speed { display: flex; align-items: flex-end; gap: 0.55em; color: var(--muted); line-height: 1.2; }
+.gs-count-speed > span:first-child { gap: 0.18em; transition: opacity 0.4s; }
+.gs-count-speed[data-wait] > span:first-child { opacity: 0.32; }
+.gs-count .gs-flap { width: 1.06em; border-radius: 0.22em; }
+.gs-count-used { color: var(--muted); font-variant-numeric: tabular-nums; line-height: 1.25; text-align: right; white-space: nowrap; }
+.gs-count-used b { color: var(--text); font-weight: 600; letter-spacing: -0.01em; }
+.gs-count-full { height: 4px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+.gs-count-full > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); transform-origin: 0 50%; transition: transform 0.5s ease-out; }
+.gs-count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gs-count-more { display: flex; min-width: 0; align-items: center; gap: 0.5em; color: var(--muted); }
+.gs-count-more > svg { flex: none; }
+.gs-count-more > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the app on the phone */
+.gs-count[data-look="app"] .gs-count-figures { padding: 12px 14px 0; font-size: 0.9375rem; }
+.gs-count[data-look="app"] .gs-flap { font-size: 29px; }
+.gs-count[data-look="app"] .gs-count-used b { display: block; font-size: 1.3125rem; }
+.gs-count[data-look="app"] .gs-count-full { height: 5px; margin: 0 14px; }
+.gs-count[data-look="app"] .gs-count-more { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
+
+/* below a file: one line */
+.gs-count[data-look="line"] { flex-direction: row; align-items: center; align-self: end; gap: 12px; padding-left: 16px; }
+.gs-count[data-look="line"] .gs-count-figures { flex: 1; min-width: 0; align-items: center; font-size: 0.9375rem; }
+.gs-count[data-look="line"] .gs-count-speed { align-items: center; }
+.gs-count[data-look="line"] .gs-flap { font-size: 18px; }
+.gs-count[data-look="line"] .gs-count-full { position: absolute; inset: auto 66px 3px 24px; height: 3px; }
+.gs-count[data-look="line"] .gs-count-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* the web version: a side panel, and Re:Search with more room */
+.gs-count[data-look="panel"] { padding: 12px 8px 8px 14px; font-size: 0.75rem; }
+.gs-count[data-look="panel"] .gs-flap { font-size: 21px; }
+.gs-count[data-look="panel"] .gs-count-used b { font-size: 0.9375rem; }
+.gs-count[data-look="panel"] :is(.gs-count-figures, .gs-count-full) { margin-right: 6px; }
+.gs-count[data-look="page"] { padding: 16px 12px 10px 20px; font-size: 0.875rem; }
+.gs-count[data-look="page"] .gs-flap { font-size: 28px; }
+.gs-count[data-look="page"] .gs-count-used b { font-size: 1.125rem; }
+.gs-count[data-look="page"] :is(.gs-count-figures, .gs-count-full) { margin-right: 8px; }
+
+@media (prefers-reduced-motion: reduce) { .gs-count-full > i { transition: none; } }

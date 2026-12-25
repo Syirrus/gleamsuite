@@ -25,14 +25,35 @@ const count = (by: 1 | -1) => {
 /** When nothing moves. What comes from the server meanwhile waits for it, so that no screen changes while it slides. */
 export const still = (): Promise<void> => (moving ? new Promise((go) => waiting.push(go)) : Promise.resolve());
 
-const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const plays = new WeakMap<Element, Animation>();
+/**
+ * Plays a movement. Safari shows an element for one picture as the stylesheet has it before the movement takes hold,
+ * and again when it ends: so it stands at the first step itself until then, and `done` comes with the last one.
+ */
+export function play(el: HTMLElement, steps: { transform?: string; opacity?: string }[], timing: KeyframeAnimationOptions, done?: () => void): Animation {
+  const old = plays.get(el);
+  const run = el.animate(steps, { ...timing, fill: "both" });
+  plays.set(el, run);
+  old?.cancel();
+  Object.assign(el.style, steps[0]);
+  run.onfinish = () => {
+    if (plays.get(el) !== run) return;
+    plays.delete(el);
+    for (const what of Object.keys(steps[0]!)) el.style.removeProperty(what);
+    done?.();
+    run.cancel();
+  };
+  return run;
+}
+export const playing = (el: Element) => plays.get(el);
 
 /** Lets something that is new, or was moved, come to its place from `by` pixels further down. */
-export function comeFrom(el: Element, by: number, fades = false) {
+export function comeFrom(el: Element, by: number, fades = false, { steps, duration, near } = way(1, 0, 0)) {
   if (calm()) return;
-  const { steps, duration, near } = way(1, 0, 0);
   count(1);
-  el.animate(steps.map((at) => ({ transform: `translateY(${at * by}px)`, ...(fades ? { opacity: String(Math.min(1, (1 - at) * 2.5)) } : {}) })), { duration });
+  play(el as HTMLElement, steps.map((at) => ({ transform: `translateY(${at * by}px)`, ...(fades ? { opacity: String(Math.min(1, (1 - at) * 2.5)) } : {}) })), { duration });
   setTimeout(() => count(-1), near);
 }
 

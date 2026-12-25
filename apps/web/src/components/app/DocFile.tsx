@@ -9,6 +9,7 @@ import type { SuggestionMode } from "@/components/docs/extensions";
 import { DictateButton } from "@/components/editor/DictationMark";
 import { safeLink } from "@gleamsuite/core";
 import { scrolled, type FileViewProps } from "./LiveFile";
+import { heightOf } from "@/lib/glide";
 import "@/components/docs/docs.css";
 
 /** Between the cursor and what lies over the text. */
@@ -57,7 +58,7 @@ export default function DocFile({ collab, onEditing, onUndo, place }: FileViewPr
     const at = editor.view.coordsAtPos(editor.state.selection.head);
     const seen = el.getBoundingClientRect();
     const top = seen.top + parseFloat(getComputedStyle(el).paddingTop) + 8;
-    const bottom = seen.bottom - ROOM;
+    const bottom = seen.top + heightOf(el) - ROOM;
     if (at.bottom > bottom) el.scrollTop += at.bottom - bottom;
     else if (at.top < top) el.scrollTop -= top - at.top;
   }, [editor]);

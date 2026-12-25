@@ -415,6 +415,7 @@ Work that Drive hands to a file runs on the server as well. Only when the server
 ### How it is tested
 
 - **Automatic:** API tests for runs (disconnect, reconnect, restart, two servers, stop, revoked access), the lock, passkeys and push addresses. The shared loop gets tests with a scripted model. Browser tests walk through the app at phone size in Chromium and WebKit.
+- **The keyboard:** an iPhone tells the page its new height once, just after the keyboard set off. What is seen follows the keyboard's own curve, measured from a recording of a real one (`KEYBOARD` in `packages/core/src/phone.ts`, `apps/web/src/lib/keyboard.ts`).
 - **By hand, before every release:** an iPhone and an Android phone. Installing, push, Face ID, microphone and keyboard cannot be judged in a simulator.
 - **Existing tests and the web version keep working** at every stage.
 

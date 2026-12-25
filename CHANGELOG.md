@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- In the app, the message box now moves together with the phone's keyboard, up and down, and the text behind it goes along. Before, both jumped to their new place at once.
+- Tapping the counter no longer shows it again for a moment after the message box has come back.
+
 ## 0.9.8
 
 - Moving a chat to the trash in the app no longer shows an error next to "Moved to the trash". The chat was moved all the same.

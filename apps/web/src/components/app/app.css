@@ -21,6 +21,9 @@
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
 }
+/* While the box moves with the keyboard: Safari draws the cursor apart from it, already at the end of the way. */
+.app[data-rides] textarea { caret-color: transparent; }
+.app[data-rides="up"] .app-feedbox::after { visibility: hidden; }
 /* The keyboard covers the phone's own bar at the bottom. */
 .app[data-keyboard] { --bot: 0px; }
 .app button, .app a, .app-sheet button, .app-sheet a { touch-action: manipulation; }
@@ -197,7 +200,7 @@
 
 /* ---------------- the box to write in ---------------- */
 
-.app-dock { position: relative; z-index: 2; width: 100%; max-width: 48rem; margin-inline: auto; padding: 6px 14px calc(12px + var(--bot)); }
+.app-dock { position: relative; z-index: 2; width: 100%; max-width: 48rem; margin-inline: auto; padding: 6px 14px calc(12px + var(--bot)); will-change: transform; }
 .app-chips { display: flex; gap: 8px; margin: 0 -14px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; }
 .app-chips::-webkit-scrollbar { display: none; }
 .app-chips { transition: opacity 0.2s; }

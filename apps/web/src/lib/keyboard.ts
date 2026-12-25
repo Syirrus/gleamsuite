@@ -1,0 +1,105 @@
+"use client";
+import { KEYBOARD, way } from "@gleamsuite/core";
+import { rideAlong, spare } from "./glide";
+import { calm, comeFrom } from "./motion";
+
+/*
+ * On an iPhone the keyboard lies over the page, and the page hears once how high it will be, just after it set off.
+ * The page takes its new size at that moment, and what is seen of it goes along with the keyboard: the box to write in
+ * by a transform, the text behind it by scrolling. Nothing jumps, and nothing is laid out while it moves.
+ */
+
+/** Less than this is a bar of the browser that comes or goes, not a keyboard. */
+const KEYBOARD_PX = 120;
+/** So long the page waits for the phone to say that the keyboard has gone, after it saw that itself. */
+const TRUST_MS = 450;
+
+const wayOf = ({ from, speed }: { from: number; speed: number }) => way(from, 0, speed, KEYBOARD.pull);
+const [UP, DOWN] = [wayOf(KEYBOARD.up), wayOf(KEYBOARD.down)];
+const writes = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches("textarea, input"));
+
+/** Keeps the app as high as what can be seen of it. */
+export function followKeyboard(root: HTMLElement): () => void {
+  const seen = window.visualViewport;
+  if (!seen) return () => {};
+  /** Without a keyboard, for this width. */
+  let full = { width: seen.width, height: seen.height };
+  let trusted = 0;
+  let ends: ReturnType<typeof setTimeout> | undefined;
+  let undo: (() => void)[] = [];
+  const rest = () => {
+    clearTimeout(ends);
+    for (const fn of undo) fn();
+    undo = [];
+    root.removeAttribute("data-rides");
+  };
+
+  const take = (height: number, y: number) => {
+    const before = parseFloat(root.style.getPropertyValue("--app-h")) || height;
+    const by = height - before;
+    const set = () => {
+      root.style.setProperty("--app-h", `${height}px`);
+      root.style.setProperty("--app-y", `${y}px`);
+      root.toggleAttribute("data-keyboard", full.height - height > KEYBOARD_PX);
+    };
+    if (Math.abs(by) < KEYBOARD_PX) return set();
+    // Where they are seen now, also in the middle of a movement.
+    const docks = [...root.querySelectorAll<HTMLElement>(".app-dock")].filter((d) => d.offsetHeight).map((dock) => ({ dock, top: dock.getBoundingClientRect().top }));
+    rest();
+    const lists = docks.flatMap(({ dock }) => [...(dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? [])]);
+    if (calm()) {
+      set();
+      return lists.forEach(rideAlong);
+    }
+    // More room below its text, or the browser would move a list at once that ends sooner now.
+    if (by > 0) for (const list of lists) undo.push(spare(list, { end: by + KEYBOARD_PX }));
+    set();
+    root.setAttribute("data-rides", by > 0 ? "down" : "up");
+    const ways = docks.map(({ dock, top }) => ({ dock, by: top - (dock.getBoundingClientRect().top - shiftOf(dock)) }));
+    // The box is still further down: until it is there, the text behind it goes on to where it was.
+    if (by < 0) for (const { dock, by } of ways) for (const list of dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? []) if (by > 0) undo.push(spare(list, { out: by }));
+    for (const { dock, by } of ways) comeFrom(dock, by, false, by > 0 ? UP : DOWN);
+    lists.forEach(rideAlong);
+    ends = setTimeout(rest, Math.max(UP.duration, DOWN.duration) + 30);
+  };
+
+  const fit = () => {
+    // Zoomed in with two fingers, it stays as it is.
+    if (seen.scale > 1.01) return;
+    if (seen.width !== full.width) full = { width: seen.width, height: Math.max(seen.height, document.documentElement.clientHeight) };
+    else if (seen.height > full.height) full.height = seen.height;
+    if (full.height - seen.height <= KEYBOARD_PX) trusted = 0;
+    else if (performance.now() < trusted) return;
+    take(seen.height, seen.offsetTop);
+  };
+  /* The field lost the cursor, so the keyboard is about to go. The phone says so a little later, which can be seen. */
+  let check: ReturnType<typeof setTimeout> | undefined;
+  const left = () =>
+    setTimeout(() => {
+      if (!root.hasAttribute("data-keyboard") || !document.hasFocus() || writes(document.activeElement) || seen.scale > 1.01) return;
+      trusted = performance.now() + TRUST_MS;
+      take(full.height, 0);
+      clearTimeout(check);
+      check = setTimeout(fit, TRUST_MS + 20);
+    });
+  const came = (e: FocusEvent) => {
+    if (!trusted || !writes(e.target as Element)) return;
+    trusted = 0;
+    fit();
+  };
+  take(seen.height, seen.offsetTop);
+  seen.addEventListener("resize", fit);
+  seen.addEventListener("scroll", fit);
+  root.addEventListener("focusout", left);
+  root.addEventListener("focusin", came);
+  return () => {
+    seen.removeEventListener("resize", fit);
+    seen.removeEventListener("scroll", fit);
+    root.removeEventListener("focusout", left);
+    root.removeEventListener("focusin", came);
+    clearTimeout(check);
+    rest();
+  };
+}
+
+const shiftOf = (el: HTMLElement) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;

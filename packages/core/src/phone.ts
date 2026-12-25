@@ -98,15 +98,22 @@ export function spring(from: number, speed: number, t: number, pull = PULL): { a
 }
 
 /**
+ * How an iPhone's keyboard comes and goes, measured from a recording of one: the pull of its spring. The page hears of
+ * it when it is already on its way, on the way up a little later than on the way down. So what goes along sets off from
+ * further on (`from`, of 1) and with some speed.
+ */
+export const KEYBOARD = { pull: 23.6, up: { from: 0.88, speed: -16 }, down: { from: 1, speed: -10 } };
+
+/**
  * The way from one place to another, in even steps, and its milliseconds; `near` is when it is as good as there. It
  * ends at the goal and never goes past it.
  */
-export function way(from: number, to: number, speed: number): { steps: number[]; duration: number; near: number } {
+export function way(from: number, to: number, speed: number, pull = PULL): { steps: number[]; duration: number; near: number } {
   const steps = [from];
   const start = from - to;
   let far = 0;
   for (let i = 1; i < LONGEST * FINE; i++) {
-    const { at } = spring(start, speed, i / FINE);
+    const { at } = spring(start, speed, i / FINE, pull);
     if (Math.abs(at) < THERE || at * start <= 0) break;
     steps.push(to + at);
     if (Math.abs(at) > NEAR) far = i;

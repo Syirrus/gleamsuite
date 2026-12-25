@@ -17,7 +17,8 @@ import { InstallScreen } from "./InstallScreen";
 import { LockScreen } from "./LockScreen";
 import { LookScreen } from "./LookScreen";
 import { names, places, tapped, warm } from "./kept";
-import { Slide, comeFrom, still, type Part } from "@/lib/motion";
+import { followKeyboard } from "@/lib/keyboard";
+import { Slide, still, type Part } from "@/lib/motion";
 import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
 import { HOME, alreadyShown, folderPath, nav, screenOf, useStack } from "./nav";
@@ -71,36 +72,6 @@ const over = (top: HTMLElement | undefined, below: HTMLElement | undefined): Par
   ];
 };
 
-/**
- * Keeps the app as high as what can be seen of it: on an iPhone the keyboard lies over the page and pushes it up,
- * instead of making it smaller.
- */
-function useVisibleHeight(root: React.RefObject<HTMLElement | null>) {
-  React.useEffect(() => {
-    const seen = window.visualViewport;
-    if (!seen) return;
-    const fit = () => {
-      const el = root.current;
-      // Zoomed in with two fingers, it stays as it is.
-      if (!el || seen.scale > 1.01) return;
-      const height = parseFloat(el.style.getPropertyValue("--app-h"));
-      // The keyboard goes: the box to write in slides down after it, where it would jump otherwise.
-      const docks = seen.height - height > 120 ? [...el.querySelectorAll(".app-dock")].map((dock) => ({ dock, top: dock.getBoundingClientRect().top })) : [];
-      el.style.setProperty("--app-h", `${seen.height}px`);
-      el.style.setProperty("--app-y", `${seen.offsetTop}px`);
-      for (const { dock, top } of docks) comeFrom(dock, top - dock.getBoundingClientRect().top);
-      el.toggleAttribute("data-keyboard", document.documentElement.clientHeight - seen.height > 120 || window.innerHeight - seen.height > 120);
-    };
-    fit();
-    seen.addEventListener("resize", fit);
-    seen.addEventListener("scroll", fit);
-    return () => {
-      seen.removeEventListener("resize", fit);
-      seen.removeEventListener("scroll", fit);
-    };
-  }, [root]);
-}
-
 const onLine = (fn: () => void) => {
   window.addEventListener("online", fn);
   window.addEventListener("offline", fn);
@@ -118,7 +89,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   const [menu, setMenu] = React.useState(false);
   const [, again] = React.useReducer((n: number) => n + 1, 0);
   const root = React.useRef<HTMLDivElement>(null);
-  useVisibleHeight(root);
+  React.useLayoutEffect(() => followKeyboard(root.current!), []);
   // For what lies outside of the app but looks different with it: see the end of app.css.
   React.useLayoutEffect(() => {
     document.documentElement.dataset.app = "";

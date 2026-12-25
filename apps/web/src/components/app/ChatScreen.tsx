@@ -8,7 +8,7 @@ import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
 import { useJobs } from "@/components/jobs/JobsHost";
-import { Glide } from "@/lib/glide";
+import { Glide, heightOf } from "@/lib/glide";
 import { comeFrom } from "@/lib/motion";
 import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
@@ -212,6 +212,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       marks: () => (newest.current && end.current ? { question: newest.current, end: end.current } : null),
       busy: () => isBusy.current,
       onAway: setAway,
+      onRide: () => room.current(),
     }));
     g.jump();
     const watch = new ResizeObserver(() => {
@@ -236,7 +237,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       const now = view.fresh ? newest.current : null;
       if (roomy.current && roomy.current !== now) roomy.current.style.minHeight = "";
       roomy.current = now;
-      if (now && box.current) now.style.minHeight = `${Math.max(0, box.current.clientHeight - parseFloat(getComputedStyle(box.current).paddingTop) - 54)}px`;
+      if (now && box.current) now.style.minHeight = `${Math.max(0, heightOf(box.current) - parseFloat(getComputedStyle(box.current).paddingTop) - 54)}px`;
     };
     room.current();
   }, [count, view.fresh]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approveLabel, dayHeading, goalOf, greeting, shortWhen, spring, way } from "../src/phone";
+import { KEYBOARD, approveLabel, dayHeading, goalOf, greeting, shortWhen, spring, way } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -98,5 +98,23 @@ describe("motion", () => {
       expect(Math.min(...way(0.5, 0, speed).steps)).toBeGreaterThanOrEqual(0);
     }
     expect(way(1, 1, 0).steps).toEqual([1, 1]);
+  });
+});
+
+describe("the keyboard of a phone", () => {
+  it("moves as measured, picture by picture at 60 a second", () => {
+    // Pixels of it that can be seen while it comes up, from a recording of an iPhone. It was on its way for 45 ms by then.
+    const seen = [71, 126, 173, 213, 246, 272, 292, 306, 317, 325, 331, 336, 339, 341, 343, 344, 345, 346];
+    const travel = 387;
+    seen.forEach((px, i) => expect(Math.abs(347 - travel * spring(1, 0, 0.045 + i / 60, KEYBOARD.pull).at - px)).toBeLessThan(3));
+  });
+  it("is caught up with at once by what sets off a little later", () => {
+    for (const [late, { from, speed }] of [[0.035, KEYBOARD.up], [0.025, KEYBOARD.down]] as const) {
+      const { steps, duration } = way(from, 0, speed, KEYBOARD.pull);
+      expect(duration).toBeLessThan(450);
+      steps.slice(1).forEach((at, i) => expect(at).toBeLessThanOrEqual(steps[i]!));
+      // From 25 ms on it is never more than a twelfth of the way off.
+      steps.slice(3).forEach((at, i) => expect(Math.abs(at - spring(1, 0, late + (i + 3) / 120, KEYBOARD.pull).at)).toBeLessThan(0.08));
+    }
   });
 });

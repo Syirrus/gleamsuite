@@ -3,6 +3,7 @@ import * as React from "react";
 import { PencilLine } from "lucide-react";
 import { way } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
+import { calm, play, playing } from "@/lib/motion";
 import { useSquish } from "@/lib/textEffect";
 import { Compacting, wordsOf } from "./Compacting";
 import { FlipNumber } from "./FlipNumber";
@@ -83,23 +84,16 @@ export function useCounter({ on, asks, empty, field }: { on: boolean; asks: bool
   };
 }
 
-const slides = new WeakMap<Element, Animation>();
 /** Slides one of the two in or out, from wherever it is at this moment. `still`: it fades where it is. */
 function slide(el: HTMLElement, into: boolean, still = false) {
-  const old = slides.get(el);
+  const old = playing(el);
   const now = getComputedStyle(el);
   const at = old ? { y: new DOMMatrixReadOnly(now.transform).m42, seen: Number(now.opacity) } : into ? { y: still ? 0 : FAR, seen: 0 } : { y: 0, seen: 1 };
-  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const look = (y: number, seen: number) => ({ transform: `translateY(${calm ? 0 : y}px)`, opacity: String(seen) });
+  const look = (y: number, seen: number) => ({ transform: `translateY(${calm() ? 0 : y}px)`, opacity: String(seen) });
+  if (still) return void play(el, [look(at.y, at.seen), look(into ? 0 : at.y, into ? 1 : 0)], { duration: STILL_MS, easing: "ease-out" });
+  if (!into) return void play(el, [look(at.y, at.seen), look(FAR, 0)], { duration: GONE_MS, easing: "cubic-bezier(0.4, 0, 0.9, 0.6)" });
   const { steps, duration } = way(1, 0, 0);
-  const run = still
-    ? el.animate([look(at.y, at.seen), look(into ? 0 : at.y, into ? 1 : 0)], { duration: STILL_MS, easing: "ease-out" })
-    : into
-      ? el.animate(steps.map((s) => look(at.y * s, Math.min(1, at.seen + (1 - at.seen) * (1 - s) * 1.4))), { duration, delay: old ? 0 : LATER_MS, fill: "backwards" })
-      : el.animate([look(at.y, at.seen), look(FAR, 0)], { duration: GONE_MS, easing: "cubic-bezier(0.4, 0, 0.9, 0.6)" });
-  slides.set(el, run);
-  old?.cancel();
-  run.onfinish = () => void (slides.get(el) === run && slides.delete(el));
+  play(el, steps.map((s) => look(at.y * s, Math.min(1, at.seen + (1 - at.seen) * (1 - s) * 1.4))), { duration, delay: old ? 0 : LATER_MS });
 }
 
 /** Counts up to its new value instead of jumping to it. Written straight into the page, as it changes many times a second. */

@@ -1,5 +1,5 @@
 "use client";
-import { goalOf, spring } from "@gleamsuite/core";
+import { KEYBOARD, goalOf, spring } from "@gleamsuite/core";
 /*
  * A feed that glides. A new question moves to the top and the answer fills the space below it; once that is full, the
  * page follows the last line in one steady movement. Touching it lets go, and coming back to the end picks it up.
@@ -27,16 +27,59 @@ class Walk {
     this.pos = pos;
     this.speed = this.at = 0;
   }
-  step(goal: number, now: number): number {
+  /** Sets off together with the keyboard. */
+  ride(pos: number, goal: number) {
+    const { from, speed } = goal > pos ? KEYBOARD.up : KEYBOARD.down;
+    this.start(goal + (pos - goal) * from);
+    this.speed = speed * (pos - goal);
+  }
+  step(goal: number, now: number, pull = PULL): number {
     const dt = this.at ? Math.min(0.05, Math.max(0, now - this.at) / 1000) : FIRST;
     this.at = now;
-    const next = spring(this.pos - goal, this.speed, dt, PULL);
+    const next = spring(this.pos - goal, this.speed, dt, pull);
     this.speed = next.speed;
     this.pos = goal + next.at;
     if (lessMotion() || (Math.abs(next.at) < 0.4 && Math.abs(next.speed) < 12)) this.start(goal);
     return this.pos;
   }
 }
+/* ---------------- while a keyboard comes or goes: see keyboard.ts ---------------- */
+
+/** `out`: so much further down it goes on than its place; `end`: so much is empty below its text. For this moment only. */
+const spares = new WeakMap<HTMLElement, { out: number; end: number }>();
+export function spare(box: HTMLElement, { out = 0, end = 0 }: { out?: number; end?: number }): () => void {
+  const [padding, margin] = [box.style.paddingBottom, box.style.marginBottom];
+  box.style.paddingBottom = `${parseFloat(getComputedStyle(box).paddingBottom) + out + end}px`;
+  if (out) box.style.marginBottom = `${-out}px`;
+  spares.set(box, { out, end });
+  return () => {
+    spares.delete(box);
+    box.style.paddingBottom = padding;
+    box.style.marginBottom = margin;
+  };
+}
+/** How high it is, and how far it can be scrolled, apart from that. */
+export const heightOf = (box: HTMLElement) => box.clientHeight - (spares.get(box)?.out ?? 0);
+const farthest = (box: HTMLElement) => Math.max(0, box.scrollHeight - box.clientHeight - (spares.get(box)?.end ?? 0));
+
+const glides = new WeakMap<HTMLElement, Glide>();
+/** What is read goes to where it belongs in the new height, as fast as the keyboard. */
+export function rideAlong(box: HTMLElement) {
+  const glide = glides.get(box);
+  if (glide?.ride() || box.scrollTop <= farthest(box)) return;
+  const walk = new Walk();
+  walk.ride(box.scrollTop, farthest(box));
+  box.scrollTop = walk.pos;
+  const step = (at: number) => {
+    // Taken by a finger, or by a glide that has begun meanwhile.
+    if (Math.abs(box.scrollTop - walk.pos) > 1.5 || glide?.on) return;
+    const goal = farthest(box);
+    box.scrollTop = walk.step(goal, at, KEYBOARD.pull);
+    if (walk.pos !== goal) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 const lessMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -89,8 +132,11 @@ export class Glide {
       busy: () => boolean;
       /** The end is out of view and it does not follow: time for the arrow. */
       onAway: (away: boolean) => void;
+      /** Its height changes: what depends on that comes first. */
+      onRide?: () => void;
     },
   ) {
+    glides.set(box, this);
     const listen = (type: string, fn: (e: Event) => void) => box.addEventListener(type, fn, { passive: true, signal: this.gone.signal });
     listen("touchstart", () => {
       this.held = true;
@@ -117,10 +163,10 @@ export class Glide {
   private goal(): number {
     const { box } = this;
     const marks = this.o.marks();
-    const max = Math.max(0, box.scrollHeight - box.clientHeight);
+    const max = farthest(box);
     if (!marks) return max;
     const top = box.getBoundingClientRect().top - box.scrollTop;
-    return goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: marks.end.getBoundingClientRect().bottom - top, height: box.clientHeight, max });
+    return goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: marks.end.getBoundingClientRect().bottom - top, height: heightOf(box), max });
   }
 
   private measure() {
@@ -164,6 +210,21 @@ export class Glide {
     this.raf = requestAnimationFrame(this.step);
   }
 
+  /** The keyboard comes or goes. Someone at the end stays there, also when nothing arrives. False when it stays where it is. */
+  ride(): boolean {
+    this.o.onRide?.();
+    if (this.held || (!this.on && this.away)) return false;
+    clearTimeout(this.settle);
+    this.on = true;
+    this.pause();
+    const goal = this.goal();
+    if (lessMotion()) this.box.scrollTop = goal;
+    this.walk.ride(this.box.scrollTop, goal);
+    this.box.scrollTop = this.walk.pos;
+    this.raf = requestAnimationFrame(this.step);
+    return true;
+  }
+
   /** Content came in above: what is being read stays where it is. */
   shift(by: number) {
     this.box.scrollTop += by;
@@ -171,6 +232,7 @@ export class Glide {
   }
 
   destroy() {
+    glides.delete(this.box);
     this.gone.abort();
     this.pause();
     clearTimeout(this.settle);
@@ -185,7 +247,7 @@ export class Glide {
     this.raf = 0;
     if (!this.on) return;
     const goal = this.goal();
-    this.box.scrollTop = this.walk.step(goal, at);
+    this.box.scrollTop = this.walk.step(goal, at, spares.has(this.box) ? KEYBOARD.pull : PULL);
     if (this.o.busy()) this.until = at + LAST_MS;
     // Come to rest with nothing more to come, it stays put: what someone opens in it then does not move it.
     if (this.walk.pos !== goal || at < this.until) this.raf = requestAnimationFrame(this.step);

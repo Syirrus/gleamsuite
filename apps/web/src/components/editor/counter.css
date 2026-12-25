@@ -5,6 +5,9 @@
 /* Only the field itself is still there for the keyboard, once the rest has faded. */
 .gs-place[data-counting] > .gs-place-box :is(button, input) { visibility: hidden; transition: visibility 0s 0.2s; }
 
+/* Gone from sight as soon as it has faded, although it stays for another moment. */
+.gs-place:not([data-counting]) > .gs-count { opacity: 0; }
+
 .gs-count { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; -webkit-user-select: none; user-select: none; }
 .gs-place:has(> .gs-place-box textarea:focus) > .gs-count { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .gs-count-figures { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }

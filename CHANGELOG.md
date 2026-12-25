@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.3
 
 - The app on your phone moves more smoothly. The menu, screens that slide over, sheets, files opening and closing, and sending a question now start at once and move in one line, at whatever rate your phone's browser draws. You can turn a movement round halfway.
 - In the app, a file opens on a screen with its name straight away, and leaving it slides back to where you were.

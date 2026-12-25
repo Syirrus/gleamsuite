@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GleamSuite test</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="theme-color" content="#f7f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7f5f1,#121211);--card:light-dark(#fff,#1e1e1c);--ink:light-dark(#1d1c19,#ebe8e1);--muted:light-dark(#68645b,#a5a196);--line:light-dark(#e2ded5,#34332f);--accent:light-dark(#23665a,#72c4ae);--on:light-dark(#fff,#0e211c);--bad:light-dark(#b3261e,#f2938c)}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font:17px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif;padding:calc(28px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom));max-width:560px;margin:auto;-webkit-text-size-adjust:100%}
+h1{font-size:30px;letter-spacing:-.02em;line-height:1.2;margin-bottom:8px}
+h2{font-size:18px;line-height:1.3}
+p{color:var(--muted)}
+section{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px;margin-top:16px;display:grid;gap:14px}
+section header{display:flex;gap:12px;align-items:center}
+section header i{flex:none;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);display:grid;place-items:center;font:600 14px/1 system-ui;color:var(--muted)}
+section[data-state=ok] header i{background:var(--accent);border-color:var(--accent);color:var(--on)}
+section[data-state=bad] header i{background:var(--bad);border-color:var(--bad);color:var(--card)}
+section[data-off]{opacity:.5}
+button{font:600 17px/1.2 inherit;font-family:inherit;min-height:50px;padding:12px 20px;border:0;border-radius:25px;background:var(--accent);color:var(--on);width:100%;cursor:pointer;touch-action:manipulation}
+button.quiet{background:color-mix(in srgb,var(--ink) 9%,var(--card));color:var(--ink)}
+button:disabled{opacity:.45}
+button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 50%,transparent);outline-offset:2px}
+output{display:block;font-size:15px;white-space:pre-line;overflow-wrap:anywhere}
+output:empty{display:none}
+audio{width:100%}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+[hidden]{display:none!important}
+#lock{position:fixed;inset:0;background:var(--bg);display:grid;place-content:center;justify-items:center;gap:22px;padding:30px;text-align:center;z-index:5}
+#lock img{width:72px;border-radius:18px}
+</style>
+</head>
+<body>
+<h1>Phone test</h1>
+<p id="intro">Go from top to bottom. Results are kept on your computer.</p>
+
+<section id="s-install"><header><i>1</i><h2>Install</h2></header><p id="how"></p><button id="install" hidden>Install</button><output></output></section>
+<section id="s-passkey"><header><i>2</i><h2>Face ID</h2></header><p>Make a passkey, then use it.</p><button data-do="passkey">Make a passkey</button><button data-do="signin" class="quiet">I already made one</button><output></output></section>
+<section id="s-lock"><header><i>3</i><h2>The lock</h2></header><p>Go to your home screen for 20 seconds, then come back. The app should ask for Face ID.</p><button data-do="lock">Start</button><output></output></section>
+<section id="s-push"><header><i>4</i><h2>Notification</h2></header><p>Allow notifications, then lock your phone. One should arrive after 10 seconds. Tap it.</p><button data-do="push">Allow and send</button><output></output></section>
+<section id="s-answer"><header><i>5</i><h2>An answer while you are away</h2></header><p>This starts a 40 second answer. Leave the app right away and wait for “Your answer is ready”. Tap it.</p><button data-do="answer">Ask</button><output></output></section>
+<section id="s-mic"><header><i>6</i><h2>Microphone</h2></header><p>Talk for a few seconds, go to your home screen for 5 seconds, come back, talk again, then stop.</p><button data-do="mic">Start recording</button><audio controls hidden></audio><div class="two" hidden><button data-do="heard">I hear myself</button><button data-do="silent" class="quiet">I don’t</button></div><output></output></section>
+<section id="s-offnet"><header><i>7</i><h2>Without Tailscale</h2></header><p>Tap Send, turn Tailscale off on this phone within 20 seconds, and wait for the notification. Then turn Tailscale on again and come back here.</p><button data-do="offnet">Send in 20 seconds</button><output></output></section>
+<section id="s-done"><header><i>✓</i><h2>Results</h2></header><p>Copy these and paste them to Claude.</p><button data-do="copy">Copy results</button><output></output></section>
+
+<div id="lock" hidden><img src="/icon-180.png" alt=""><h1>Locked</h1><button data-do="unlock">Unlock</button><output></output></div>
+<script src="/webauthn.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

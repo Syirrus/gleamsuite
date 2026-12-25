@@ -1,0 +1,13 @@
+{
+  "name": "gleamsuite-phone-test",
+  "private": true,
+  "type": "module",
+  "description": "A throwaway page that checks what an installed web app can do on a phone. Not part of GleamSuite.",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": {
+    "@simplewebauthn/browser": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
+    "web-push": "4.0.0"
+  }
+}

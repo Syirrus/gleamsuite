@@ -196,6 +196,14 @@ describe("the lock", () => {
     expect((await unlock(phone, chain)).status).toBe(200);
   });
 
+  it("opens as often as someone comes back", async () => {
+    const { phone, chain } = await locks();
+    for (let i = 0; i < 70; i++) {
+      await phone.req("POST", "/auth/lock");
+      expect((await (i % 5 ? unlock(phone, chain) : phone.req("POST", "/auth/unlock", { password: "correct horse" }))).status).toBe(200);
+    }
+  });
+
   it("cannot be taken off by someone who found the phone open", async () => {
     const { phone, chain } = await locks();
     await phone.req("POST", "/auth/lock");

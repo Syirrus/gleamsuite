@@ -24,6 +24,7 @@ const created = z.object({
 const proof = z.union([z.object({ passkey: signed }), z.object({ password: z.string().max(200) })]);
 
 const MIN = 60 * 1000;
+/* Someone who switches apps a lot unlocks a lot. Only tries that fail count for them; those of someone guessing stay counted. */
 const allowAsk = rateLimiter(60, 10 * MIN);
 const allowProof = rateLimiter(10, 10 * MIN);
 const allowSignIn = rateLimiter(20, 10 * MIN);
@@ -56,12 +57,16 @@ export async function passkeyRoutes(app: FastifyInstance) {
     const body = proof.parse(req.body);
     if ("passkey" in body) {
       if (!allowSignIn(`prove:${s.id}`)) throw tooMany();
-      return checkPasskey(purpose, s.id, s.userId, body.passkey as AuthenticationResponseJSON);
+      await checkPasskey(purpose, s.id, s.userId, body.passkey as AuthenticationResponseJSON);
+      allowSignIn.back(`prove:${s.id}`);
+      allowAsk.back(`ask:${s.id}`);
+      return;
     }
     // The same number of tries whichever of the person's devices they come from.
     if (!allowProof(`password:${s.userId}`)) throw tooMany();
     const [row] = await db.query<{ password_hash: string }>("select password_hash from users where id = $1", [s.userId]);
     if (!(await verifyPassword(body.password, row?.password_hash ?? null))) throw new HttpError(401, "Wrong password");
+    allowProof.back(`password:${s.userId}`);
   };
 
   /** What a locked device may know: that it is, and how it can be opened. */
@@ -91,9 +96,9 @@ export async function passkeyRoutes(app: FastifyInstance) {
 
   app.post("/auth/passkeys/ask", async (req) => {
     const { to } = z.object({ to: z.enum(["signin", "unlock", "confirm"]) }).parse(req.body);
-    if (!allowAsk(`ask:${req.ip}`)) throw tooMany();
-    if (to === "signin") return askPasskey(to, null, null);
-    const s = await device(req);
+    const s = to === "signin" ? null : await device(req);
+    if (!allowAsk(`ask:${s?.id ?? req.ip}`)) throw tooMany();
+    if (!s) return askPasskey("signin", null, null);
     return askPasskey(to, s.id, s.userId);
   });
 

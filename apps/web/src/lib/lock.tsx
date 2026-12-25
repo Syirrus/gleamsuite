@@ -234,11 +234,28 @@ function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: s
   );
 }
 
+/**
+ * Takes the text cursor out of a document before the cover comes, and returns what puts it back. Left to the browser,
+ * only the focus comes back, and the editor takes no more typing. Ordinary fields need no help.
+ */
+function setAside(): () => void {
+  const el = document.activeElement;
+  if (!(el instanceof HTMLElement) || !el.isContentEditable) return () => {};
+  const { anchorNode: a, anchorOffset: x, focusNode: b, focusOffset: y } = document.getSelection()!;
+  el.blur();
+  return () => {
+    if (!el.isConnected) return;
+    el.focus({ preventScroll: true });
+    if (a && b && el.contains(a) && el.contains(b) && x <= (a.nodeValue ?? a.childNodes).length && y <= (b.nodeValue ?? b.childNodes).length) document.getSelection()!.setBaseAndExtent(a, x, b, y);
+  };
+}
+
 /** Lies over everything, also over open dialogs. `locked` is how the server had it when it made this page. */
 export function LockHost({ locked, seconds, branding }: { locked: boolean; seconds: number | null; branding: Pick<Branding, "workspaceName" | "logoUrl" | "logoDarkUrl"> }) {
   const router = useRouter();
   const now = React.useSyncExternalStore(subscribe, () => phase, () => (locked ? "locked" : "open") as Phase);
   const box = React.useRef<HTMLDialogElement>(null);
+  const putBack = React.useRef(() => {});
   React.useLayoutEffect(() => {
     if (!locked) lockIs(seconds);
     if (locked) go("locked");
@@ -250,13 +267,19 @@ export function LockHost({ locked, seconds, branding }: { locked: boolean; secon
     const el = box.current!;
     if (up) {
       el.getAnimations().forEach((a) => a.cancel());
-      if (!el.open) el.showModal();
+      if (!el.open) {
+        putBack.current = setAside();
+        el.showModal();
+      }
       return;
     }
     if (!el.open) return;
     const fade = el.animate({ opacity: [1, 0] }, { duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 200, easing: "ease-out", fill: "forwards" });
     fade.onfinish = () => {
-      if (phase === "open") el.close();
+      if (phase === "open") {
+        el.close();
+        putBack.current();
+      }
       fade.cancel();
     };
   }, [up]);

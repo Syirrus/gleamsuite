@@ -40,7 +40,7 @@ export function LockScreen() {
   const after = wish ? wish.after : (mine?.lock ?? null);
   const can = canPasskey(all.origin);
   const source = all.devices.find((d) => d.source);
-  const Icon = way.by === "face" ? ScanFace : Fingerprint;
+  const Icon = !can ? Lock : way.by === "face" ? ScanFace : Fingerprint;
 
   const run = async (what: () => Promise<unknown>) => {
     setBusy(true);

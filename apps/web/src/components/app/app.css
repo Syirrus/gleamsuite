@@ -282,6 +282,8 @@
 .app-seg:has(> :nth-child(5)[aria-checked="true"]) { --i: 4; }
 /* What marks the chosen one slides over to it. */
 .app-seg::before { position: absolute; inset: 4px auto 4px 4px; width: calc((100% - 8px) / var(--n)); border-radius: 21px; background: var(--surface); box-shadow: 0 2px 8px -3px rgb(0 0 0 / 0.3); content: ""; transform: translateX(calc(100% * var(--i))); transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
+/* On dark, what is chosen is the lighter one too. */
+.dark .app-seg::before { background: color-mix(in srgb, var(--text) 16%, var(--surface-2)); }
 .app-seg button { position: relative; flex-basis: 0; min-width: 0; }
 .app-try { display: grid; margin: 16px var(--side) 0; padding: 20px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
 .app-try > * { grid-area: 1 / 1; min-width: 0; }

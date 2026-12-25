@@ -92,10 +92,10 @@ export function contentDisposition(filename: string, inline = false): string {
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
-/** Fixed-window in-memory rate limiter. */
+/** Fixed-window in-memory rate limiter. `back` returns a try that turned out right, where only wrong ones should count. */
 export function rateLimiter(limit: number, windowMs: number) {
   const hits = new Map<string, { count: number; reset: number }>();
-  return (key: string): boolean => {
+  const allow = (key: string): boolean => {
     const now = Date.now();
     const entry = hits.get(key);
     if (!entry || entry.reset < now) {
@@ -108,4 +108,9 @@ export function rateLimiter(limit: number, windowMs: number) {
     entry.count++;
     return entry.count <= limit;
   };
+  const back = (key: string): void => {
+    const entry = hits.get(key);
+    if (entry && entry.count > 0) entry.count--;
+  };
+  return Object.assign(allow, { back });
 }

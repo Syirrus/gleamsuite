@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- The assistants in presentations, spreadsheets and documents work on your server too. Ask, close the page or put the phone away, and the proposed changes are there when you come back. This goes for work that Drive hands to a file as well: from your phone, "add a total to my budget" is ready for your OK with the app closed. An admin switches it on under Settings → AI: "Let the server do the assistant's work", the same switch as for Drive and Re:Search. If it was on, it stays on.
+- What the assistant did in a file this way can be undone with Ctrl+Z in that file.
+- A notification about a file now opens the assistant with what it has to say, instead of an empty panel.
+
 ## 0.9.5
 
 - Speaking looks new, wherever there is a microphone. A line of light runs round the box while it listens. Your voice is written into the line as a wave, and the words rise out of it as they are understood. In a document, the cursor opens into the microphone.

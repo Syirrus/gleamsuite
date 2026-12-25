@@ -849,7 +849,9 @@ export function AIPanel({
   const ofFile = !!keeper?.fileId;
   const [task, setTask] = React.useState<AITaskDef>(tasks[0]!);
   /** "agent" = the assistant that proposes edits; otherwise one of the single-answer tasks. */
-  const [mode, setMode] = React.useState<"agent" | "task">(agent ? "agent" : "task");
+  const [picked, setMode] = React.useState<"agent" | "task" | null>(null);
+  // Until the person picks: the assistant, as soon as the file is ready for it. The panel may be open before that.
+  const mode = picked ?? (agent ? "agent" : "task");
   /** What the assistant did on the way, shown as a timeline. */
   const [activity, setActivity] = React.useState<StepLine[]>([]);
   /** Warnings and failures, shown after the reply. */

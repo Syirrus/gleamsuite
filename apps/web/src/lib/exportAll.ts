@@ -34,7 +34,7 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
   if (state.length) Y.applyUpdate(doc, state);
   try {
     if (file.kind === "doc") {
-      const [{ exportDocx }, { readPageSetup }] = await Promise.all([import("@/components/docs/exportDocx"), import("@/components/docs/pageSetup")]);
+      const [{ exportDocx }, { readPageSetup }] = await Promise.all([import("@/components/docs/exportDocx"), import("@gleamsuite/core/docs")]);
       return { blob: await exportDocx({ type: "doc", content: fragmentToJson(doc.getXmlFragment(DOC_FRAGMENT)) }, file.name, readPageSetup(doc)), ext: "docx" };
     }
     if (file.kind === "sheet") {

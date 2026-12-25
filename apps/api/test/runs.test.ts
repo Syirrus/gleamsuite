@@ -3,7 +3,7 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { patched, type RunEvent, type RunState } from "@gleamsuite/core/agent";
 import { buildApp } from "../src/app";
 import { config } from "../src/config";
@@ -441,12 +441,26 @@ describe("changes in Drive", () => {
     }
   });
 
-  it("hand work on to a new file's assistant once, whoever looks first", async () => {
-    await person("gus");
+  it("hand work on to a new file's assistant, which works on this server", async () => {
+    await person("gwen");
     const { id } = await ask("Hand over the writing");
     await settled(id);
     await req("POST", `/ai/runs/${id}/decide`, { apply: true });
     await until(async () => (await stateOf(id)).view.settled && (await stateOf(id)).phase === "ended", "the changes");
+    const { handoffs, runs } = (await stateOf(id)).view.settled!;
+    expect(handoffs).toEqual([]);
+    expect(runs).toMatchObject([{ file: { name: "Report", kind: "doc" } }]);
+    await settled(runs![0]!.run);
+  });
+
+  it("hand work that could not be begun here to one browser, whoever looks first", async () => {
+    await person("gus");
+    const { id } = await ask("Hand over the writing");
+    await settled(id);
+    const refuse = vi.spyOn(app.runner, "ask").mockRejectedValue(new Error("Too much is going on"));
+    await req("POST", `/ai/runs/${id}/decide`, { apply: true });
+    await until(async () => (await stateOf(id)).view.settled && (await stateOf(id)).phase === "ended", "the changes");
+    refuse.mockRestore();
     const got = await Promise.all([1, 2, 3].map(async () => (await req("POST", `/ai/runs/${id}/handoffs`, {})).json.handoffs));
     expect(got.filter((l) => l.length)).toHaveLength(1);
     expect(got.flat()[0]).toMatchObject({ name: "Report", kind: "doc" });

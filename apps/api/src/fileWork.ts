@@ -57,11 +57,16 @@ interface Opened {
   tools: AgentTools;
   /** Waits until there is all there is to read. */
   ready?: () => Promise<void>;
+  /**
+   * The changes go by the document as it was, and are then joined with what others did since, even in the same
+   * paragraph. Without this they are worked out on the document as it is now, which knows its slides and cells by name.
+   */
+  joined?: boolean;
   close?: () => void;
 }
 
 /** The tools for one kind of file, on a document that nobody else has. */
-function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Needs, note: (text: string) => void): Opened {
+async function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Needs, note: (text: string) => void): Promise<Opened> {
   if (file.kind === "slides") {
     const tools = slideTools({
       fileId: file.id,
@@ -88,6 +93,24 @@ function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Needs, n
       close: () => store.destroy(),
     };
   }
+  if (file.kind === "doc") {
+    // Only loaded for who needs it: what documents are made of takes some memory.
+    const [{ DocCopy, docTools, readPageSetup, writePageSetup }, { readHtml }] = await Promise.all([import("@gleamsuite/core/docs"), import("./htmlReader")]);
+    const text = new DocCopy(doc, here);
+    return {
+      tools: docTools({
+        fileId: file.id,
+        doc,
+        title: () => file.name,
+        state: () => text.state,
+        dispatch: (tr) => text.dispatch(tr),
+        readHtml,
+        page: { get: () => readPageSetup(doc), set: (patch) => writePageSetup(doc, patch) },
+        drawings,
+      }),
+      joined: true,
+    };
+  }
   throw new Error("The assistant cannot work on this kind of file here.");
 }
 
@@ -95,7 +118,7 @@ export async function openFileWork(file: OpenFile, state: Uint8Array, needs: Nee
   const doc = new Y.Doc();
   if (state.length) Y.applyUpdate(doc, state);
   const notes: string[] = [];
-  const { tools: own, ready, close } = toolsFor(file, doc, needs, (text) => notes.push(text));
+  const { tools: own, ready, joined, close } = await toolsFor(file, doc, needs, (text) => notes.push(text));
   const end = () => {
     close?.();
     doc.destroy();
@@ -114,6 +137,15 @@ export async function openFileWork(file: OpenFile, state: Uint8Array, needs: Nee
     doc,
     tools,
     workOut: async (latest, calls) => {
+      if (joined) {
+        const was = new Y.Doc();
+        if (latest.length) Y.applyUpdate(was, latest);
+        const before = fileShape(file.kind, was);
+        was.destroy();
+        await own.apply(calls);
+        if (latest.length) Y.applyUpdate(doc, latest);
+        return { update: Y.encodeStateAsUpdate(doc, latest.length ? Y.encodeStateVectorFromUpdate(latest) : undefined), before, after: fileShape(file.kind, doc), notes };
+      }
       if (latest.length) Y.applyUpdate(doc, latest);
       // Opening a copy may have changed it, as with the first tab of an empty spreadsheet. That is handed on as well.
       const from = latest.length ? Y.encodeStateVectorFromUpdate(latest) : undefined;

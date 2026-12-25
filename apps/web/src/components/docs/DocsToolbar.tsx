@@ -12,7 +12,7 @@ import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import type { Mark as PMMark } from "@tiptap/pm/model";
 import type { DocCommands } from "./useDocCommands";
 import { DEFAULT_FONT_PT, DOC_FONTS, fontName, fontPt } from "./fonts";
-import { LINE_SPACINGS, lineSpacingId } from "./extensions";
+import { LINE_SPACINGS, lineSpacingId } from "@gleamsuite/core/docs";
 import { DOC_ZOOMS, setDocZoom, useDocZoom } from "./zoom";
 import { CellSelection } from "@tiptap/pm/tables";
 

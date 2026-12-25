@@ -277,12 +277,12 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
             }
           />
           <span>
-            <span className="font-medium">Let the server do the work in Drive and Re:Search</span>
+            <span className="font-medium">Let the server do the assistant&apos;s work</span>
             <span className="block text-muted">
               Requests go on when the page is closed, the phone sleeps or the server restarts, and can be followed and answered on any device.
               Changes to files still wait for a person. What the assistant is working on is kept on this server for that time. With this off,
-              requests run in the browser as before and stop when its page closes. The assistants in documents, spreadsheets and presentations
-              always run in the browser.
+              requests run in the browser as before and stop when its page closes. This holds for Drive, Re:Search, documents, spreadsheets and
+              presentations.
             </span>
           </span>
         </label>

@@ -1289,7 +1289,7 @@ export class Runner {
   }
 
   /**
-   * The work for new files' own assistants, given out once: those work in a browser, so the first one that sees it
+   * The work for other files' assistants that could not be begun here, given out once: the first browser that sees it
    * starts them, whether it watched the changes being made or came later.
    */
   async takeHandoffs(userId: string, runId: string): Promise<Handoff[]> {

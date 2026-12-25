@@ -3,7 +3,8 @@ import * as React from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 import type { VersionViewProps } from "@/components/editor/VersionPreview";
 import { docExtensions } from "./docExtensions";
-import { PageStrips, paperVars, readPageSetup } from "./pageSetup";
+import { readPageSetup } from "@gleamsuite/core/docs";
+import { PageStrips, paperVars } from "./pageSetup";
 import { createVersionMarks, showVersionMarks } from "./versionMarks";
 import "./docs.css";
 

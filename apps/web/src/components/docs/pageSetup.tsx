@@ -4,48 +4,9 @@ import type * as Y from "yjs";
 import type { Editor } from "@tiptap/core";
 import type { EditorView } from "@tiptap/pm/view";
 import { setPageGaps, type PageGap } from "./pageGaps";
-import { DEFAULT_PAPER, DOC_PAGE, PAPER_MARGINS, PAPER_SIZES, cleanPaper, paperBox, paperCss, type Paper } from "@gleamsuite/core";
+import { PAGE_TEXT_LIMIT, readPageSetup, writePageSetup, type PageSetup } from "@gleamsuite/core/docs";
+import { DEFAULT_PAPER, DOC_PAGE, PAPER_MARGINS, PAPER_SIZES, paperBox, paperCss, type Paper } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, Select } from "@gleamsuite/ui";
-
-/** What is repeated on every printed page. */
-export interface PageSetup {
-  header: string;
-  footer: string;
-  /** Number the pages, at the bottom right. */
-  numbers: boolean;
-  paper: Paper;
-}
-
-const MAX = 200;
-const clean = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, MAX) : "");
-
-export function readPageSetup(doc: Y.Doc): PageSetup {
-  const map = doc.getMap<unknown>(DOC_PAGE);
-  return {
-    header: clean(map.get("header")),
-    footer: clean(map.get("footer")),
-    numbers: map.get("numbers") === true,
-    paper: cleanPaper({ size: map.get("size"), landscape: map.get("landscape"), margin: map.get("margin") }),
-  };
-}
-
-/** Marks page setup changes, so the editor's undo covers them (see DocsEditor). */
-export const PAGE_ORIGIN = { pageSetup: true };
-
-export function writePageSetup(doc: Y.Doc, patch: Partial<PageSetup>): void {
-  const map = doc.getMap<unknown>(DOC_PAGE);
-  doc.transact(() => {
-    if (patch.header !== undefined) map.set("header", clean(patch.header));
-    if (patch.footer !== undefined) map.set("footer", clean(patch.footer));
-    if (patch.numbers !== undefined) map.set("numbers", patch.numbers);
-    if (patch.paper) {
-      const paper = cleanPaper(patch.paper);
-      map.set("size", paper.size);
-      map.set("landscape", paper.landscape);
-      map.set("margin", paper.margin);
-    }
-  }, PAGE_ORIGIN);
-}
 
 export function usePageSetup(doc: Y.Doc | undefined): PageSetup {
   const [setup, setSetup] = React.useState<PageSetup>({ header: "", footer: "", numbers: false, paper: DEFAULT_PAPER });
@@ -147,10 +108,10 @@ export function PageSetupDialog({ doc, onClose }: { doc: Y.Doc; onClose: () => v
       >
         <PaperFields paper={draft.paper} onChange={(paper) => setDraft({ ...draft, paper })} />
         <Field label="Header" hint="Printed at the top of every page">
-          <Input value={draft.header} maxLength={MAX} onChange={(e) => setDraft({ ...draft, header: e.target.value })} />
+          <Input value={draft.header} maxLength={PAGE_TEXT_LIMIT} onChange={(e) => setDraft({ ...draft, header: e.target.value })} />
         </Field>
         <Field label="Footer" hint="Printed at the bottom of every page">
-          <Input value={draft.footer} maxLength={MAX} onChange={(e) => setDraft({ ...draft, footer: e.target.value })} />
+          <Input value={draft.footer} maxLength={PAGE_TEXT_LIMIT} onChange={(e) => setDraft({ ...draft, footer: e.target.value })} />
         </Field>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.numbers} onChange={(e) => setDraft({ ...draft, numbers: e.target.checked })} />

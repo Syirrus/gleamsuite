@@ -58,7 +58,7 @@ export interface RoomEvents {
   /** Any change to the document, local or remote. Use to schedule persistence. */
   onChange?(): void;
   /** A client asked to hear when its edits so far are stored. Answer with `takeMarks` and `confirm`. */
-  onMark?(): void;
+  onMark?(soon: boolean): void;
   /** The last connection left. */
   onEmpty?(): void;
 }
@@ -170,7 +170,8 @@ export class Room {
       conn.send(encoding.toUint8Array(enc));
     } else if (type === MESSAGE_SAVED && state.canWrite) {
       this.marks.set(conn, decoding.readVarUint(decoder));
-      this.events.onMark?.();
+      // One more number after it: the person waits for this, as when they ask the assistant about what they just wrote.
+      this.events.onMark?.(decoding.hasContent(decoder));
     }
   }
 

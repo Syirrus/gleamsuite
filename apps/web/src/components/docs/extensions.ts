@@ -1,65 +1,10 @@
-import { Image } from "@tiptap/extension-image";
-import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
+import { Extension } from "@tiptap/core";
 import type { Editor } from "@tiptap/core";
 import type { Mark as PMMark, MarkType, Node as PMNode, Schema } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { newId } from "@gleamsuite/core";
-
-/* ----------------------------- Marks ----------------------------- */
-
-const dataAttr = (name: string, attr: string) => ({
-  default: null,
-  parseHTML: (el: HTMLElement) => el.getAttribute(attr),
-  renderHTML: (attrs: Record<string, unknown>) => (attrs[name] ? { [attr]: String(attrs[name]) } : {}),
-});
-
-export const CommentMark = Mark.create({
-  name: "comment",
-  inclusive: false,
-  // Lets several comment threads overlap on the same text.
-  excludes: "",
-  addAttributes() {
-    return { commentId: dataAttr("commentId", "data-comment-id") };
-  },
-  parseHTML() {
-    return [{ tag: "span[data-comment-id]" }];
-  },
-  renderHTML({ HTMLAttributes }) {
-    return ["span", mergeAttributes(HTMLAttributes, { class: "doc-comment" }), 0];
-  },
-});
-
-const suggestionAttrs = () => ({
-  id: dataAttr("id", "data-suggestion-id"),
-  author: dataAttr("author", "data-author"),
-});
-
-export const InsertionMark = Mark.create({
-  name: "insertion",
-  inclusive: false,
-  addAttributes: suggestionAttrs,
-  parseHTML() {
-    return [{ tag: "ins[data-suggestion-id]" }];
-  },
-  renderHTML({ HTMLAttributes, mark }) {
-    const title = mark.attrs.author ? `Added by ${mark.attrs.author}` : "Suggested addition";
-    return ["ins", mergeAttributes(HTMLAttributes, { class: "doc-insertion", title }), 0];
-  },
-});
-
-export const DeletionMark = Mark.create({
-  name: "deletion",
-  inclusive: false,
-  addAttributes: suggestionAttrs,
-  parseHTML() {
-    return [{ tag: "del[data-suggestion-id]" }];
-  },
-  renderHTML({ HTMLAttributes, mark }) {
-    const title = mark.attrs.author ? `Deleted by ${mark.attrs.author}` : "Suggested deletion";
-    return ["del", mergeAttributes(HTMLAttributes, { class: "doc-deletion", title }), 0];
-  },
-});
+import { TableOfContents as TocNode } from "@gleamsuite/core/docs";
 
 /* ----------------------------- Helpers ----------------------------- */
 
@@ -247,9 +192,6 @@ export function createSuggestions(mode: { current: SuggestionMode }) {
     name: "suggestions",
     // Runs before input rules and other keymaps so tracked edits are not rewritten by them.
     priority: 1000,
-    addExtensions() {
-      return [InsertionMark, DeletionMark];
-    },
     addProseMirrorPlugins() {
       const active = (view: EditorView) => mode.current.enabled && view.editable;
       return [
@@ -372,37 +314,6 @@ export function resolveSuggestions(editor: Editor, accept: boolean, id?: string)
   return true;
 }
 
-export type PictureAlign = "left" | "center" | "right";
-export const PICTURE_ALIGNS: PictureAlign[] = ["left", "center", "right"];
-
-/**
- * Pictures with a size and a placement. Width is a percentage of the page width, so it holds on any page size;
- * left and right let the text flow around the picture, as in a resume with a photo in the corner.
- */
-export const DocImage = Image.extend({
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      width: {
-        default: null,
-        parseHTML: (el: HTMLElement) => {
-          const n = Number(el.getAttribute("data-width") ?? /^(\d+(?:\.\d+)?)%$/.exec(el.style.width)?.[1]);
-          return Number.isFinite(n) && n >= 5 && n <= 100 ? Math.round(n) : null;
-        },
-        renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { "data-width": String(attrs.width), style: `width: ${attrs.width}%` } : {}),
-      },
-      align: {
-        default: null,
-        parseHTML: (el: HTMLElement) => {
-          const a = el.getAttribute("data-align");
-          return PICTURE_ALIGNS.includes(a as PictureAlign) ? a : null;
-        },
-        renderHTML: (attrs: { align?: string | null }) => (attrs.align ? { "data-align": attrs.align } : {}),
-      },
-    };
-  },
-});
-
 interface Heading {
   level: number;
   text: string;
@@ -419,18 +330,8 @@ export function headingsOf(doc: PMNode): Heading[] {
   return out;
 }
 
-/** A table of contents: lists the document's headings and keeps itself up to date. Click an entry to go there. */
-export const TableOfContents = Node.create({
-  name: "toc",
-  group: "block",
-  atom: true,
-  selectable: true,
-  parseHTML() {
-    return [{ tag: "div[data-toc]" }];
-  },
-  renderHTML() {
-    return ["div", { "data-toc": "", class: "doc-toc" }];
-  },
+/** The table of contents as the editor draws it: it keeps itself up to date, and a click on an entry goes there. */
+export const TableOfContents = TocNode.extend({
   addNodeView() {
     return ({ editor }) => {
       const dom = document.createElement("div");
@@ -479,160 +380,3 @@ export const TableOfContents = Node.create({
     };
   },
 });
-
-/** A forced page break: a marker line on screen, a new page in print, PDF and Word export. */
-export const PageBreak = Node.create({
-  name: "pageBreak",
-  group: "block",
-  atom: true,
-  selectable: true,
-  parseHTML() {
-    return [{ tag: "div[data-page-break]" }];
-  },
-  renderHTML() {
-    return ["div", { "data-page-break": "", class: "doc-page-break", contenteditable: "false" }];
-  },
-});
-
-/** Line spacing choices, as the line height each one sets. The first is what a paragraph has when none is chosen. */
-export const LINE_SPACINGS: { id: string; name: string; value: number | null }[] = [
-  { id: "default", name: "Default", value: null },
-  { id: "single", name: "Single", value: 1.2 },
-  { id: "1.15", name: "1.15", value: 1.4 },
-  { id: "1.5", name: "1.5", value: 1.8 },
-  { id: "double", name: "Double", value: 2.4 },
-];
-
-/** The spacing id for a stored line height; "default" when there is none or it is not one of ours. */
-export const lineSpacingId = (value: unknown): string => LINE_SPACINGS.find((l) => l.value !== null && l.value === Number(value))?.id ?? "default";
-
-declare module "@tiptap/core" {
-  interface Commands<ReturnType> {
-    lineSpacing: {
-      /** Sets the line spacing of the selected paragraphs and headings; null returns them to the default. */
-      setLineSpacing: (value: number | null) => ReturnType;
-    };
-  }
-}
-
-/** Line spacing per paragraph or heading, kept as a `lineHeight` attribute. */
-export const LineSpacing = Extension.create({
-  name: "lineSpacing",
-  addGlobalAttributes() {
-    return [
-      {
-        types: ["paragraph", "heading"],
-        attributes: {
-          lineHeight: {
-            default: null,
-            parseHTML: (el) => {
-              const n = Number.parseFloat(el.style.lineHeight);
-              return LINE_SPACINGS.some((l) => l.value === n) ? n : null;
-            },
-            renderHTML: (attrs) => (attrs.lineHeight ? { style: `line-height: ${attrs.lineHeight}` } : {}),
-          },
-        },
-      },
-    ];
-  },
-  addCommands() {
-    return {
-      setLineSpacing:
-        (value) =>
-        ({ commands }) =>
-          ["paragraph", "heading"].map((type) => commands.updateAttributes(type, { lineHeight: value })).some(Boolean),
-    };
-  },
-});
-
-/* ----------------------------- Indent ----------------------------- */
-
-declare module "@tiptap/core" {
-  interface Commands<ReturnType> {
-    indent: {
-      /** Indents the selected paragraphs and headings by one step, or nests the list item one level deeper. */
-      indent: () => ReturnType;
-      /** The reverse of indent. */
-      outdent: () => ReturnType;
-    };
-  }
-}
-
-/** Indent steps a paragraph can take, each half an inch, as Google Docs does. */
-export const MAX_INDENT = 8;
-const INDENT_STEP_IN = 0.5;
-
-/** Indentation of paragraphs and headings, kept as an `indent` attribute (0 to 8 steps). In lists it nests items. */
-export const Indent = Extension.create({
-  name: "indent",
-  addGlobalAttributes() {
-    return [
-      {
-        types: ["paragraph", "heading"],
-        attributes: {
-          indent: {
-            default: 0,
-            parseHTML: (el) => {
-              const data = Number(el.getAttribute("data-indent"));
-              if (data > 0) return Math.min(MAX_INDENT, Math.round(data));
-              // Word and other editors write indents as a left margin.
-              const margin = /^([\d.]+)(in|pt|px)$/.exec(el.style.marginLeft || "");
-              if (!margin) return 0;
-              const inches = Number(margin[1]) / (margin[2] === "in" ? 1 : margin[2] === "pt" ? 72 : 96);
-              return Math.max(0, Math.min(MAX_INDENT, Math.round(inches / INDENT_STEP_IN)));
-            },
-            renderHTML: (attrs) =>
-              attrs.indent > 0 ? { "data-indent": String(attrs.indent), style: `margin-left: ${attrs.indent * INDENT_STEP_IN}in` } : {},
-          },
-        },
-      },
-    ];
-  },
-  addCommands() {
-    const shift =
-      (by: 1 | -1) =>
-      ({ state, dispatch, editor }: { state: EditorState; dispatch?: (tr: Transaction) => void; editor: Editor }) => {
-        for (const item of ["listItem", "taskItem"]) {
-          if (editor.isActive(item)) return by > 0 ? editor.commands.sinkListItem(item) : editor.commands.liftListItem(item);
-        }
-        const { from, to } = state.selection;
-        const tr = state.tr;
-        let changed = false;
-        state.doc.nodesBetween(from, to, (node, pos) => {
-          if (node.type.name !== "paragraph" && node.type.name !== "heading") return;
-          const now = Number(node.attrs.indent) || 0;
-          const next = Math.max(0, Math.min(MAX_INDENT, now + by));
-          if (next !== now) {
-            tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next });
-            changed = true;
-          }
-        });
-        if (changed && dispatch) dispatch(tr);
-        return changed;
-      };
-    return {
-      indent: () => shift(1),
-      outdent: () => shift(-1),
-    };
-  },
-  addKeyboardShortcuts() {
-    return {
-      "Mod-]": () => this.editor.commands.indent(),
-      "Mod-[": () => this.editor.commands.outdent(),
-    };
-  },
-});
-
-/* ----------------------------- Table cell colour ----------------------------- */
-
-/** A table cell's background colour, kept as `backgroundColor`; added to body and header cells alike. */
-export const cellColorAttribute = {
-  backgroundColor: {
-    default: null as string | null,
-    parseHTML: (el: HTMLElement) => el.getAttribute("data-bg") || el.style.backgroundColor || null,
-    renderHTML: (attrs: Record<string, unknown>) =>
-      typeof attrs.backgroundColor === "string" && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(attrs.backgroundColor)
-        ? { "data-bg": attrs.backgroundColor, style: `background-color: ${attrs.backgroundColor}` }
-        : {},
-  },
-};

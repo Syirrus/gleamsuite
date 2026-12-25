@@ -18,7 +18,9 @@ import { useTemplateOnOpen } from "@/lib/templates";
 import {
   addCommentMark, commentRange, hasSuggestions, removeCommentMark, resolveSuggestions, suggestionAt, type SuggestionMode } from "./extensions";
 import { FindBar } from "./FindBar";
-import { PAGE_ORIGIN, PageGuides, PageSetupDialog, PageStrips, paperVars, readPageSetup, usePageSetup, writePageSetup, type PageLayout } from "./pageSetup";
+import { PAGE_ORIGIN } from "@gleamsuite/core/docs";
+import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
+import { PageGuides, PageSetupDialog, PageStrips, paperVars, usePageSetup, type PageLayout } from "./pageSetup";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { imageFiles, insertImageFiles } from "./images";
@@ -93,6 +95,8 @@ function DocSurface({
     if (!undo) return;
     undo.addToScope(collab.doc.getMap(DOC_PAGE));
     undo.addTrackedOrigin(PAGE_ORIGIN);
+    // What the assistant did here for this person, on the server.
+    undo.addTrackedOrigin(ASSISTANT_ORIGIN);
   }, [editor, collab]);
 
   // Find opens with the usual shortcut in place of the browser's own search, which cannot replace.
@@ -339,7 +343,7 @@ export default function DocsEditor({ fileId }: { fileId: string }) {
   const ai = React.useMemo<AIConfig>(
     () => ({
       module: "docs",
-      agent: editor && collab && !collab.readOnly ? createDocAgent(collab, editor, { get: () => readPageSetup(collab.doc), set: (patch) => writePageSetup(collab.doc, patch) }) : undefined,
+      agent: editor && collab && !collab.readOnly ? createDocAgent(collab, editor) : undefined,
       getInput: (task) => {
         const meta = { title: collab?.file.name ?? "" };
         if (!editor) return { context: "", meta };

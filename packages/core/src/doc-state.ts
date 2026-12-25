@@ -16,16 +16,16 @@ import { DOC_FRAGMENT, markdownToHtml } from "./index";
 const EXTENSIONS = [StarterKit.configure({ undoRedo: false }), TaskList, TaskItem.configure({ nested: true }), TableKit];
 let schema: ReturnType<typeof getSchema> | null = null;
 
-interface HtmlNode {
+export interface HtmlNode {
   nodeType: number;
   nodeValue: string | null;
   childNodes: ArrayLike<HtmlNode>;
   removeChild: (child: HtmlNode) => unknown;
 }
 /** Line breaks between blocks are no text; taken out as the editor does it when it reads HTML. */
-function withoutBreaks(node: HtmlNode): HtmlNode {
-  for (let i = node.childNodes.length - 1; i >= 0; i--) {
-    const child = node.childNodes[i]!;
+export function withoutBreaks(node: HtmlNode): HtmlNode {
+  // Listed once: a reader without a page counts all children again each time it is asked for them.
+  for (const child of Array.from(node.childNodes)) {
     if (child.nodeType === 3 && child.nodeValue && /^(\n\s\s|\n)$/.test(child.nodeValue)) node.removeChild(child);
     else if (child.nodeType === 1) withoutBreaks(child);
   }

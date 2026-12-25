@@ -9,11 +9,15 @@ import WebSocket from "ws";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import type { RunState } from "@gleamsuite/core/agent";
+import { DOC_FRAGMENT, DOC_PAGE, docBlockTexts } from "@gleamsuite/core";
+import { DocCopy, docTools, readPageSetup, writePageSetup } from "@gleamsuite/core/docs";
 import { SheetStore } from "@gleamsuite/core/sheets";
 import { readSlides, slidesArray } from "@gleamsuite/core/slides";
 import { ASSISTANT_ORIGIN, MESSAGE_YOURS } from "@gleamsuite/core/sync";
 import { buildApp } from "../src/app";
 import { db } from "../src/db";
+import { docStateFromMarkdown } from "../src/docState";
+import { readHtml } from "../src/htmlReader";
 import { currentState } from "../src/rooms";
 
 /* The assistants inside files, worked by the server: nobody has the file open, and nothing changes unless it is approved. */
@@ -31,6 +35,8 @@ const script: [RegExp, Calls[]][] = [
   [/Say yes in the list/, [[["set_cells", { cells: [{ cell: "A1", value: "Yes" }, { cell: "A2", value: "Perhaps" }] }]]]],
   [/On the other tab/, [[["set_cells", { cells: [{ cell: "C3", value: "here" }] }]]]],
   [/Ask the budget/, [[["continue_in_file", { item: 1, request: "Add a total" }]]]],
+  [/Make it Friday/, [[["replace_text", { find: "Monday", replace: "Friday" }], ["insert_content", { position: "end", markdown: "See **you** there." }], ["set_page_setup", { header: "Plan" }]]]],
+  [/Ask the letter/, [[["continue_in_file", { item: 1, request: "Make it Friday" }]]]],
   [/Which colour/, [[["ask_user", { question: "Which colour?", options: ["Red", "Blue"] }]]]],
 ];
 const heard: string[] = [];
@@ -431,6 +437,57 @@ describe("the assistant of a spreadsheet, with nobody there", () => {
     expect(child).toMatchObject({ status: "review", file: { id: file, kind: "sheet" } });
     await decide(child.id);
     expect((await sheetOf(file)).display(3, 1).text).toBe("1250");
+  });
+});
+
+describe("the assistant of a document, with nobody there", () => {
+  beforeAll(async () => void (cookie = await person("hana")));
+  const letter = async (): Promise<string> =>
+    (await req("POST", "/files", { name: "Letter", kind: "doc", parentId: null, state: await docStateFromMarkdown("# Plan\n\nWe meet on Monday in the large room.") })).json.file.id;
+  const saved = async (id: string) => {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, (await currentState(id))!);
+    return doc;
+  };
+  const lines = (doc: Y.Doc) => docBlockTexts(doc).filter(Boolean);
+
+  it("makes approved changes, also in a paragraph that someone changed meanwhile", async () => {
+    const file = await letter();
+    const { id, job } = await ask("Make it Friday", { file: { id: file } });
+    const s = await ended(id);
+    expect(s).toMatchObject({ status: "review", title: "Letter", file: { kind: "doc" }, staged: [{}, {}, { summary: "Page setup: header \"Plan\"" }] });
+    expect(heard.join("\n")).toContain("[2] (paragraph) We meet on Monday");
+    const mine = await open(file);
+    const text = new DocCopy(mine.doc);
+    await docTools({
+      fileId: file, doc: mine.doc, title: () => "", state: () => text.state, dispatch: (tr) => text.dispatch(tr), readHtml, drawings: { save: async () => "", load: async () => null },
+      page: { get: () => readPageSetup(mine.doc), set: (patch) => writePageSetup(mine.doc, patch) },
+    }).apply([{ id: "x", name: "replace_text", arguments: { find: "large", replace: "small" } }]);
+    await until(async () => lines(await saved(file)).join().includes("small"), "the other change");
+    const undo = new Y.UndoManager([mine.doc.getXmlFragment(DOC_FRAGMENT), mine.doc.getMap(DOC_PAGE)], { trackedOrigins: new Set([ASSISTANT_ORIGIN]) });
+    expect(await decide(id)).toMatchObject({ status: "done", settled: { kind: "applied" } });
+    const wanted = ["Plan", "We meet on Friday in the small room.", "See you there."];
+    await until(() => lines(mine.doc).length === 3, "the change");
+    expect(lines(mine.doc)).toEqual(wanted);
+    expect(lines(await saved(file))).toEqual(wanted);
+    expect(readPageSetup(await saved(file)).header).toBe("Plan");
+    undo.undo();
+    expect(lines(mine.doc)).toEqual(["Plan", "We meet on Monday in the small room."]);
+    undo.destroy();
+    expect((await jobOf(job)).outcome).toMatchObject({ count: 3, undo: "ready" });
+    mine.close();
+  });
+
+  it("goes on after a restart, and is given work from Drive", async () => {
+    cookie = await person("ivo");
+    const file = await letter();
+    const { id } = await ask("Ask the letter", { chat: true });
+    const s = await ended(id);
+    const child = await ended(s.settled!.runs![0]!.run);
+    expect(child).toMatchObject({ status: "review", file: { id: file, kind: "doc" } });
+    await restart();
+    expect(await decide(child.id)).toMatchObject({ settled: { kind: "applied" } });
+    expect(lines(await saved(file))).toContain("We meet on Friday in the large room.");
   });
 });
 

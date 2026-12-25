@@ -610,6 +610,11 @@
   border-radius: 6px;
   user-select: none;
 }
+/* In a preview nothing fills it in. */
+.docs-content [data-toc]:empty::before {
+  content: "Contents";
+  font-weight: 600;
+}
 .docs-content .doc-toc.ProseMirror-selectednode {
   border-color: var(--accent);
 }

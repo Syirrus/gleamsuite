@@ -11,7 +11,7 @@ Ask the assistant for something long, such as "make slides from this 10 page rep
 - **When the assistant needs you**, because it asked a question or has changes for you to review, the task turns amber, the Tasks count shows it, a message pops up with a button to answer, and the tab title says `(1)`. If you allowed notifications, your computer or phone tells you too.
 - **On a phone**, a small pill above the bottom bar shows that tasks are running; tap it to see the list.
 - **Closed the tab?** The task is paused, not lost. Press **Resume** on any device and it carries on from the last step it finished.
-- **Or let the server do it.** With *Let the server do the work in Drive and Re:Search* on (Settings › AI, off by default), those requests do not stop when you close the page, and need no Resume. You can follow and answer them on any device. See [The assistant on the server](mobile-app.md#the-assistant-on-the-server). Documents, spreadsheets and presentations still work as described here.
+- **Or let the server do it.** With *Let the server do the assistant's work* on (Settings › AI, off by default), requests do not stop when you close the page, and need no Resume. You can follow and answer them on any device. See [The assistant on the server](mobile-app.md#the-assistant-on-the-server). This page describes how it works with the switch off.
 
 ## How it works
 
@@ -106,7 +106,7 @@ All routes need a signed-in user. They are internal to the web app, not part of 
 
 ## Limits of this version
 
-- **The work runs in a browser tab.** Closing every tab, or a phone putting the browser to sleep, pauses a task until it is resumed. Running the loop on the server instead is the natural next step. The task list, saved state and pool would stay as they are.
+- **The work runs in a browser tab.** Closing every tab, or a phone putting the browser to sleep, pauses a task until it is resumed. With *Let the server do the assistant's work* on, the loop runs on the server instead, with the same task list and pool.
 - **Ctrl+Z does not take back changes made in the background**, because they were not typed in your editor. Version history has them.
 - **The Drive assistant itself is not resumed.** A paused Drive task offers **Ask again**, with the request filled in. The work it hands to files, which is usually the long part, does resume.
 - If a file was changed by someone else between a task's last step and its Resume, a Docs task cannot apply its proposals and says so, as the panel already does.

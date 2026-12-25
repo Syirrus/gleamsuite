@@ -141,10 +141,8 @@ export class LiveDoc {
   arrived(patienceMs = 10_000): Promise<void> {
     const upTo = this.made;
     // Someone may put the phone away right after asking, so this does not wait its turn.
-    if (this.askTimer) {
-      clearTimeout(this.askTimer);
-      this.ask();
-    }
+    if (this.askTimer) clearTimeout(this.askTimer);
+    this.ask(true);
     return new Promise((resolve, reject) => {
       const look = () => {
         if (this.stored >= upTo) resolve();
@@ -204,20 +202,21 @@ export class LiveDoc {
     if (origin === this.provider || origin === ASSISTANT_ORIGIN || !this.editable) return;
     if (this.made === this.stored) this.waitingSince = Date.now();
     this.made++;
-    this.askTimer ??= setTimeout(this.ask, 250);
+    this.askTimer ??= setTimeout(() => this.ask(), 250);
     this.ticker ??= setInterval(this.tick, 500);
     this.update();
   };
 
   /** Asks the server to say when the edits so far are stored. Messages arrive in order, so this one follows them. */
-  private readonly ask = () => {
+  private readonly ask = (soon = false) => {
     this.askTimer = null;
     const { ws, wsconnected, synced } = this.provider;
-    if (!ws || !wsconnected || !synced || ws.readyState !== WebSocket.OPEN || this.made <= Math.max(this.asked, this.stored)) return;
+    if (!ws || !wsconnected || !synced || ws.readyState !== WebSocket.OPEN || this.made <= (soon ? this.stored : Math.max(this.asked, this.stored))) return;
     this.asked = this.made;
     const message = encoding.createEncoder();
     encoding.writeVarUint(message, MESSAGE_SAVED);
     encoding.writeVarUint(message, this.made);
+    if (soon) encoding.writeVarUint(message, 1);
     ws.send(encoding.toUint8Array(message));
   };
 

@@ -13,7 +13,7 @@ import type { Turn } from "./turns";
  */
 
 /** The files whose own assistant the server can be. */
-export const SERVER_KINDS: readonly FileKind[] = ["slides", "sheet"];
+export const SERVER_KINDS: readonly FileKind[] = ["doc", "slides", "sheet"];
 
 /** The file a request is about, and where the person is in it. */
 export interface RunFile {
@@ -24,7 +24,7 @@ export interface RunFile {
 export interface FilePlace {
   /** The slide or the sheet they are on, by its id. */
   at?: string | null;
-  /** The marked elements of the slide, or the marked cells ("B2:C9"). */
+  /** The marked elements of the slide, the marked cells ("B2:C9"), or where the marked text begins and ends. */
   selection?: string[];
   /** The marked cells of the table on the slide. */
   range?: TableRange | null;

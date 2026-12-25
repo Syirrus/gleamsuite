@@ -141,7 +141,7 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
   const buildDocx = async () => {
     if (!editor || !collab) return null;
     const { exportDocx: run } = await import("./exportDocx");
-    const { readPageSetup } = await import("./pageSetup");
+    const { readPageSetup } = await import("@gleamsuite/core/docs");
     const blob = await run(editor.getJSON(), collab.file.name, readPageSetup(collab.doc));
     const base = collab.file.name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "Document";
     return { blob, filename: `${base}.docx` };

@@ -1,6 +1,6 @@
 # GleamSuite on your phone
 
-**Status: stages 0 to 4 are built. The assistant on the server and the app with its chats came with version 0.9.2, both off by default. Notifications and Face ID are built and tested in Chromium, not yet released, and still have to prove themselves on a real iPhone and Android phone.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+**Status: stages 0 to 5 are built, and most of 7. The assistant on the server and the app with its chats came with version 0.9.2, both off by default; notifications, Face ID and voice with 0.9.4 and 0.9.5, all three used on a real iPhone. The assistants of files on the server are built and tested in Chromium, not yet released. An Android phone is still to be tried.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
 
 ## In one minute
 
@@ -142,12 +142,20 @@ While this is new, an admin switch chooses where the assistant runs: *Server* or
 
 ### Tools without a browser
 
-| | What the tools need today | Moving them |
+The assistant's tools for every kind of file are in `packages/core` and know nothing of a page. The browser and the server (`apps/api/src/fileWork.ts`) both use them, so an edit comes out the same wherever it is made.
+
+| | Where the tools are | What they work on when nobody has the file open |
 | --- | --- | --- |
-| **Drive, Re:Search** | API calls, a folder tree in memory | Simplest. The tool logic is split from its previews (`drive/agent.tsx`) |
-| **Slides** | The live document (Yjs) | The server already holds live documents (`rooms.ts`), so changes go straight in |
-| **Sheets** | `SheetStore`, the formula engine | The same. The engine is already in `packages/core` |
-| **Docs** | A hidden Tiptap editor | Tiptap can run without a page. [Tested](#test-a-docs-without-a-browser): the edits come out the same |
+| **Drive, Re:Search** | `agent/drive.ts` | API calls, and a folder tree in memory |
+| **Slides** | `slides/` | A copy of the shared document (Yjs) |
+| **Sheets** | `sheets/`: `SheetStore` and its tools | The same. Formulas are worked out in a thread of their own, with a limit on time and memory |
+| **Docs** | `docs/`: what a document is made of, and its tools | The same, read and written without an editor (`DocCopy`). `linkedom` reads the HTML |
+
+- **A run works on a private copy** and hands on one change when you agree. Others can go on writing meanwhile. In Docs that also holds within the same paragraph; in Slides and Sheets the change is worked out again on the file as it is then.
+- **Ctrl+Z takes it back**, for the person who asked, in the file they have open.
+- **The preview is drawn by whoever looks**, from the state of the file that the assistant worked with.
+- **What the server makes of Markdown is compared with what Chromium makes of it** in a permanent test (`apps/api/test/doc-tools.test.ts`), so the two cannot drift apart.
+- **What would take long to read is turned away**: very long text or tables in one step, and quotes nested dozens deep. The model is told to go in smaller steps.
 
 Slides and Sheets also let the model look at a picture of its work, which is drawn by a browser. On the server the existing written checks are used instead, at first. If results get visibly worse, drawing on the server is added.
 
@@ -160,7 +168,7 @@ Slides and Sheets also let the model look at a picture of its work, which is dra
 - **Typing at the same time** as the assistant lost nothing, also in the same paragraph, and its change could be undone by itself.
 - **Long documents** are no problem: with 3,000 blocks, opening, changing and saving took about 0.2 seconds, and the change that is sent was 44 bytes.
 
-What stage 5 has to do for Docs:
+What stage 5 had to do for Docs:
 
 1. **Pass in the HTML reader.** Turning Markdown into document content was the only line of the tools that had to change. `linkedom` is small and enough, with one correction: it reports a missing attribute as empty text, where a browser reports none. `happy-dom` needs no correction but is much larger.
 2. **Split the preview.** The text for the model and the drawn comparison are made together today, and drawing needs a page. The same split is needed for Drive.
@@ -387,12 +395,12 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | **2. The app and chat** | App screens, chats that are kept, several at work at once with a banner when one needs you, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version. **Built, and tested in Chromium at phone size** with a stand-in for the AI model. Still to do: that day, on a real iPhone, and Safari's engine in the automatic tests |
 | **3. Notifications** | Push, device list, the switch for generic or specific text, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more. With the switch on, that device names the chat, and others stay as they were. **Built, and tested in Chromium** with a stand-in for the push service that decrypts what it gets. Still to do: a real iPhone and Android phone |
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time. **Built, and tested in Chromium** with a software Face ID. Still to do: a real iPhone and Android phone |
-| **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |
+| **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval. **Built, and tested in Chromium** with a stand-in for the AI model, for all three kinds of file. Still to do: a real model, on a real phone |
 | **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |
 | **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request. **Built ahead of stages 5 and 6, and tested in Chromium at phone size** with an artificial voice. Still to do: a way back to your exact words in the app, and the app switch on a real iPhone and Android phone |
 | **8. Polish and release** | Every state of every screen, accessibility, speed, a security review, README and website | See below |
 
-Until stage 5 is done, work that Drive hands to a file runs as today: in the open app, and paused when it closes. The app says so. It is therefore a **preview, behind an admin switch**, until stage 8.
+Work that Drive hands to a file runs on the server as well. Only when the server cannot begin it, for example because too much is going on already, does it run in the open app as before, and the app says so. The app stays a **preview, behind an admin switch**, until stage 8.
 
 ### How it is tested
 

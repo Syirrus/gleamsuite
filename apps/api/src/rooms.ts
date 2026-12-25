@@ -9,6 +9,8 @@ import { HttpError, id } from "./util";
 const PERSIST_DEBOUNCE_MS = 1500;
 /** After a failed save, how long until the next try. */
 const PERSIST_RETRY_MS = 5000;
+/** How often a save can be asked for ahead of its turn. */
+const HURRY_MS = 300;
 const AUTO_VERSION_MS = 10 * 60 * 1000;
 const MAX_AUTO_VERSIONS = 40;
 
@@ -18,6 +20,8 @@ interface Entry {
   epoch: number;
   dirty: boolean;
   timer: NodeJS.Timeout | null;
+  /** When a save was last asked for ahead of its turn. */
+  hurried: number;
   /** The save under way, if any. */
   saving: Promise<void> | null;
   lastVersionAt: number;
@@ -87,6 +91,7 @@ async function load(fileId: string): Promise<Entry | null> {
     epoch: row.epoch ?? 0,
     dirty: false,
     timer: null,
+    hurried: 0,
     saving: null,
     // Counted from the last version, not from now: a file edited in many short sessions gets its versions too.
     lastVersionAt: new Date(row.versioned_at).getTime(),
@@ -104,8 +109,11 @@ async function load(fileId: string): Promise<Entry | null> {
       entry.timer ??= setTimeout(() => void persist(fileId, entry), PERSIST_DEBOUNCE_MS);
     },
     // With nothing left to store, what the client sent is stored already; otherwise the next save answers.
-    onMark: () => {
-      if (!entry.dirty && !entry.saving) entry.room.confirm(entry.room.takeMarks());
+    onMark: (soon) => {
+      if (!entry.dirty && !entry.saving) return entry.room.confirm(entry.room.takeMarks());
+      if (!soon || Date.now() - entry.hurried < HURRY_MS) return;
+      entry.hurried = Date.now();
+      void persist(fileId, entry);
     },
     onEmpty: () => retire(fileId, entry),
   });

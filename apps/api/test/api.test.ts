@@ -314,10 +314,11 @@ describe("api", () => {
       Y.applyUpdate(back, new Uint8Array(row!.state));
       return back.getText("t").toString();
     };
-    const ask = (n: number) => {
+    const ask = (n: number, soon = false) => {
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, MESSAGE_SAVED);
       encoding.writeVarUint(enc, n);
+      if (soon) encoding.writeVarUint(enc, 1);
       a.ws.send(encoding.toUint8Array(enc));
     };
 
@@ -335,6 +336,13 @@ describe("api", () => {
     expect(await stored()).toBe("pt");
     ask(3);
     await until(() => confirmed.length > 2);
+    // Someone waits for it: it does not wait for the next regular save.
+    a.doc.getText("t").insert(2, "s");
+    const at = performance.now();
+    ask(4, true);
+    await until(() => confirmed.length > 3);
+    expect(performance.now() - at).toBeLessThan(1000);
+    expect(await stored()).toBe("pts");
 
     expect((await ada.req("POST", `/api/files/${doc.id}/versions`, { label: "Now" })).status).toBe(200);
     const [version] = (await ada.req("GET", `/api/files/${doc.id}/versions`)).json.versions;

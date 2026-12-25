@@ -189,7 +189,7 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 - **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. A version of the file is saved before anything is added to it, named after what was added, such as *Before the assistant added “GPU options” (214 words)*. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
 - It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
 
-Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it, unless an admin has switched on **Let the server do the work in Drive and Re:Search** in **Settings > AI**: then it goes on, and the answer is there when you come back.
+Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it, unless an admin has switched on **Let the server do the assistant's work** in **Settings > AI**: then it goes on, in Drive, Re:Search, documents, spreadsheets and presentations, and the answer or the proposed changes are there when you come back.
 
 ## On your phone (preview)
 

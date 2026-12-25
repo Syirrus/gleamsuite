@@ -127,9 +127,27 @@ While this is new, an admin switch chooses where the assistant runs: *Server* or
 | **Drive, Re:Search** | API calls, a folder tree in memory | Simplest. The tool logic is split from its previews (`drive/agent.tsx`) |
 | **Slides** | The live document (Yjs) | The server already holds live documents (`rooms.ts`), so changes go straight in |
 | **Sheets** | `SheetStore`, the formula engine | The same. The engine is already in `packages/core` |
-| **Docs** | A hidden Tiptap editor, which needs a page | Hardest. Use ProseMirror's document and state without a view. **Try this first in a small test**, because it decides how stage 5 goes |
+| **Docs** | A hidden Tiptap editor | Tiptap can run without a page. [Tested](#test-a-docs-without-a-browser): the edits come out the same |
 
 Slides and Sheets also let the model look at a picture of its work, which is drawn by a browser. On the server the existing written checks are used instead, at first. If results get visibly worse, drawing on the server is added.
+
+### Test (a): Docs without a browser
+
+**Done on 2026-12-25. It works.** The real Docs tools (`docs/agent.ts`) ran in plain Node, with no `window` or `document`, and in Chromium the way a background task runs today. Both started from the same document, with lists, checklists, a table, a picture, code, links and styled text.
+
+- **336 of 337 cases gave exactly the same document**, the same descriptions and the same refusals: 37 written by hand, covering all 14 editing tools and wrong requests, and 300 random batches of edits.
+- **The one difference is a fault in the browser**, not on the server. If the very first change to a freshly opened document empties it completely, the editor shows it empty but the change is not saved (`ySyncPlugin` in `@tiptap/y-tiptap` 3). Clicking into the text first avoids it, so it mostly concerns the assistant's background tasks. To be fixed on its own.
+- **Typing at the same time** as the assistant lost nothing, also in the same paragraph, and its change could be undone by itself.
+- **Long documents** are no problem: with 3,000 blocks, opening, changing and saving took about 0.2 seconds, and the change that is sent was 44 bytes.
+
+What stage 5 has to do for Docs:
+
+1. **Pass in the HTML reader.** Turning Markdown into document content was the only line of the tools that had to change. `linkedom` is small and enough, with one correction: it reports a missing attribute as empty text, where a browser reports none. `happy-dom` needs no correction but is much larger.
+2. **Split the preview.** The text for the model and the drawn comparison are made together today, and drawing needs a page. The same split is needed for Drive.
+3. **Scale pictures on the server** before the model sees them, which a canvas does today.
+4. Turn this comparison into a permanent test, so the two ways cannot drift apart.
+
+Not tested: saving a drawing's file (the address was made up), reading drawings, and a real AI model choosing the edits.
 
 ### Rules it must keep
 
@@ -291,11 +309,11 @@ New libraries, both for the API: `web-push` and `@simplewebauthn/server`, with `
 
 ## Build order
 
-Each stage is finished, tested and usable before the next one starts. Stages 1 and 5 are the large ones.
+Each stage is finished, tested and usable before the next one starts. Stage 1 is the largest.
 
 | Stage | What | Done when |
 | --- | --- | --- |
-| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed |
+| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **(a) is done and works**; (b) is next |
 | **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice |
 | **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
 | **3. Notifications** | Push, device list, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more |
@@ -326,7 +344,7 @@ Until stage 5 is done, work that Drive hands to a file runs as today: in the ope
 | Risk | What we do |
 | --- | --- |
 | Taking the loop out of a 3,800-line component breaks the web assistant | Move it in small steps with tests around each, keep the switch, and remove the old way late |
-| Docs' tools do not work without a browser | Stage 0 finds out. If not: a small DOM on the server for that part, or Docs tasks wait until a browser is open |
+| The server's edits to Docs come to differ from the browser's | The comparison from test (a) stays as an automatic test |
 | Many installs have only `http://` and an IP address | The app says what is missing. A guide for a domain or Tailscale comes with it |
 | Apple changes what web apps may do | The app still works as a website, and the server part serves a store app later |
 | Small local models are slow | That is what the server and notifications are for |

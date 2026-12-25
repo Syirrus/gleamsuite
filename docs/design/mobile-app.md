@@ -1,6 +1,6 @@
 # GleamSuite on your phone
 
-**Status: stages 0 and 1 are done: the assistant can work on the server, off by default. The app itself is not built yet.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+**Status: stages 0 to 2 are built and in version 0.9.2: the assistant can work on the server, and the app with its chats is there as a preview. Both are off by default. Stage 2 still needs its day of real use on a phone.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
 
 ## In one minute
 

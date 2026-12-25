@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.2
 
 - GleamSuite as an app on your phone (preview). It opens to a new chat, with your chats, Re:Search and Drive in the menu. Ask about anything, look things up on the web, attach photos, and have your files sorted: changes are shown first, and you can undo them. Several chats can be at work at once, and a banner tells you when another one is done or has a question. It goes on answering while the phone is away. Colours, fonts and text effect follow your Appearance. It comes from your own server, not from an app store, and no chat or file is stored on the phone. An admin switches it on in Settings → Phone app, where there is a code to scan. Notifications while it is closed, Face ID, dictation and editing on the phone are not in it yet.
 - The text effect and the Ramble switch now belong to your account, so they are the same on all your devices.

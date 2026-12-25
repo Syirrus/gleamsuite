@@ -2,11 +2,9 @@ import { asBitmap } from "@/lib/drawings";
 import type PptxGenJS from "pptxgenjs";
 import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, listMarks, parasOf, safeLink, shapeOf, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import { connectorXml, dashType } from "./pptxLines";
-import { linkColor, listStep, lookOf } from "./RichText";
 import {
-  LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y, hasText, resolveFill, resolveStroke, resolveText, toHex6, verticalAlign, type SlideData,
-} from "./model";
-import { tableLayout } from "./tableLayout";
+  LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y, hasText, linkColor, listStep, lookOf, resolveFill, resolveStroke, resolveText, toHex6, tableLayout, verticalAlign, type SlideData,
+} from "@gleamsuite/core/slides";
 
 const inch = (px: number) => px / 96;
 const pt = (px: number) => px * 0.75;

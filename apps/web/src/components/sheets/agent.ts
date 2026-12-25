@@ -1,7 +1,8 @@
 import { BORDER_PLACES, BORDER_STYLES, MERGE_WAYS, cleanDrawing, parseCellKey, type AIToolCall, type BorderLine, type BorderPlace, type CellRange, type CellStyle, type MergeWay, type SheetPicture } from "@gleamsuite/core";
 import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat } from "@gleamsuite/core/formula";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
-import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
+import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@gleamsuite/core/agent";
+import { drawingsOf } from "@/lib/drawings";
 import * as React from "react";
 import { SheetAgentPreview, type CellChange } from "./AgentPreview";
 import { valueText } from "./format";
@@ -782,7 +783,7 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
         case "read_workbook":
           return workbookMap(store, sheetId);
         case "read_drawing":
-          return readDrawing(pictureAt(store, sheetId, call.arguments.picture).picture.src);
+          return readDrawing(drawingsOf(store.collab.fileId), pictureAt(store, sheetId, call.arguments.picture).picture.src);
         case "trace_cell":
           return traceCell(store, sheetId, call);
         case "test_formula":
@@ -871,7 +872,7 @@ export function createSheetAgent(store: SheetStore, getInput: AgentConfig["getIn
       };
     },
     apply: async (calls) => {
-      const source = hasDrawing(calls) ? await saveDrawings(store.collab.fileId, calls) : unsaved;
+      const source = hasDrawing(calls) ? await saveDrawings(drawingsOf(store.collab.fileId), calls) : unsaved;
       // Back to the tab the request was made on first: some steps read that tab's rules and filter as they are planned.
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);
       const steps = calls.map((call) => plan(call, store, sheetId, source));

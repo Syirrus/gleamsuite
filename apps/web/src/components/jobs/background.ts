@@ -66,7 +66,7 @@ async function build(collab: Collab): Promise<{ agent: AgentConfig; close: () =>
     return { agent, close: () => store.destroy() };
   }
   if (kind === "slides") {
-    const [{ createSlideAgent }, { readSlides, readMaster }] = await Promise.all([import("@/components/slides/agent"), import("@/components/slides/model")]);
+    const [{ createSlideAgent }, { readSlides, readMaster }] = await Promise.all([import("@/components/slides/agent"), import("@gleamsuite/core/slides")]);
     const doc = collab.doc;
     const agent = createSlideAgent(
       collab.fileId,

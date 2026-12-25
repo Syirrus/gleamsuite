@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { SLIDE_THEMES, type MasterSlide, type SlideTheme } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, Select, cn } from "@gleamsuite/ui";
 import { ScaledSlide } from "./SlideView";
-import { toHex6, type SlideData } from "./model";
+import { toHex6, type SlideData } from "@gleamsuite/core/slides";
 import type { MediaKind } from "./SlidesToolbar";
 
 const FONTS: { label: string; value: string }[] = [

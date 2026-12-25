@@ -49,50 +49,16 @@ import { MasterDialog, MediaUrlDialog, ThemeDialog } from "./dialogs";
 import { textShortcut, useTextTools } from "./textTools";
 import type { CellMove } from "./SlideTextEditor";
 import { selectedRange, type CellSelection } from "./TableOverlay";
-import { cellId, tableLayout } from "./tableLayout";
+import {
+  cellId, tableLayout, DEFAULT_MASTER, LAYOUTS, LOCAL_ORIGIN, addSlide, appendOutline, applyLayout, buildSlide, clamp, clampBox, clean, deleteSlide,
+  duplicateSlide, isLayout, metaMap, moveSlide, nextZ, putElements, readMaster, readSlides, readThemeId, removeElements, reorderZ, replaceElements,
+  setMaster, setSlideField, slidesArray, boxById, cellsMap, putBoxes, setTransition, setSkip, hasText, isNoColor, writeText, arrangeElements,
+  type OutlineEntry, type SlideAgentState, type SlideData,
+} from "@gleamsuite/core/slides";
 import { newShape } from "./shapeTools";
 import { TableMenu, copiedTable, tableElement } from "./tableTools";
 import { publishSlidePresence, useSlidePeers } from "./presence";
-import {
-  DEFAULT_MASTER,
-  LAYOUTS,
-  LOCAL_ORIGIN,
-  addSlide,
-  appendOutline,
-  applyLayout,
-  buildSlide,
-  clamp,
-  clampBox,
-  clean,
-  deleteSlide,
-  duplicateSlide,
-  isLayout,
-  metaMap,
-  moveSlide,
-  nextZ,
-  putElements,
-  readMaster,
-  readSlides,
-  readThemeId,
-  removeElements,
-  reorderZ,
-  replaceElements,
-  setMaster,
-  setSlideField,
-  slidesArray,
-  boxById,
-  cellsMap,
-  putBoxes,
-  type OutlineEntry,
-  type SlideData,
-  setTransition,
-  setSkip,
-  hasText,
-  isNoColor,
-  writeText,
-  arrangeElements,
-} from "./model";
-import { createSlideAgent, type SlideAgentState } from "./agent";
+import { createSlideAgent } from "./agent";
 import "./slides.css";
 import { useFileActions } from "@/components/editor/fileActions";
 import { alt, mod, useShortcuts, type ShortcutRows } from "@/components/editor/Shortcuts";

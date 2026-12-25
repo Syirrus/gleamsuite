@@ -10,8 +10,7 @@ import { JoinDots, LineGrip, LineHandles, plainLine, pullEnd, startLine, type Li
 import { SlideTextEditor, type CellMove } from "./SlideTextEditor";
 import { SlideView, boxCss } from "./SlideView";
 import { TableOverlay, cellNear, type CellSelection } from "./TableOverlay";
-import { boxById, clean, hasText, isMedia, isPlaceholder, type SlideData } from "./model";
-import { cellId, resizeTable, tableLayout } from "./tableLayout";
+import { boxById, clean, hasText, isMedia, isPlaceholder, cellId, resizeTable, tableLayout, type SlideData } from "@gleamsuite/core/slides";
 
 export interface StageProps {
   slide: SlideData;

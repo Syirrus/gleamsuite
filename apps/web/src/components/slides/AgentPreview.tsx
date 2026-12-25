@@ -2,14 +2,7 @@
 import * as React from "react";
 import type { MasterSlide } from "@gleamsuite/core";
 import { ScaledSlide } from "./SlideView";
-import type { SlideData } from "./model";
-
-export interface SlideChange {
-  /** Position after the edits; null when the slide would be deleted. */
-  number: number | null;
-  before: SlideData | null;
-  after: SlideData | null;
-}
+import type { SlideChange } from "@gleamsuite/core/slides";
 
 /** Slides the proposed edits would add, change or delete, shown before and after. */
 export function SlideAgentPreview({ changes, master, moved }: { changes: SlideChange[]; master: MasterSlide; moved: boolean }) {

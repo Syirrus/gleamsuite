@@ -95,7 +95,7 @@ async function convert(file: { id: string; name: string; kind: string }): Promis
       });
       return { blob: made.blob, ext: "xlsx" };
     }
-    const [{ buildPptx }, { readSlides, readMaster }] = await Promise.all([import("@/components/slides/exportPptx"), import("@/components/slides/model")]);
+    const [{ buildPptx }, { readSlides, readMaster }] = await Promise.all([import("@/components/slides/exportPptx"), import("@gleamsuite/core/slides")]);
     return { blob: (await buildPptx(readSlides(doc), readMaster(doc), file.name)).blob, ext: "pptx" };
   } finally {
     doc.destroy();

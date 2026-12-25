@@ -1,6 +1,7 @@
 import type {
   AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
+import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
 import type { AddedMessage, QueuedMessage } from "./queue";
 import type { AgentStep, StepWatch } from "./step";
@@ -69,6 +70,8 @@ export interface AgentTools {
   ready?: () => Promise<void>;
   /** All of the file's text, where the outline shortens it. */
   wholeText?: () => string;
+  /** What the assistant works on and where the person is in it, for the log of what was changed. */
+  changes?: () => Logged;
 }
 
 /** One thing the assistant did on the way: a step, a note about what was sent, or a step it got wrong and redid. */

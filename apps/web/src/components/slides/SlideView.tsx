@@ -3,17 +3,7 @@ import * as React from "react";
 import { Film, ImageIcon, Music } from "lucide-react";
 import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, shapeOf, shapePath, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import { RichText } from "./RichText";
-import {
-  TEXT_PAD_X,
-  TEXT_PAD_Y,
-  hasText,
-  resolveFill,
-  resolveStroke,
-  textPads,
-  verticalAlign,
-  type SlideData,
-} from "./model";
-import { tableLayout } from "./tableLayout";
+import { TEXT_PAD_X, TEXT_PAD_Y, hasText, resolveFill, resolveStroke, textPads, verticalAlign, tableLayout, type SlideData } from "@gleamsuite/core/slides";
 
 export interface SlideViewProps {
   slide: SlideData;

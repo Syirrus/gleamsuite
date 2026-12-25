@@ -8,6 +8,7 @@
     ".": "./src/index.ts",
     "./ai": "./src/ai/index.ts",
     "./agent": "./src/agent/index.ts",
+    "./slides": "./src/slides/index.ts",
     "./doc-state": "./src/doc-state.ts",
     "./sync": "./src/sync/index.ts",
     "./formula": "./src/formula/index.ts"

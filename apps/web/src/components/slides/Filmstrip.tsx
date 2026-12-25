@@ -4,7 +4,7 @@ import { Plus, EyeOff } from "lucide-react";
 import type { MasterSlide, SlideLayout } from "@gleamsuite/core";
 import { Button, Menu, MenuPopup, cn, type MenuItem } from "@gleamsuite/ui";
 import { ScaledSlide } from "./SlideView";
-import { LAYOUTS, type SlideData } from "./model";
+import { LAYOUTS, type SlideData } from "@gleamsuite/core/slides";
 
 export interface FilmstripPeer {
   clientId: number;

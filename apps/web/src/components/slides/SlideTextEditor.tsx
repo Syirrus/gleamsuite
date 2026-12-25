@@ -13,9 +13,9 @@ import { useSpellcheck } from "@/lib/spellcheck";
 import { SmoothCaret } from "../editor/smoothCaret";
 import { LetterFade } from "../editor/letterFade";
 import { SpokenText } from "../editor/spokenText";
-import { linkColor, paraCss, textCss } from "./RichText";
+import { paraCss, textCss } from "./RichText";
 import { JUSTIFY, boxCss } from "./SlideView";
-import { isShape, resolveText, textPads, verticalAlign, type ResolvedText } from "./model";
+import { isShape, linkColor, resolveText, textPads, verticalAlign, type ResolvedText } from "@gleamsuite/core/slides";
 
 /* ------------------------- Slide text <-> editor ------------------------- */
 

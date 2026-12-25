@@ -1,9 +1,9 @@
 import {
   LABEL_SIZE, fromMarkdown, layoutDiagram, newId, shapeFields, withParas,
   type Area, type DiagramLine, type MasterSlide, type ShapeChoice, type SlideElement,
-} from "@gleamsuite/core";
+} from "../index";
 import { clean } from "./model";
-import { textBoxHeight } from "./textLayout";
+import { textBoxHeight } from "./text-layout";
 
 export interface Diagram {
   boxes: { text: string; choice: ShapeChoice; fill?: string }[];

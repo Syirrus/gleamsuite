@@ -2,9 +2,7 @@ import { MAX_TABLE_COLS, MAX_TABLE_ROWS, SLIDE_THEMES, TABLE_FONT_SIZE, canJoin,
 import { kid, kids, num, readParas, type TextSource } from "./importText";
 import { colorIn, fillIn, themeColors, type ThemeColors } from "./pptxColors";
 import { isLineNode, penOf, readLine, shapeFor, sideAt } from "./pptxLines";
-import { textBoxHeight } from "./textLayout";
-import { readableOn, type SlideData } from "./model";
-import { settleTable } from "./tableLayout";
+import { textBoxHeight, readableOn, settleTable, type SlideData } from "@gleamsuite/core/slides";
 
 const W = 960;
 const H = 540;

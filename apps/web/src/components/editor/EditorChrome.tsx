@@ -10,7 +10,7 @@ import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { linkTo, useFileThere, useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
-import { watchChanges, type Logged } from "@/lib/changeLog";
+import { watchChanges } from "@/lib/changeLog";
 import { usePeers, type Collab, type CollabState } from "@/lib/collab";
 import { ShareDialog } from "./ShareDialog";
 import { DictateButton, type FindPlace } from "./DictationMark";
@@ -55,8 +55,6 @@ export interface AgentConfig extends AgentTools {
   preview?: (calls: AIToolCall[]) => { text: string; view: React.ReactNode; image?: () => Promise<string | null> };
   /** Label of the switch that turns the pictures on or off. */
   imagesLabel?: string;
-  /** What the assistant works on and where the person is in it, for the log of what was changed. */
-  changes?: () => Logged;
 }
 
 export interface EditorChromeProps {

@@ -7,8 +7,7 @@ import {
 } from "@gleamsuite/core";
 import { Button, Dialog, Field, Input, useToast } from "@gleamsuite/ui";
 import { alignParas, indentList, setList } from "./SlideTextEditor";
-import { hasText, resolveText, verticalAlign } from "./model";
-import { lookOf } from "./RichText";
+import { hasText, lookOf, resolveText, verticalAlign } from "@gleamsuite/core/slides";
 
 type Align = "left" | "center" | "right";
 

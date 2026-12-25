@@ -37,3 +37,4 @@ export * from "./model-faults";
 export * from "./fingerprint";
 export * from "./phone";
 export * from "./devices";
+export * from "./fonts";

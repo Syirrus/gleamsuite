@@ -9,7 +9,8 @@ import type { Transaction } from "@tiptap/pm/state";
 import type { AIToolCall } from "@gleamsuite/core";
 import type { Collab } from "@/lib/collab";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
-import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@/lib/drawings";
+import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource } from "@gleamsuite/core/agent";
+import { drawingsOf } from "@/lib/drawings";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import type { PageSetup } from "./pageSetup";
@@ -877,7 +878,7 @@ export function createDocAgent(collab: Collab, editor: Editor, page?: PageSetupA
         const sources = picturePositions(base.doc).map((pos) => base.doc.nodeAt(pos)?.attrs.src as string | undefined);
         const n = Number(call.arguments.picture);
         if (!Number.isInteger(n) || n < 1 || n > sources.length) fail(sources.length ? `picture must be a number from 1 to ${sources.length}.` : "The document has no pictures.");
-        return readDrawing(sources[n - 1]);
+        return readDrawing(drawingsOf(fileId), sources[n - 1]);
       }
       if (call.name !== "read_document") fail(`Unknown tool "${call.name}".`);
       if (!base.blocks.length) return "(The document is empty.)";
@@ -917,7 +918,7 @@ export function createDocAgent(collab: Collab, editor: Editor, page?: PageSetupA
       };
     },
     apply: async (calls) => {
-      const source = hasDrawing(calls) ? await saveDrawings(fileId, calls) : unsaved;
+      const source = hasDrawing(calls) ? await saveDrawings(drawingsOf(fileId), calls) : unsaved;
       // Positions were worked out against the document the assistant read.
       if (!editor.state.doc.eq(base.doc)) {
         fail("The document changed after the assistant read it. Ask again so it works from the current text.");

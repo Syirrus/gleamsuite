@@ -1,26 +1,10 @@
-import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, parasOf, shapeOf, shapePath, type MasterSlide, type SlideElement } from "@gleamsuite/core";
-import { fontOf, layoutText } from "./textLayout";
+import type { Easel, Pen } from "../agent/easel";
+import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, parasOf, shapeOf, shapePath, type MasterSlide, type SlideElement } from "../index";
+import { fontOf, layoutText } from "./text-layout";
 import { LINE_HEIGHT, hasText, resolveFill, resolveStroke, textPads, verticalAlign, type ResolvedText, type SlideData } from "./model";
-import { tableLayout } from "./tableLayout";
+import { tableLayout } from "./table-layout";
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    let sameOrigin = true;
-    try {
-      sameOrigin = new URL(src, location.href).origin === location.origin;
-    } catch {
-      /* a malformed address simply fails to load */
-    }
-    // Without this a picture from another site would make the canvas unreadable.
-    if (!sameOrigin) img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
-  });
-}
-
-function placeholder(ctx: CanvasRenderingContext2D, el: SlideElement, label: string) {
+function placeholder(ctx: Pen, el: SlideElement, label: string) {
   ctx.fillStyle = "#2a2a2a";
   ctx.fillRect(el.x, el.y, el.w, el.h);
   ctx.fillStyle = "#d8d8d8";
@@ -30,9 +14,9 @@ function placeholder(ctx: CanvasRenderingContext2D, el: SlideElement, label: str
   ctx.fillText(label, el.x + el.w / 2, el.y + el.h / 2, el.w - 8);
 }
 
-function drawBox(ctx: CanvasRenderingContext2D, el: SlideElement, master: MasterSlide) {
+function drawBox(easel: Easel, ctx: Pen, el: SlideElement, master: MasterSlide) {
   const fill = resolveFill(el, master);
-  const outline = new Path2D(shapePath(el));
+  const outline = easel.path(shapePath(el));
   const kind = shapeOf(el);
   const lid = kind && SHAPES[kind].lid?.(el.w, el.h);
   ctx.save();
@@ -42,12 +26,12 @@ function drawBox(ctx: CanvasRenderingContext2D, el: SlideElement, master: Master
     ctx.fill(outline);
     if (lid) {
       ctx.fillStyle = "rgba(255,255,255,0.25)";
-      ctx.fill(new Path2D(lid));
+      ctx.fill(easel.path(lid));
     }
   }
   if (setStroke(ctx, el, master)) {
     ctx.stroke(outline);
-    if (lid) ctx.stroke(new Path2D(lid));
+    if (lid) ctx.stroke(easel.path(lid));
   }
   ctx.restore();
   // Text that does not fit its box is cut off, as it is on the real slide.
@@ -58,7 +42,7 @@ function drawBox(ctx: CanvasRenderingContext2D, el: SlideElement, master: Master
 }
 
 /** Sets the pen for the border of a box or for a line; false when it has none. */
-function setStroke(ctx: CanvasRenderingContext2D, el: SlideElement, master: MasterSlide): boolean {
+function setStroke(ctx: Pen, el: SlideElement, master: MasterSlide): boolean {
   const stroke = resolveStroke(el, master);
   if (!stroke) return false;
   ctx.strokeStyle = stroke;
@@ -67,16 +51,16 @@ function setStroke(ctx: CanvasRenderingContext2D, el: SlideElement, master: Mast
   return true;
 }
 
-function drawConnector(ctx: CanvasRenderingContext2D, el: SlideElement, slide: SlideData, master: MasterSlide) {
+function drawConnector(easel: Easel, ctx: Pen, el: SlideElement, slide: SlideData, master: MasterSlide) {
   if (!setStroke(ctx, el, master)) return;
   const { path, heads } = drawLine(el, slide.elements);
   ctx.lineJoin = "round";
-  ctx.stroke(new Path2D(path));
+  ctx.stroke(easel.path(path));
   ctx.fillStyle = ctx.strokeStyle;
-  for (const head of heads) ctx.fill(new Path2D(head));
+  for (const head of heads) ctx.fill(easel.path(head));
 }
 
-function drawTable(ctx: CanvasRenderingContext2D, el: SlideElement, master: MasterSlide) {
+function drawTable(ctx: Pen, el: SlideElement, master: MasterSlide) {
   const { cells, line } = tableLayout(el, master);
   for (const cell of cells) {
     const { x, y, w, h } = cell.el;
@@ -97,7 +81,7 @@ function drawTable(ctx: CanvasRenderingContext2D, el: SlideElement, master: Mast
   for (const { el: c } of cells) ctx.strokeRect(c.x, c.y, c.w, c.h);
 }
 
-function drawWords(ctx: CanvasRenderingContext2D, el: SlideElement, master: MasterSlide) {
+function drawWords(ctx: Pen, el: SlideElement, master: MasterSlide) {
   if (!el.text) return;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
@@ -129,21 +113,18 @@ function drawWords(ctx: CanvasRenderingContext2D, el: SlideElement, master: Mast
   }
 }
 
-/** Loads the fonts a slide's text is set in; a canvas does not wait for them and would draw another font. */
-async function loadFonts(slide: SlideData, master: MasterSlide): Promise<void> {
+/** The fonts a slide's text is set in, as CSS names them. */
+function fontsOn(slide: SlideData, master: MasterSlide): string[] {
   const boxes = slide.elements.flatMap((el) => (el.table ? tableLayout(el, master).cells.map((c) => c.el) : [el]));
-  const fonts = new Set(boxes.flatMap((el) => [el.font, ...parasOf(el).flatMap((p) => p.runs.map((r) => r.font))]).filter((f): f is string => !!f));
-  await Promise.all([...fonts].flatMap((f) => [`16px ${f}`, `700 16px ${f}`]).map((f) => document.fonts.load(f).catch(() => [])));
+  return [...new Set(boxes.flatMap((el) => [el.font, ...parasOf(el).flatMap((p) => p.runs.map((r) => r.font))]).filter((f): f is string => !!f))];
 }
 
-/** Draws a slide to a JPEG data URL for models that accept images. Null when the browser cannot produce one. */
-export async function slideImage(slide: SlideData, master: MasterSlide): Promise<string | null> {
-  const canvas = document.createElement("canvas");
-  canvas.width = SLIDE_W;
-  canvas.height = SLIDE_H;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  await loadFonts(slide, master);
+/** Draws a slide to a JPEG data URL for models that accept images. Null when it cannot be drawn. */
+export async function slideImage(easel: Easel, slide: SlideData, master: MasterSlide): Promise<string | null> {
+  const sheet = easel.canvas(SLIDE_W, SLIDE_H);
+  if (!sheet) return null;
+  const ctx = sheet.pen;
+  await easel.fonts(fontsOn(slide, master));
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, SLIDE_W, SLIDE_H);
   ctx.fillStyle = slide.background || master.background;
@@ -156,19 +137,15 @@ export async function slideImage(slide: SlideData, master: MasterSlide): Promise
       ctx.rotate((el.rotation * Math.PI) / 180);
       ctx.translate(-(el.x + el.w / 2), -(el.y + el.h / 2));
     }
-    if (hasText(el)) drawBox(ctx, el, master);
+    if (hasText(el)) drawBox(easel, ctx, el, master);
     else if (el.table) drawTable(ctx, el, master);
-    else if (el.type === "line") drawConnector(ctx, el, slide, master);
+    else if (el.type === "line") drawConnector(easel, ctx, el, slide, master);
     else if (el.type === "image") {
-      const img = el.src ? await loadImage(el.src) : null;
+      const img = el.src ? await easel.picture(el.src) : null;
       if (img) ctx.drawImage(img, el.x, el.y, el.w, el.h);
       else placeholder(ctx, el, "Image");
     } else placeholder(ctx, el, el.type === "video" ? "Video" : "Audio");
     ctx.restore();
   }
-  try {
-    return canvas.toDataURL("image/jpeg", 0.85);
-  } catch {
-    return null;
-  }
+  return sheet.jpeg(0.85);
 }

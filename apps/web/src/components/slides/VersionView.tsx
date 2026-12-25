@@ -5,7 +5,7 @@ import type { MasterSlide } from "@gleamsuite/core";
 import type { VersionViewProps } from "@/components/editor/VersionPreview";
 import { align } from "@/lib/align";
 import { ScaledSlide } from "./SlideView";
-import { readMaster, readSlides, type SlideData } from "./model";
+import { readMaster, readSlides, type SlideData } from "@gleamsuite/core/slides";
 
 type Entry =
   | { kind: "same"; then: SlideData; n: number }

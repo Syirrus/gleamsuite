@@ -22,8 +22,8 @@ import {
   type TableCell,
   type TextPara,
   type VAlign,
-} from "@gleamsuite/core";
-import { cellId, settleTable, tableLayout, withBox } from "./tableLayout";
+} from "../index";
+import { cellId, settleTable, tableLayout, withBox } from "./table-layout";
 
 /** Transaction origin of this user's edits; the undo manager tracks only this. */
 export const LOCAL_ORIGIN = "slides-local";

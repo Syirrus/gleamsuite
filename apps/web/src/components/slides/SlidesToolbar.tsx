@@ -13,7 +13,7 @@ import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { ChangeShape, InsertLine, InsertShape, LineMenu, StrokeMenu } from "./shapeTools";
 import { InsertTable } from "./tableTools";
 import type { TextTools } from "./textTools";
-import { LAYOUTS, TRANSITIONS, hasText, isShape, resolveFill, resolveStroke, toHex6, type Arrange, type SlideData, type SlideTransition } from "./model";
+import { LAYOUTS, TRANSITIONS, hasText, isShape, resolveFill, resolveStroke, toHex6, type Arrange, type SlideData, type SlideTransition } from "@gleamsuite/core/slides";
 
 export type MediaKind = "image" | "video" | "audio";
 

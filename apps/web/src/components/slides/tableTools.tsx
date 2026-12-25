@@ -9,7 +9,7 @@ import {
 } from "@gleamsuite/core";
 import { Button, Menu, cn, type MenuItem } from "@gleamsuite/ui";
 import { Popup } from "./Popup";
-import { tableLayout } from "./tableLayout";
+import { tableLayout } from "@gleamsuite/core/slides";
 
 const PICK_ROWS = 8;
 const PICK_COLS = 10;

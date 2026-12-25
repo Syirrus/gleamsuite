@@ -7,7 +7,7 @@ import { SLIDE_H, SLIDE_W, type MasterSlide } from "@gleamsuite/core";
 import { Button, IconButton, Spinner } from "@gleamsuite/ui";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { ScaledSlide, SlideView } from "./SlideView";
-import { DEFAULT_MASTER, cellsMap, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "./model";
+import { DEFAULT_MASTER, cellsMap, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "@gleamsuite/core/slides";
 import "./slides.css";
 
 export interface PresentProps {

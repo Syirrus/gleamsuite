@@ -1,6 +1,6 @@
-import { TABLE_FONT_SIZE, cellAt, cellSlot, putCells, scaleTable, tableSpans, type MasterSlide, type SlideElement, type SlideTable, type TableCell } from "@gleamsuite/core";
+import { TABLE_FONT_SIZE, cellAt, cellSlot, putCells, scaleTable, tableSpans, type MasterSlide, type SlideElement, type SlideTable, type TableCell } from "../index";
 import { isNoColor, mixColors, readableOn } from "./model";
-import { textBoxHeight } from "./textLayout";
+import { rulerEdition, textBoxHeight } from "./text-layout";
 
 /** A cell as it is drawn: a text box in its place on the slide, so everything that works on text works on cells. */
 export interface PlacedCell {
@@ -68,15 +68,13 @@ export function withBox(table: SlideTable, box: SlideElement): SlideTable {
   }]);
 }
 
-const known = new WeakMap<SlideElement, { master: MasterSlide; fonts: number; layout: TableLayout }>();
-let fonts = 0;
-if (typeof document !== "undefined") document.fonts?.addEventListener("loadingdone", () => fonts++);
+const known = new WeakMap<SlideElement, { master: MasterSlide; ruler: number; layout: TableLayout }>();
 
 /** Where the cells of a table sit. Rows are as tall as their text needs. */
 export function tableLayout(el: SlideElement, master: MasterSlide): TableLayout {
   const table = el.table!;
   const kept = known.get(el);
-  if (kept && kept.master === master && kept.fonts === fonts) return kept.layout;
+  if (kept && kept.master === master && kept.ruler === rulerEdition()) return kept.layout;
   const xs = [0];
   for (const col of table.cols) xs.push(xs[xs.length - 1]! + col.w);
   const { spans } = tableSpans(table);
@@ -104,7 +102,7 @@ export function tableLayout(el: SlideElement, master: MasterSlide): TableLayout 
   }
   const line = el.stroke === undefined ? mixColors(master.bodyColor, master.background, 0.28) : isNoColor(el.stroke) ? null : el.stroke;
   const layout = { xs, ys, cells, line };
-  known.set(el, { master, fonts, layout });
+  known.set(el, { master, ruler: rulerEdition(), layout });
   return layout;
 }
 

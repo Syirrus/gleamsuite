@@ -9,3 +9,6 @@ export * from "./finish";
 export * from "./drive";
 export * from "./patch";
 export * from "./watch";
+export * from "./drawings";
+export * from "./easel";
+export * from "./changes";

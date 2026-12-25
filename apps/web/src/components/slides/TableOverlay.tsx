@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { spansIn, tableRange, tableSpans, type MasterSlide, type SlideElement, type TableRange } from "@gleamsuite/core";
-import { cellId, tableLayout, type PlacedCell } from "./tableLayout";
+import { cellId, tableLayout, type PlacedCell } from "@gleamsuite/core/slides";
 
 /** The first and last selected cell of a table, by their ids. */
 export type CellSelection = [string, string];

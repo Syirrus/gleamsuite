@@ -16,6 +16,7 @@ import { InstallScreen } from "./InstallScreen";
 import { LookScreen } from "./LookScreen";
 import { names, places, warm } from "./kept";
 import { Slide, comeFrom, still, type Part } from "@/lib/motion";
+import { usesMiles } from "@/lib/whereabouts";
 import { HOME, alreadyShown, folderPath, nav, screenOf, useStack } from "./nav";
 import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
@@ -113,6 +114,11 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
   }, []);
   React.useEffect(() => setInApp(stack.at(-1)!), [stack]);
   React.useEffect(keepCode, []);
+  // A question says which time zone it is from. Browsers read those in at first use, which takes a moment: not while one is sent.
+  React.useEffect(() => {
+    const timer = setTimeout(() => void still().then(usesMiles), 600);
+    return () => clearTimeout(timer);
+  }, []);
 
   /* ---------------- the chat at the bottom of everything ---------------- */
 

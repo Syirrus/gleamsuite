@@ -1,0 +1,102 @@
+"use client";
+import * as React from "react";
+import { ChevronRight } from "lucide-react";
+import { shortWhen, type FileMeta } from "@gleamsuite/core";
+import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
+import { listingPath, type Listing } from "@/components/drive/query";
+import { ApiError, api } from "@/lib/api";
+import { Composer } from "./Composer";
+import { useApp } from "./context";
+import { Failed, ListGhost, ScreenBar } from "./parts";
+
+const VIEWS = [
+  { id: "mine", label: "My files" },
+  { id: "recent", label: "Recent" },
+  { id: "shared", label: "Shared" },
+] as const;
+
+const sorted = (files: FileMeta[]) => [...files].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || (a.kind === "folder" ? a.name.localeCompare(b.name) : b.updatedAt.localeCompare(a.updatedAt)));
+const drafts = new Map<string | null, string>();
+
+/** One folder of Drive. What is asked here starts a chat that knows which folder it was. */
+export function DriveScreen({ folder }: { folder: string | null }) {
+  const app = useApp();
+  const [view, setView] = React.useState<(typeof VIEWS)[number]["id"]>("mine");
+  const [list, setList] = React.useState<Listing | null>(null);
+  const [failed, setFailed] = React.useState<"away" | "gone" | null>(null);
+  const load = React.useCallback(() => {
+    let live = true;
+    api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view })).then(
+      (l) => live && (setList(l), setFailed(null)),
+      (err) => live && setFailed(err instanceof ApiError && (err.status === 404 || err.status === 403) ? "gone" : "away"),
+    );
+    return () => {
+      live = false;
+    };
+  }, [folder, view]);
+  React.useEffect(() => load(), [load]);
+  React.useEffect(() => {
+    const again = () => void (document.hidden || load());
+    window.addEventListener("gs:drive-changed", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      window.removeEventListener("gs:drive-changed", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [load]);
+  const files = list && (view === "recent" && !folder ? list.files : sorted(list.files));
+  return (
+    <>
+      <ScreenBar />
+      <div className="app-scroll">
+        <h1 className="app-big break-words">{folder ? (list?.folder?.name ?? "\u00a0") : "Drive"}</h1>
+        {!folder && (
+          <div className="app-seg app-column mb-3" style={{ width: "auto" }} role="radiogroup" aria-label="Which files">
+            {VIEWS.map((v) => (
+              <button key={v.id} type="button" role="radio" aria-checked={view === v.id} onClick={() => (setList(null), setView(v.id))}>
+                {v.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {failed === "gone" ? (
+          <p className="app-hint px-[22px]">This folder is gone, or no longer shared with you.</p>
+        ) : failed && !list ? (
+          <Failed what="Your files" again={load} />
+        ) : !files ? (
+          <ListGhost />
+        ) : files.length ? (
+          <ul className="app-list app-column">
+            {files.map((f) => (
+              <li key={f.id}>
+                <button type="button" className="app-row" onClick={() => app.openFile(f)}>
+                  <i className="app-kind">
+                    <KindIcon file={f} size={21} />
+                  </i>
+                  <span>
+                    <b>{f.name}</b>
+                    <small>
+                      {KIND_LABEL[f.kind]} · {shortWhen(f.updatedAt)}
+                      {view === "shared" && !folder && f.ownerName ? ` · ${f.ownerName}` : ""}
+                    </small>
+                  </span>
+                  <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="app-hint px-[22px]">{folder ? "This folder is empty." : view === "shared" ? "Nothing is shared with you yet." : "There are no files yet. Ask for one, and it will be here."}</p>
+        )}
+      </div>
+      <footer className="app-dock">
+        <Composer
+          placeholder={folder ? "Ask about this folder" : "Ask about your files"}
+          draft={{ get: () => drafts.get(folder) ?? "", set: (t) => void drafts.set(folder, t) }}
+          disabled={!app.status?.configured || failed === "gone"}
+          onSend={(text) => app.begin(text, { folderId: folder })}
+        />
+      </footer>
+    </>
+  );
+}

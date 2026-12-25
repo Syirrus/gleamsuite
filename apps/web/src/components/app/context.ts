@@ -1,0 +1,43 @@
+"use client";
+import * as React from "react";
+import type { AIPublicConfig, Branding, User } from "@gleamsuite/core";
+import type { Attached } from "./chat";
+
+/** What the screens of the app share. */
+export interface App {
+  user: User;
+  branding: Branding;
+  /** What the assistant here can do; null until it is known. */
+  status: AIPublicConfig | null;
+  online: boolean;
+  openMenu: () => void;
+  newChat: () => void;
+  /** Starts a chat with a question, from wherever that was asked. */
+  begin: (text: string, o?: { research?: boolean; web?: boolean; folderId?: string | null; refs?: Attached[] }) => void;
+  /** Opens a file: in the app what it can show, the rest in the web version. */
+  openFile: (file: { id: string; name: string; kind: string; mime?: string | null }) => void;
+}
+
+export const AppContext = React.createContext<App | null>(null);
+export function useApp(): App {
+  const app = React.useContext(AppContext);
+  if (!app) throw new Error("Outside of the app");
+  return app;
+}
+
+const WEB_KEY = "gleamsuite.ai.web";
+/** Whether requests may look things up on the web: the same switch as beside the box in the web version. */
+export const webKept = () => {
+  try {
+    return localStorage.getItem(WEB_KEY) === "on";
+  } catch {
+    return false;
+  }
+};
+export const keepWeb = (on: boolean) => {
+  try {
+    localStorage.setItem(WEB_KEY, on ? "on" : "off");
+  } catch {
+    /* private mode: this time only */
+  }
+};

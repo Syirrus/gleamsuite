@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { fileHref, type FileKind, type FileRead, type Research } from "@gleamsuite/core";
+import { fileHref, type FileRead, type Research } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { createDriveAgent, type TreeItem } from "@/components/drive/agent";
 import { AIPanel, type Branch, type PanelControls, type PanelStatus, type Seed, type ServerSide } from "@/components/editor/AIPanel";
@@ -11,6 +11,7 @@ import { UndoTask } from "@/components/jobs/UndoTask";
 import { api, errorMessage } from "@/lib/api";
 import { startHandoffs } from "@/lib/handoff";
 import type { Runner } from "@/lib/jobs";
+import { itemHref } from "@/lib/itemHref";
 import { linkResearch, type Keeper } from "@/lib/research";
 import { RUN_LOOK } from "@/lib/serverRun";
 import { refreshWallpaper } from "@/lib/wallpaper";
@@ -75,15 +76,6 @@ interface TalkHost {
   setQuick: (run: number, quick: boolean) => Promise<boolean>;
 }
 
-/** Opening an upload needs its name; everything else opens by its kind. */
-function hrefOf(item: Pick<TreeItem, "id" | "name" | "kind">): string {
-  const ext = item.name.toLowerCase().split(".").pop() ?? "";
-  if (item.kind === "blob" && (ext === "md" || ext === "markdown")) return `/md/${item.id}`;
-  if (item.kind === "blob" && (ext === "html" || ext === "htm")) return `/page/${item.id}`;
-  if (item.kind === "blob") return `/api/files/${item.id}/download?inline=1`;
-  return fileHref({ id: item.id, kind: item.kind as FileKind });
-}
-
 /**
  * One conversation with the Drive assistant, with an assistant of its own: what it searched, read and was told never
  * reaches another. It stays mounted out of sight, so it goes on working while the person is elsewhere.
@@ -132,7 +124,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
 
   const openItem = React.useCallback(
     (item: { id: string; name: string; kind: string }) => {
-      const href = hrefOf(item);
+      const href = itemHref(item);
       if (href.startsWith("/api/")) window.open(href, "_blank", "noopener");
       else router.push(href);
       host.hide();

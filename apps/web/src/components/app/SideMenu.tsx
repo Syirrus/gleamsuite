@@ -1,0 +1,158 @@
+"use client";
+import * as React from "react";
+import { BookOpen, Folder, Search, Settings2, SquarePen, X } from "lucide-react";
+import { dayHeading, type ChatInfo } from "@gleamsuite/core";
+import { api } from "@/lib/api";
+import { RESEARCH_CHANGED } from "@/lib/research";
+import { HOME, nav } from "./nav";
+import { useApp } from "./context";
+
+interface List {
+  chats: ChatInfo[];
+  next: string | null;
+}
+const fetchChats = (q: string, before?: string | null) => {
+  const query = new URLSearchParams({ ...(q ? { q } : {}), ...(before ? { before } : {}) }).toString();
+  return api<List>(`/chats${query ? `?${query}` : ""}`);
+};
+
+export function SideMenu({ on, current, onClose, ref }: { on: boolean; current: string | null; onClose: () => void; ref: React.Ref<HTMLElement> }) {
+  const app = useApp();
+  const [q, setQ] = React.useState("");
+  const [list, setList] = React.useState<List | null>(null);
+  const [failed, setFailed] = React.useState(false);
+  const find = q.trim();
+  const at = React.useRef(0);
+  const load = React.useCallback(async (words: string) => {
+    const mine = ++at.current;
+    try {
+      const got = await fetchChats(words);
+      if (mine !== at.current) return;
+      setList(got);
+      setFailed(false);
+    } catch {
+      if (mine === at.current) setFailed(true);
+    }
+  }, []);
+  // Ready before it is first opened, and brought up to date each time it is.
+  React.useEffect(() => {
+    const t = setTimeout(() => void load(find), find ? 220 : 0);
+    return () => clearTimeout(t);
+  }, [find, on, load]);
+  React.useEffect(() => {
+    const again = () => void load(find);
+    window.addEventListener(RESEARCH_CHANGED, again);
+    return () => window.removeEventListener(RESEARCH_CHANGED, again);
+  }, [find, load]);
+  const moving = on && !!list?.chats.some((c) => c.state === "working");
+  React.useEffect(() => {
+    if (!moving) return;
+    const t = setInterval(() => !document.hidden && void load(find), 4_000);
+    return () => clearInterval(t);
+  }, [moving, find, load]);
+  const more = async () => {
+    const before = list?.next;
+    if (!before) return;
+    const mine = at.current;
+    const got = await fetchChats(find, before).catch(() => null);
+    if (got && mine === at.current) setList((l) => l && { chats: [...l.chats, ...got.chats.filter((c) => !l.chats.some((o) => o.id === c.id))], next: got.next });
+  };
+  const foot = React.useRef<HTMLDivElement>(null);
+  const further = React.useRef(more);
+  further.current = more;
+  React.useEffect(() => {
+    if (!on || !list?.next || !foot.current) return;
+    const watch = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void further.current(), { rootMargin: "300px" });
+    watch.observe(foot.current);
+    return () => watch.disconnect();
+  }, [on, list]);
+
+  const go = (path: string) => {
+    onClose();
+    nav.open(path);
+  };
+  let day = "";
+  return (
+    <nav ref={ref} className="app-menu" data-on={on || undefined} inert={!on} aria-label="Menu">
+      <label className="app-find">
+        <Search size={20} strokeWidth={1.75} className="shrink-0" />
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search your chats and topics" enterKeyHint="search" />
+        {q && (
+          <button type="button" aria-label="Clear the search" className="-mr-2 grid size-11 shrink-0 place-items-center" onClick={() => setQ("")}>
+            <X size={18} />
+          </button>
+        )}
+      </label>
+      <div className="app-scroll" style={{ paddingBottom: 16 }}>
+        {!find && (
+          <>
+            <button
+              type="button"
+              className="app-nav"
+              onClick={() => {
+                onClose();
+                app.newChat();
+              }}
+            >
+              <SquarePen size={22} strokeWidth={1.75} /> New chat
+            </button>
+            <button type="button" className="app-nav" onClick={() => go(`${HOME}/research`)}>
+              <BookOpen size={22} strokeWidth={1.75} /> Re:Search
+            </button>
+            <button type="button" className="app-nav" onClick={() => go(`${HOME}/drive`)}>
+              <Folder size={22} strokeWidth={1.75} /> Drive
+            </button>
+          </>
+        )}
+        {list?.chats.map((c) => {
+          const heading = dayHeading(c.updatedAt);
+          const first = heading !== day;
+          day = heading;
+          return (
+            <React.Fragment key={c.id}>
+              {first && <p className="app-day">{heading}</p>}
+              <button
+                type="button"
+                className="app-chat"
+                aria-current={c.id === current ? "page" : undefined}
+                onClick={() => {
+                  onClose();
+                  nav.chat(c.id);
+                }}
+              >
+                <span>
+                  <b>{c.title}</b>
+                  {c.found && <small>{c.found}</small>}
+                </span>
+                {find && !c.chat && <BookOpen size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Topic" />}
+                {c.state && <span className="app-dot" style={{ flex: "none", padding: 0 }} data-busy={c.state === "working" || undefined} role="img" aria-label={c.state === "working" ? "Being worked on" : "Waits for you"} />}
+              </button>
+            </React.Fragment>
+          );
+        })}
+        {!list && !failed && (
+          <div className="grid gap-5 px-[22px] pt-8" role="status" aria-label="Loading your chats">
+            {["w-3/4", "w-1/2", "w-2/3"].map((w) => (
+              <div key={w} className={`app-ghost h-4 ${w}`} />
+            ))}
+          </div>
+        )}
+        {list && !list.chats.length && !failed && <p className="app-day">{find ? "Nothing has these words." : "Your chats will be here."}</p>}
+        {failed && (
+          <div className="px-[22px] pt-6">
+            <p className="app-hint">Your chats could not be loaded.</p>
+            <button type="button" className="min-h-11 font-semibold text-accent" onClick={() => void load(find)}>
+              Try again
+            </button>
+          </div>
+        )}
+        <div ref={foot} />
+      </div>
+      <button type="button" className="app-who" onClick={() => go(`${HOME}/settings`)}>
+        <i aria-hidden>{app.user.name.trim()[0]?.toUpperCase()}</i>
+        <span>{app.user.name}</span>
+        <Settings2 size={22} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Settings" />
+      </button>
+    </nav>
+  );
+}

@@ -609,6 +609,8 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
       if (needs && !watched.has(row.id)) waiting++;
       // Only a change seen while this page is open is news; the first load just takes stock.
       if (before === undefined || before === row.status || watched.has(row.id)) continue;
+      // The app on the phone tells of its chats itself.
+      if (row.module === "drive" && /^\/m(\/|$)/.test(window.location.pathname)) continue;
       const search = row.module === "drive" && SEARCH_TITLES.includes(row.title);
       const name = `“${search ? (row.request.length > 60 ? `${row.request.slice(0, 60).trimEnd()}…` : row.request) : row.title}”`;
       if (row.status === "asking" || row.status === "review") {

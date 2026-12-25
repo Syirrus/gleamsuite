@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Bell, BellOff, Check, ChevronDown, ListChecks, Pause, Square, X } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { fileHref, pastChange, type AIContextGauge, type AIHeldReason } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
@@ -451,6 +451,11 @@ export function TasksSection() {
  * list as a sheet from the bottom on a phone and as a card above the pill on a wide screen.
  */
 export function TasksPill() {
+  // The app on the phone shows in its chats what is going on.
+  return /^\/m(\/|$)/.test(usePathname()) ? null : <Pill />;
+}
+
+function Pill() {
   const {
     rows,
     away: { first, needs, working, active },

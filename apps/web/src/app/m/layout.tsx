@@ -1,0 +1,29 @@
+import type { Metadata, Viewport } from "next";
+import { redirect } from "next/navigation";
+import { PhoneApp } from "@/components/app/PhoneApp";
+import { getBranding, requireUser } from "@/lib/server";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const { workspaceName } = await getBranding();
+  return { title: { absolute: workspaceName }, appleWebApp: { capable: true, title: workspaceName, statusBarStyle: "default" }, formatDetection: { telephone: false } };
+}
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  // Up to the edges; the app keeps clear of the notch and the home bar itself.
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+};
+
+/** The app lives in the layout, so it stays as it is while its address changes. */
+export default async function PhoneLayout({ children }: { children: React.ReactNode }) {
+  const [user, branding] = await Promise.all([requireUser("/m"), getBranding()]);
+  if (!branding.app) redirect("/drive");
+  return (
+    <>
+      <PhoneApp user={user} branding={branding} />
+      {children}
+    </>
+  );
+}

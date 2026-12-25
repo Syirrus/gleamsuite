@@ -2,21 +2,11 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
-  THEME_FONTS, THEME_PRESETS, THEME_SIZES, cleanTheme, contrastRatio, isDarkColor, themeCss, type ThemeFont, type ThemeSize, type UserTheme,
+  THEME_FONTS, THEME_PRESETS, THEME_SIZES, cleanTheme, contrastRatio, isDarkColor, type ThemeFont, type ThemeSize, type UserTheme,
 } from "@gleamsuite/core";
 import { Button, Field, Select, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
-
-/** Shows a theme straight away by rewriting the style element the layout rendered. */
-function show(theme: UserTheme | null) {
-  let el = document.getElementById("user-theme");
-  if (!el) {
-    el = document.createElement("style");
-    el.id = "user-theme";
-    document.head.appendChild(el);
-  }
-  el.textContent = themeCss(theme);
-}
+import { showTheme } from "@/lib/theme";
 
 const BLANK: UserTheme = { preset: "default" };
 
@@ -44,12 +34,12 @@ export function ThemeForm({ initial, workspace, locked }: { initial: UserTheme |
   // Leaving without saving puts the saved look back.
   const savedRef = React.useRef(saved);
   savedRef.current = saved;
-  React.useEffect(() => () => show(savedRef.current ?? workspace), [workspace]);
+  React.useEffect(() => () => showTheme(savedRef.current ?? workspace), [workspace]);
 
   const change = (patch: Partial<UserTheme>) => {
     const next = { ...theme, ...patch };
     setTheme(next);
-    show(next);
+    showTheme(next);
   };
 
   const preset = THEME_PRESETS.find((p) => p.id === theme.preset) ?? THEME_PRESETS[0]!;
@@ -67,7 +57,7 @@ export function ThemeForm({ initial, workspace, locked }: { initial: UserTheme |
       await api("/auth/me", { method: "PATCH", body: { theme: clean } });
       setSaved(clean);
       setTheme(clean ?? workspace ?? BLANK);
-      show(clean ?? workspace);
+      showTheme(clean ?? workspace);
       router.refresh();
       toast(clean ? "Appearance saved" : "Back to the default look");
     } catch (err) {

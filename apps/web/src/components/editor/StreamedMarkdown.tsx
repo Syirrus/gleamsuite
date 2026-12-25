@@ -136,9 +136,10 @@ function windowStart(text: string, upto: number, keep: number): number {
  * An assistant reply shown as formatted text, streamed in smoothly while it is being written.
  * `keep` shows only the last few thousand characters of a long text, such as the model's reasoning.
  * `className` replaces the default text size and colour.
+ * `number` gives a link the number of its source, shown small behind its words.
  * `lively` plays the text effect chosen in the settings, or the one given as `effect`; without it the text fades in softly.
  */
-export function StreamedMarkdown({ text, streaming, className, keep, lively = false, effect: given }: { text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
+export function StreamedMarkdown({ text, streaming, className, keep, lively = false, effect: given, number }: { number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
   const [chosen] = useTextEffect();
   const effect: TextEffect = lively ? (given ?? chosen) : "soft";
   const due = useSmoothLength(text, streaming);
@@ -148,6 +149,8 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
   const animating = streaming || length < text.length;
   const whole = effect !== "soft";
   const html = React.useMemo(() => markdownToHtml(spaceHeadings(animating ? settle(whole ? dropEmptyLine(visible) : visible) : visible)), [visible, animating, whole]);
+  const numbered = React.useRef(number);
+  numbered.current = number;
   const box = React.useRef<HTMLDivElement>(null);
   const back = React.useRef<HTMLDivElement>(null);
   const front = React.useRef<HTMLDivElement>(null);
@@ -163,6 +166,8 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
     for (const a of el.querySelectorAll<HTMLAnchorElement>("a[href^='http']")) {
       a.target = "_blank";
       a.rel = "noopener noreferrer";
+      const n = numbered.current?.(a.getAttribute("href")!);
+      if (n) a.dataset.n = String(n);
     }
     const now = performance.now();
     const total = el.textContent?.length ?? 0;

@@ -414,6 +414,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     photoLocation: (await getSetting<boolean>("ai_photo_location")) === true,
     serverRuns: await serverRunsOn(),
     refsAllowed: (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint(c),
+    local: isLocalEndpoint(c),
     configured: !!c,
     provider: c?.provider ?? null,
     model: c?.model ?? null,

@@ -6,9 +6,6 @@ import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, 
 import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
-import { clearRecent } from "@/components/assistant/recentSearches";
-import { clearTabs } from "@/lib/research";
-import { keepWhereabouts } from "@/lib/whereabouts";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
@@ -18,7 +15,7 @@ import { SpeakButton, SpokenMark, useSpokenField } from "@/components/editor/Dic
 import { useAssistant } from "@/components/assistant/context";
 import { useVoice } from "@/lib/dictation";
 import { UnsentNotice } from "@/components/editor/UnsentEdits";
-import { dropCopies, listCopies } from "@/lib/unsent";
+import { signOutHere } from "@/lib/signOut";
 
 const NAV = [
   { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
@@ -100,21 +97,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
     window.dispatchEvent(new Event(DRIVE_CHANGED));
   };
 
-  const signOut = async () => {
-    // Edits that never reached the server wait in this browser, which the next person here may use too.
-    const unsent = await listCopies(user.id);
-    if (unsent.length) {
-      const names = [...new Set(unsent.map((c) => c.name))].slice(0, 5).join(", ");
-      if (!window.confirm(`Some of your edits have not been sent yet: ${names}. Signing out removes them from this browser. Sign out anyway?`)) return;
-      await dropCopies(unsent.map((c) => c.key));
-    }
-    // Recent searches stay in this browser; the next person to sign in here must not see them.
-    clearRecent();
-    clearTabs();
-    keepWhereabouts(null);
-    await api("/auth/logout", { method: "POST" }).catch(() => {});
-    window.location.href = "/login";
-  };
+  const signOut = () => signOutHere(user.id);
 
   const pct = quota.total > 0 ? (quota.used / quota.total) * 100 : 0;
 

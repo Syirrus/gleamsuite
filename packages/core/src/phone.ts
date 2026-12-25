@@ -1,0 +1,62 @@
+import type { AIToolCall } from "./ai-tasks";
+
+/*
+ * Small words the app on the phone needs: they name what a button does and when something was, so nobody has to work
+ * it out.
+ */
+
+const VERBS: Record<string, string> = {
+  move_items: "Move", copy_items: "Copy", rename_item: "Rename", rename_items: "Rename", trash_items: "Trash", star_items: "Star", create_folder: "Create", create_document: "Create",
+  create_spreadsheet: "Create", create_presentation: "Create", save_answer: "Save", add_to_file: "Add", set_wallpaper: "Use", continue_in_file: "Start",
+};
+/** Made on the way to the rest, and not what the plan is about. */
+const ASIDE = ["create_folder", "continue_in_file"];
+
+const countOf = (call: AIToolCall) => {
+  const { items, renames } = call.arguments;
+  return Array.isArray(items) ? items.length : Array.isArray(renames) ? renames.length : 1;
+};
+
+/** What the button that approves proposed changes says: the action itself where there is one, such as "Move them". */
+export function approveLabel(calls: AIToolCall[]): string {
+  const main = calls.filter((c) => !ASIDE.includes(c.name));
+  const list = main.length ? main : calls;
+  const verbs = new Set(list.map((c) => VERBS[c.name] ?? ""));
+  const [verb] = verbs;
+  if (verbs.size !== 1 || !verb) return "Go ahead";
+  const many = list.reduce((n, c) => n + countOf(c), 0) > 1;
+  if (verb === "Trash") return "Move to trash";
+  if (verb === "Star" && list.some((c) => c.arguments.starred === false)) return many ? "Remove the stars" : "Remove the star";
+  return `${verb} ${many ? "them" : "it"}`;
+}
+
+const DAY = 86_400_000;
+const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** The heading a day goes under in a list, newest first: Today, Yesterday, This week, then the month. */
+export function dayHeading(at: string | Date, now = new Date()): string {
+  const day = new Date(at);
+  const ago = Math.round((midnight(now) - midnight(day)) / DAY);
+  if (ago <= 0) return "Today";
+  if (ago === 1) return "Yesterday";
+  if (ago < 7) return "Last 7 days";
+  return day.toLocaleDateString("en-GB", { month: "long", ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/** When something was last changed, short: "14:05", "Yesterday", "Monday", "3 May". */
+export function shortWhen(at: string | Date, now = new Date()): string {
+  const day = new Date(at);
+  const ago = Math.round((midnight(now) - midnight(day)) / DAY);
+  if (ago <= 0) return day.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  if (ago === 1) return "Yesterday";
+  if (ago < 7) return day.toLocaleDateString("en-GB", { weekday: "long" });
+  return day.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(day.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/** A word of welcome for the hour. */
+export function greeting(name: string, now = new Date()): string {
+  const h = now.getHours();
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  const who = first ? `, ${first}` : "";
+  return h < 5 ? `Still up${who}?` : h < 12 ? `Good morning${who}` : h < 18 ? `Good afternoon${who}` : `Good evening${who}`;
+}

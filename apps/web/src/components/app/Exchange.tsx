@@ -1,0 +1,471 @@
+"use client";
+import * as React from "react";
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
+import { approveLabel, splitRequest, type AIToolCall } from "@gleamsuite/core";
+import { headline, phaseOf, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
+import { useToast } from "@gleamsuite/ui";
+import { UndoTask } from "@/components/jobs/UndoTask";
+import { useTasks } from "@/lib/jobs";
+import { copyText } from "@/lib/clipboard";
+import type { KeyedTurn } from "@/lib/research";
+import { answerText } from "@/components/editor/contextFit";
+import { BareNote } from "@/components/editor/FactCheck";
+import { PlaceMap, WhereCard } from "@/components/editor/PlaceMap";
+import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
+import { PhotoStrip } from "@/components/editor/WebMediaView";
+import { VideoCards } from "@/components/editor/WebVideos";
+import { working, type Attached, type Chat, type ChatView } from "./chat";
+import { useApp } from "./context";
+
+const LONG = 700;
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+};
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const clock = (s: number) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min${s % 60 >= 1 ? ` ${Math.round(s % 60)} s` : ""}`);
+
+/** A line that opens what is behind it. */
+function Fold({ className, label, children }: { className: string; label: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <button type="button" className={className} aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label}
+        <ChevronRight size={17} strokeWidth={1.75} className="app-turnable" />
+      </button>
+      {open && children}
+    </>
+  );
+}
+
+function Question({ text, added, files }: { text: string; added: string[]; files: Attached[] }) {
+  const [whole, setWhole] = React.useState(false);
+  const { request } = splitRequest(text);
+  const long = request.length > LONG && !whole;
+  return (
+    <>
+      {files.length > 0 && (
+        <div className="app-me-files">
+          {files.map((f) => (
+            <span key={f.id}>
+              <FileText size={15} strokeWidth={1.75} className="shrink-0" /> <span className="truncate">{f.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="app-me">
+        {long ? `${request.slice(0, LONG).trimEnd()}… ` : request}
+        {long && (
+          <button type="button" className="font-semibold text-accent" onClick={() => setWhole(true)}>
+            Show all
+          </button>
+        )}
+      </div>
+      {added.map((t, i) => (
+        <div key={i} className="app-me">
+          {t}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Steps({ steps }: { steps: StepLine[] }) {
+  return (
+    <div className="app-steps">
+      {steps.map((s, i) => (
+        <span key={i}>
+          {s.text}
+          {s.detail && <span className="block opacity-75">{s.detail}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** What it is doing at this moment, in words rather than numbers. */
+function doing(run: RunState): string {
+  const phase = phaseOf(run, !!run.held || !!run.where);
+  if (phase === "Thinking") {
+    const thought = headline(run.live?.thinking ?? "");
+    return thought && thought.length <= 70 ? thought : phase;
+  }
+  if (phase !== "Waiting for the model") return phase;
+  return run.activity.findLast((s) => s.kind === "step")?.text ?? "Thinking";
+}
+
+/** The sources in the order the answer names them, then the rest; the number stands behind each link too. */
+function numbered(said: string, sources: { title: string; url: string }[]) {
+  const unique = sources.filter((s, i) => sources.findIndex((o) => o.url === s.url) === i);
+  const at = (url: string) => {
+    const i = said.indexOf(url);
+    return i < 0 ? Infinity : i;
+  };
+  const named = unique.filter((s) => at(s.url) < Infinity).sort((a, b) => at(a.url) - at(b.url));
+  return { list: [...named, ...unique.filter((s) => !named.includes(s))], cited: named.length };
+}
+
+function Sources({ said, sources }: { said: string; sources: { title: string; url: string }[] }) {
+  const { list, cited } = numbered(said, sources);
+  return (
+    <div className="app-card">
+      <Fold className="app-row" label={<span>{plural(list.length, "source")}</span>}>
+        <div className="app-sources">
+          {list.map((s, i) => (
+            <a key={s.url} href={s.url} target="_blank" rel="noreferrer noopener">
+              <b>{i < cited ? i + 1 : "·"}</b>
+              <span className="min-w-0 break-words">
+                {s.title || host(s.url)}
+                <small>{host(s.url)}</small>
+              </span>
+            </a>
+          ))}
+        </div>
+      </Fold>
+    </div>
+  );
+}
+
+/** The text of a document that would be made, to be read before it is. */
+function Drafts({ calls }: { calls: AIToolCall[] }) {
+  const drafts = calls.filter((c) => c.name === "create_document" && typeof c.arguments.content === "string");
+  return drafts.map((c, i) => (
+    <Fold key={i} className="app-row" label={<span>Read {drafts.length > 1 ? `“${String(c.arguments.name)}”` : "the text"}</span>}>
+      <div className="app-card-body">
+        <StreamedMarkdown text={String(c.arguments.content)} streaming={false} className="app-said text-text" />
+      </div>
+    </Fold>
+  ));
+}
+
+const SHOWN = 6;
+function Changes({ items, children }: { items: string[]; children?: React.ReactNode }) {
+  const [all, setAll] = React.useState(false);
+  const shown = all ? items : items.slice(0, SHOWN);
+  return (
+    <>
+      <ul className="app-changes">
+        {shown.map((s, i) => (
+          <li key={i}>
+            <span className="min-w-0">{s}</span>
+          </li>
+        ))}
+      </ul>
+      {shown.length < items.length && (
+        <button type="button" className="app-row text-accent" onClick={() => setAll(true)}>
+          <span>And {items.length - shown.length} more</span>
+        </button>
+      )}
+      {children}
+    </>
+  );
+}
+
+/** Work that other files' own assistants took over. It runs in the open app until they too work on the server. */
+function HandedOver({ ids }: { ids: string[] }) {
+  const { rows } = useTasks();
+  const app = useApp();
+  const mine = rows.filter((r) => r.fileId && ids.includes(r.fileId));
+  if (!mine.length) return null;
+  const going = mine.some((r) => r.status === "running" || r.status === "queued");
+  const words = { queued: "Waiting for its turn", running: "Working on it", paused: "Paused", asking: "Has a question for you", review: "Ready for your OK", done: "Done", failed: "Could not finish", stopped: "Stopped" } as const;
+  return (
+    <>
+      {mine.map((r) => (
+        <button key={r.id} type="button" className="app-row" onClick={() => app.openFile({ id: r.fileId!, name: r.title, kind: r.module === "docs" ? "doc" : r.module === "sheets" ? "sheet" : "slides" })}>
+          <span className="app-dot" data-busy={r.status === "running" || undefined} style={{ flex: "none" }} />
+          <span>
+            <b>{r.title}</b>
+            <small>{words[r.status]}</small>
+          </span>
+          <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+        </button>
+      ))}
+      {going && <p className="app-card-body app-hint">Keep the app open until this is done.</p>}
+    </>
+  );
+}
+
+function Decision({ run, chat, view }: { run: RunState; chat: Chat; view: ChatView }) {
+  const handed = React.useRef<string[]>([]);
+  const { settled, staged } = run;
+  if (settled?.handoffs.length) handed.current = settled.handoffs.map((h) => h.id);
+  if (staged.length) {
+    const calls = staged.map((s) => s.call);
+    const busy = view.deciding !== null || working(run);
+    return (
+      <section aria-label="Changes for you to decide on" className="app-card" data-in>
+        <p className="app-card-head">{staged.length === 1 ? "One change, if you agree" : `${staged.length} changes, if you agree`}</p>
+        <Changes items={staged.map((s) => s.summary)} />
+        <Drafts calls={calls} />
+        <div className="app-two">
+          <button type="button" className="app-btn" disabled={busy} onClick={() => void chat.decide(false)}>
+            Discard
+          </button>
+          <button type="button" className="app-btn" data-go disabled={busy} onClick={() => void chat.decide(true)}>
+            {view.deciding === "apply" || working(run) ? "Working on it" : approveLabel(calls)}
+          </button>
+        </div>
+      </section>
+    );
+  }
+  if (!settled) return null;
+  if (settled.kind === "discarded") return <p className="app-hint">Discarded. Nothing was changed.</p>;
+  return (
+    <section aria-label="Changes made" className="app-card">
+      <p className="app-card-head">Done</p>
+      <Changes items={settled.items} />
+      {settled.file && <FileRow file={settled.file} />}
+      <HandedOver ids={handed.current} />
+      <div className="app-undo px-4 pb-4 empty:hidden">
+        <UndoTask id={run.job} />
+      </div>
+    </section>
+  );
+}
+
+function FileRow({ file }: { file: { id: string; name: string; kind: string } }) {
+  const app = useApp();
+  return (
+    <button type="button" className="app-row" onClick={() => app.openFile(file)}>
+      <i className="app-kind">
+        <FileText size={20} strokeWidth={1.75} />
+      </i>
+      <span>
+        <b>{file.name}</b>
+        <small>Open</small>
+      </span>
+      <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+    </button>
+  );
+}
+
+/** Before a search that would carry details out of an attached file: exactly what would be sent. */
+function HeldSearch({ run, chat }: { run: RunState; chat: Chat }) {
+  const held = run.held!;
+  const [picked, setPicked] = React.useState<HeldChoice | null>(null);
+  const pick = (c: HeldChoice) => {
+    setPicked(c);
+    chat.search(c);
+  };
+  const pieces = held.pieces.map((p) => p.toLowerCase());
+  const parts = held.pieces.length ? held.query.split(new RegExp(`(${held.pieces.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi")) : [held.query];
+  return (
+    <section aria-label="A search waits for your permission" className="app-card" data-in>
+      <p className="app-card-head flex gap-2.5">
+        <ShieldAlert size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-accent" /> <span className="min-w-0">This search has details from “{held.name}”</span>
+      </p>
+      <div className="app-card-body">
+        <p className="mb-2 break-words rounded-xl bg-surface-2 px-3.5 py-2.5">
+          {parts.map((p, i) => (pieces.includes(p.toLowerCase()) ? <mark key={i} className="rounded bg-accent/20 px-0.5 text-text">{p}</mark> : <React.Fragment key={i}>{p}</React.Fragment>))}
+        </p>
+        <p className="app-hint">The marked words come from the file. A search goes to the search engines this workspace uses.</p>
+      </div>
+      <div className="grid gap-2.5 px-4 pb-4">
+        <button type="button" className="app-btn" data-go disabled={!!picked} onClick={() => pick("without")}>
+          Search without them
+        </button>
+        <button type="button" className="app-btn" disabled={!!picked} onClick={() => pick("with")}>
+          Search with them
+        </button>
+        <button type="button" className="app-btn" disabled={!!picked} onClick={() => pick("skip")}>
+          Do not search
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Notices({ run }: { run: RunState }) {
+  return run.notices.map((n, i) => (
+    <p key={i} role={n.kind === "error" ? "alert" : undefined} className="app-note" data-bad={n.kind === "error" || undefined}>
+      <CircleAlert size={19} strokeWidth={1.75} className="mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{n.text}</span>
+    </p>
+  ));
+}
+
+export interface ExchangeProps {
+  chat: Chat;
+  view: ChatView;
+  /** Said and done, or the one that is followed. */
+  turn: KeyedTurn | null;
+  run: RunState | null;
+  steps: { steps: StepLine[]; seconds: number; searched: boolean } | null;
+  files: Attached[];
+  /** The last one there is: only it offers what to do next. */
+  last: boolean;
+  onAsk: (text: string) => void;
+  /** Asks the same again with the web; null where that cannot be done. */
+  onLookUp: (() => void) | null;
+  onMake: () => void;
+  onCheck: (said: string) => void;
+  end: React.Ref<HTMLDivElement>;
+}
+
+/** One question and its answer: at work, just finished, or from long ago, always drawn the same. */
+export function Exchange({ chat, view, turn, run, steps, files, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
+  const toast = useToast();
+  const busy = working(run);
+  const said = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
+  const lines = run ? run.activity : (steps?.steps ?? []);
+  const did = lines.some((s) => s.kind === "step");
+  const done = run?.turn ?? turn;
+  const sources = busy ? [] : (done?.sources ?? []);
+  const media = run ? run.media : (turn?.media ?? []);
+  const map = run ? run.map : (turn?.map ?? null);
+  // What comes with the answer stands above it only when it was there first: text being read is never pushed down.
+  const above = React.useRef<boolean | null>(null);
+  if (media.length || map) above.current ??= !said || !busy;
+  const { list } = numbered(said, done?.sources ?? run?.found ?? []);
+  const order = React.useRef(new Map<string, number>());
+  order.current = new Map(list.filter((s) => said.includes(s.url)).map((s, i) => [s.url, i + 1]));
+  const number = React.useCallback((url: string) => order.current.get(url), []);
+  const asks = run?.question ?? (turn?.question ? { text: turn.question, options: [] } : null);
+  const looked = run ? run.searched || run.found.length > 0 : !!steps?.searched || sources.length > 0;
+  const seconds = run?.seconds ?? steps?.seconds ?? 0;
+  const shows = (media.length > 0 || map) && (
+    <>
+      {map && <PlaceMap map={map} page={false} />}
+      {media.length > 0 && (
+        <>
+          <PhotoStrip media={media} max={3} />
+          <VideoCards media={media} max={2} />
+        </>
+      )}
+    </>
+  );
+  return (
+    <>
+      <Question text={run?.asked.text ?? turn?.ask ?? ""} added={(run ? run.added.map((a) => a.text) : turn?.added) ?? []} files={files} />
+      <div ref={end} className="app-ai">
+        {/* The line stays once there are steps, and gives its place to the text when there are none: nothing moves. */}
+        {(did || (busy && !said)) && (
+          <Fold
+            className="app-work"
+            label={
+              busy && !said ? (
+                <>
+                  <span className="app-dot" data-busy />
+                  <span role="status">{doing(run!)}</span>
+                </>
+              ) : (
+                <span>
+                  {looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
+                  {!busy && seconds >= 1 ? ` in ${clock(seconds)}` : ""}
+                </span>
+              )
+            }
+          >
+            {lines.length > 0 ? <Steps steps={lines} /> : <p className="app-steps">Nothing to show yet.</p>}
+          </Fold>
+        )}
+        {above.current && shows}
+        {said.trim() && <StreamedMarkdown lively={!!run} number={number} text={said} streaming={busy} className="gs-answer app-said text-text" />}
+        {!above.current && shows}
+        {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (
+          <p className="app-work">
+            <span className="app-dot" data-busy />
+            <span role="status">{doing(run!)}</span>
+          </p>
+        )}
+        {run?.held && <HeldSearch key={run.held.query} run={run} chat={chat} />}
+        {run?.where && (
+          <div className="app-where">
+            <WhereCard key={view.whereProblem ?? run.where.problem} what={run.where.what} exact={run.where.exact} problem={view.whereProblem ?? run.where.problem} onAnswer={(a) => void chat.where(a)} />
+          </div>
+        )}
+        {!busy && !said.trim() && !asks && !run?.staged.length && !run?.notices.length && !done?.proposed.length && (
+          <p className="app-hint">{run?.ended === "stopped" ? "Stopped." : "There was no written answer."}</p>
+        )}
+        {!busy && run?.ended === "stopped" && said.trim() && <p className="app-hint">Stopped here.</p>}
+        {!busy && done?.bare && (
+          <div className="app-bare">
+            <BareNote why={done.bare} />
+          </div>
+        )}
+        {asks && !busy && (
+          <section aria-label="The assistant has a question" className="app-card" data-in={run ? "" : undefined}>
+            <p className="app-card-head pb-4">{asks.text}</p>
+            {last && asks.options.length > 0 && (
+              <div className="app-more px-4 pb-4">
+                {asks.options.map((o) => (
+                  <button key={o} type="button" className="app-chip" onClick={() => onAsk(o)}>
+                    {o}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {run ? (
+          !busy || run.staged.length || run.settled ? <Decision run={run} chat={chat} view={view} /> : null
+        ) : (
+          !!turn?.proposed.length && (
+            <section aria-label="Changes" className="app-card">
+              <p className="app-card-head">{turn.outcome === "applied" ? "Changes made" : turn.outcome === "discarded" ? "Changes you discarded" : "Changes that were not made"}</p>
+              <Changes items={turn.proposed} />
+            </section>
+          )
+        )}
+        {run && !busy && <Notices run={run} />}
+        {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
+        {sources.length > 0 && <Sources said={said} sources={sources} />}
+        {!busy && last && done?.bare && onLookUp && (
+          <div className="app-more">
+            <button type="button" className="app-chip" onClick={onLookUp}>
+              <Globe size={18} strokeWidth={1.75} /> Look it up
+            </button>
+          </div>
+        )}
+        {!busy && last && view.research && said.trim() && (
+          <div className="app-more">
+            <button type="button" className="app-chip" onClick={onMake}>
+              <BookOpen size={18} strokeWidth={1.75} /> Make a document
+            </button>
+            {sources.length > 0 && (
+              <button type="button" className="app-chip" onClick={() => onCheck(said)}>
+                <Check size={18} strokeWidth={1.75} /> Check the facts
+              </button>
+            )}
+          </div>
+        )}
+        {!busy && last && !!run?.nextSteps.length && !run.staged.length && (
+          <div className="app-more">
+            {run.nextSteps.map((s) => (
+              <button key={s} type="button" className="app-chip" onClick={() => onAsk(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        {!busy && (said.trim() || last) && (
+          <div className="app-acts">
+            {said.trim() && (
+              <button
+                type="button"
+                className="app-ic"
+                aria-label="Copy the answer"
+                onClick={async () => {
+                  const ok = await copyText(done ? answerText({ ...done, said }) : said);
+                  toast(ok ? "Copied" : "Could not copy", ok ? undefined : "error");
+                }}
+              >
+                <Copy size={19} strokeWidth={1.75} />
+              </button>
+            )}
+            {last && (
+              <button type="button" className="app-ic" aria-label="Ask this again" onClick={() => onAsk(run?.asked.text ?? turn?.ask ?? "")}>
+                <RotateCw size={19} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+

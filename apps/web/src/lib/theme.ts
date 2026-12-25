@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { themeCss, type UserTheme } from "@gleamsuite/core";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -33,4 +34,15 @@ export function useTheme(): [Theme, (t: Theme) => void] {
       apply(t);
     },
   ];
+}
+
+/** Shows a theme straight away by rewriting the style element the layout rendered. */
+export function showTheme(theme: UserTheme | null) {
+  let el = document.getElementById("user-theme");
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "user-theme";
+    document.head.appendChild(el);
+  }
+  el.textContent = themeCss(theme);
 }

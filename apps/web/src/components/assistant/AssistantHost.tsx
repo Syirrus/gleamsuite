@@ -25,6 +25,11 @@ const FILE_PAGE = /^\/(docs|sheets|slides|md|page)\//;
  * Search is a conversation of its own; the one in front is also what Drive's side panel shows.
  */
 export function AssistantHost({ children }: { children: React.ReactNode }) {
+  // The app on the phone is an assistant of its own, on the same runs.
+  return /^\/m(\/|$)/.test(usePathname()) ? children : <Conversations>{children}</Conversations>;
+}
+
+function Conversations({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const toast = useToast();

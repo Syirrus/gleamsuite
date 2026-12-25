@@ -235,6 +235,8 @@ export interface AIPublicConfig {
   serverRuns: boolean;
   /** Whether other files may be attached as reference material with the current endpoint. */
   refsAllowed: boolean;
+  /** The AI service runs on this network, so what is asked does not leave it. */
+  local: boolean;
   /** How hard the model is asked to think, set by an admin. */
   thinking: AIThinkingLevel;
   /** How many tokens the model can hold in one conversation; null when it is not known. */

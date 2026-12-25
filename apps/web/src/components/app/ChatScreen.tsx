@@ -1,0 +1,419 @@
+"use client";
+import * as React from "react";
+import dynamic from "next/dynamic";
+import { ArrowDown, BookOpen, ChevronDown, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
+import { RESEARCH_TITLE, greeting } from "@gleamsuite/core";
+import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
+import { errorMessage } from "@/lib/api";
+import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
+import { useJobs } from "@/components/jobs/JobsHost";
+import { takeHandoffs } from "@/lib/serverRun";
+import { useAttach } from "./attach";
+import { forget, useChat, working, type Attached, type Chat } from "./chat";
+import { Composer } from "./Composer";
+import { keepWeb, useApp, webKept } from "./context";
+import { Exchange } from "./Exchange";
+import { Glide } from "./glide";
+import { MenuIcon } from "./MenuIcon";
+import { PlusSheet } from "./PlusSheet";
+import { Sheet } from "./Sheet";
+
+// Both are large and rarely needed at first.
+const FactCheckDialog = dynamic(() => import("@/components/editor/FactCheck").then((m) => m.FactCheckDialog), { ssr: false });
+const MakeDialog = dynamic(() => import("@/components/research/MakeDialog").then((m) => m.MakeDialog), { ssr: false });
+
+const STARTS = ["What did I work on this week?", "Tidy my Drive", "Write a thank-you note", "Help me plan my weekend"];
+/** So many exchanges are drawn at once; the older ones follow when there is time. */
+const AT_FIRST = 6;
+const THEN = 12;
+
+const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Name, "Research this" and the trash: what can be done with a chat as a whole. */
+function ChatOptions({ chat, onClose, onGone }: { chat: Chat; onClose: () => void; onGone: () => void }) {
+  const view = useChat(chat);
+  const toast = useToast();
+  const [naming, setNaming] = React.useState(false);
+  const [name, setName] = React.useState(view.title);
+  const id = view.id!;
+  return (
+    <Sheet label="About this chat" onClose={onClose}>
+      {(close) => {
+        const attempt = async (what: () => Promise<void>) => {
+          try {
+            await what();
+            close();
+          } catch (err) {
+            toast(errorMessage(err), "error");
+          }
+        };
+        if (naming) {
+          return (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const title = name.trim();
+                if (title) void attempt(async () => (await renameResearch(id, title), chat.about({ title })));
+              }}
+            >
+              <h2>Rename</h2>
+              <input className="app-field" value={name} maxLength={RESEARCH_TITLE} aria-label="Name" autoFocus onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} enterKeyHint="done" />
+              <button type="submit" className="app-btn mt-4" data-go data-wide disabled={!name.trim()}>
+                Save
+              </button>
+            </form>
+          );
+        }
+        return (
+          <>
+            <h2>{view.title}</h2>
+            <button type="button" className="app-row" onClick={() => setNaming(true)}>
+              <Pencil size={22} strokeWidth={1.75} className="shrink-0" /> <span>Rename</span>
+            </button>
+            {!view.research && (
+              <button type="button" className="app-row" onClick={() => void attempt(async () => (await keepAsResearch(id), chat.about({ research: true }), toast("Now a topic in Re:Search")))}>
+                <BookOpen size={22} strokeWidth={1.75} className="shrink-0" />
+                <span>
+                  Research this
+                  <small style={{ whiteSpace: "normal" }}>Makes it a topic in Re:Search, and what you ask next is looked into thoroughly</small>
+                </span>
+              </button>
+            )}
+            {view.research && (
+              <a className="app-row" href={`/research/${id}`}>
+                <ExternalLink size={22} strokeWidth={1.75} className="shrink-0" />
+                <span>
+                  All sources and files
+                  <small>In the web version</small>
+                </span>
+              </a>
+            )}
+            <button
+              type="button"
+              className="app-row text-danger"
+              onClick={() =>
+                void attempt(async () => {
+                  await trashResearch(id, true);
+                  forget(id);
+                  onGone();
+                  toast("Moved to the trash", "info", { label: "Undo", onClick: () => void trashResearch(id, false).catch((err) => toast(errorMessage(err), "error")) });
+                })
+              }
+            >
+              <Trash2 size={22} strokeWidth={1.75} className="shrink-0" /> <span>Move to the trash</span>
+            </button>
+          </>
+        );
+      }}
+    </Sheet>
+  );
+}
+
+function Loading() {
+  return (
+    <div className="app-feed app-column" role="status" aria-label="Opening the chat">
+      <div className="app-ghost ml-auto h-12 w-3/5 !rounded-[22px]" />
+      <div className="grid gap-3">
+        {["w-full", "w-11/12", "w-4/5", "w-2/5"].map((w) => (
+          <div key={w} className={`app-ghost h-4 ${w}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on top of it. */ front: boolean }) {
+  const app = useApp();
+  const { status } = app;
+  const view = useChat(chat);
+  const toast = useToast();
+  const jobs = useJobs();
+  const [sheet, setSheet] = React.useState<"plus" | "about" | null>(null);
+  const [web, setWeb] = React.useState(false);
+  React.useEffect(() => setWeb(webKept()), []);
+  /** Asked for once with the switch; a chat that is research stays it. */
+  const [study, setStudy] = React.useState(false);
+  const [check, setCheck] = React.useState<string | null>(null);
+  const [making, setMaking] = React.useState(false);
+  const fill = React.useRef<((text: string) => void) | null>(null);
+  const attach = useAttach(chat, (text) => toast(text, "error"));
+
+  React.useEffect(() => {
+    chat.onTrouble = (text) => toast(text, "error");
+    chat.onReturn = (text) => fill.current?.(text);
+    chat.onEffect = (e) => e.do === "open" && app.openFile(e.item);
+  });
+  React.useEffect(() => {
+    chat.show(true);
+    return () => chat.show(false);
+  }, [chat]);
+
+  const { run, sending } = view;
+  const busy = working(run) || (!!sending && !sending.problem);
+  const canWeb = !!status?.webSearch && !status.simple;
+  const send = (text: string, refs: Attached[] = attach.list) => {
+    void chat.ask(text, status, { research: study, web: web && canWeb, refs });
+    if (refs === attach.list) attach.clear();
+    setStudy(false);
+  };
+  const ask = React.useRef(send);
+  ask.current = send;
+  const onAsk = React.useCallback((text: string) => ask.current(text, []), []);
+
+  // Work for a new file's own assistant runs in the open app for now: the first screen that sees it starts it.
+  const handing = React.useRef<string | null>(null);
+  const waits = !working(run) && !!run?.settled?.handoffs.length ? run.id : null;
+  React.useEffect(() => {
+    if (!waits || handing.current === waits || !front) return;
+    handing.current = waits;
+    takeHandoffs(waits).then((list) => list.length && jobs?.startHandoffs(list), () => (handing.current = null));
+  }, [waits, front, jobs]);
+
+  /* ---------------- the feed ---------------- */
+
+  const list: { turn: KeyedTurn | null; mine: boolean }[] = [...view.turns.map((turn) => ({ turn, mine: false })), ...(run ? [{ turn: null, mine: true }] : [])];
+  const count = list.length + (sending ? 1 : 0);
+  const empty = count === 0;
+  const box = React.useRef<HTMLDivElement>(null);
+  const feed = React.useRef<HTMLDivElement>(null);
+  const newest = React.useRef<HTMLDivElement>(null);
+  const end = React.useRef<HTMLDivElement>(null);
+  const glide = React.useRef<Glide | null>(null);
+  const isBusy = React.useRef(busy);
+  isBusy.current = busy;
+  const [away, setAway] = React.useState(false);
+  const [from, setFrom] = React.useState(() => Math.max(0, count - AT_FIRST));
+  const known = React.useRef(count);
+  // Opened just now, or gone on with elsewhere: again only the latest ones at first.
+  if (Math.abs(count - known.current) > 1) setFrom(Math.max(0, count - AT_FIRST));
+  known.current = count;
+
+  React.useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || empty) return;
+    const g = (glide.current = new Glide(el, {
+      marks: () => (newest.current && end.current ? { question: newest.current, end: end.current } : null),
+      busy: () => isBusy.current,
+      still,
+      onAway: setAway,
+    }));
+    const size = () => el.style.setProperty("--feed-h", `${el.clientHeight}px`);
+    size();
+    g.jump();
+    const watch = new ResizeObserver(() => {
+      size();
+      g.kick();
+    });
+    watch.observe(el);
+    watch.observe(feed.current!);
+    return () => {
+      watch.disconnect();
+      g.destroy();
+      glide.current = null;
+      setAway(false);
+    };
+  }, [empty]);
+
+  // A new question glides to the top; what was saved and just came in stands at its end at once.
+  const seen = React.useRef(count);
+  React.useLayoutEffect(() => {
+    const more = count - seen.current;
+    seen.current = count;
+    if (more === 1 && view.fresh) glide.current?.follow();
+    else if (more) glide.current?.jump();
+  }, [count, view.fresh]);
+
+  // The older ones come in above, while nothing moves.
+  const height = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!from || busy) return;
+    const t = setTimeout(() => {
+      height.current = box.current?.scrollHeight ?? null;
+      setFrom(Math.max(0, from - THEN));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [from, busy]);
+  React.useLayoutEffect(() => {
+    if (height.current !== null && box.current) glide.current?.shift(box.current.scrollHeight - height.current);
+    height.current = null;
+  }, [from]);
+
+  const kept = status?.research !== false;
+  const unset = status?.configured === false;
+  const said = check ?? "";
+  return (
+    <>
+      <header className="app-bar">
+        <button type="button" className="app-ic" aria-label="Open the menu" onClick={app.openMenu}>
+          <MenuIcon />
+        </button>
+        {view.id && view.load !== "gone" ? (
+          <button type="button" className="app-bar-title" aria-label={`${view.title || "Chat"}: options`} onClick={() => setSheet("about")}>
+            <span>{view.title}</span>
+            <ChevronDown size={16} strokeWidth={2} className="shrink-0 text-muted" />
+          </button>
+        ) : (
+          <h1 className="app-bar-title">
+            <span>{view.title}</span>
+          </h1>
+        )}
+        <button type="button" className="app-ic" aria-label="New chat" disabled={empty && !view.id} onClick={app.newChat}>
+          <SquarePen size={22} strokeWidth={1.75} />
+        </button>
+      </header>
+      {!app.online && <p role="status" className="app-line">No connection. What is being worked on goes on without your phone.</p>}
+      <div className="app-feedbox">
+        {empty ? (
+          <div className="app-scroll">
+            {view.load === "loading" ? (
+              <Loading />
+            ) : view.load === "gone" ? (
+              <div className="app-empty">
+                <h2>This chat is gone</h2>
+                <p>It was deleted, here or on another device.</p>
+                <button type="button" className="app-btn" data-go onClick={app.newChat}>
+                  New chat
+                </button>
+              </div>
+            ) : view.load === "failed" ? (
+              <div className="app-empty">
+                <h2>The chat could not be opened</h2>
+                <p>Your GleamSuite did not answer. Check the connection, and that you can reach it from here.</p>
+                <button type="button" className="app-btn" data-go onClick={() => void chat.load()}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <div className="app-empty">
+                <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
+                {/* The hour is the phone's own, which the server does not know. */}
+                <h2 suppressHydrationWarning>{greeting(app.user.name)}</h2>
+                {unset ? (
+                  <p>The assistant is not set up yet. An admin can connect one in the web version, in Settings › AI.</p>
+                ) : (
+                  !kept && <p>Chats are not kept in this workspace: this one is gone a day after its last answer.</p>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div ref={box} className="app-scroll app-feed-scroll" tabIndex={-1}>
+            <div ref={feed} className="app-feed app-column">
+              {list.slice(from).map(({ turn, mine }, i) => {
+                const n = from + i;
+                const last = n === count - 1;
+                return (
+                  <article key={n} ref={last ? newest : undefined} className="app-turn" data-new={(last && view.fresh) || undefined} style={last && view.fresh ? { minHeight: "calc(var(--feed-h, 0px) - 54px)" } : undefined}>
+                    <Exchange
+                      chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} files={chat.went.get(n) ?? NONE} last={last}
+                      onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setCheck} end={last ? end : null}
+                    />
+                  </article>
+                );
+              })}
+              {sending && (
+                <article key={list.length} ref={newest} className="app-turn" data-new style={{ minHeight: "calc(var(--feed-h, 0px) - 54px)" }}>
+                  <div className="app-me">{sending.text}</div>
+                  <div ref={end} className="app-ai">
+                    {sending.problem ? (
+                      <>
+                        <p role="alert" className="app-note" data-bad>
+                          {sending.problem}
+                        </p>
+                        <div className="app-more">
+                          <button type="button" className="app-chip" onClick={() => send(sending.text, chat.went.get(list.length) ?? [])}>
+                            Send again
+                          </button>
+                          <button type="button" className="app-chip" onClick={() => fill.current?.(chat.takeBack())}>
+                            Change it
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="app-work">
+                        <span className="app-dot" data-busy /> <span role="status">Sending</span>
+                      </p>
+                    )}
+                  </div>
+                </article>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      <footer className="app-dock">
+        <button type="button" className="app-down" data-on={away || undefined} aria-label="Go to the end" inert={!away} onClick={() => glide.current?.follow()}>
+          <ArrowDown size={21} strokeWidth={2} />
+        </button>
+        {empty && view.load === "ready" && !unset && (
+          <div className="app-chips">
+            {STARTS.map((s) => (
+              <button key={s} type="button" className="app-chip" onClick={() => send(s)}>
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
+        {view.queue.length > 0 && (
+          <ul className="app-queue" aria-label="Messages that wait their turn">
+            {view.queue.map((q) => (
+              <li key={q.id}>
+                <span>{q.text}</span>
+                {!q.now && (
+                  <button type="button" onClick={() => chat.now(q.id)}>
+                    Now
+                  </button>
+                )}
+                <button type="button" onClick={() => fill.current?.(chat.unqueue(q.id))}>
+                  Change
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Composer
+          placeholder={run?.question && !busy ? "Your answer" : busy ? "Add something" : view.research ? "Ask a follow-up" : "Ask anything"}
+          draft={{ get: () => chat.draft, set: (t) => (chat.draft = t) }}
+          busy={busy}
+          disabled={unset || view.load === "gone" || view.load === "trashed"}
+          onSend={send}
+          onStop={() => void chat.stop()}
+          onPlus={() => setSheet("plus")}
+          attach={attach}
+          fill={fill}
+          tags={[
+            ...(study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []),
+            ...(web && canWeb && !study && !view.research ? [{ label: "Web", off: () => (keepWeb(false), setWeb(false)) }] : []),
+          ]}
+        />
+        {view.load === "trashed" && (
+          <p className="app-line">
+            This chat is in the trash.
+            <button type="button" className="min-h-11 font-semibold text-accent" onClick={() => void trashResearch(view.id!, false).then(() => chat.about({ load: "ready" }), (err) => toast(errorMessage(err), "error"))}>
+              Restore it
+            </button>
+          </p>
+        )}
+      </footer>
+      {sheet === "plus" && (
+        <PlusSheet
+          attach={attach}
+          files={status?.refsAllowed !== false}
+          web={canWeb && !view.research && !study ? { on: web, set: (on) => (keepWeb(on), setWeb(on)) } : null}
+          research={canWeb && !view.research ? { on: study, set: setStudy } : null}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet === "about" && view.id && <ChatOptions chat={chat} onClose={() => setSheet(null)} onGone={app.newChat} />}
+      {making && view.id && <MakeDialog research={{ id: view.id, title: view.title }} kind="doc" onClose={() => setMaking(false)} />}
+      {check !== null && (
+        <FactCheckDialog
+          answer={said} sources={run?.evidence ?? []} refIds={run?.refs ?? []} load={view.id ? async () => researchSources(await fetchResearch(view.id!)) : undefined} verdicts={chat.verdicts}
+          save={view.id ? { title: view.title, run: (name, markdown) => saveChecked(view.id!, name, markdown) } : undefined}
+          onVerdict={(s, v) => chat.judge(s, v)} onAsk={(text) => (setCheck(null), send(text, []))} onClose={() => setCheck(null)}
+        />
+      )}
+    </>
+  );
+}
+const NONE: Attached[] = [];

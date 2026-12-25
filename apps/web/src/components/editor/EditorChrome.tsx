@@ -8,6 +8,7 @@ import type { AIModule, AITaskDef, AIToolCall, AITaskInput, Branding, Comment } 
 import type { AgentTools } from "@gleamsuite/core/agent";
 import { DEFAULT_BRANDING } from "@gleamsuite/core";
 import { Avatar, Button, IconButton, Spinner, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
+import { useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
 import { watchChanges, type Logged } from "@/lib/changeLog";
 import { usePeers, type Collab, type CollabState } from "@/lib/collab";
@@ -116,6 +117,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
   /** A request another part of the editor hands to the assistant, which opens with it filled in. */
   const [seed, setSeed] = React.useState<Seed | null>(null);
   const router = useRouter();
+  const home = useHome();
   /** After work the Drive assistant handed to this file, the next file it handed work to. */
   const [next, setNext] = React.useState<{ name: string; href: string } | null>(null);
   const fileId = state.collab?.fileId;
@@ -208,8 +210,8 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
             ? "Ask the owner to share it with you, or check that you are signed in with the right account."
             : error.message}
         </p>
-        <Link href="/drive" className="text-sm font-medium text-accent hover:underline">
-          Go to Drive
+        <Link href={home.href} className="text-sm font-medium text-accent hover:underline">
+          {home.label}
         </Link>
       </div>
     );
@@ -239,7 +241,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
     <div className="flex h-dvh flex-col bg-bg">
       {/* On phones the menus drop to a row of their own, starting under the file name, whatever the logo's width. */}
       <header className="no-print shrink-0 items-center gap-x-2 gap-y-0 border-b border-border bg-surface px-2 py-1.5 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)_auto] md:flex md:gap-3 md:px-3">
-        <Link href="/drive" aria-label="Back to Drive" className="my-1 flex rounded-md p-1 hover:bg-surface-2 max-md:[&_img]:!max-w-9">
+        <Link href={home.href} aria-label={home.label} className="my-1 flex rounded-md p-1 hover:bg-surface-2 max-md:[&_img]:!max-w-9">
           <WorkspaceLogo name={branding.workspaceName} logoUrl={branding.logoUrl} logoDarkUrl={branding.logoDarkUrl} showName={false} />
         </Link>
         <div className="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
@@ -319,7 +321,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
       {collab && emailOpen && (
         <EmailDialog fileId={collab.fileId} fileName={name} attachment={email?.attachment} attachmentLabel={email?.label} onClose={() => setEmailOpen(false)} />
       )}
-      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} onClose={() => setShareOpen(false)} onLeft={() => router.push("/drive")} />}
+      {collab && shareOpen && <ShareDialog fileId={collab.fileId} fileName={name} onClose={() => setShareOpen(false)} onLeft={() => router.push(home.href)} />}
       {collab && historyOpen && (
         <VersionHistory fileId={collab.fileId} kind={collab.file.kind} canEdit={!collab.readOnly} onClose={() => setHistoryOpen(false)} />
       )}

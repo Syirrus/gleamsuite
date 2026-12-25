@@ -37,8 +37,8 @@ async function respond(raw: string, res: ServerResponse): Promise<void> {
   model.asked.push(ask);
   model.heard.push(messages.map(words).join("\n"));
   res.writeHead(200, { "content-type": "text/event-stream" });
-  if (/long story/.test(ask)) {
-    send(res, { text: "Once upon a time " });
+  if (/long story|Say nothing/.test(ask)) {
+    if (!/Say nothing/.test(ask)) send(res, { text: "Once upon a time " });
     let gone = false;
     res.on("close", () => {
       if (!res.writableEnded) model.cut++;
@@ -553,6 +553,25 @@ describe("a chat in the app", () => {
     expect((await req("GET", `/research/${working.id}`)).json.info.chat).toBe(true);
   });
 
+  it("keeps an answer that was broken off, and the question when nothing came of it", async () => {
+    const said = async (research: string) => ((await req("GET", `/research/${research}`)).json.turns as { turn: { ask: string; said: string } }[]).map((t) => [t.turn.ask, t.turn.said.trim()]);
+    const half = await chat("A long story to break off");
+    const w = new Watcher(half.id);
+    await until(() => w.state?.output, "the first words");
+    await req("POST", `/ai/jobs/${half.job}/stop`);
+    const id = (await settled(half.id)).research!.id;
+    expect(await said(id)).toEqual([["A long story to break off", "Once upon a time"]]);
+    const none = await chat("Say nothing until I stop you", { research: id });
+    await until(() => model.asked.some((a) => /Say nothing/.test(a)), "the model to be asked");
+    await req("POST", `/ai/jobs/${none.job}/stop`);
+    const s = await settled(none.id);
+    expect(s).toMatchObject({ ended: "stopped", output: "" });
+    expect((await said(id))[1]).toEqual(["Say nothing until I stop you", ""]);
+    // Going on after it works as ever.
+    expect((await settled((await chat("And now?", { research: id })).id)).ended).toBe("done");
+    expect(await said(id)).toHaveLength(3);
+  });
+
   it("goes on from what the server knows was said", async () => {
     const first = await settled((await chat("My cat is called Miso")).id);
     const second = await settled((await chat("What is her name", { research: first.research!.id, previous: first.id })).id);
@@ -604,7 +623,8 @@ describe("a chat in the app", () => {
 
   it("becomes research when that is asked for, and a quick question becomes a chat", async () => {
     const one = await settled((await chat("What is moss")).id);
-    await settled((await ask("Look deeper into moss", { research: one.research!.id })).id);
+    const deeper = await settled((await chat("Look deeper into moss", { page: true, research: one.research!.id, previous: one.id })).id);
+    expect(deeper.turns.map((t) => t.ask)).toEqual(["What is moss"]);
     expect((await req("GET", "/research")).json.research.map((r: { id: string }) => r.id)).toContain(one.research!.id);
     const quick = await settled((await ask("Quick one about ferns", { quick: true })).id);
     expect((await chats()).chats.map((c) => c.id)).not.toContain(quick.research!.id);

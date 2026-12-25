@@ -12,7 +12,7 @@ import type { Handoff } from "@gleamsuite/core/agent";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
 import { docStateFromMarkdown } from "./docState";
-import { SERVER_HOLDER, addOutcome, appOn, jobLimits, runAdmission } from "./jobs";
+import { SERVER_HOLDER, addOutcome, jobLimits, runAdmission } from "./jobs";
 import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { modelContextTokens, runAgentStep } from "./routes/ai";
 import { HttpError, id } from "./util";
@@ -418,7 +418,7 @@ class Run {
   private ensure(ask: string): Promise<string | null> {
     if (this.state.research) return Promise.resolve(this.state.research.id);
     if (!this.request.keep || this.keepOff) return Promise.resolve(null);
-    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.chat ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
+    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.chat && !this.request.page ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
       async (r) => {
         this.set({ research: r });
         // Written down at once, so that after a break the same one is gone on with.
@@ -664,7 +664,10 @@ class Run {
       if ((q.autoApply || q.handed === "apply") && record.proposed.length) this.set({ waits: mustWait(record, tools && { ...tools, apply: () => {} }) });
     }
     const taken = this.state.added.filter((a) => a.when !== "next").map((a) => a.text);
-    const turn: Turn | null = leftSomething(record)
+    // Broken off in the middle of a step, what stands on the screen is what was said.
+    if (how !== "done" && this.state.output.trim().length > record.said.trim().length) record.said = this.state.output;
+    // In a chat the question stays even when nothing came of it, to be asked again.
+    const turn: Turn | null = leftSomething(record) || q.chat
       ? turnOf(record, {
           key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || !!this.state.research, done: how === "done",
           attached: this.state.refs.length > 0, outline: tools?.getInput().context,
@@ -885,7 +888,7 @@ export class Runner {
     if (q.previous) {
       await db.query("update ai_jobs set status = 'done', updated_at = now() where status = 'review' and id <> $3 and id = (select job_id from ai_runs where id = $1 and user_id = $2 and phase = 'ended')", [q.previous, userId, q.continue ?? ""]);
     }
-    if (q.chat || (q.research && (await appOn()))) q = await this.inPlace(userId, q);
+    if (q.chat) q = await this.inPlace(userId, q);
     const runId = id();
     const reserve = Math.max(JOB_MIN_RESERVE, Math.round(q.used));
     const made = await db.tx(async (query) => {
@@ -945,7 +948,7 @@ export class Runner {
    */
   private async inPlace(userId: string, q: RunRequest): Promise<RunRequest> {
     const [row] = q.research ? await db.query<{ quick: boolean; kind: string }>("select quick, kind from research where id = $1 and user_id = $2", [q.research, userId]) : [];
-    if (q.chat && row?.quick) await db.query("update research set quick = false, kind = 'chat' where id = $1", [q.research]);
+    if (!q.page && row?.quick) await db.query("update research set quick = false, kind = 'chat' where id = $1", [q.research]);
     if (q.page && !q.quick && row?.kind === "chat") await db.query("update research set kind = 'research' where id = $1", [q.research]);
     if (q.turns.length) return q;
     const turns: Turn[] = row ? (await db.query<{ key: string; turn: Turn }>("select key, turn from research_turns where research_id = $1 order by n", [q.research])).map((t) => ({ ...t.turn, key: t.key })) : [];

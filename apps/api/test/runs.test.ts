@@ -5,13 +5,14 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { patched, type RunEvent, type RunState } from "@gleamsuite/core/agent";
 import { buildApp } from "../src/app";
+import { config } from "../src/config";
 import { db } from "../src/db";
 import { docStateFromMarkdown } from "../src/docState";
 
 /* Requests the server works on by itself: nobody has to watch, and a restart loses and repeats nothing. */
 
 /** A model that answers by what it is asked. `hold` keeps an answer half written until it is let go. */
-const model = { calls: 0, asked: [] as string[], held: [] as (() => void)[], cut: 0 };
+const model = { calls: 0, asked: [] as string[], held: [] as (() => void)[], cut: 0, places: [] as string[], searches: [] as string[] };
 let server: Server;
 let app: FastifyInstance;
 let cookie = "";
@@ -53,6 +54,14 @@ async function respond(raw: string, res: ServerResponse): Promise<void> {
   }
   if (/Hand over/.test(ask) && !results) {
     send(res, { calls: [["create_document", { name: "Report", content: "# Report" }], ["continue_in_file", { item: "Report", request: "Write a report about ships" }]] });
+    return finish(res, "tool_calls");
+  }
+  if (/cafe near me/.test(ask) && !results) {
+    send(res, { calls: [["search_web", { query: "cafe" }]] });
+    return finish(res, "tool_calls");
+  }
+  if (/Look up my case/.test(ask) && !results) {
+    send(res, { calls: [["search_web", { query: "Zorblatt 4821377 treatment" }]] });
     return finish(res, "tool_calls");
   }
   if (/ask me/.test(ask) && !results) {
@@ -153,6 +162,15 @@ async function restart(how: "stop" | "crash"): Promise<void> {
 
 beforeAll(async () => {
   server = createServer(async (q, res) => {
+    if (q.url!.startsWith("/osm/")) {
+      model.places.push(q.url!);
+      const cafe = { osm_type: "node", osm_id: 7, name: "Cafe Noir", lat: "52.3801", lon: "4.9002", boundingbox: ["52.38", "52.3802", "4.9001", "4.9003"], address: { amenity: "Cafe Noir", road: "Damrak", city: "Amsterdam", country: "Netherlands" } };
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify([cafe]));
+    }
+    if (q.url!.startsWith("/search")) {
+      model.searches.push(new URL(q.url!, "http://x").searchParams.get("q")!);
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ results: [{ title: "Cafes", url: "https://cafes.example/", content: "Cafe Noir is open late.", engine: "x" }] }));
+    }
     if (q.method === "GET") return void res.writeHead(404).end("{}");
     let raw = "";
     for await (const part of q) raw += part;
@@ -248,8 +266,11 @@ describe("watching", () => {
     expect((await events(first!.n)).some((e) => "end" in e)).toBe(false);
     letGo();
     await settled(id);
-    const rest = await events(first!.n);
-    expect(rest.at(-1)).toMatchObject({ end: true });
+    // It may still think of what to ask next for a moment.
+    const rest = await until(async () => {
+      const got = await events(first!.n);
+      return "end" in got.at(-1)! ? got : null;
+    }, "the end");
     expect(await events(rest.at(-1)!.n)).toHaveLength(1);
   });
 
@@ -473,7 +494,75 @@ describe("a conversation", () => {
   });
 });
 
+describe("what it asks on the way", () => {
+  beforeAll(async () => {
+    await person("hal");
+    (config.maps as { places: string }).places = `http://127.0.0.1:${port}/osm`;
+    await req("PUT", "/settings/ai/web", { url: `http://127.0.0.1:${port}`, enabled: true });
+  });
+
+  it("where the person is: used for the answer, and written down nowhere", async () => {
+    const { id } = await ask("Find a cafe near me", { web: true });
+    const w = new Watcher(id);
+    await until(() => w.state?.where, "the question where they are");
+    // Not a guess, and nothing left the server so far.
+    expect(model.places).toEqual([]);
+    const point = { lat: 52.3712345, lon: 4.8934567 };
+    expect((await req("POST", `/ai/runs/${id}/say`, { say: "where", point })).status).toBe(200);
+    const s = await settled(id);
+    await w.done;
+    expect(s.status).toBe("done");
+    expect(w.state!.map?.places.map((p) => p.name)).toEqual(["Cafe Noir"]);
+    // The map service hears of the neighbourhood only.
+    expect(model.places.length).toBeGreaterThan(0);
+    expect(model.places.join()).not.toMatch(/52\.3712|4\.8934/);
+    for (const table of ["ai_runs", "ai_jobs", "research_turns", "research"]) {
+      const [row] = await db.query<{ all: string }>(`select coalesce(string_agg(t::text, ' '), '') as all from ${table} t`);
+      expect(row!.all, table).not.toMatch(/52\.371|4\.893/);
+    }
+  });
+
+  it("before a search that holds details of an attached file", async () => {
+    const { file } = (await req("POST", "/files", { name: "Letter", kind: "doc", state: await docStateFromMarkdown("# Letter\n\nDear Mx Zorblatt, your case number is 4821377 and the clinic will call.") })).json;
+    const { id } = await ask("Look up my case", { web: true, refs: [file.id] });
+    const held = await until(async () => {
+      const w = new Watcher(id);
+      await until(() => w.state, "the state");
+      await w.leave();
+      return w.state!.held;
+    }, "the question before the search");
+    expect(held.name).toBe("Letter");
+    const searches = model.searches.length;
+    await req("POST", `/ai/runs/${id}/say`, { say: "search", choice: "without" });
+    expect((await settled(id)).status).toBe("done");
+    expect(model.searches).toHaveLength(searches);
+    expect(model.searches.join()).not.toMatch(/Zorblatt/);
+  });
+
+  it("goes on without an answer when nobody gives one", async () => {
+    app.runner.patience = 300;
+    const { id } = await ask("Another cafe near me", { web: true });
+    expect(await settled(id)).toMatchObject({ status: "done", where: null, map: null });
+  });
+});
+
+it("gives up on a document made to keep it busy, and answers others meanwhile", async () => {
+  // Quotes in quotes, and more paragraphs than a minute is enough for.
+  const [nested, endless] = [">".repeat(50_000) + " x", "a\n\n".repeat(60_000)];
+  const refused = Promise.all([expect(docStateFromMarkdown(nested)).rejects.toThrow(/too long or too deeply/), expect(docStateFromMarkdown(endless, 1_500)).rejects.toThrow(/too long or too deeply/)]);
+  let slowest = 0;
+  for (let i = 0; i < 20; i++) {
+    const at = performance.now();
+    await req("GET", "/auth/me");
+    slowest = Math.max(slowest, performance.now() - at);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await refused;
+  expect(slowest).toBeLessThan(700);
+  expect(await docStateFromMarkdown("Fine again")).toBeTruthy();
+});
+
 it("turns Markdown into the same kind of document as the browser does", async () => {
-  const { file } = (await req("POST", "/files", { name: "Made", kind: "doc", state: docStateFromMarkdown("# Title\n\nSome **bold** words.\n\n- [x] done\n- [ ] open\n\n| A | B |\n| --- | --- |\n| 1 | 2 |") })).json;
+  const { file } = (await req("POST", "/files", { name: "Made", kind: "doc", state: await docStateFromMarkdown("# Title\n\nSome **bold** words.\n\n- [x] done\n- [ ] open\n\n| A | B |\n| --- | --- |\n| 1 | 2 |") })).json;
   expect((await req("POST", "/ai/read", { ids: [file.id] })).json.files[0].text).toMatch(/Title[\s\S]*bold[\s\S]*done[\s\S]*open/);
 });

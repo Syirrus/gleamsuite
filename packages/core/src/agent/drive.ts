@@ -444,7 +444,7 @@ export interface OpLog {
 export interface DriveEnv {
   api: CallApi;
   /** The saved state of a new document holding the given Markdown, base64. */
-  docState: (markdown: string) => string;
+  docState: (markdown: string) => string | Promise<string>;
 }
 
 /**
@@ -495,7 +495,7 @@ export async function runDriveOps(env: DriveEnv, ops: DriveOp[], o: { real?: Map
     if (op.op === "mkdir") {
       back = { op: "trash", id: await make(op.id, { name: op.name, kind: "folder", parentId: id(op.parent) }) };
     } else if (op.op === "create") {
-      back = { op: "trash", id: await make(op.id, { name: op.name, kind: "doc", parentId: id(op.parent), state: env.docState(op.markdown) }) };
+      back = { op: "trash", id: await make(op.id, { name: op.name, kind: "doc", parentId: id(op.parent), state: await env.docState(op.markdown) }) };
     } else if (op.op === "create_sheet") {
       const file = await make(op.id, { name: op.name, kind: "sheet", parentId: id(op.parent) });
       back = { op: "trash", id: file };
@@ -520,7 +520,7 @@ export async function runDriveOps(env: DriveEnv, ops: DriveOp[], o: { real?: Map
       const { add } = op;
       const body =
         add.kind === "doc"
-          ? { state: env.docState(add.markdown) }
+          ? { state: await env.docState(add.markdown) }
           : add.kind === "sheet"
             ? { rows: add.rows, ...(add.sheet ? { sheet: add.sheet } : {}) }
             : { slide: { title: add.title, ...(add.body ? { body: add.body } : {}) } };

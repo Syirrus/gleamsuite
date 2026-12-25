@@ -2,6 +2,12 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- The assistant can work on the server. Close the page, let the phone sleep or restart the server in the middle of an answer from Drive or Re:Search: the work goes on, and the full answer is there when you come back, on any device. Changes to your files still wait for you, and are made once. It is off to begin with. An admin switches it on in Settings → AI → "Let the server do the work in Drive and Re:Search". The assistants in documents, spreadsheets and presentations work as before.
+
+This version adds a table to the database the first time it starts. Make a backup first: `./scripts/backup.sh`.
+
 ## 0.9.1
 
 - Photos you attach are now shown to the AI model, in Re:Search and in the assistants of Drive, Docs, Sheets and Slides. Ask what something is, for a description, or for the text in the picture. Before, only the file's name went along. If the model cannot see pictures, you are told.

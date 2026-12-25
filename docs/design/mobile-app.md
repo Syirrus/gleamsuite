@@ -1,6 +1,6 @@
 # GleamSuite on your phone
 
-**Status: plan, not built yet.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+**Status: stages 0 and 1 are done: the assistant can work on the server, off by default. The app itself is not built yet.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
 
 ## In one minute
 
@@ -92,11 +92,11 @@ The feed glides instead of jumping:
 
 This is the foundation, the largest part, and useful without the app: on the web, closing the tab would no longer pause a task.
 
-### Today
+### Before stage 1, and still with the switch off
 
 The loop (ask the model for a step, carry out its tools, ask again) runs in the browser, in `AIPanel.tsx`. The server does one step per call to `POST /api/ai/agent`, and **stops the model when the browser disconnects** (`openStream` in `routes/ai.ts`). File tasks can be resumed from their last saved step; Drive and Re:Search requests cannot. See [Background AI tasks](background-jobs.md).
 
-### After
+### With the switch on
 
 ```
 phone or browser ── ask ──▶ server: starts a run, answers at once with its id
@@ -110,9 +110,12 @@ phone or browser ── ask ──▶ server: starts a run, answers at once with
 - **A run belongs to the server.** Phones and browsers only watch it. Any number can watch, and leaving changes nothing. Only Stop stops it.
 - **Coming back shows the whole answer so far, then goes on live.** Every event has a number. A client that reconnects gives the last one it saw and gets the rest, or the full current state when that is too long ago.
 - **`ai_jobs` stays**, with its task list, pool and per-person bucket. The runner takes the place of the browser tab as the task's holder.
-- **Pauses for you are part of a run.** A question, a change to approve, or the check before a web search that would reveal an attached file: the run saves itself and waits, taking no room in the pool.
+- **Pauses for you are part of a run.** A question, a change to approve, or the check before a web search that would reveal an attached file: the run saves itself and waits. A question or a change ends the run and may wait for days without taking room in the pool; your answer goes on in the same task. Two things are asked in the middle of the work, a search that would reveal an attached file and where you are: those wait up to 15 minutes, with their room in the pool, and then the work goes on without.
 - **A server restart does not lose a run.** At start-up the server picks up runs whose holder is gone and continues from the last saved step. With several API servers, a lease in the database makes sure only one has it.
 - **Nothing is done twice.** A run records each change before and after making it, and new files get their id beforehand, as Drive's steps already do. After a crash it checks instead of repeating.
+- **Only what is on screen keeps a connection.** Without HTTP/2 a browser allows six for one site, so a chat out of sight asks every few seconds instead, and catches up the moment it is shown.
+- **What is risky to open is opened apart.** Pictures are made smaller in a process of their own, and new documents are made in a thread of their own with a time limit, so a file made to do harm cannot stop the server for everyone.
+- **Your exact position is never written down.** It stays in the memory of the run that asked for it, and the map service hears of the neighbourhood only.
 
 ### One loop, not two
 
@@ -299,7 +302,7 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | Table | Change |
 | --- | --- |
 | `research` | New `kind` |
-| `ai_jobs` | Which chat a run belongs to, its lease, and its last event number |
+| `ai_runs` | **Built.** One request on the server: what was asked, how far it is, what there is to see of it, its lease and its last event number. Apart from `ai_jobs`, because one task may take several requests: its answer to a question is the next one. The working copy is cleared a day after the end |
 | `users` | Text effect, Ramble, lock time, email fallback |
 | `sessions` | Device name, last real use, whether it locks, last passkey check |
 | `passkeys` | New: public key, counter, name, last used |
@@ -309,7 +312,9 @@ All internal to GleamSuite, signed-in only, not part of the public API. Names ma
 | --- | --- |
 | `GET /api/chats` | Your chats, newest first, with search |
 | `POST /api/ai/runs` | Starts a run, in a new or existing chat. Answers with its id at once. The client sends a key, so a retry on a bad connection does not ask twice |
-| `GET /api/ai/runs/:id/events` | What has happened since event *n*, then live |
+| `GET /api/ai/runs/:id/events` | What has happened since event *n*, then live. With `once=1` only what there is |
+| `GET /api/ai/runs?research=…` | The request in a chat that is still open |
+| `POST /api/ai/runs/:id/say` | A message for a run at work, or the answer to what it asks on the way |
 | `POST /api/ai/runs/:id/answer` | Answers a question |
 | `POST /api/ai/runs/:id/decide` | Approves or discards proposed changes |
 | `POST /api/ai/runs/:id/stop` | Stops it |
@@ -334,7 +339,7 @@ Each stage is finished, tested and usable before the next one starts. Stage 1 is
 | Stage | What | Done when |
 | --- | --- | --- |
 | **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed. **Done: both work**, (b) on an iPhone. Android is still to be tried, at the latest before stage 3 |
-| **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice |
+| **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice. **Built and tested**, also with the server killed instead of restarted. Off until an admin switches it on in Settings › AI |
 | **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
 | **3. Notifications** | Push, device list, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more |
 | **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time |

@@ -11,6 +11,7 @@ Ask the assistant for something long, such as "make slides from this 10 page rep
 - **When the assistant needs you**, because it asked a question or has changes for you to review, the task turns amber, the Tasks count shows it, a message pops up with a button to answer, and the tab title says `(1)`. If you allowed notifications, your computer or phone tells you too.
 - **On a phone**, a small pill above the bottom bar shows that tasks are running; tap it to see the list.
 - **Closed the tab?** The task is paused, not lost. Press **Resume** on any device and it carries on from the last step it finished.
+- **Or let the server do it.** With *Let the server do the work in Drive and Re:Search* on (Settings › AI, off by default), those requests do not stop when you close the page, and need no Resume. You can follow and answer them on any device. See [The assistant on the server](mobile-app.md#the-assistant-on-the-server). Documents, spreadsheets and presentations still work as described here.
 
 ## How it works
 

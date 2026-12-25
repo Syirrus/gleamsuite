@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Fingerprint, LogOut, ScanFace } from "lucide-react";
 import type { Branding } from "@gleamsuite/core";
 import { WorkspaceLogo } from "@gleamsuite/ui";
-import { ApiError, api, errorMessage } from "./api";
+import { ApiError, api, errorMessage, patience } from "./api";
 import { canPasskey, isNo, passkeyHere, stopAsking, useWay, wasDropped, withPasskey } from "./passkeys";
 import { signOutHere } from "./signOut";
 
@@ -24,6 +24,8 @@ let after: number | null = null;
 let left = 0;
 const listeners = new Set<() => void>();
 const waiting = new Set<(yes: boolean) => void>();
+/** The requests that wait for the lock, by what cancels them. */
+const held = new Set<AbortSignal>();
 const go = (to: Phase) => {
   if (phase === to) return;
   phase = to;
@@ -77,13 +79,18 @@ export const lockCover = {
 
 if (typeof window !== "undefined" && !("gsLock" in window)) {
   Object.assign(window, { gsLock: true });
+  patience.held = (line) => held.has(line);
   // One place for every request there is: what is refused because of the lock is asked again when it is open.
   const plain = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     if (typeof input !== "string" || !input.startsWith("/api/")) return plain(input, init);
     for (;;) {
       const res = await plain(input, init);
-      if (res.status === 423) await opened(init?.signal);
+      if (res.status === 423) {
+        const line = init?.signal;
+        if (line) held.add(line);
+        await opened(line).finally(() => line && held.delete(line));
+      }
       else if (res.status !== 428 || !(await confirmed())) return res;
     }
   };
@@ -111,7 +118,7 @@ function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: s
     done.current = onDone;
   });
   const look = React.useCallback(async () => {
-    const now = await api<Ways>("/auth/lock");
+    const now = await api<Ways>("/auth/lock", { prompt: true });
     // It could not be asked before, and turns out not to be locked at all.
     if (to === "unlock" && !now.locked) return void done.current();
     const passkeys = now.passkeys && canPasskey(now.origin);

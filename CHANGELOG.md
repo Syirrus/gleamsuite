@@ -10,6 +10,9 @@ What changed in each version, newest first. The version an install runs is shown
 - PDFs show page by page in the app. Plain text, video and sound open there too.
 - On a slide, typing over the text of a title keeps its size and weight. Before, the new words came out plain.
 - If the connection goes while you change a file on the phone, a copy of that file waits there until your changes are sent, and is then deleted. Nothing else of your files is stored on the phone.
+- After the phone was asleep, a chat no longer stays on its placeholder for good when a request gets no answer. The app asks again by itself, says so if your server cannot be reached, and opens the chat as soon as it answers. The same goes for the chat list, Drive, files and the lock.
+- The assistant's box on the web keeps all its buttons inside on a narrow screen while you speak. The search choices and the send button step aside until you finish.
+- On a phone, the web version's list of tasks can be pulled down to close it.
 
 ## 0.9.6
 

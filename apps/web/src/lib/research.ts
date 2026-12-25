@@ -20,8 +20,8 @@ export type KeyedTurn = SavedTurn & { key?: string };
 
 export { newKey } from "@gleamsuite/core/agent";
 
-export const fetchResearch = (id: string) => api<Research>(`/research/${id}`);
-export const listResearch = (trash = false) => api<{ on: boolean; research: ResearchInfo[] }>(`/research${trash ? "?trash=1" : ""}`);
+export const fetchResearch = (id: string) => api<Research>(`/research/${id}`, { prompt: true });
+export const listResearch = (trash = false) => api<{ on: boolean; research: ResearchInfo[] }>(`/research${trash ? "?trash=1" : ""}`, { prompt: true });
 export async function renameResearch(id: string, title: string): Promise<void> {
   await api(`/research/${id}`, { method: "PATCH", body: { title } });
   // Open tabs with it take the name over.

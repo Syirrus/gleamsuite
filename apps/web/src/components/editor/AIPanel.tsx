@@ -2356,7 +2356,7 @@ export function AIPanel({
           </div>
         )}
         {/* The row sizes itself: where it is narrow, the chips keep only their icons, so the send button stays inside. */}
-        <div className={cn("@container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
+        <div data-speaking={(spoken.state !== "off" && spoken.state !== "starting") || undefined} className={cn("@container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
             <IconButton label="Attach reference files (or type @)" onClick={() => setPicking(true)} className="text-muted hover:text-text">
               <Paperclip size={15} />
@@ -2394,19 +2394,18 @@ export function AIPanel({
           )}
           {hero && kind && <SearchModeSwitch quick={kind.quick} disabled={running} onChange={(quick) => void kind.choose(quick)} />}
           {status?.discover && (studying || (webChoice && webOn)) && (
-            <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={chip(discoverOn)}>
+            <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={cn(chip(discoverOn), "gs-aside")}>
               <Compass size={13} className={cn("shrink-0 transition-transform duration-500", discoverOn && "rotate-45")} /> <span className="@max-[22rem]:sr-only">Discover</span>
             </button>
           )}
-          {studying && kind && !status?.simple && <DeepButton depth={depth} contextTokens={status?.contextTokens} disabled={running} className={chip(depth === "deep")} onChange={chooseDepth} />}
+          {studying && kind && !status?.simple && <DeepButton depth={depth} contextTokens={status?.contextTokens} disabled={running} className={cn(chip(depth === "deep"), "gs-aside")} onChange={chooseDepth} />}
           {((page && !kind) || (webChoice && webOn)) && !status?.simple && (
             <SearchDepthButton depth={depth} contextTokens={status?.contextTokens} disabled={running} page={page} onChange={chooseDepth} />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
           <span className="ml-auto" />
           {status?.voice && (!running || spoken.state !== "off") && (
-            // Beside the search choices a narrow row has no room for the clock.
-            <SpeakButton spoken={spoken} label="Speak your request" className={cn((page || webOn) && "@max-[24rem]:[&>span]:hidden")} />
+            <SpeakButton spoken={spoken} label="Speak your request" />
           )}
           {running && mode === "agent" && instruction.trim() && (
             <button
@@ -2450,7 +2449,7 @@ export function AIPanel({
               </button>
             )
           ) : page ? (
-            <Button key="ask" type="submit" variant="primary" className="rounded-full" disabled={!instruction.trim() || writing} title="Send (Enter)">
+            <Button key="ask" type="submit" variant="primary" className="gs-aside rounded-full" disabled={!instruction.trim() || writing} title="Send (Enter)">
               {hero ? <Search size={14} /> : <ArrowUp size={14} />} {hero ? "Search" : "Ask"}
             </Button>
           ) : (
@@ -2460,7 +2459,7 @@ export function AIPanel({
               disabled={!instruction.trim() || writing}
               aria-label={mode === "agent" ? "Ask" : "Generate"}
               title="Send (Enter)"
-              className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105"
+              className="gs-aside flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105"
             >
               <ArrowUp size={15} strokeWidth={2.5} />
             </button>

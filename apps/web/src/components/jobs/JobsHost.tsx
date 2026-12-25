@@ -147,15 +147,24 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
     if (!signedIn) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let stopped = false;
+    /** One at a time, or every nudge meanwhile would go on asking by itself. */
+    let asking = false;
+    let again = false;
     const load = async () => {
+      if (asking) return void (again = true);
+      asking = true;
       if (timer) clearTimeout(timer);
       timer = null;
-      try {
-        jobsStore.list = await request<AIJobList>("/ai/jobs");
-        jobsStore.changed();
-      } catch {
-        /* the next round tries again */
-      }
+      do {
+        again = false;
+        try {
+          jobsStore.list = await request<AIJobList>("/ai/jobs", { prompt: true });
+          jobsStore.changed();
+        } catch {
+          /* the next round tries again */
+        }
+      } while (again && !stopped);
+      asking = false;
       if (stopped) return;
       const going = jobsStore.get().rows.some((r) => ACTIVE.includes(r.status));
       timer = setTimeout(load, document.hidden ? 15_000 : going ? 3_000 : 20_000);

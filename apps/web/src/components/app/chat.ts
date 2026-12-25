@@ -94,6 +94,7 @@ export class Chat {
   private readonly sent = new Map<string, number>();
   private shown = false;
   private loadedAt = 0;
+  private later: ReturnType<typeof setTimeout> | undefined;
 
   constructor(id: string | null, about?: Partial<Pick<ChatView, "title" | "research">>) {
     this.view = { ...NEW, ...about, id, load: id ? "loading" : "ready" };
@@ -116,6 +117,7 @@ export class Chat {
     if (!on) {
       this.watch?.abort();
       this.watch = null;
+      clearTimeout(this.later);
       this.missed();
       return;
     }
@@ -131,12 +133,13 @@ export class Chat {
   }
 
   /** What the server knows of it. A chat shown from memory is brought up to date without a word. */
-  async load(): Promise<void> {
+  async load(quietly = false): Promise<void> {
     const { id } = this.view;
     if (!id) return;
     // Coming back within a moment, what is here is still so, and a run at work says the rest itself.
     if (this.runId && Date.now() - this.loadedAt < 4_000) return this.follow(this.runId);
-    if (this.view.load === "failed") this.set({ load: "loading" });
+    clearTimeout(this.later);
+    if (this.view.load === "failed" && !quietly) this.set({ load: "loading" });
     try {
       const [research, { run, handed }] = await Promise.all([fetchResearch(id), openRunsOf(id)]);
       if (this.view.id !== id) return;
@@ -147,7 +150,11 @@ export class Chat {
       if (this.view.id !== id) return;
       if (err instanceof ApiError && err.status === 404) return this.set({ load: "gone" });
       // Shown from memory it stays readable; the line at the top says that there is no connection.
-      if (this.view.load !== "ready") this.set({ load: "failed" });
+      if (this.view.load !== "ready") {
+        this.set({ load: "failed" });
+        // It opens by itself as soon as there is an answer again.
+        if (this.shown) this.later = setTimeout(() => this.shown && !document.hidden && void this.load(true), 5_000);
+      }
       else if (this.runId && this.shown) this.follow(this.runId);
     }
   }
@@ -423,7 +430,7 @@ const waiting = new Set<() => void>();
 const refresh = () => {
   if (Date.now() - asked < 60_000) return;
   asked = Date.now();
-  api<AIPublicConfig>("/ai/config").then(
+  api<AIPublicConfig>("/ai/config", { prompt: true }).then(
     (s) => {
       status = s;
       waiting.forEach((fn) => fn());

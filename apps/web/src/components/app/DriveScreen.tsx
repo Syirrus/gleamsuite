@@ -19,7 +19,7 @@ const VIEWS = [
 const sorted = (files: FileMeta[]) => [...files].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || (a.kind === "folder" ? a.name.localeCompare(b.name) : b.updatedAt.localeCompare(a.updatedAt)));
 const drafts = new Map<string | null, string>();
 
-const listing = (folder: string | null, view: (typeof VIEWS)[number]["id"]) => api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view }));
+const listing = (folder: string | null, view: (typeof VIEWS)[number]["id"]) => api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view }), { prompt: true });
 /** With the menu open, the next tap may well be Drive. */
 export const warmDrive = () => warm("drive:mine", () => listing(null, "mine"));
 

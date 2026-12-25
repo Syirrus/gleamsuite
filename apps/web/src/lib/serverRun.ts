@@ -60,11 +60,11 @@ export const decideRun = (id: string, apply: boolean) => insist(() => api(`/ai/r
 export const takeHandoffs = (id: string) => api<{ handoffs: Handoff[] }>(`/ai/runs/${id}/handoffs`, { body: {} }).then((r) => r.handoffs);
 /** What is still worked on or waits for the person in a conversation: its newest request, and work it handed to files, each with the number of its question. */
 export const openRunsOf = (research: string) =>
-  api<{ run: string | null; handed: { at: number; run: FileRun }[] }>(`/ai/runs?research=${encodeURIComponent(research)}`).catch(() => ({ run: null, handed: [] }));
+  api<{ run: string | null; handed: { at: number; run: FileRun }[] }>(`/ai/runs?research=${encodeURIComponent(research)}`, { prompt: true }).catch(() => ({ run: null, handed: [] }));
 export const openRunOf = (research: string) => openRunsOf(research).then((r) => r.run);
-export const aboutRun = (id: string) => api<Pick<RunState, "job" | "research" | "folderId" | "page" | "quick" | "file" | "from">>(`/ai/runs/${id}`);
+export const aboutRun = (id: string) => api<Pick<RunState, "job" | "research" | "folderId" | "page" | "quick" | "file" | "from">>(`/ai/runs/${id}`, { prompt: true });
 /** The request in a file that is still worked on, waits for the person or was not looked at yet. */
-export const openRunIn = (file: string) => api<{ run: string | null }>(`/ai/runs?file=${encodeURIComponent(file)}`).then((r) => r.run, () => null);
+export const openRunIn = (file: string) => api<{ run: string | null }>(`/ai/runs?file=${encodeURIComponent(file)}`, { prompt: true }).then((r) => r.run, () => null);
 /** The file as it was when the request began. */
 export async function fileOfRun(id: string): Promise<Uint8Array> {
   const res = await fetch(`/api/ai/runs/${id}/file`, { credentials: "same-origin" });

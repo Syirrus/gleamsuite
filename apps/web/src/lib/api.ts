@@ -13,11 +13,58 @@ export interface ApiOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /**
+   * Something that is there at once when the server answers at all, and that a screen waits for. It is asked for again
+   * when no answer comes: a phone that slept may go on using a connection that is long dead, and would wait for minutes.
+   */
+  prompt?: boolean;
+}
+
+/** How long to wait for an answer to begin, for each try, and then for the rest of it. */
+const TRIES_MS = [5_000, 8_000, 20_000];
+const REST_MS = 90_000;
+/** A request that the lock holds back waits for the person, however long that takes. The lock says so here. */
+export const patience = { held: (_line: AbortSignal) => false };
+
+/** Asks again when no answer comes. Only for reading, which can be asked for twice. */
+async function promptly(url: string, init: RequestInit & { signal?: AbortSignal }): Promise<Response> {
+  const { signal } = init;
+  for (const ms of TRIES_MS) {
+    const line = new AbortController();
+    let late = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const cut = () => line.abort(signal?.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cut);
+    };
+    const wait = (time: number) => {
+      timer = setTimeout(() => {
+        if (patience.held(line.signal)) return wait(time);
+        late = true;
+        stop();
+        line.abort();
+      }, time);
+    };
+    if (signal?.aborted) cut();
+    signal?.addEventListener("abort", cut);
+    wait(ms);
+    try {
+      const res = await fetch(url, { ...init, signal: line.signal });
+      clearTimeout(timer!);
+      wait(REST_MS);
+      return res;
+    } catch (err) {
+      stop();
+      if (!late) throw err;
+    }
+  }
+  throw new Error("Your GleamSuite did not answer. Check the connection, and that you can reach it from here.");
 }
 
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
   const raw = opts.body instanceof Blob || opts.body instanceof ArrayBuffer || opts.body instanceof Uint8Array;
-  const res = await fetch(`/api${path}`, {
+  const res = await (opts.prompt ? promptly : fetch)(`/api${path}`, {
     method: opts.method ?? (opts.body === undefined ? "GET" : "POST"),
     credentials: "same-origin",
     signal: opts.signal,

@@ -65,7 +65,7 @@ let own: Promise<unknown> | null = null;
  * The app from the home screen says that it is one, and stays signed in for as long as it is used. On an iPhone it
  * starts with Safari's sign-in and gets one of its own; on Android it goes on sharing the browser's.
  */
-export const ownSignIn = () => (own ??= isInstalled() ? api("/auth/app", { body: { apart: phoneOf(navigator.userAgent, navigator.maxTouchPoints) === "iphone" } }).catch(() => (own = null)) : Promise.resolve());
+export const ownSignIn = () => (own ??= isInstalled() ? api("/auth/app", { body: { apart: phoneOf(navigator.userAgent, navigator.maxTouchPoints) === "iphone" }, signal: AbortSignal.timeout(10_000) }).catch(() => (own = null)) : Promise.resolve());
 
 export type Phone = "iphone" | "android" | "computer";
 export function phoneOf(agent: string, touches: number): Phone {

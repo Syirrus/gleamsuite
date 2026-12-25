@@ -421,6 +421,7 @@ Work that Drive hands to a file runs on the server as well. Only when the server
 - The new chat shows within a second of opening on a two-year-old phone on home Wi-Fi.
 - The feed never jumps while text arrives, also with 200 messages in the chat.
 - Switching apps 20 times during an answer loses nothing.
+- After an hour in the background, an old chat opens on a real iPhone without closing the app. Seen to fail with 0.9.6. A request without an answer is now asked again after 5, 8 and 20 seconds, but how Safari treats a connection that died in its sleep can only be tested on the phone.
 - Everything can be reached with VoiceOver and TalkBack, and works at the largest text size.
 - The security review has no open findings.
 

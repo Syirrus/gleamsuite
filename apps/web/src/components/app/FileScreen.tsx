@@ -51,7 +51,7 @@ function PlainText({ src, onFail }: { src: string; onFail: () => void }) {
  */
 function Upload({ id, name }: { id: string; name: string }) {
   const toast = useToast();
-  const { data, error: failed, reload: load } = useKept(`file:${id}`, () => api<{ file: FileMeta }>(`/files/${id}`));
+  const { data, error: failed, reload: load } = useKept(`file:${id}`, () => api<{ file: FileMeta }>(`/files/${id}`, { prompt: true }));
   const file = data?.file ?? null;
   const [busy, setBusy] = React.useState(false);
   /** It is not what its name says, or damaged. */

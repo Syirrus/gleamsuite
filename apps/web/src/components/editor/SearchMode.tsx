@@ -26,9 +26,9 @@ export function SearchModeSwitch({ quick, disabled, onChange }: { quick: boolean
             disabled={disabled}
             title={m.title}
             onClick={() => onChange(m.quick)}
-            className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-200", on ? "bg-accent text-accent-fg shadow-sm" : "text-muted hover:text-text")}
+            className={cn("gs-mode inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors duration-200", on ? "bg-accent text-accent-fg shadow-sm" : "text-muted hover:text-text")}
           >
-            <m.icon size={13} className="shrink-0" /> {m.label}
+            <m.icon size={13} className="shrink-0" /> <span>{m.label}</span>
           </button>
         );
       })}

@@ -144,8 +144,12 @@
   font-size: 12.5px; line-height: 1.35; box-shadow: 0 2px 8px rgb(0 0 0 / 0.12); animation: gs-rise 0.25s ease-out both;
 }
 .gs-speak-below { top: calc(100% + 10px); bottom: auto; }
+/* While somebody speaks, a narrow row keeps what the recording needs. The search choices and Send come back after it. */
+@container (max-width: 31rem) { [data-speaking] .gs-aside { display: none; } }
+@container (max-width: 22rem) { [data-speaking] .gs-mode[aria-pressed="false"] > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@container (max-width: 18rem) { [data-speaking] .gs-speak button > span { display: none; } }
 /* Where there is little room the star says it alone. */
-@container (max-width: 25rem) { .gs-speak-out .gs-ramble > span { display: none; } }
+@container (max-width: 31rem) { .gs-speak-out .gs-ramble > span { display: none; } }
 @media (max-width: 640px) { header .gs-speak-out .gs-ramble > span { display: none; } }
 
 /* Words waiting for their summary breathe, and stay readable. */

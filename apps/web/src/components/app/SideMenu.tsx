@@ -15,7 +15,7 @@ interface List {
 }
 const fetchChats = (q: string, before?: string | null) => {
   const query = new URLSearchParams({ ...(q ? { q } : {}), ...(before ? { before } : {}) }).toString();
-  return api<List>(`/chats${query ? `?${query}` : ""}`);
+  return api<List>(`/chats${query ? `?${query}` : ""}`, { prompt: true });
 };
 
 /** What it showed last, so that it is full from the first moment after coming back from a file. */

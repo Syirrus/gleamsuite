@@ -146,10 +146,13 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   });
   React.useEffect(() => {
     chat.show(true);
-    const look = () => document.hidden && chat.missed();
+    // Out of sight it goes on without this screen. What could not be opened is tried again on coming back.
+    const look = () => (document.hidden ? chat.missed() : chat.view.load === "failed" && void chat.load());
     document.addEventListener("visibilitychange", look);
+    window.addEventListener("online", look);
     return () => {
       document.removeEventListener("visibilitychange", look);
+      window.removeEventListener("online", look);
       chat.show(false);
     };
   }, [chat]);

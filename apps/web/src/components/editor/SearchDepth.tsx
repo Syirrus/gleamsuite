@@ -59,7 +59,7 @@ export function SearchDepthButton({
           disabled={disabled}
           aria-label={`Search depth: ${label}`}
           title={`${label} search: reads ${upTo(pages(depth))} before it answers. Click to change how deep it searches.`}
-          className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-300", SHADE[level - 1])}
+          className={cn("gs-aside inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors duration-300", SHADE[level - 1])}
         >
           <Meter level={level} />
           {page && (

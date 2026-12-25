@@ -6,6 +6,8 @@ import { fileHref, pastChange, type AIContextGauge, type AIHeldReason } from "@g
 import { cn, useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { ACTIVE, FINISHED, NEEDS_YOU, useTasks, type TaskRow } from "@/lib/jobs";
+import { carriesOn, useSwipe } from "@/components/app/gestures";
+import { Slide, type Part } from "@/lib/motion";
 import { ago } from "@/components/assistant/recentSearches";
 import { useJobs } from "./JobsHost";
 import { UndoTask } from "./UndoTask";
@@ -455,6 +457,47 @@ export function TasksPill() {
   return /^\/m(\/|$)/.test(usePathname()) ? null : <Pill />;
 }
 
+/** The list on top of a page. On a phone it comes from below, and can be pulled down again. */
+function TaskCard({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const veil = React.useRef<HTMLButtonElement>(null);
+  const box = React.useRef<HTMLDivElement>(null);
+  const [slide] = React.useState(() => new Slide(0));
+  React.useEffect(() => () => slide.rest(), [slide]);
+  const parts = (): Part[] => [
+    { el: box.current!, pose: (at) => ({ transform: `translateY(${at * 104}%)` }) },
+    { el: veil.current!, pose: (at) => ({ opacity: String(1 - at) }) },
+  ];
+  useSwipe(box, "y", (direction) => {
+    const el = box.current!;
+    if (direction < 0 || el.scrollTop > 0 || window.matchMedia("(min-width: 48rem)").matches) return null;
+    const size = el.offsetHeight;
+    // The way it came in would hold it at its place.
+    el.style.animation = "none";
+    const from = slide.hold(parts());
+    return {
+      move: (by) => slide.move(from + by / size),
+      end: (by, speed) => {
+        const away = carriesOn(by, speed, size);
+        slide.go(parts(), away ? 1 : 0, { speed: (speed * 1000) / size, then: () => (away ? onClose() : slide.rest(0)) });
+      },
+    };
+  });
+  return (
+    <>
+      <button ref={veil} type="button" aria-label="Close the task list" onClick={onClose} className="fixed inset-0 z-40 bg-black/20 md:bg-transparent" />
+      <div
+        ref={box}
+        role="dialog"
+        aria-label="Tasks"
+        className="gs-glass gs-rise gs-pill-card fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto overscroll-contain rounded-t-2xl border border-border bg-surface p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl md:inset-x-auto md:bottom-16 md:right-4 md:w-[22rem] md:rounded-2xl"
+      >
+        <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-border md:hidden" />
+        {children}
+      </div>
+    </>
+  );
+}
+
 function Pill() {
   const {
     rows,
@@ -482,25 +525,17 @@ function Pill() {
   return (
     <div className="gs-tasks-pill no-print" data-needs={needs > 0 || open ? "" : undefined}>
       {open && (
-        <>
-          <button type="button" aria-label="Close the task list" onClick={() => setOpen(false)} className="fixed inset-0 z-40 bg-black/20 md:bg-transparent" />
-          <div
-            role="dialog"
-            aria-label="Tasks"
-            className="gs-glass gs-rise gs-pill-card fixed inset-x-0 bottom-0 z-50 max-h-[75dvh] overflow-y-auto rounded-t-2xl border border-border bg-surface p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl md:inset-x-auto md:bottom-16 md:right-4 md:w-[22rem] md:rounded-2xl"
-          >
-            <div className="mx-auto mb-1 h-1 w-10 rounded-full bg-border md:hidden" />
-            <div className="flex items-center gap-2 px-2.5 py-1.5">
-              <ListChecks size={16} />
-              <h2 className="flex-1 text-sm font-semibold">Tasks</h2>
-              <NotifyToggle />
-              <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-2">
-                <X size={14} />
-              </button>
-            </div>
-            <TaskListBody rows={rows} />
+        <TaskCard onClose={() => setOpen(false)}>
+          <div className="flex items-center gap-2 px-2.5 py-1.5">
+            <ListChecks size={16} />
+            <h2 className="flex-1 text-sm font-semibold">Tasks</h2>
+            <NotifyToggle />
+            <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-2">
+              <X size={14} />
+            </button>
           </div>
-        </>
+          <TaskListBody rows={rows} />
+        </TaskCard>
       )}
       <button
         type="button"

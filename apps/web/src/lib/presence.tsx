@@ -10,6 +10,8 @@ import { lockCover } from "./lock";
  */
 
 const EVERY_MS = 60_000;
+/** One that gets no answer, on a connection that died while the phone slept, does not hold up the next for longer. */
+const SAY_MS = 8_000;
 /** A tap on a notification leads here, whatever is open. The app on the phone goes there itself. */
 export const GO = "gs:go";
 /** This window, by a name of its own: another one may be in front while this one goes out of sight. */
@@ -23,7 +25,7 @@ const later = new Set<string>();
 let line: Promise<unknown> | null = null;
 /** One after another: "away" must not overtake "here". And first of all, the app gets a sign-in of its own to say it with. */
 const say = (what: "use" | "away", body: object) =>
-  (line = (line ?? ownSignIn()).then(() => fetch(`/api/auth/${what}`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ page, ...body }) })).then(
+  (line = (line ?? ownSignIn()).then(() => fetch(`/api/auth/${what}`, { method: "POST", credentials: "same-origin", keepalive: true, signal: AbortSignal.timeout(SAY_MS), headers: { "content-type": "application/json" }, body: JSON.stringify({ page, ...body }) })).then(
     (res) => what === "use" && (res.ok ? lockCover.fine() : res.status >= 500 && lockCover.unsure()),
     () => what === "use" && lockCover.unsure(),
   ));

@@ -698,7 +698,8 @@ describe("a chat in the app", () => {
     await req("PATCH", "/auth/me", { prefs: { effect: "rain" } });
     expect((await req("PATCH", "/auth/me", { prefs: { ramble: true } })).json.user.prefs).toEqual({ effect: "rain", ramble: true });
     expect((await req("PATCH", "/auth/me", { prefs: { voice: "bars" } })).json.user.prefs).toEqual({ effect: "rain", ramble: true, voice: "bars" });
-    for (const prefs of [{ effect: "confetti" }, { voice: "sparks" }]) expect((await req("PATCH", "/auth/me", { prefs })).status).toBe(400);
+    expect((await req("PATCH", "/auth/me", { prefs: { squish: "side" } })).json.user.prefs).toMatchObject({ voice: "bars", squish: "side" });
+    for (const prefs of [{ effect: "confetti" }, { voice: "sparks" }, { squish: "round" }]) expect((await req("PATCH", "/auth/me", { prefs })).status).toBe(400);
   });
 });
 

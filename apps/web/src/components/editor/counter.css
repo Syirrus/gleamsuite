@@ -46,4 +46,22 @@
 .gs-count[data-look="page"] .gs-count-used b { font-size: 1.125rem; }
 .gs-count[data-look="page"] :is(.gs-count-figures, .gs-count-full) { margin-right: 8px; }
 
-@media (prefers-reduced-motion: reduce) { .gs-count-full > i { transition: none; } }
+/* A long chat is compacted: its words are pressed into the bar. See Compacting.tsx. */
+.gs-count-speed, .gs-count-more > * { transition: opacity 0.16s 0.09s; }
+.gs-count[data-squish] :is(.gs-count-speed, .gs-count-more > *) { opacity: 0; transition-delay: 0s; }
+.gs-press { position: absolute; display: flex; flex-direction: column; justify-content: flex-end; width: 54%; min-height: 3lh; color: var(--text); font-weight: 520; white-space: nowrap; pointer-events: none; }
+.gs-press > div { width: fit-content; max-width: 100%; overflow: hidden; opacity: 0; text-overflow: ellipsis; transform-origin: 0 100%; will-change: transform, opacity; }
+.gs-saying { position: absolute; display: flex; align-items: center; color: var(--text); font-weight: 560; opacity: 0; pointer-events: none; transition: opacity 0.1s; }
+.gs-saying > b { font-weight: inherit; transform-origin: 50% 78%; }
+.gs-count[data-squish] .gs-saying { opacity: 1; transition-duration: 0.2s; }
+.gs-count[data-look="app"] .gs-press { top: 15px; left: 20px; font-size: 0.8125rem; line-height: 17px; }
+.gs-count[data-look="app"] .gs-saying { bottom: 6px; left: 20px; height: 44px; font-size: 0.9375rem; }
+.gs-count[data-look="line"] .gs-press { top: calc(50% - 10px); left: 16px; width: 48%; min-height: 0; font-size: 0.875rem; line-height: 18px; }
+.gs-count[data-look="line"] .gs-saying { inset: 0 auto 0 16px; font-size: 0.9375rem; }
+.gs-count[data-look="line"][data-squish="words"] .gs-saying { opacity: 0; }
+.gs-count[data-look="panel"] .gs-press { top: 9px; left: 14px; font-size: 0.6875rem; line-height: 13px; }
+.gs-count[data-look="panel"] .gs-saying { bottom: 8px; left: 14px; height: 32px; font-size: 0.75rem; }
+.gs-count[data-look="page"] .gs-press { top: 12px; left: 20px; font-size: 0.8125rem; line-height: 16px; }
+.gs-count[data-look="page"] .gs-saying { bottom: 10px; left: 20px; height: 36px; font-size: 0.875rem; }
+
+@media (prefers-reduced-motion: reduce) { .gs-press { visibility: hidden; } .gs-count-full > i { transition: none; } }

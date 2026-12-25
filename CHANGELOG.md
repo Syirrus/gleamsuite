@@ -6,6 +6,7 @@ What changed in each version, newest first. The version an install runs is shown
 
 - Moving a chat to the trash in the app no longer shows an error next to "Moved to the trash". The chat was moved all the same.
 - In the app, swipe a chat in the menu, or a topic in Re:Search, to the left to move it to the trash: a short swipe shows a Delete button, a long one does it at once. Undo brings it back, also several at a time. To close the menu, tap or swipe beside the list.
+- When a chat gets too long for the model and is compacted, you see it: a few of its words are squished into the bar in the counter, and the bar and the count shrink. Choose "Pressed flat" or "Squeezed in" in Settings › Appearance; the choice goes along to all your devices. Nothing is removed from the chat itself.
 - The logo turns into its place when a new chat opens in the app.
 - On a phone, tapping the counter brings the message box back more smoothly: the two swap in place while the keyboard pushes them up.
 - The assistant's panel on the web shows only the model's name below the box. Speed and context are in the counter that takes the place of the box while it works.

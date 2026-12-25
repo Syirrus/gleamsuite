@@ -3,7 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
-  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
+  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   type AIAgentMessage, type AIReferenceInfo, type AIReferences, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
@@ -287,7 +287,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   // What the assistant's own part of the request takes, for the live token count.
   let estimate = 0;
   const scale = status?.model ? tokenScales.get(status.model) : undefined;
-  const plan = () => {
+  const plan = (conversation = past) => {
     const parts = {
       contextTokens: status!.contextTokens!,
       module,
@@ -300,7 +300,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       request: compose(),
       ask: own,
       referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
-      turns: past,
+      turns: conversation,
       pictures: images.length,
       photoTokens,
       scale,
@@ -401,6 +401,8 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       show("activity", (a) => [...a, { kind: "note", text: fit.pictures ? `Sent ${fit.pictures} of ${pictures} pictures` : "Left out the pictures", detail: "To fit the model's context" }]);
     }
   }
+  /** Tokens saved by that, the first time. */
+  let shortened = 0;
   if (!from) {
     if (!conversation && keepEarlier) conversation = planUnknown(past, own, !!status?.simple);
     if (conversation) {
@@ -409,6 +411,15 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       looksBack = conversation.left && !!conversation.block && !status?.simple;
       const { recalled } = conversation;
       record.back = recalled.flatMap((n) => turns[n - 1]?.key ?? []);
+      // Only when the conversation outgrew its room with this request: from then on it is shortened for every one.
+      const fitted = (t: Turn[]) => {
+        const p = status?.contextTokens ? plan(t) : null;
+        return p ? !p.fits || !p.conversation.older.length : !planUnknown(t, own, !!status?.simple).older.length;
+      };
+      if (keepEarlier && conversation.older.length && past.length > 1 && fitted(past.slice(0, -1))) {
+        shortened = Math.max(0, past.reduce((n, t) => n + exchangeMessages(t).reduce((m, x) => m + tokensOf(x.content), 0), 0) - conversation.messages.reduce((n, m) => n + tokensOf(m.content), 0) - tokensOf(conversation.block));
+        show("activity", (a) => [...a, { kind: "note", text: "Compacted this conversation", detail: "What was asked stays, and of older answers what fits. The conversation you see stays as it is" }]);
+      }
       if (recalled.length) show("activity", (a) => [...a, { kind: "step", text: "Looked back in this conversation", detail: `At ${recalled.length === 1 ? "the answer to question" : "the answers to questions"} ${listed(recalled.map(String))}` }]);
     }
     const older = conversation?.older.length ?? 0;
@@ -525,6 +536,14 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   // Earlier answers may be shortened to fit, so the last count is not where this run starts.
   let guess = from ? from.context : planned ? Math.round(planned * (scale ?? 1)) : used + Math.round((messages.at(-1)?.content.length ?? 0) / 4);
   if (from) known = guess;
+  /** The person sees it happen, for as long as the model reads what is left. */
+  let compactions = 0;
+  let compactedAt = 0;
+  const compacted = (before: number) => {
+    compactedAt = Date.now();
+    show("compacted", { n: ++compactions, from: Math.round(Math.min(before, status?.contextTokens ?? Infinity)) });
+  };
+  if (host.now("compacted")) show("compacted", null);
   // In the server's pool, a task waits its turn before the first step.
   if (host.gate) {
     show("waiting", true);
@@ -563,6 +582,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   const settleAdded = (words = "") => {
     if (host.now("added").some((a) => !a.when)) show("added", (list) => list.map((a) => (a.when ? a : { ...a, when: "now", reply: words.trim().slice(0, 300) })));
   };
+  if (shortened) compacted(guess + shortened * (scale ?? 1));
   const first = from?.round ?? 0;
   for (let round = first; round < limit; round++) {
     const before = said;
@@ -575,6 +595,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       const over = known + Math.round((fresh / 4) * Math.max(1, scale ?? 1)) - (status.contextTokens - stepReserve(status.contextTokens));
       const freed = over > 0 ? Math.round(shortenResults(messages, earlier.length + 1, Math.ceil(over / (scale ?? 1))) * (scale ?? 1)) : 0;
       if (freed) {
+        compacted(guess);
         guess = Math.max(0, guess - freed);
         show("activity", (a) => [...a, { kind: "note", text: "Made room", detail: "What it read first in this request is shortened, so it can go on" }]);
       }
@@ -604,6 +625,8 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
           onEditing: (name, text) => show("live", (l) => (l ? { ...l, edit: { name, text } } : l)),
           onRate: (r) => show("rate", r),
           onTokens: (n) => {
+            // Who opens the chat in the middle of a long answer has missed it.
+            if (compactedAt && Date.now() - compactedAt > 4_000) show("compacted", ((compactedAt = 0), null));
             known = startAt + n;
             show("liveUsed", known);
           },
@@ -624,6 +647,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       step = await ask();
     }
     await agent.ready?.();
+    if (compactedAt) show("compacted", ((compactedAt = 0), null));
     if (step.usage) {
       known = step.usage.inputTokens + step.usage.outputTokens;
       // How this model counts, for planning the next request. Pictures and attached files cannot be guessed well enough to learn from.

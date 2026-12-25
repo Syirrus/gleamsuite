@@ -14,8 +14,8 @@ const hasKeyboard = () => window.matchMedia("(hover: hover) and (pointer: fine)"
 const DOUBLE_TAP_MS = 450;
 
 /** What the counter shows while it is at work, and whether it ended with something for the person. */
-export const countOf = (run: Pick<RunState, "rate" | "used" | "liveUsed" | "question" | "status"> | null, window: number | null | undefined): Figures & { asks: boolean } => ({
-  rate: run?.rate ?? null, used: run?.liveUsed ?? run?.used ?? 0, window: window ?? null, asks: !!run?.question || run?.status === "review",
+export const countOf = (run: Pick<RunState, "rate" | "used" | "liveUsed" | "compacted" | "question" | "status"> | null, window: number | null | undefined): Figures & { asks: boolean } => ({
+  rate: run?.rate ?? null, used: run?.liveUsed ?? run?.used ?? 0, window: window ?? null, compacted: run?.compacted, asks: !!run?.question || run?.status === "review",
 });
 
 export interface ComposerProps {

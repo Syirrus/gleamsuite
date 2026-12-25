@@ -6,6 +6,10 @@ export type TextEffect = (typeof TEXT_EFFECTS)[number];
 export const VOICE_SHAPES = ["waves", "bars"] as const;
 export type VoiceShape = (typeof VOICE_SHAPES)[number];
 
+/** How a long chat is compacted before the person's eyes: its words pressed flat, or squeezed in from the side. */
+export const SQUISHES = ["flat", "side"] as const;
+export type Squish = (typeof SQUISHES)[number];
+
 /** Scripts whose letters stand on their own. In the others, such as Arabic or Hindi, letters join up and moving one alone would break the word. */
 const SEPARATE =
   /^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Armenian}\p{Script=Georgian}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Common}\p{Script=Inherited}]+$/u;

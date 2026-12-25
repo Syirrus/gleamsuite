@@ -142,6 +142,11 @@ export interface RunView {
   /** Tokens the conversation filled as of the last model turn, and while a step streams. */
   used: number;
   liveUsed: number | null;
+  /**
+   * What the model reads again was just made shorter, and it is reading that now: how many tokens it would have been.
+   * `n` tells one time from another.
+   */
+  compacted: { n: number; from: number } | null;
   rate: number | null;
   /** Waiting for room in the server's context pool. */
   waiting: boolean;
@@ -320,7 +325,7 @@ export interface AgentHost {
   step: (body: StepBody, opts: StepWatch & { signal?: AbortSignal }) => Promise<AgentStep>;
   show: Show;
   /** What is shown right now. */
-  now: <K extends "activity" | "queue" | "added">(key: K) => RunView[K];
+  now: <K extends "activity" | "queue" | "added" | "compacted">(key: K) => RunView[K];
   /** The AI settings as they are now. */
   status: () => Promise<AIPublicConfig | null>;
   /** The files attached right now: one attached later joins with a message sent into the running work. */

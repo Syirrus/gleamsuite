@@ -1,15 +1,16 @@
 "use client";
 import * as React from "react";
-import { TEXT_EFFECTS, VOICE_SHAPES, type TextEffect, type UserPrefs, type VoiceShape } from "@gleamsuite/core";
+import { SQUISHES, TEXT_EFFECTS, VOICE_SHAPES, type Squish, type TextEffect, type UserPrefs, type VoiceShape } from "@gleamsuite/core";
 import { api } from "./api";
 
 /*
- * Choices that belong to the person and follow them to every device: how answers come in, how their voice is drawn, and
- * whether what they say is tidied up. The browser keeps a copy, so the choice is there before the account is known and for visitors without one.
+ * Choices that belong to the person and follow them to every device: how answers come in, how their voice is drawn, how a
+ * long chat is compacted, and whether what they say is tidied up. The browser keeps a copy, so the choice is there before the account is known and for visitors without one.
  */
 
 const EFFECT = "gleamsuite.text-effect";
 const VOICE = "gleamsuite.voice-shape";
+const SQUISH = "gleamsuite.squish";
 const RAMBLE = "gleamsuite.ramble";
 /** Whose choices the copy holds: on a shared computer the next person does not take them over. */
 const WHOSE = "gleamsuite.prefs-of";
@@ -35,13 +36,15 @@ const put = (key: string, value: string | null) => {
 export function keptPrefs(): UserPrefs {
   const effect = get(EFFECT) as TextEffect | null;
   const voice = get(VOICE) as VoiceShape | null;
+  const squish = get(SQUISH) as Squish | null;
   const ramble = get(RAMBLE);
-  return { ...(effect && TEXT_EFFECTS.includes(effect) ? { effect } : {}), ...(voice && VOICE_SHAPES.includes(voice) ? { voice } : {}), ...(ramble ? { ramble: ramble === "on" } : {}) };
+  return { ...(effect && TEXT_EFFECTS.includes(effect) ? { effect } : {}), ...(voice && VOICE_SHAPES.includes(voice) ? { voice } : {}), ...(squish && SQUISHES.includes(squish) ? { squish } : {}), ...(ramble ? { ramble: ramble === "on" } : {}) };
 }
 
 function copy(prefs: UserPrefs) {
   if (prefs.effect !== undefined) put(EFFECT, prefs.effect);
   if (prefs.voice !== undefined) put(VOICE, prefs.voice);
+  if (prefs.squish !== undefined) put(SQUISH, prefs.squish);
   if (prefs.ramble !== undefined) put(RAMBLE, prefs.ramble ? "on" : "off");
   window.dispatchEvent(new Event(EVENT));
 }
@@ -73,7 +76,7 @@ export function AccountPrefs({ id, prefs }: { id: string; prefs: UserPrefs }) {
   React.useEffect(() => {
     signedIn = true;
     const whose = get(WHOSE);
-    if (whose && whose !== id) for (const key of [EFFECT, VOICE, RAMBLE]) put(key, null);
+    if (whose && whose !== id) for (const key of [EFFECT, VOICE, SQUISH, RAMBLE]) put(key, null);
     put(WHOSE, id);
     const here = keptPrefs();
     const only = Object.fromEntries(Object.entries(here).filter(([name]) => prefs[name as keyof UserPrefs] === undefined)) as UserPrefs;

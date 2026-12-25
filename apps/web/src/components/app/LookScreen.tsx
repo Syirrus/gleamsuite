@@ -1,14 +1,15 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { TEXT_EFFECTS, THEME_FONTS, THEME_PRESETS, THEME_SIZES, VOICE_SHAPES, cleanTheme, type TextEffect, type UserTheme } from "@gleamsuite/core";
+import { SQUISHES, TEXT_EFFECTS, THEME_FONTS, THEME_PRESETS, THEME_SIZES, VOICE_SHAPES, cleanTheme, type TextEffect, type UserTheme } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { EFFECTS, SAMPLE } from "@/components/settings/AnswerEffectForm";
+import { SQUISH_NAMES, SquishSample } from "@/components/settings/SquishSample";
 import { SHAPES, VoiceSample } from "@/components/settings/VoiceSample";
 import { api, errorMessage } from "@/lib/api";
 import { useVoice } from "@/lib/dictation";
-import { useLessMotion, useTextEffect, useVoiceShape } from "@/lib/textEffect";
+import { useLessMotion, useSquish, useTextEffect, useVoiceShape } from "@/lib/textEffect";
 import { showTheme, useTheme, type Theme } from "@/lib/theme";
 import { useApp } from "./context";
 import { ScreenBar } from "./parts";
@@ -38,6 +39,8 @@ export function LookScreen() {
   const [effect, setEffect] = useTextEffect();
   const [round, setRound] = React.useState(0);
   const [shape, setShape] = useVoiceShape();
+  const [squish, setSquish] = useSquish();
+  const [again, setAgain] = React.useState(0);
   const { voice } = useVoice();
   const calm = useLessMotion();
   const [dark, setDark] = React.useState(false);
@@ -126,6 +129,18 @@ export function LookScreen() {
           <Sample key={`${effect}-${round}`} effect={effect} />
         </div>
         {calm && <p className="app-hint px-[22px] pt-3">This phone is set to show less motion, so answers simply appear.</p>}
+        <h2 className="app-sec">Compacting</h2>
+        <div className="app-seg" role="radiogroup" aria-label="How a long chat is compacted">
+          {SQUISHES.map((s) => (
+            <button key={s} type="button" role="radio" aria-checked={squish === s} onClick={() => (setSquish(s), setAgain((n) => n + 1))}>
+              {SQUISH_NAMES[s]}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 px-4">
+          <SquishSample round={again} look="app" className="app-box" />
+        </div>
+        <p className="app-hint px-[22px] pt-3">When a chat gets too long for the model, what it reads again is made shorter. The chat you see stays complete.</p>
         {voice && (
           <>
             <h2 className="app-sec">Voice</h2>

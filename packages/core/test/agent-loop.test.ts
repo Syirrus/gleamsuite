@@ -9,7 +9,7 @@ const call = (name: string, args: Record<string, unknown> = {}, id = `${name}-${
 const say = (text: string, ...toolCalls: AIToolCall[]): AgentStep => ({ text, toolCalls, usage: { inputTokens: 1000, outputTokens: 50 } });
 
 const EMPTY: RunView = {
-  output: "", activity: [], notices: [], question: null, nextSteps: [], staged: [], cannot: [], live: null, used: 0, liveUsed: null, rate: null, waiting: false, searching: null,
+  output: "", activity: [], notices: [], question: null, nextSteps: [], staged: [], cannot: [], live: null, used: 0, liveUsed: null, compacted: null, rate: null, waiting: false, searching: null,
   scanning: null, searched: false, found: [], evidence: [], media: [], map: null, still: false, fromScan: false, answeredFrom: [], aboutFile: null, workedFrom: null, shownLinks: "",
   queue: [], added: [],
 };
@@ -223,6 +223,43 @@ describe("the assistant's loop", () => {
       // What was read and searched before is not done again.
       expect(rest.calls.filter((c) => c.path === "/ai/search")).toHaveLength(at < 2 ? 1 : 0);
     }
+  });
+});
+
+describe("a conversation that outgrows its room", () => {
+  const long = (n: number) => Array.from({ length: n }, (_, i) => ({ key: `k${i}`, ask: `What about garden ${i}?`, said: `Garden ${i}. ${"Tulips grow well there. ".repeat(180)}`, proposed: [], outcome: "none" as const }));
+  /** What was shown as compacted while the model read, step by step. */
+  const watched = async (turns: number, config: Partial<AIPublicConfig> = {}) => {
+    const seen: RunView["compacted"][] = [];
+    const s: ReturnType<typeof stage> = stage([() => (seen.push(s.view.compacted), say("Yes."))], { config });
+    await run(s, input("And the roses?", { turns: long(turns) }));
+    return { seen: seen[0], after: s.view.compacted, live: s.asked[0]!.messages.reduce((n, m) => n + m.content.length / 4, 0), notes: s.view.activity.map((a) => a.text) };
+  };
+  it("says so the first time it is made shorter, and not again with every request", async () => {
+    const runs = await Promise.all(Array.from({ length: 16 }, (_, i) => watched(i + 1)));
+    const times = runs.flatMap((r, i) => (r.seen ? [i] : []));
+    expect(times).toHaveLength(1);
+    const it = runs[times[0]!]!;
+    // About as much as all of it, which is more than what was sent.
+    expect(it.seen!.from).toBeGreaterThan(times[0]! * 1_000);
+    expect(it.seen!.from).toBeGreaterThan(it.live);
+    expect(it.after).toBeNull();
+    expect(runs.flatMap((r) => r.notes).filter((n) => n.startsWith("Compacted"))).toHaveLength(1);
+  });
+  it("does so without knowing how much the model holds", async () => {
+    const runs = await Promise.all(Array.from({ length: 14 }, (_, i) => watched(i + 1, { contextTokens: undefined })));
+    expect(runs.filter((r) => r.seen)).toHaveLength(1);
+  });
+  it("says so when it makes room in the middle of a request", async () => {
+    const seen: RunView["compacted"][] = [];
+    const page = { ...RESULT, text: "Tulips and roses. ".repeat(3_000) };
+    const look = (query: string) => () => (seen.push(s.view.compacted), { ...say("", call(SEARCH_WEB_TOOL, { query })), usage: { inputTokens: 13_000 * seen.length, outputTokens: 50 } });
+    const s: ReturnType<typeof stage> = stage([look("tulips"), look("roses"), () => (seen.push(s.view.compacted), say("Both."))], { config: { contextTokens: 32_000 }, api: (path) => (path === "/ai/search" ? { results: [page] } : undefined) });
+    await run(s, input("Tulips and roses?", { page: true, webChoice: false }));
+    expect(seen[0]).toBeNull();
+    expect(seen.some(Boolean)).toBe(true);
+    expect(s.view.compacted).toBeNull();
+    expect(s.view.activity.map((a) => a.text)).toContain("Made room");
   });
 });
 

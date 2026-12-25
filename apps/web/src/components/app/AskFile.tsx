@@ -158,7 +158,7 @@ export function AskFile({ collab, place, undo }: { collab: Collab; place: React.
         draft={{ get: () => drafts.get(fileId) ?? "", set: (t) => void drafts.set(fileId, t) }}
         busy={busy}
         fill={fill}
-        count={{ ...countOf(sending ? null : run, app.status?.contextTokens), line: true }}
+        count={{ ...countOf(sending ? null : run, app.status?.contextTokens), line: true, texts: () => [run?.asked.text] }}
         disabled={!app.online}
         onSend={(text) => void ask(text)}
         onStop={() => id && void attempt(stopRun(id))}

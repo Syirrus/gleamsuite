@@ -312,6 +312,7 @@ The same on the web and on the phone, in every place with a microphone.
 - **The voice is written into the line, and the words rise out of it.** `apps/web/src/lib/voiceInk.ts` draws both on one canvas over the text. Layout is read only when the line has changed, never for a picture alone. On a phone slowed down four times, a picture takes about 2 ms of script, and 7 ms at most; a 120 Hz screen allows 8.3 ms.
 - **The drawing is never part of the text.** Nothing of it is saved, and others in the same document see only the words.
 - **Waves or bars** is a choice in Appearance, kept with the account.
+- **Compacting is shown, not announced.** When a conversation outgrows its room, some of its words are squished into the bar of the counter. It plays while the model reads, the first time a chat is made shorter and when room is made in the middle of a request, not with every request after that. Two effects to choose from, kept with the account.
 - **Boxes do not grow.** They are three lines high, and longer text scrolls inside with a soft upper edge.
 - **While the assistant works, a counter takes the box's place**, with tokens a second and the context used (`components/editor/Counter.tsx`, for the app and the web version). Both have the same height, and Stop is where Send was. A tap brings the box back for another message; left empty, it makes room again. A question or a change to approve brings it back at once. On the web the hidden box keeps the cursor, so typing goes straight on.
 - With reduced motion, words appear at once and the wave stands still.

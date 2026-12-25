@@ -3,6 +3,8 @@ import * as React from "react";
 import { PencilLine } from "lucide-react";
 import { way } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
+import { useSquish } from "@/lib/textEffect";
+import { Compacting, wordsOf } from "./Compacting";
 import { FlipNumber } from "./FlipNumber";
 import { useLinger } from "./VoiceLight";
 import "./counter.css";
@@ -19,6 +21,8 @@ const GONE_MS = 200;
 const LATER_MS = 140;
 /** On a tap that brings up a phone's keyboard both only fade, and are done before the keyboard has moved far. */
 const STILL_MS = 130;
+/** So long after it began to come up, the counter is in its place. */
+const READY_MS = 480;
 /** How far both slide, in pixels. */
 const FAR = 38;
 /** A second tap that belongs to the one that sent does not stop what was just sent. */
@@ -129,6 +133,10 @@ export interface Figures {
   used: number;
   /** What the model can hold, where that is known. */
   window: number | null;
+  /** The chat was just made shorter for the model: how much it was before. */
+  compacted?: { n: number; from: number } | null;
+  /** What was asked and answered in it, from the first on. */
+  texts?: () => (string | undefined)[];
 }
 
 /** The one place for both. `children` is the box to write in, which keeps its height for the counter too. */
@@ -205,8 +213,26 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
     };
   }, [mode, counter.field]);
 
-  const { rate, used, window: holds } = figures;
+  const { rate, window: holds, compacted, texts } = figures;
   const going = rate !== null && rate > 0;
+
+  /* A long chat is compacted: see Compacting.tsx. Until its words are in the bar, the count stays at what it was. */
+  const [kind] = useSquish();
+  const [squish, setSquish] = React.useState<{ n: number; from: number; lines: string[]; wait: number; at: "soon" | "words" | "bar" } | null>(null);
+  const played = React.useRef<{ n: number; from: number } | null>(null);
+  const read = React.useRef(texts);
+  React.useLayoutEffect(() => {
+    read.current = texts;
+  });
+  React.useEffect(() => {
+    if (!compacted) return void (played.current = null);
+    if (!shown || (played.current?.n === compacted.n && played.current.from === compacted.from)) return;
+    played.current = compacted;
+    setSquish({ ...compacted, lines: wordsOf(read.current?.() ?? [], look === "line" ? 1 : 3), wait: Math.max(0, READY_MS - (performance.now() - since.current)), at: "soon" });
+  }, [compacted, shown, look]);
+  if (squish && !shown && !there) setSquish(null);
+  const step = (at: "words" | "bar") => setSquish((s) => s && { ...s, at });
+  const used = squish && squish.at !== "bar" ? squish.from : figures.used;
   return (
     <div
       ref={place} className="gs-place" data-counting={shown || undefined} onInput={counter.typed}
@@ -217,7 +243,8 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
         {children}
       </div>
       {there && (
-        <div ref={card} className={cn("gs-count", className)} data-look={look} role="group" aria-label="The assistant is working" inert={!shown} onMouseDown={(e) => e.preventDefault()} onClick={() => hint && open()} style={hint ? { cursor: "pointer" } : undefined}>
+        <div ref={card} className={cn("gs-count", className)} data-look={look} data-squish={squish && squish.at !== "soon" ? squish.at : undefined} role="group" aria-label="The assistant is working" inert={!shown} onMouseDown={(e) => e.preventDefault()} onClick={() => hint && open()} style={hint ? { cursor: "pointer" } : undefined}>
+          {squish && <Compacting key={`${squish.n} ${squish.from}`} lines={squish.lines} kind={kind} wait={squish.wait} onWords={() => step("words")} onBar={() => step("bar")} onDone={() => setSquish(null)} />}
           <div className="gs-count-figures">
             <span className="gs-count-speed" data-wait={!going || undefined}>
               <FlipNumber value={rate ?? 0} />

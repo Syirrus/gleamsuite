@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
 import { RotateCcw } from "lucide-react";
-import { TEXT_EFFECTS, VOICE_SHAPES, type TextEffect } from "@gleamsuite/core";
+import { SQUISHES, TEXT_EFFECTS, VOICE_SHAPES, type TextEffect } from "@gleamsuite/core";
 import { Button, cn } from "@gleamsuite/ui";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { useVoice } from "@/lib/dictation";
-import { useLessMotion, useTextEffect, useVoiceShape } from "@/lib/textEffect";
+import { useLessMotion, useSquish, useTextEffect, useVoiceShape } from "@/lib/textEffect";
+import { SQUISH_NAMES, SquishSample } from "./SquishSample";
 import { SHAPES, VoiceSample } from "./VoiceSample";
 
 export const EFFECTS: Record<TextEffect, { name: string; about: string }> = {
@@ -65,6 +66,40 @@ export function VoiceShapeForm() {
       <div className="max-w-xl rounded-xl border border-border bg-surface p-4">
         <VoiceSample shape={shape} />
       </div>
+    </section>
+  );
+}
+
+/** What a long chat does when it is made shorter for the model. */
+export function SquishForm() {
+  const [kind, setKind] = useSquish();
+  const [round, setRound] = React.useState(0);
+  const still = useLessMotion();
+  return (
+    <section className="space-y-4 border-t border-border pt-8" aria-labelledby="squish-heading">
+      <div className="space-y-1">
+        <h2 id="squish-heading" className="text-sm font-medium">
+          Compacting
+        </h2>
+        <p className="max-w-xl text-sm text-muted">When a chat gets too long for the model, what it reads again is made shorter. A few words of the chat are squished into the bar to show it. The chat you see stays complete.</p>
+      </div>
+      <div role="radiogroup" aria-labelledby="squish-heading" className="flex max-w-xl flex-wrap gap-2">
+        {SQUISHES.map((s) => (
+          <label key={s} className={choice(s === kind)}>
+            <input type="radio" name="squish" value={s} checked={s === kind} onChange={() => setKind(s)} onClick={() => setRound((n) => n + 1)} className="sr-only" />
+            {SQUISH_NAMES[s]}
+          </label>
+        ))}
+      </div>
+      <div className="max-w-xl space-y-3">
+        <SquishSample round={round} look="page" className="rounded-3xl border border-border bg-surface shadow-sm" />
+        <div className="flex justify-end">
+          <Button variant="ghost" onClick={() => setRound((n) => n + 1)}>
+            <RotateCcw size={14} className="shrink-0" /> Play again
+          </Button>
+        </div>
+      </div>
+      {still && <p className="max-w-xl text-xs text-muted">Not in use on this device: it is set to show less motion, so only the bar and the count change.</p>}
     </section>
   );
 }

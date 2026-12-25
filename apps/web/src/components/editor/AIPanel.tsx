@@ -1315,6 +1315,8 @@ export function AIPanel({
   const [used, setUsed] = React.useState(0);
   /** While a run streams: what it has used so far, estimated from what was sent and what the model has written. */
   const [liveUsed, setLiveUsed] = React.useState<number | null>(null);
+  const [compacted, setCompacted] = React.useState<RunView["compacted"]>(null);
+  const compactedRef = React.useRef(compacted);
   const abort = React.useRef<AbortController | null>(null);
   /** Counts runs, so each run's parts start fresh: folded, unpicked. */
   const [runId, setRunId] = React.useState(0);
@@ -1390,7 +1392,9 @@ export function AIPanel({
   /** The page as the assistant's loop sees it: what it shows becomes state, and what it asks goes to the person. */
   const setters: { [K in keyof RunView]: (next: RunView[K] | ((now: RunView[K]) => RunView[K])) => void } = {
     output: setOutput, activity: setActivity, notices: setNotices, question: setQuestion, nextSteps: setNextSteps, staged: setStaged, cannot: setCannot,
-    live: setLive, used: setUsed, liveUsed: setLiveUsed, rate: setRate, waiting: setWaiting, searching: setSearching, scanning: setScanning, searched: setSearched,
+    live: setLive, used: setUsed, liveUsed: setLiveUsed, rate: setRate,
+    compacted: (next) => setCompacted((compactedRef.current = typeof next === "function" ? next(compactedRef.current) : next)),
+    waiting: setWaiting, searching: setSearching, scanning: setScanning, searched: setSearched,
     found: setFound, evidence: setEvidence, media: setMedia, map: setMap, fromScan: setFromScan, answeredFrom: setAnsweredFrom, aboutFile: setAboutFile,
     workedFrom: setWorkedFrom, shownLinks: setShownLinks,
     still: (next) => {
@@ -1435,7 +1439,7 @@ export function AIPanel({
       api,
       step: runAgentStep,
       show,
-      now: (key) => ({ activity: activityRef.current, queue: queueRef.current, added: addedRef.current })[key] as RunView[typeof key],
+      now: (key) => ({ activity: activityRef.current, queue: queueRef.current, added: addedRef.current, compacted: compactedRef.current })[key] as RunView[typeof key],
       status: freshStatus,
       attached: () => ({ ids: refIdsRef.current, info: refInfoRef.current }),
       enoughScans,
@@ -2255,7 +2259,7 @@ export function AIPanel({
         onContinue={() => setPaused(false)}
       />
       <CounterPlace
-        counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null }} look={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
+        counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null, compacted, texts: () => [...turns.flatMap((t) => [t.ask, t.said]), asked?.text] }} look={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
         className={cn("gs-glass border border-border shadow-sm", page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg")} stop={stopButton}
       >
       <div

@@ -103,6 +103,8 @@ export interface UserPrefs {
   effect?: import("./text-effects").TextEffect;
   /** How their voice is drawn while they speak. */
   voice?: import("./text-effects").VoiceShape;
+  /** How a long chat is compacted before their eyes. */
+  squish?: import("./text-effects").Squish;
   /** What is said is tidied up into a request. */
   ramble?: boolean;
   /** An email about long tasks, when no device of theirs can get notifications. */

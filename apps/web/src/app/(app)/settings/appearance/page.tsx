@@ -1,4 +1,4 @@
-import { AnswerEffectForm, VoiceShapeForm } from "@/components/settings/AnswerEffectForm";
+import { AnswerEffectForm, SquishForm, VoiceShapeForm } from "@/components/settings/AnswerEffectForm";
 import { ThemeForm } from "@/components/settings/ThemeForm";
 import { TypingForm } from "@/components/settings/TypingForm";
 import { WallpaperForm } from "@/components/settings/WallpaperForm";
@@ -11,6 +11,7 @@ export default async function AppearancePage() {
       <ThemeForm initial={user.theme} workspace={branding.theme} locked={branding.themeLocked} />
       <WallpaperForm initial={user.wallpaper} locked={branding.themeLocked} />
       <AnswerEffectForm />
+      <SquishForm />
       <VoiceShapeForm />
       <TypingForm />
     </div>

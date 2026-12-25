@@ -436,7 +436,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           onPlus={() => setSheet("plus")}
           attach={attach}
           fill={fill}
-          count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null } : {}) }}
+          count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null, compacted: null } : {}), texts: () => [...view.turns.flatMap((t) => [t.ask, t.said]), run?.asked.text] }}
           tags={[
             ...(study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []),
             ...(web && canWeb && !study && !view.research ? [{ label: "Web", off: () => (keepWeb(false), setWeb(false)) }] : []),

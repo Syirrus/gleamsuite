@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { TEXT_EFFECTS, VOICE_SHAPES, type TextEffect, type VoiceShape } from "@gleamsuite/core";
+import { SQUISHES, TEXT_EFFECTS, VOICE_SHAPES, type Squish, type TextEffect, type VoiceShape } from "@gleamsuite/core";
 import { choosePrefs, keptPrefs, onPrefs } from "./accountPrefs";
 
 const chosen = (): TextEffect => keptPrefs().effect ?? TEXT_EFFECTS[0];
@@ -16,6 +16,13 @@ const setShape = (voice: VoiceShape) => choosePrefs({ voice });
 /** How the person's voice is drawn while they speak, and a way to change it. */
 export function useVoiceShape(): [VoiceShape, (shape: VoiceShape) => void] {
   return [React.useSyncExternalStore<VoiceShape>(onPrefs, shape, () => VOICE_SHAPES[0]), setShape];
+}
+
+const squish = (): Squish => keptPrefs().squish ?? SQUISHES[0];
+const setSquish = (kind: Squish) => choosePrefs({ squish: kind });
+/** How a long chat is compacted before the person's eyes, and a way to change it. */
+export function useSquish(): [Squish, (kind: Squish) => void] {
+  return [React.useSyncExternalStore<Squish>(onPrefs, squish, () => SQUISHES[0]), setSquish];
 }
 
 const LESS_MOTION = "(prefers-reduced-motion: reduce)";

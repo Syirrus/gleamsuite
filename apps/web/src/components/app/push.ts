@@ -92,7 +92,8 @@ export async function turnOn(user: string, detail?: boolean): Promise<boolean> {
   return true;
 }
 
-const drop = async () => {
+/** On this device only: the server forgets it with the sign-in. */
+export const dropPush = async () => {
   keep(NOTE, null);
   if (!("serviceWorker" in navigator)) return;
   const worker = await navigator.serviceWorker.getRegistration("/m");
@@ -100,7 +101,7 @@ const drop = async () => {
 };
 export async function turnOff(): Promise<void> {
   await api("/push", { method: "DELETE" });
-  await drop().catch(() => {});
+  await dropPush().catch(() => {});
   changed();
 }
 export async function showDetail(user: string, detail: boolean): Promise<void> {
@@ -116,7 +117,7 @@ export async function pushNow(user: string): Promise<PushHere> {
   if (!was || !("PushManager" in window)) return now;
   if (was.user !== user || Notification.permission !== "granted") {
     if (now.here) await api("/push", { method: "DELETE" }).catch(() => {});
-    await drop().catch(() => {});
+    await dropPush().catch(() => {});
     return { ...now, here: null };
   }
   const worker = await navigator.serviceWorker.ready;
@@ -124,7 +125,7 @@ export async function pushNow(user: string): Promise<PushHere> {
   const good = !!address && sameKey(address, now.key);
   // Same sign-in and same address, but the server has none: it was switched off for this device from another one.
   if (!now.here && good && was.device === now.device) {
-    await drop().catch(() => {});
+    await dropPush().catch(() => {});
     return now;
   }
   return { ...now, here: now.here && good && was.device === now.device ? now.here : await signUp(user, now, now.here?.detail ?? was.detail) };

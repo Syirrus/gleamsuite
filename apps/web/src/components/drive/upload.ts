@@ -1,6 +1,7 @@
 "use client";
 import type { FileMeta } from "@gleamsuite/core";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { opened } from "@/lib/lock";
 
 function putChunk(url: string, chunk: Blob, onProgress: (loaded: number) => void, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -14,7 +15,7 @@ function putChunk(url: string, chunk: Blob, onProgress: (loaded: number) => void
       try {
         message = JSON.parse(xhr.responseText).error ?? message;
       } catch {}
-      reject(new Error(message));
+      reject(new ApiError(message, xhr.status));
     };
     xhr.onerror = () => reject(new Error("Network error during upload"));
     xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
@@ -45,6 +46,11 @@ export async function uploadFile(
         await putChunk(`/api/uploads/${uploadId}/chunks/${i}`, chunk, (loaded) => onProgress(file.size ? (done + loaded) / file.size : 1), signal);
         break;
       } catch (err) {
+        if (err instanceof ApiError && err.status === 423) {
+          await opened(signal);
+          attempt = -1;
+          continue;
+        }
         if (signal.aborted || attempt >= 2) throw err;
         await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
       }

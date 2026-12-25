@@ -4,6 +4,7 @@ import { encode } from "uqr";
 import { useToast } from "@gleamsuite/ui";
 import { phoneOf } from "@/components/app/install";
 import { api, errorMessage } from "@/lib/api";
+import { PhoneCode } from "./PhoneCode";
 
 const never = () => () => {};
 const LINK = "font-medium text-accent hover:underline";
@@ -52,7 +53,7 @@ export function PhoneForm({ on: initial, isAdmin, name }: { on: boolean; isAdmin
           <input type="checkbox" className="mt-1" checked={on} disabled={busy} onChange={(e) => void change(e.target.checked)} />
           <span>
             <span className="font-medium">Phone app (preview)</span>
-            <span className="block text-muted">For everyone here. It is new: notifications, Face ID and editing on the phone come later. Switched off, chats are kept and come back with it.</span>
+            <span className="block text-muted">For everyone here. It is new: editing on the phone comes later. Switched off, chats are kept and come back with it.</span>
           </span>
         </label>
       )}
@@ -74,16 +75,18 @@ export function PhoneForm({ on: initial, isAdmin, name }: { on: boolean; isAdmin
                 </p>
               ) : null}
               {origin && !here && (
-                <div className="flex flex-wrap items-center gap-6">
-                  <Code text={`${origin}/m`} />
-                  <ol className="min-w-56 flex-1 list-decimal space-y-2 pl-5 text-sm">
-                    <li>Point the phone’s camera at the code. The phone must reach this address, over the same network or Tailscale for example.</li>
-                    <li>Sign in.</li>
-                    <li>
-                      <span className="font-medium">iPhone:</span> in Safari tap Share, then Add to Home Screen. <span className="font-medium">Android:</span> choose Settings › Add to this phone in the app.
-                    </li>
-                  </ol>
-                </div>
+                <PhoneCode origin={origin} draw={(text) => <Code text={text} />}>
+                  <div className="flex flex-wrap items-center gap-6">
+                    <Code text={`${origin}/m`} />
+                    <ol className="min-w-56 flex-1 list-decimal space-y-2 pl-5 text-sm">
+                      <li>Point the phone’s camera at the code. The phone must reach this address, over the same network or Tailscale for example.</li>
+                      <li>Sign in.</li>
+                      <li>
+                        <span className="font-medium">iPhone:</span> in Safari tap Share, then Add to Home Screen. <span className="font-medium">Android:</span> choose Settings › Add to this phone in the app.
+                      </li>
+                    </ol>
+                  </div>
+                </PhoneCode>
               )}
             </>
           )}

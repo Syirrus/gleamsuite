@@ -1,7 +1,8 @@
 import "server-only";
-import { cookies } from "next/headers";
+import { cache } from "react";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { DEFAULT_BRANDING, type Branding, type User } from "@gleamsuite/core";
+import { DEFAULT_BRANDING, type Branding, type User, type UserTheme } from "@gleamsuite/core";
 
 const API = process.env.API_INTERNAL_URL ?? "http://localhost:4000";
 
@@ -20,15 +21,37 @@ export async function serverApi<T>(path: string, init?: { revalidate?: number })
   }
 }
 
-export async function getUser(): Promise<User | null> {
-  const res = await serverApi<{ user: User }>("/auth/me");
-  return res?.user ?? null;
+export interface Me {
+  user: User | null;
+  /** This device is locked: who it belongs to stays with the server, except for the look of their app. */
+  locked: boolean;
+  theme: UserTheme | null;
+  /** Seconds away after which it locks; null when it does not. */
+  lock: number | null;
 }
 
-export async function requireUser(next = "/drive"): Promise<User> {
-  const user = await getUser();
-  if (!user) redirect(`/login?next=${encodeURIComponent(next)}`);
-  return user;
+/** Who is asking. Looked up once for each page. */
+export const getMe = cache(async (): Promise<Me> => {
+  try {
+    const res = await fetch(`${API}/api/auth/me`, { headers: { cookie: (await cookies()).toString() }, cache: "no-store" });
+    const said = (await res.json()) as { user?: User; lock?: number | null; theme?: UserTheme | null };
+    if (res.status === 423) return { user: null, locked: true, theme: said.theme ?? null, lock: null };
+    if (res.ok && said.user) return { user: said.user, locked: false, theme: said.user.theme, lock: said.lock ?? null };
+  } catch {
+    /* no server to ask */
+  }
+  return { user: null, locked: false, theme: null, lock: null };
+});
+
+export const getUser = async (): Promise<User | null> => (await getMe()).user;
+
+/** The person, or on to signing in or unlocking, and from there back to this page. */
+export async function requireUser(otherwise = "/drive"): Promise<User> {
+  const { user, locked } = await getMe();
+  if (user) return user;
+  const next = (await headers()).get("x-path") ?? otherwise;
+  if (locked) redirect(`/unlock?next=${encodeURIComponent(next)}`);
+  redirect(`/login?next=${encodeURIComponent(next)}`);
 }
 
 export async function getBranding(): Promise<Branding> {

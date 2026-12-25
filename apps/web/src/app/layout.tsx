@@ -3,11 +3,12 @@ import { headers } from "next/headers";
 import { ToastProvider } from "@gleamsuite/ui";
 import { themeScript } from "@/lib/theme-script";
 import { themeCss, wallpaperAccentCss } from "@gleamsuite/core";
-import { getBranding, getUser } from "@/lib/server";
+import { getBranding, getMe } from "@/lib/server";
 import { AssistantHost } from "@/components/assistant/AssistantHost";
 import { FileCover } from "@/components/editor/FileCover";
 import { BarColour } from "@/lib/barColour";
 import { AccountPrefs } from "@/lib/accountPrefs";
+import { LockHost } from "@/lib/lock";
 import { Presence } from "@/lib/presence";
 import { SmoothFields } from "@/lib/fieldCaret";
 import { JobsHost } from "@/components/jobs/JobsHost";
@@ -39,8 +40,8 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // The signed-in user's own colours, font and size; empty for the default look and for visitors.
   // Without those, or when an admin has fixed the look for everyone, the workspace's look applies.
-  const [user, branding, asked] = await Promise.all([getUser(), getBranding(), headers()]);
-  const css = themeCss(branding.themeLocked ? branding.theme : (user?.theme ?? branding.theme));
+  const [{ user, theme, locked, lock }, branding, asked] = await Promise.all([getMe(), getBranding(), headers()]);
+  const css = themeCss(branding.themeLocked ? branding.theme : (theme ?? branding.theme));
   // The wallpaper's colour as the accent, when the person chose that and the look is theirs to change.
   const wallAccent = branding.themeLocked ? "" : wallpaperAccentCss(user?.wallpaper);
   return (
@@ -54,6 +55,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <SmoothFields />
         <BarColour />
         <FileCover />
+        <LockHost locked={locked} seconds={lock} branding={branding} />
         {user && <Presence key={`here ${user.id}`} />}
         {user && <AccountPrefs key={user.id} id={user.id} prefs={user.prefs ?? {}} />}
         <ToastProvider>

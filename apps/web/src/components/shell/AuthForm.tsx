@@ -2,12 +2,14 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Field, Input } from "@gleamsuite/ui";
+import { isInstalled } from "@/components/app/install";
 import { api, errorMessage } from "@/lib/api";
+import { OtherWays } from "./OtherWays";
 
 /** Only same-site paths are allowed as a post-login destination. */
 const safeNext = (next: string | undefined) => (next && /^\/[A-Za-z0-9_-][^\\\s]*$/.test(next) ? next : "/drive");
 
-export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean; setupCode?: boolean }) {
+export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode, passkeys }: { mode: "login" | "register"; next?: string; signupOpen: boolean; firstUser: boolean; mail?: boolean; setupCode?: boolean; /** The address that passkeys belong to. */ passkeys?: string }) {
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const target = safeNext(next);
@@ -19,7 +21,7 @@ export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }:
     setBusy(true);
     setError(null);
     try {
-      await api(`/auth/${mode}`, { body: Object.fromEntries(form) });
+      await api(`/auth/${mode}`, { body: { ...Object.fromEntries(form), ...(mode === "login" ? { app: isInstalled() } : {}) } });
       window.location.href = target;
     } catch (err) {
       setError(errorMessage(err));
@@ -52,7 +54,7 @@ export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }:
         </Field>
       )}
       <Field label="Email">
-        <Input name="email" type="email" required autoComplete="email" />
+        <Input name="email" type="email" required autoComplete={mode === "login" ? "username webauthn" : "email"} />
       </Field>
       <Field label="Password" hint={mode === "register" ? "At least 8 characters." : undefined}>
         <Input name="password" type="password" required minLength={mode === "register" ? 8 : 1} autoComplete={mode === "login" ? "current-password" : "new-password"} />
@@ -70,6 +72,7 @@ export function AuthForm({ mode, next, signupOpen, firstUser, mail, setupCode }:
       <Button type="submit" variant="primary" disabled={busy} className="w-full">
         {mode === "login" ? "Sign in" : "Create account"}
       </Button>
+      {mode === "login" && <OtherWays origin={passkeys} onIn={() => (window.location.href = target)} />}
       {mode === "login" && mail && (
         <p className="text-center text-sm">
           <Link href="/forgot" className="font-medium text-accent hover:underline">

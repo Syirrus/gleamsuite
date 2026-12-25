@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { redirect } from "next/navigation";
 import { PhoneApp } from "@/components/app/PhoneApp";
-import { getBranding, requireUser } from "@/lib/server";
+import { getBranding, getMe, requireUser } from "@/lib/server";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { workspaceName } = await getBranding();
@@ -18,6 +18,8 @@ export const viewport: Viewport = {
 
 /** The app lives in the layout, so it stays as it is while its address changes. */
 export default async function PhoneLayout({ children }: { children: React.ReactNode }) {
+  // Locked, the page comes empty and keeps its address: the lock lies over it, and what is there follows when it is open.
+  if ((await getMe()).locked) return null;
   const [user, branding] = await Promise.all([requireUser("/m"), getBranding()]);
   if (!branding.app) redirect("/drive");
   return (

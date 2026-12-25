@@ -9,10 +9,12 @@ import { appIsBack, openedFile, setInApp, type Covered } from "@/lib/inApp";
 import { chatOf, freshChat, keepOpen, startFresh, useAssistant } from "./chat";
 import { ChatScreen } from "./ChatScreen";
 import { AppContext, type App } from "./context";
+import { DevicesScreen } from "./DevicesScreen";
 import { DriveScreen, warmDrive } from "./DriveScreen";
 import { FileScreen } from "./FileScreen";
 import { carriesOn, EdgeStrip, useSwipe } from "./gestures";
 import { InstallScreen } from "./InstallScreen";
+import { LockScreen } from "./LockScreen";
 import { LookScreen } from "./LookScreen";
 import { names, places, warm } from "./kept";
 import { Slide, comeFrom, still, type Part } from "@/lib/motion";
@@ -48,6 +50,10 @@ const Screen = React.memo(function Screen({ path }: { path: string }) {
       return <InstallScreen />;
     case "notify":
       return <NotifyScreen />;
+    case "lock":
+      return <LockScreen />;
+    case "devices":
+      return <DevicesScreen />;
     default:
       return null;
   }

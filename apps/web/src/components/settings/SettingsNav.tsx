@@ -7,6 +7,7 @@ export function SettingsNav({ isAdmin, app }: { isAdmin: boolean; /** The phone 
   const pathname = usePathname();
   const tabs = [
     { href: "/settings", label: "Profile" },
+    { href: "/settings/sign-in", label: "Signing in" },
     { href: "/settings/appearance", label: "Appearance" },
     ...(app || isAdmin ? [{ href: "/settings/phone", label: "Phone app" }] : []),
     { href: "/settings/branding", label: "Branding" },

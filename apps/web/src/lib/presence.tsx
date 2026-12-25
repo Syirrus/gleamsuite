@@ -2,6 +2,7 @@
 import * as React from "react";
 import { ownSignIn } from "@/components/app/install";
 import { api } from "./api";
+import { lockCover } from "./lock";
 
 /*
  * Tells the server whether GleamSuite is in front here. While it is, this device needs no notification about what is on
@@ -17,7 +18,10 @@ const page = typeof crypto === "undefined" ? "" : Array.from(crypto.getRandomVal
 let line: Promise<unknown> | null = null;
 /** One after another: "away" must not overtake "here". And first of all, the app gets a sign-in of its own to say it with. */
 const say = (what: "use" | "away", body: object) =>
-  (line = (line ?? ownSignIn()).then(() => fetch(`/api/auth/${what}`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ page, ...body }) })).catch(() => {}));
+  (line = (line ?? ownSignIn()).then(() => fetch(`/api/auth/${what}`, { method: "POST", credentials: "same-origin", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ page, ...body }) })).then(
+    (res) => what === "use" && (res.ok ? lockCover.fine() : res.status >= 500 && lockCover.unsure()),
+    () => what === "use" && lockCover.unsure(),
+  ));
 
 export function Presence() {
   React.useEffect(() => {
@@ -30,7 +34,11 @@ export function Presence() {
     };
     const look = () => {
       clearInterval(timer);
-      if (document.hidden) return void say("away", {});
+      if (document.hidden) {
+        lockCover.left();
+        return void say("away", {});
+      }
+      lockCover.back();
       // Coming back is a use of its own.
       touched = true;
       here();

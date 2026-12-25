@@ -12,7 +12,10 @@ export const HOME = "/m";
 export const chatPath = (id: string | null) => (id ? `${HOME}/c/${id}` : HOME);
 export const folderPath = (id: string | null) => (id ? `${HOME}/drive/${id}` : `${HOME}/drive`);
 
-export type Screen = { at: "chat"; id: string | null } | { at: "research" } | { at: "drive"; folder: string | null } | { at: "file"; id: string } | { at: "settings" } | { at: "look" } | { at: "install" } | { at: "notify" };
+export type Screen = { at: "chat"; id: string | null } | { at: "research" } | { at: "drive"; folder: string | null } | { at: "file"; id: string } | { at: "settings" } | { at: "look" } | { at: "install" } | { at: "notify" } | { at: "lock" } | { at: "devices" };
+
+/** The screens behind the settings, by their address. */
+const SETTINGS: Record<string, Screen> = { appearance: { at: "look" }, notifications: { at: "notify" }, lock: { at: "lock" }, devices: { at: "devices" }, install: { at: "install" } };
 
 export function screenOf(path: string): Screen {
   const [, , first, id] = path.split("/");
@@ -26,7 +29,7 @@ export function screenOf(path: string): Screen {
     case "file":
       return id ? { at: "file", id } : { at: "drive", folder: null };
     case "settings":
-      return id === "appearance" ? { at: "look" } : id === "install" ? { at: "install" } : id === "notifications" ? { at: "notify" } : { at: "settings" };
+      return SETTINGS[id ?? ""] ?? { at: "settings" };
     default:
       return { at: "chat", id: null };
   }
@@ -36,7 +39,7 @@ export function screenOf(path: string): Screen {
 export function stackFor(path: string): string[] {
   const { at, ...rest } = screenOf(path);
   if (at === "chat") return [path];
-  if (at === "look" || at === "install" || at === "notify") return [HOME, `${HOME}/settings`, path];
+  if (Object.values(SETTINGS).some((s) => s.at === at)) return [HOME, `${HOME}/settings`, path];
   if (at === "file" || ("folder" in rest && rest.folder)) return [HOME, folderPath(null), path];
   return [HOME, path];
 }

@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
-import { BellRing, ChevronRight, Globe, LogOut, Palette, Server, Smartphone } from "lucide-react";
+import { BellRing, ChevronRight, Fingerprint, Globe, LogOut, MonitorSmartphone, Palette, ScanFace, Server, Smartphone, type LucideIcon } from "lucide-react";
+import { useWay } from "@/lib/passkeys";
 import { signOutHere } from "@/lib/signOut";
 import { useApp } from "./context";
 import { useInstalled } from "./install";
@@ -15,42 +16,38 @@ const host = (url: string) => {
   }
 };
 
+const MORE = <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />;
+
+function Row({ to, icon: Icon, label, about }: { to: string; icon: LucideIcon; label: string; about: string }) {
+  return (
+    <button type="button" className="app-row" onClick={() => nav.open(`${HOME}/settings/${to}`)}>
+      <Icon size={23} strokeWidth={1.75} className="shrink-0" />
+      <span>
+        {label}
+        <small>{about}</small>
+      </span>
+      {MORE}
+    </button>
+  );
+}
+
 export function SettingsScreen() {
   const { user, status, branding } = useApp();
   const installed = useInstalled();
-  const more = <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />;
+  const way = useWay();
   return (
     <>
       <ScreenBar big="Settings" />
       <div className="app-scroll pb-10">
         <h1 className="app-big">Settings</h1>
         <div className="app-group">
-          <button type="button" className="app-row" onClick={() => nav.open(`${HOME}/settings/appearance`)}>
-            <Palette size={23} strokeWidth={1.75} className="shrink-0" />
-            <span>
-              Appearance
-              <small>Colours, font, text size and text effect</small>
-            </span>
-            {more}
-          </button>
-          <button type="button" className="app-row" onClick={() => nav.open(`${HOME}/settings/notifications`)}>
-            <BellRing size={23} strokeWidth={1.75} className="shrink-0" />
-            <span>
-              Notifications
-              <small>When an answer is ready, and what they show</small>
-            </span>
-            {more}
-          </button>
-          {!installed && (
-            <button type="button" className="app-row" onClick={() => nav.open(`${HOME}/settings/install`)}>
-              <Smartphone size={23} strokeWidth={1.75} className="shrink-0" />
-              <span>
-                Add to this phone
-                <small>Opens like any other app</small>
-              </span>
-              {more}
-            </button>
-          )}
+          <Row to="appearance" icon={Palette} label="Appearance" about="Colours, font, text size and text effect" />
+          <Row to="notifications" icon={BellRing} label="Notifications" about="When an answer is ready, and what they show" />
+        </div>
+        <div className="app-group">
+          <Row to="lock" icon={way.by === "face" ? ScanFace : Fingerprint} label={way.name === "a passkey" ? "Lock" : `${way.name.replace(/^your f/, "F")} and lock`} about="Keeps others out when they have your phone" />
+          <Row to="devices" icon={MonitorSmartphone} label="Devices" about="Where you are signed in" />
+          {!installed && <Row to="install" icon={Smartphone} label="Add to this phone" about="Opens like any other app" />}
         </div>
         {status?.configured && (
           <div className="app-group">
@@ -73,7 +70,7 @@ export function SettingsScreen() {
               Web version
               <small>Everything else, such as your profile and the trash</small>
             </span>
-            {more}
+            {MORE}
           </a>
           <button type="button" className="app-row" onClick={() => void signOutHere(user.id, HOME)}>
             <LogOut size={23} strokeWidth={1.75} className="shrink-0" />

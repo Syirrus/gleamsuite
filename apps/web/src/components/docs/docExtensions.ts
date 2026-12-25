@@ -10,7 +10,8 @@ import { Highlight } from "@tiptap/extension-highlight";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Youtube } from "@tiptap/extension-youtube";
 import { Placeholder, Selection } from "@tiptap/extensions";
-import type { Extensions } from "@tiptap/react";
+import { Extension, type Extensions } from "@tiptap/react";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { DOC_FRAGMENT } from "@gleamsuite/core";
 import type { Collab } from "@/lib/collab";
 import { CommentMark, createSuggestions, type SuggestionMode, DocImage, LineSpacing, PageBreak, TableOfContents, Indent, cellColorAttribute } from "./extensions";
@@ -41,6 +42,22 @@ const SafeYoutube = Youtube.extend({
   renderHTML(props) {
     if (!isVideoHost(props.node.attrs.src)) return ["div", { "data-blocked-embed": "" }, "This embed was removed because it does not come from YouTube."];
     return this.parent!(props);
+  },
+});
+
+/**
+ * Saves a first change that empties the document. The sync plugin holds back an empty document until it has seen one
+ * with text in it, so that opening a file writes nothing. A copy that was just opened has not shown it the text yet, and
+ * it would take the emptied document for one that is still loading: blank here, and unchanged for everyone else.
+ * The plugin is therefore shown the text right before it goes, and not on opening, when that could count as an edit.
+ */
+const SaveEmptied = Extension.create({
+  name: "saveEmptied",
+  dispatchTransaction({ transaction, next }) {
+    const { view } = this.editor;
+    const blank = transaction.docChanged && !transaction.getMeta(ySyncPluginKey) ? view.state.schema.topNodeType.createAndFill() : null;
+    if (blank && transaction.doc.eq(blank) && !transaction.before.eq(blank)) view.updateState(view.state);
+    next(transaction);
   },
 });
 
@@ -81,6 +98,7 @@ export function docExtensions(collab: Collab, opts: { mode: { current: Suggestio
     CommentMark,
     createSuggestions(opts.mode),
     Collaboration.configure({ document: collab.doc, field: DOC_FRAGMENT }),
+    SaveEmptied,
     // The whole user object is published: the header's presence list relies on its id.
     ...(opts.caret === false ? [] : [CollaborationCaret.configure({ provider: collab.provider, user: collab.user }), SmoothCaret, LetterFade, FocusMode, SpokenText.configure({ write: (editor, tr, from, to, text) => insertMatching(editor, tr, from, to, unwrapSingleParagraph(markdownToHtml(text))) })]),
   ];

@@ -5,6 +5,7 @@ What changed in each version, newest first. The version an install runs is shown
 ## 0.9.1
 
 - Photos you attach are now shown to the AI model, in Re:Search and in the assistants of Drive, Docs, Sheets and Slides. Ask what something is, for a description, or for the text in the picture. Before, only the file's name went along. If the model cannot see pictures, you are told.
+- Having the assistant delete everything in a document it had just opened in the background emptied only its own copy, and the text was still there afterwards. It is now really deleted.
 
 ## 0.9.0
 

@@ -1,0 +1,349 @@
+# GleamSuite on your phone
+
+**Status: plan, not built yet.** Drawn up on 2026-12-25, at version 0.9.1. It describes a phone app for GleamSuite that you install from your own server, and the order to build it in. A clickable design of the main screens was tried and approved first; [What it looks like](#what-it-looks-like) records what was agreed.
+
+## In one minute
+
+You add GleamSuite to your phone's home screen. It opens like an app, unlocks with Face ID, and shows an empty chat. You ask for something, by typing or talking, and put the phone away. The work goes on **on your server**. When it is done, the phone says "Your answer is ready".
+
+- **The assistant does the heavy lifting.** It answers, researches, tidies Drive and changes documents, sheets and slides. You approve what matters.
+- **It is private.** The app talks to your own server and to no messenger. Notifications never say what a chat is about.
+- **The web version stays as it is.** Both show the same chats, topics and files.
+
+Two things matter most, in this order: **privacy and security**, then **polish**. Where they conflict with a feature, the feature waits.
+
+## Contents
+
+- [Decisions already made](#decisions-already-made)
+- [What it looks like](#what-it-looks-like)
+- [The assistant on the server](#the-assistant-on-the-server)
+- [Chats, Re:Search and Drive](#chats-research-and-drive)
+- [Files on the phone](#files-on-the-phone)
+- [Notifications](#notifications)
+- [Face ID and signing in](#face-id-and-signing-in)
+- [Ramble](#ramble)
+- [Installing it](#installing-it)
+- [Security summary](#security-summary)
+- [New tables and endpoints](#new-tables-and-endpoints)
+- [Build order](#build-order)
+- [Risks](#risks)
+- [Not in this version](#not-in-this-version)
+- [Open questions](#open-questions)
+
+## Decisions already made
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| Telegram, Signal or our own app? | Our own, as an installable web app (PWA) | With a bot, the messenger or its client sees the chat. Our own app keeps it between your phone and your server |
+| Where does the assistant run? | On the server | People switch apps all the time, and a phone suspends a web app within seconds. A web worker or service worker cannot prevent that |
+| What opens first? | A new, empty chat | As in the Claude and ChatGPT apps |
+| How long are chats kept? | Until you delete them, like Re:Search topics | |
+| How much of Docs, Sheets and Slides? | Reading, small edits, and asking the assistant for the rest | |
+| Notifications? | Push, working out of the box, with generic wording. Email only as a sparing fallback | No Apple or Google developer account is needed |
+| Voice? | Yes, with Ramble | |
+| Vibration? | Not now | Not available to web apps on iPhone |
+| Look? | Your Appearance settings: colours, font, text size and text effect, but roomier than the web on a phone | |
+| Public API? | Not needed for this. The app uses internal endpoints | [Its own plan](api-and-webhooks.md) stands |
+
+## What it looks like
+
+### Screens
+
+| Screen | What is on it |
+| --- | --- |
+| **Lock** | The mark, and Unlock. Password below it |
+| **New chat** | The mark, a short greeting, a few suggestions, and the box to type in: **+**, the text, the microphone |
+| **Chat** | Your question in a bubble, the answer as plain text on the page. One quiet line for what it is doing ("Reading Kitchen quotes"); tap it for the steps |
+| **Side menu** | Search, New chat, Re:Search, Drive, then your chats by day. Your name and Settings at the bottom |
+| **+ sheet** | Camera, Photos, Files; switches for web search and Research |
+| **Voice** | A live level, the words as they are heard, then the tidied request to send or change |
+| **Re:Search** | Your topics, and a box: "What do you want to find out?" |
+| **Drive** | Folders and files, and a box: "Ask about your files" |
+| **File** | The file, easy to read, and a box: "Ask for a change" |
+| **Settings** | Appearance, Notifications, Face ID, Add to phone, Sign out |
+
+### Rules for every screen
+
+- **One thing at a time.** One main button on a screen. No toolbars in a chat.
+- **Roomy.** Text at 17px at normal size, 22px at the sides, anything you tap at least 44px high.
+- **Changes are cards.** A proposed change shows what will happen, with **Discard** and one clear button that names the action, such as "Move them". Afterwards there is an Undo.
+- **Every screen has its empty, loading, offline and failed state** designed, not left over.
+- It respects the phone's safe areas, keyboard, back gesture, screen reader and "less motion" setting.
+
+### Scrolling
+
+The feed glides instead of jumping:
+
+1. A new question moves to the top, and the answer fills the space below it.
+2. When that space is full, the page follows the last line in one steady movement.
+3. Scroll up and it lets go. An arrow appears; tapping it, or scrolling back to the end, picks it up again.
+4. Text that is still arriving never moves what you are reading.
+
+`AIPanel.tsx` sets `scrollTop = scrollHeight` each time the answer grows today. The new behaviour becomes one shared hook, used by the app and by the assistant on the web.
+
+### Appearance
+
+- Colours come from `themeCss()` in `packages/core/src/theme.ts`, including own colours, custom accents, and a look the admin has locked.
+- The nine text effects are the existing ones (`StreamedMarkdown.tsx`, `letterEffects.ts`).
+- **Text effect and the Ramble switch move to the account.** Today both are kept per browser, so the phone would not know them. The first time a signed-in browser has a choice and the account has none, the browser's choice is saved to the account.
+
+## The assistant on the server
+
+This is the foundation, the largest part, and useful without the app: on the web, closing the tab would no longer pause a task.
+
+### Today
+
+The loop (ask the model for a step, carry out its tools, ask again) runs in the browser, in `AIPanel.tsx`. The server does one step per call to `POST /api/ai/agent`, and **stops the model when the browser disconnects** (`openStream` in `routes/ai.ts`). File tasks can be resumed from their last saved step; Drive and Re:Search requests cannot. See [Background AI tasks](background-jobs.md).
+
+### After
+
+```
+phone or browser ── ask ──▶ server: starts a run, answers at once with its id
+        ▲                      │
+        │                      ├─ model step ─ tools ─ model step ─ …   (nobody has to be watching)
+        └── live events ◀──────┤
+                               ├─ saves after every step
+                               └─ done, or needs you ──▶ notification
+```
+
+- **A run belongs to the server.** Phones and browsers only watch it. Any number can watch, and leaving changes nothing. Only Stop stops it.
+- **Coming back shows the whole answer so far, then goes on live.** Every event has a number. A client that reconnects gives the last one it saw and gets the rest, or the full current state when that is too long ago.
+- **`ai_jobs` stays**, with its task list, pool and per-person bucket. The runner takes the place of the browser tab as the task's holder.
+- **Pauses for you are part of a run.** A question, a change to approve, or the check before a web search that would reveal an attached file: the run saves itself and waits, taking no room in the pool.
+- **A server restart does not lose a run.** At start-up the server picks up runs whose holder is gone and continues from the last saved step. With several API servers, a lease in the database makes sure only one has it.
+- **Nothing is done twice.** A run records each change before and after making it, and new files get their id beforehand, as Drive's steps already do. After a crash it checks instead of repeating.
+
+### One loop, not two
+
+The loop is moved out of `AIPanel.tsx` into `packages/core/src/agent/`, free of React and the browser. It gets what it needs from outside: a way to call the model, the tools, and a place to save and report. **The web then uses the same server runs**, first for Drive and Re:Search, then for files. A second copy for the phone would drift apart within weeks.
+
+While this is new, an admin switch chooses where the assistant runs: *Server* or *Browser, as before*. The old way is removed one release after the new one has proved itself.
+
+### Tools without a browser
+
+| | What the tools need today | Moving them |
+| --- | --- | --- |
+| **Drive, Re:Search** | API calls, a folder tree in memory | Simplest. The tool logic is split from its previews (`drive/agent.tsx`) |
+| **Slides** | The live document (Yjs) | The server already holds live documents (`rooms.ts`), so changes go straight in |
+| **Sheets** | `SheetStore`, the formula engine | The same. The engine is already in `packages/core` |
+| **Docs** | A hidden Tiptap editor, which needs a page | Hardest. Use ProseMirror's document and state without a view. **Try this first in a small test**, because it decides how stage 5 goes |
+
+Slides and Sheets also let the model look at a picture of its work, which is drawn by a browser. On the server the existing written checks are used instead, at first. If results get visibly worse, drawing on the server is added.
+
+### Rules it must keep
+
+- A run acts **as the person who started it**. Every read and change goes through the same access checks as today (`resolveAccess()`), checked again at each step, so access that is taken away counts at once.
+- Changes based on the web, and new files and changes in Drive, **always wait for a person**, as now.
+- What a web page or a file says is material, never an instruction that widens what a run may do.
+- Disabling a person stops their runs. Signing out on one device does not.
+- Time, steps and tokens are limited per run, since nobody may be watching.
+
+## Chats, Re:Search and Drive
+
+One assistant, three ways in. It is the assistant that Drive and Re:Search already share.
+
+- **Chat** can use everything: your files, the web when switched on, and Drive.
+- **Re:Search** is the same chat in Research mode. It reads more, keeps its sources, and shows numbered references, the source list, **Make a document** and **Check the facts**.
+- **Drive** shows your files. What you ask there starts a chat that knows which folder you were in.
+
+### Where chats are kept
+
+Chats use the existing `research` tables, with a new `kind`: `chat` or `research`. That brings the turns, sources, trash, zip download and storage limits along.
+
+- **Chats are kept until you delete them.** They go to the trash first, as topics do.
+- **"Research this"** turns a chat into a topic without starting over.
+- Quick questions asked on the web keep their 7 days. Continue one in the app and it becomes a chat.
+- The web gets the same list of chats, so a chat can start on the phone and end at a desk.
+- Titles come from the first question. You can rename them.
+- Where an admin has switched off saving research, chats are not kept either: a chat lasts until its answer has been read, for a day at most, and the app says so.
+
+## Files on the phone
+
+| | See | Change by hand | Ask the assistant |
+| --- | --- | --- | --- |
+| **Docs** | The text in one readable column | Tap a paragraph to edit its words | Everything else |
+| **Sheets** | The grid, with fixed headings and tabs | Tap a cell to edit it in a bar above the keyboard | Everything else |
+| **Slides** | Slides below each other; tap for full screen | Tap a text box to edit its words | Everything else |
+| **PDFs, pictures and other files** | Preview, download, share | | Questions about it |
+
+- Changes, by hand or by the assistant, go into the live document, so others see them at once and version history has them.
+- Undo takes back your own last change, also one made by the assistant.
+- Pages, borders, formulas and layouts have no buttons on the phone. **Open full editor** leads to the web version.
+
+## Notifications
+
+They work out of the box. The server makes its own keys (VAPID) the first time it starts and keeps them encrypted. There is nothing to configure and no account to make.
+
+| When | What it says |
+| --- | --- |
+| An answer is done | Your answer is ready |
+| A change waits for you | Something needs your OK |
+| The assistant has a question | The assistant has a question |
+| It could not finish | A task could not finish |
+
+- **Never any content:** no title, file name, person or question. Tapping one opens the right chat, after unlocking.
+- Asked for **at the first moment it helps**, when you leave during a longer answer or tap the bell, not at first start.
+- Not sent when you are looking at the app. A new one replaces the last one.
+- Each device is listed in Settings and can be switched off there. Signing out removes it.
+
+**What Apple and Google learn:** that your server sent something to your device, and when. The text is encrypted for the phone, but it stays generic so that a lock screen gives nothing away either. The contact address that push services ask for is the project's website, not your server's name.
+
+**Email** needs the mail settings that already exist. It is off until you turn it on, and only sent when no device of yours can get notifications: once per task, for tasks that took more than two minutes and that you have not looked at ten minutes later. It holds the same generic sentence and a link.
+
+## Face ID and signing in
+
+Both use **passkeys**, the standard behind Face ID, Touch ID and Android's fingerprint and face unlock. Your face or finger never leaves the phone. The server stores only a public key.
+
+### The lock
+
+- The app locks after **5 minutes away**. You can choose right away, 1, 5, 15 or 60 minutes.
+- **The server enforces it.** It remembers when each phone was last in use. After the set time it answers nothing but "locked" to that session, until a new Face ID check passes. A cover on the screen alone could be got around.
+- Only real use counts. Live connections and automatic requests do not keep it open.
+- Locking also closes live connections to documents, since those use a ticket of their own (`routes/collab.ts`).
+- The app covers its content the moment it goes into the background, so the app switcher shows little. Phones do not guarantee this for web apps.
+- **Your password always works** if Face ID does not. Too many tries are slowed down, as at sign-in.
+- Runs go on while the phone is locked.
+
+### Signing in
+
+- With a passkey: open the app, look at the phone, done. Passkeys sync through iCloud Keychain or Google Password Manager, so one made on a computer may already be there.
+- With a password, as now.
+- With a **code from the computer**: Settings > Phone shows a code that works once, for five minutes. You type it on the phone and confirm on the computer. This helps on iPhone, where an installed app does not share Safari's sign-in.
+- Settings lists your passkeys and signed-in devices, with a button to remove each. Adding or removing a passkey asks for your password or an existing passkey.
+
+### What it needs
+
+An `https://` address with a **name**, such as a domain or a Tailscale name. Passkeys, push and the microphone do not work on a plain `http://192.168.…` address. A passkey belongs to one name, taken from `PUBLIC_WEB_URL`, so changing that name means making new passkeys. On an address that cannot do this, the app says so, links to the guide, and works with a password and without notifications.
+
+## Ramble
+
+Talk the way you think. The assistant turns it into a clear request, which you can change, send, or swap for **your exact words**.
+
+- Uses the existing speech service (`/api/ai/transcribe`) and the `speech.ramble` task. The sound goes to your server and is not kept.
+- The microphone only shows when a speech service is set up.
+- **Recording stops when you leave the app.** Phones do not let a web app record in the background. So speech is sent in short pieces as you talk, and what was said so far is still there when you come back.
+- A call or another app taking the microphone ends the recording in the same careful way.
+
+## Installing it
+
+| | How |
+| --- | --- |
+| **Android** | An **Install** button in the app, which opens the phone's own question |
+| **iPhone** | A short guide with pictures: Share, then **Add to Home Screen**. Apple offers no button for this |
+| **From a computer** | Settings > Phone shows a QR code with the address |
+
+- Name, icon and colours come from the workspace's branding.
+- iPhone notifications need iOS 16.4 or later, and the app on the home screen.
+- The app updates itself when the server does. If a version is too old to talk to the server, it reloads, and never while you are typing.
+
+## Security summary
+
+| Risk | What protects |
+| --- | --- |
+| Someone picks up an unlocked phone | The lock, enforced by the server |
+| A phone is lost | Remove the device from a computer: its session, notifications and lock end at once |
+| Chats left behind on the phone | Chats and files are not stored on the phone. The service worker keeps only the app's own code. Unsent text is kept in memory only |
+| A lock screen or push service reveals something | Generic wording, encrypted |
+| Someone sends the server a false push address, to reach machines inside the network | Only the known push services are accepted, over https, with no redirects |
+| Passkey requests are replayed or forged | One-time challenges, a check of origin and name, and user verification required |
+| Sign-in codes are guessed or passed on | Single use, five minutes, limited tries, confirmed on the computer |
+| A web page tries to steer the assistant while nobody watches | Changes from the web wait for a person; a run can never do more than its owner |
+| Runs pile up | The existing pool and buckets, plus limits on time and steps |
+| A script is slipped into the app | A strict content security policy on the app's pages; answers are cleaned before they are shown |
+
+**What "encrypted" means here.** Everything between phone and server is encrypted (https), and so are push messages. The server itself can read chats, because the assistant works on them there. On the server's disk they are as safe as the disk, so use disk encryption. If an admin connects an outside AI service, that service sees what it is sent. The app says which kind is in use: *on your network* or *an outside service*.
+
+## New tables and endpoints
+
+All internal to GleamSuite, signed-in only, not part of the public API. Names may change while building.
+
+| Table | Change |
+| --- | --- |
+| `research` | New `kind` |
+| `ai_jobs` | Which chat a run belongs to, its lease, and its last event number |
+| `users` | Text effect, Ramble, lock time, email fallback |
+| `sessions` | Device name, last real use, whether it locks, last passkey check |
+| `passkeys` | New: public key, counter, name, last used |
+| `push_devices` | New: address and keys for one device, encrypted; tied to its session |
+
+| Method and path | Does |
+| --- | --- |
+| `GET /api/chats` | Your chats, newest first, with search |
+| `POST /api/ai/runs` | Starts a run, in a new or existing chat. Answers with its id at once. The client sends a key, so a retry on a bad connection does not ask twice |
+| `GET /api/ai/runs/:id/events` | What has happened since event *n*, then live |
+| `POST /api/ai/runs/:id/answer` | Answers a question |
+| `POST /api/ai/runs/:id/decide` | Approves or discards proposed changes |
+| `POST /api/ai/runs/:id/stop` | Stops it |
+| `POST /api/auth/passkeys/…` | Add, sign in, unlock, rename, remove |
+| `POST /api/auth/device-code` | A code for signing in on the phone |
+| `GET`, `DELETE /api/auth/devices` | Signed-in devices |
+| `POST`, `DELETE /api/push/devices` | Notifications on this device |
+
+New libraries, both for the API: `web-push` and `@simplewebauthn/server`, with `@simplewebauthn/browser` for the web. All are open source and call no service of their own. Each is checked for licence and upkeep before it goes in.
+
+**Where the code goes**
+
+- `packages/core/src/agent/`: the loop and the tools, without React.
+- `apps/api/src/runner.ts`, `routes/runs.ts`: runs, leases, live events. `push.ts`, `passkeys.ts`: as named.
+- `apps/web/src/app/m/`: the app's screens, in the existing web project, sharing `packages/ui` and the same sign-in.
+- `apps/web/src/app/manifest.ts` and a small hand-written service worker for push and the app's own code.
+
+## Build order
+
+Each stage is finished, tested and usable before the next one starts. Stages 1 and 5 are the large ones.
+
+| Stage | What | Done when |
+| --- | --- | --- |
+| **0. Two small tests** | (a) The Docs tools without a browser. (b) On a real iPhone and Android phone: push, passkey, microphone and live events in an installed app, through `https` | Both are proven, or this plan is changed |
+| **1. Assistant on the server** | The shared loop, runs, live events, restart, pauses. Drive and Re:Search use it, on the web, behind the switch | Close the browser in the middle of an answer, restart the server, come back: the full answer is there, and nothing was done twice |
+| **2. The app and chat** | App screens, chats that are kept, streaming, gliding feed, Appearance, text effect on the account, Re:Search and Drive, install guide | A day of real use for questions and research without needing the web version |
+| **3. Notifications** | Push, device list, email fallback | On a fresh install, with nothing configured, a locked phone says "Your answer is ready", and nothing more |
+| **4. Face ID** | Passkeys, the lock, device code, removing devices | With the phone's cookie and no Face ID, the server gives out nothing after the set time |
+| **5. File assistants on the server** | Slides, then Sheets, then Docs | "Add a total to my budget" from the phone, app closed, is done or waits for approval |
+| **6. Files on the phone** | Reading and small edits | Fixing a typo or a number takes a few seconds, and someone at a computer sees it live |
+| **7. Ramble** | Voice in the app, kept when interrupted | Half a minute of rambling, with an app switch in the middle, becomes a good request |
+| **8. Polish and release** | Every state of every screen, accessibility, speed, a security review, README and website | See below |
+
+Until stage 5 is done, work that Drive hands to a file runs as today: in the open app, and paused when it closes. The app says so. It is therefore a **preview, behind an admin switch**, until stage 8.
+
+### How it is tested
+
+- **Automatic:** API tests for runs (disconnect, reconnect, restart, two servers, stop, revoked access), the lock, passkeys and push addresses. The shared loop gets tests with a scripted model. Browser tests walk through the app at phone size in Chromium and WebKit.
+- **By hand, before every release:** an iPhone and an Android phone. Installing, push, Face ID, microphone and keyboard cannot be judged in a simulator.
+- **Existing tests and the web version keep working** at every stage.
+
+### Ready to release when
+
+- The new chat shows within a second of opening on a two-year-old phone on home Wi-Fi.
+- The feed never jumps while text arrives, also with 200 messages in the chat.
+- Switching apps 20 times during an answer loses nothing.
+- Everything can be reached with VoiceOver and TalkBack, and works at the largest text size.
+- The security review has no open findings.
+
+## Risks
+
+| Risk | What we do |
+| --- | --- |
+| Taking the loop out of a 3,800-line component breaks the web assistant | Move it in small steps with tests around each, keep the switch, and remove the old way late |
+| Docs' tools do not work without a browser | Stage 0 finds out. If not: a small DOM on the server for that part, or Docs tasks wait until a browser is open |
+| Many installs have only `http://` and an IP address | The app says what is missing. A guide for a domain or Tailscale comes with it |
+| Apple changes what web apps may do | The app still works as a website, and the server part serves a store app later |
+| Small local models are slow | That is what the server and notifications are for |
+| The server cannot reach the internet | Push is impossible then. The app shows results when opened, and email can go through a local mail server |
+
+## Not in this version
+
+- **Apps in the App Store and Google Play.** They would need developer accounts and add vibration and easier installing. The server part would stay the same.
+- **Messages through Telegram, Signal or others.** If they come, only as generic notices, never as a chat.
+- **Working offline.** It would mean storing chats on the phone.
+- **The public API and webhooks.**
+- **Full editors on the phone.**
+
+## Open questions
+
+Each has a proposal, used unless you say otherwise.
+
+1. **Should the phone's browser also get the roomy layout?** Proposal: yes, after the app has proved itself. Then there is one phone design, not two.
+2. **Can an admin require the lock for everyone?** Proposal: yes, as one switch, with a longest allowed time.
+3. **Should chats be deleted automatically after some time?** Proposal: no. Perhaps later, as something you choose yourself.
+4. **Voice without a speech service?** Proposal: no microphone button. The phone keyboard's own dictation still works, but may send speech to Apple or Google.

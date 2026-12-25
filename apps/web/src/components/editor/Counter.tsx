@@ -17,6 +17,8 @@ import "./counter.css";
 const LAST_MS = 600;
 const GONE_MS = 200;
 const LATER_MS = 140;
+/** On a tap that brings up a phone's keyboard both only fade, and are done before the keyboard has moved far. */
+const STILL_MS = 130;
 /** How far both slide, in pixels. */
 const FAR = 38;
 /** A second tap that belongs to the one that sent does not stop what was just sent. */
@@ -40,6 +42,8 @@ export interface CounterState {
   typed: () => void;
   /** Something was sent a moment ago. */
   fresh: () => boolean;
+  /** The box was asked for just now on a phone, whose keyboard pushes it up: it must not move by itself as well. */
+  pushed: () => boolean;
   mode: Mode;
   field: React.RefObject<HTMLTextAreaElement | null>;
 }
@@ -48,6 +52,7 @@ export interface CounterState {
 export function useCounter({ on, asks, empty, field }: { on: boolean; asks: boolean; empty: boolean; field: React.RefObject<HTMLTextAreaElement | null> }): CounterState {
   const [mode, setMode] = React.useState<Mode>("auto");
   const sentAt = React.useRef(-Infinity);
+  const tappedAt = React.useRef(-Infinity);
   const late = useLinger(on, LAST_MS);
   const working = on || (late && !asks);
   if (mode === "sent" && empty) setMode("auto");
@@ -57,6 +62,7 @@ export function useCounter({ on, asks, empty, field }: { on: boolean; asks: bool
     shown: working && (mode === "sent" || (mode === "auto" && empty)),
     open: () => {
       setMode("writing");
+      if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) tappedAt.current = performance.now();
       // Within the tap itself, or a phone does not bring up its keyboard.
       field.current?.focus({ preventScroll: true });
     },
@@ -66,6 +72,7 @@ export function useCounter({ on, asks, empty, field }: { on: boolean; asks: bool
       setMode("sent");
     },
     fresh: () => performance.now() - sentAt.current < 5_000,
+    pushed: () => performance.now() - tappedAt.current < 300,
     typed: () => setMode((m) => (m === "sent" ? "auto" : m)),
     mode,
     field,
@@ -73,17 +80,19 @@ export function useCounter({ on, asks, empty, field }: { on: boolean; asks: bool
 }
 
 const slides = new WeakMap<Element, Animation>();
-/** Slides one of the two in or out, from wherever it is at this moment. */
-function slide(el: HTMLElement, into: boolean) {
+/** Slides one of the two in or out, from wherever it is at this moment. `still`: it fades where it is. */
+function slide(el: HTMLElement, into: boolean, still = false) {
   const old = slides.get(el);
   const now = getComputedStyle(el);
-  const at = old ? { y: new DOMMatrixReadOnly(now.transform).m42, seen: Number(now.opacity) } : into ? { y: FAR, seen: 0 } : { y: 0, seen: 1 };
+  const at = old ? { y: new DOMMatrixReadOnly(now.transform).m42, seen: Number(now.opacity) } : into ? { y: still ? 0 : FAR, seen: 0 } : { y: 0, seen: 1 };
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const look = (y: number, seen: number) => ({ transform: `translateY(${calm ? 0 : y}px)`, opacity: String(seen) });
   const { steps, duration } = way(1, 0, 0);
-  const run = into
-    ? el.animate(steps.map((s) => look(at.y * s, Math.min(1, at.seen + (1 - at.seen) * (1 - s) * 1.4))), { duration, delay: old ? 0 : LATER_MS, fill: "backwards" })
-    : el.animate([look(at.y, at.seen), look(FAR, 0)], { duration: GONE_MS, easing: "cubic-bezier(0.4, 0, 0.9, 0.6)" });
+  const run = still
+    ? el.animate([look(at.y, at.seen), look(into ? 0 : at.y, into ? 1 : 0)], { duration: STILL_MS, easing: "ease-out" })
+    : into
+      ? el.animate(steps.map((s) => look(at.y * s, Math.min(1, at.seen + (1 - at.seen) * (1 - s) * 1.4))), { duration, delay: old ? 0 : LATER_MS, fill: "backwards" })
+      : el.animate([look(at.y, at.seen), look(FAR, 0)], { duration: GONE_MS, easing: "cubic-bezier(0.4, 0, 0.9, 0.6)" });
   slides.set(el, run);
   old?.cancel();
   run.onfinish = () => void (slides.get(el) === run && slides.delete(el));
@@ -142,13 +151,19 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
   const card = React.useRef<HTMLDivElement>(null);
   const there = useLinger(shown, GONE_MS + 40);
   const was = React.useRef(false);
+  const { pushed } = counter;
+  const keyboard = React.useRef(pushed);
+  React.useLayoutEffect(() => {
+    keyboard.current = pushed;
+  });
   const since = React.useRef(0);
   React.useLayoutEffect(() => {
     if (shown === was.current) return;
     was.current = shown;
     if (shown) since.current = performance.now();
-    slide(box.current!, !shown);
-    if (card.current) slide(card.current, shown);
+    const still = !shown && keyboard.current();
+    slide(box.current!, !shown, still);
+    if (card.current) slide(card.current, shown, still);
   }, [shown]);
 
   // Re:Search moves the box to another place with the first question. The cursor goes along, where there is a keyboard.

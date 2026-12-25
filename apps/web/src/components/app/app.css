@@ -107,6 +107,19 @@
 .app-empty > p { max-width: 21rem; color: var(--muted); font-size: 1rem; }
 .app-bye { position: absolute; inset: 0; pointer-events: none; animation: app-bye 0.11s ease-out both; }
 @keyframes app-bye { to { visibility: hidden; opacity: 0; } }
+/* The logo of a new chat turns into its place, as the star of the assistant does in the web version, and lights up once. */
+.app-mark { position: relative; display: inline-flex; }
+.app-mark::before { position: absolute; inset: -70%; border-radius: 50%; background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 42%, transparent), transparent); content: ""; opacity: 0; animation: app-mark-glow 1.1s 0.3s ease-out; pointer-events: none; }
+.app-mark > * { position: relative; animation: app-mark 0.8s 0.14s both; }
+.app-bye .app-mark::before, .app-bye .app-mark > * { animation: none; }
+@keyframes app-mark {
+  0% { opacity: 0; transform: scale(0.35) rotate(-150deg); animation-timing-function: cubic-bezier(0.25, 0.6, 0.35, 1); }
+  30% { opacity: 1; }
+  58% { opacity: 1; transform: scale(1.14) rotate(11deg); animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1); }
+  82% { transform: scale(0.985) rotate(-2.5deg); animation-timing-function: ease-in-out; }
+  100% { transform: none; }
+}
+@keyframes app-mark-glow { 0% { opacity: 0; transform: scale(0.5); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
 .app-empty h2 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.18; text-wrap: balance; }
 .app-ghost { border-radius: 10px; background: var(--surface-2); animation: app-ghost 1.6s ease-in-out infinite; }
 @keyframes app-ghost { 50% { opacity: 0.45; } }
@@ -173,7 +186,7 @@
 .app-row small { display: block; overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 0.875rem; font-weight: 400; text-overflow: ellipsis; }
 .app-row:active { background: var(--surface-2); }
 .app-list { padding: 0 6px; }
-.app-list > .app-row, .app-list > li > .app-row { border-radius: 20px; }
+.app-list > .app-row, .app-list > li > .app-row, .app-list .app-slip-in > .app-row { border-radius: 20px; }
 .app-list + .app-list { margin-top: 8px; }
 .app-kind { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--surface-2); color: var(--accent); }
 .app-sources { padding: 0 18px 12px; }
@@ -239,6 +252,13 @@
 .app-chat b { display: block; overflow: hidden; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .app-chat small { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--muted); font-size: 0.875rem; }
 .app-nav:active, .app-chat:active, .app-chat[aria-current] { background: var(--surface-2); }
+/* A row that goes to the trash with a swipe: see slip.tsx. The button is part of what moves, to the right of the row. */
+.app-slip { position: relative; overflow: hidden; overflow: clip; touch-action: pan-y; }
+.app-slip-in { position: relative; }
+.app-slip-go { position: absolute; inset: 0 0 0 100%; width: 100%; border-radius: 20px 0 0 20px; background: var(--danger); color: var(--bg); font-size: 0.75rem; font-weight: 600; line-height: 1.2; visibility: hidden; }
+.app-slip[data-slid] .app-slip-go { visibility: visible; }
+.app-slip-go > span { display: grid; place-items: center; align-content: center; gap: 2px; width: 92px; height: 100%; transition: transform 0.25s var(--ease); }
+.app-slip[data-full] .app-slip-go > span { transform: scale(1.18); }
 .app-day { padding: 20px 22px 6px; color: var(--muted); font-size: 0.875rem; }
 .app-who { display: flex; align-items: center; gap: 13px; width: 100%; padding: 13px 20px calc(14px + var(--bot)); border-top: 1px solid var(--border); font-weight: 570; text-align: left; }
 .app-who > i { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 1rem; font-style: normal; }

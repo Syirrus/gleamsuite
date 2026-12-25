@@ -25,6 +25,7 @@ import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
+import { rowTakes } from "./slip";
 import { keepCode, ownSignIn } from "./install";
 import { NotifyScreen } from "./NotifyScreen";
 import { getReady } from "./openFile";
@@ -314,9 +315,9 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
 
   /* ---------------- fingers ---------------- */
 
-  useSwipe(root, "x", (direction) => {
+  useSwipe(root, "x", (direction, target) => {
     const width = root.current!.clientWidth;
-    if (gone.current || opening) return null;
+    if (gone.current || opening || rowTakes(direction, target)) return null;
     if (menu || (direction > 0 && !top.length)) {
       if (menu && direction > 0) return null;
       const size = menuBox.current!.offsetWidth;

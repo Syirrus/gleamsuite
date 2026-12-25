@@ -90,7 +90,7 @@ export class Slide {
   }
 
   /** Lets it slide to `to`; `speed` is what it has already, in ways a second. `then` runs when it is there. */
-  go(parts: Part[], to: 0 | 1, o: { from?: number; speed?: number; then?: () => void } = {}) {
+  go(parts: Part[], to: number, o: { from?: number; speed?: number; then?: () => void } = {}) {
     const now = o.from === undefined ? this.look() : { at: o.from, speed: 0 };
     const [runs, old] = [this.runs, this.parts];
     // Counted before the old one ends, so that nothing takes this for a pause.

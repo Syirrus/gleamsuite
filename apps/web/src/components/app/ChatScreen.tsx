@@ -324,7 +324,9 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   if (ready) greeted.current = true;
   const hello = (
     <div className="app-empty">
-      <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
+      <span className="app-mark">
+        <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
+      </span>
       {/* The hour is the phone's own, which the server does not know. */}
       <h2 suppressHydrationWarning>{greeting(app.user.name)}</h2>
       {unset ? (

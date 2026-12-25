@@ -8,6 +8,7 @@ import { useApp } from "./context";
 import { useKept } from "./kept";
 import { nav } from "./nav";
 import { Failed, ListGhost, ScreenBar } from "./parts";
+import { Slip, useSlips } from "./slip";
 
 let draft = "";
 
@@ -19,11 +20,14 @@ export function ResearchScreen() {
     window.addEventListener(RESEARCH_CHANGED, load);
     return () => window.removeEventListener(RESEARCH_CHANGED, load);
   }, [load]);
+  const box = React.useRef<HTMLDivElement>(null);
+  const { gone, remove } = useSlips(box, list?.research.map((r) => r.id) ?? []);
+  const topics = list?.research.filter((r) => !gone.has(r.id)) ?? [];
   const searches = !app.status || (app.status.webSearch && !app.status.simple);
   return (
     <>
       <ScreenBar big="Re:Search" />
-      <div className="app-scroll">
+      <div ref={box} className="app-scroll">
         <h1 className="app-big">
           <span className="text-accent">Re:</span>Search
         </h1>
@@ -31,10 +35,10 @@ export function ResearchScreen() {
           <Failed what="Your topics" again={load} />
         ) : !list ? (
           <ListGhost />
-        ) : list.research.length ? (
+        ) : topics.length ? (
           <ul className="app-list app-column">
-            {list.research.map((r) => (
-              <li key={r.id}>
+            {topics.map((r) => (
+              <Slip key={r.id} as="li" id={r.id} title={r.title} onRemove={remove}>
                 <button type="button" className="app-row" onClick={() => nav.chat(r.id)}>
                   <i className="app-kind">
                     <BookOpen size={21} strokeWidth={1.75} />
@@ -48,7 +52,7 @@ export function ResearchScreen() {
                   </span>
                   <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
                 </button>
-              </li>
+              </Slip>
             ))}
           </ul>
         ) : (

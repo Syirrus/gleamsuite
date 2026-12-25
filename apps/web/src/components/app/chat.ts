@@ -419,6 +419,11 @@ export function keepOpen(id: string, chat: Chat) {
   }
 }
 export const forget = (id: string) => void open.delete(id);
+/** One that is held here went to the trash, or came back from it. */
+export const marked = (id: string, trashed: boolean) => {
+  const chat = open.get(id);
+  if (chat && (chat.view.load === "ready" || chat.view.load === "trashed")) chat.about({ load: trashed ? "trashed" : "ready" });
+};
 
 export const useChat = (chat: Chat): ChatView => React.useSyncExternalStore(chat.subscribe, chat.get, chat.get);
 

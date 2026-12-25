@@ -8,6 +8,7 @@ import { still } from "@/lib/motion";
 import { FindBox } from "./FindBox";
 import { HOME, nav } from "./nav";
 import { useApp } from "./context";
+import { Slip, useSlips } from "./slip";
 
 interface List {
   chats: ChatInfo[];
@@ -79,11 +80,14 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
     onClose(true);
     nav.open(path);
   };
+  const box = React.useRef<HTMLDivElement>(null);
+  const { gone, remove } = useSlips(box, list?.chats.map((c) => c.id) ?? [], { on, onGone: (id) => id === current && app.newChat() });
+  const chats = list?.chats.filter((c) => !gone.has(c.id)) ?? [];
   let day = "";
   return (
     <nav ref={ref} className="app-menu" data-on={on || undefined} aria-label="Menu">
       <FindBox value={q} onChange={setQ} placeholder="Search" label="Search your chats and topics" />
-      <div className="app-scroll" style={{ paddingBottom: 16 }}>
+      <div ref={box} className="app-scroll" style={{ paddingBottom: 16 }}>
         {!find && (
           <>
             <button
@@ -104,13 +108,18 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
             </button>
           </>
         )}
-        {list?.chats.map((c) => {
+        {chats.map((c) => {
           const heading = dayHeading(c.updatedAt);
           const first = heading !== day;
           day = heading;
-          return (
-            <React.Fragment key={c.id}>
-              {first && <p className="app-day">{heading}</p>}
+          return [
+            // Apart from its first chat, so that it stays when that one goes.
+            first && (
+              <p key={heading} className="app-day">
+                {heading}
+              </p>
+            ),
+            <Slip key={c.id} id={c.id} title={c.title} onRemove={remove}>
               <button
                 type="button"
                 className="app-chat"
@@ -127,8 +136,8 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
                 {find && !c.chat && <BookOpen size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Topic" />}
                 {c.state && <span className="app-dot" style={{ flex: "none", padding: 0 }} data-busy={c.state === "working" || undefined} role="img" aria-label={c.state === "working" ? "Being worked on" : "Waits for you"} />}
               </button>
-            </React.Fragment>
-          );
+            </Slip>,
+          ];
         })}
         {!list && !failed && (
           <div className="grid gap-5 px-[22px] pt-8" role="status" aria-label="Loading your chats">
@@ -137,7 +146,7 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
             ))}
           </div>
         )}
-        {list && !list.chats.length && !failed && <p className="app-day">{find ? "Nothing has these words." : "Your chats will be here."}</p>}
+        {list && !chats.length && !failed && <p className="app-day">{find ? "Nothing has these words." : "Your chats will be here."}</p>}
         {failed && (
           <div className="px-[22px] pt-6">
             <p className="app-hint">Your chats could not be loaded.</p>

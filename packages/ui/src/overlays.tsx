@@ -204,6 +204,8 @@ interface Toast {
 export interface ToastAction {
   label: string;
   onClick: () => void;
+  /** A new one takes the place of an older one of the same group. */
+  group?: string;
 }
 
 type PushToast = (message: string, tone?: Toast["tone"], action?: ToastAction) => void;
@@ -214,7 +216,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = React.useState<Toast[]>([]);
   const push = React.useCallback<PushToast>((message, tone = "info", action) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, message, tone, action }]);
+    setToasts((t) => [...t.filter((x) => !action?.group || x.action?.group !== action.group), { id, message, tone, action }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 9000 : Math.max(tone === "error" ? 6000 : 3500, Math.min(12_000, message.length * 60)));
   }, []);
   return (

@@ -24,22 +24,25 @@ export type PageReader = (jpeg: Buffer) => Promise<string | null>;
 const drawFile = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./pdfDraw.ts" : "./pdfDraw.js", import.meta.url));
 const DRAW_MS = 40_000;
 
-/** What the drawing program may open: itself and installed libraries, and none of the files people store. */
+/** What a drawing program may open: itself and installed libraries, and none of the files people store. */
 export const drawArgs = (() => {
-  let args: string[] | null = null;
-  return () => {
-    if (args) return args;
+  const made = new Map<string, string[]>();
+  return (file = drawFile) => {
+    const known = made.get(file);
+    if (known) return known;
     const from = createRequire(import.meta.url);
     const library = from.resolve("pdfjs-dist/package.json");
     // Looking for a library tries each folder of libraries from there up, and the package.json files on the way.
     const libraries = [from, createRequire(library)].flatMap((r) => r.resolve.paths("@napi-rs/canvas") ?? []);
     const above: string[] = [];
-    for (let dir = path.dirname(drawFile); above.length < 12; dir = path.dirname(dir)) {
+    for (let dir = path.dirname(file); above.length < 12; dir = path.dirname(dir)) {
       above.push(path.join(dir, "package.json"));
       if (path.dirname(dir) === dir) break;
     }
-    const open = [...new Set([drawFile, ...libraries.map((dir) => path.join(dir, "*")), ...above])];
-    return (args = ["--permission", "--allow-addons", ...open.map((f) => `--allow-fs-read=${f}`), "--max-old-space-size=768", "--no-warnings"]);
+    const open = [...new Set([file, ...libraries.map((dir) => path.join(dir, "*")), ...above])];
+    const args = ["--permission", "--allow-addons", ...open.map((f) => `--allow-fs-read=${f}`), "--max-old-space-size=768", "--no-warnings"];
+    made.set(file, args);
+    return args;
   };
 })();
 

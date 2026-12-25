@@ -14,6 +14,8 @@ import { commentRoutes } from "./routes/comments";
 import { collabRoutes } from "./routes/collab";
 import { aiRoutes } from "./routes/ai";
 import { jobRoutes } from "./routes/jobs";
+import { runRoutes } from "./routes/runs";
+import { Runner } from "./runner";
 import { changeRoutes } from "./routes/changes";
 import { researchRoutes } from "./routes/research";
 import { settingsRoutes } from "./routes/settings";
@@ -62,6 +64,11 @@ export async function buildApp() {
     return reply.status(500).send({ error: "Something went wrong on the server" });
   });
 
+  // Requests to the assistant that the server works on: those an earlier start left are gone on with.
+  app.decorate("runner", new Runner(app));
+  app.addHook("onReady", () => app.runner.open());
+  app.addHook("preClose", () => app.runner.close());
+
   app.get("/healthz", async () => {
     await db.query("select 1");
     return { ok: true };
@@ -75,6 +82,7 @@ export async function buildApp() {
       await api.register(commentRoutes);
       await api.register(aiRoutes);
       await api.register(jobRoutes);
+      await api.register(runRoutes);
       await api.register(changeRoutes);
       await api.register(researchRoutes);
       await api.register(settingsRoutes);

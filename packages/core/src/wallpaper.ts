@@ -119,3 +119,41 @@ export function wallpaperAccentCss(input: unknown): string {
   const dark = readable(color, "#121211", false, 6);
   return `html:root{--accent:${light};--accent-fg:${onAccent(light)}}\nhtml.dark{--accent:${dark};--accent-fg:${onAccent(dark)}}`;
 }
+
+/** The longest side of a stored picture: sharp on large screens, small enough to load quickly once blurred. */
+export const WALLPAPER_SIDE = 2560;
+/** The side of the small copy a picture's colour is read from. */
+export const ACCENT_SIDE = 48;
+
+/**
+ * The picture's own colour: of the clear, lively colours in it, the hue that covers the most, averaged. Greys,
+ * near-blacks and near-whites are passed over, so a grey sky does not make a grey accent. Null when the picture has
+ * hardly any colour at all. `px` holds a small copy of it, four numbers to a pixel.
+ */
+export function accentOf(px: ArrayLike<number>): string | null {
+  const BINS = 24;
+  const bins = Array.from({ length: BINS }, () => ({ score: 0, r: 0, g: 0, b: 0 }));
+  for (let i = 0; i < px.length; i += 4) {
+    const [r, gr, b] = [px[i]! / 255, px[i + 1]! / 255, px[i + 2]! / 255];
+    const max = Math.max(r, gr, b);
+    const min = Math.min(r, gr, b);
+    const sat = max ? (max - min) / max : 0;
+    if (sat < 0.25 || max < 0.25 || (max > 0.97 && sat < 0.35)) continue;
+    const d = max - min;
+    const hue = max === r ? ((gr - b) / d + 6) % 6 : max === gr ? (b - r) / d + 2 : (r - gr) / d + 4;
+    // Livelier colours count for more; the colour itself is averaged with the same weight.
+    const weight = sat * max;
+    const bin = bins[Math.floor((hue / 6) * BINS) % BINS]!;
+    bin.score += weight;
+    bin.r += px[i]! * weight;
+    bin.g += px[i + 1]! * weight;
+    bin.b += px[i + 2]! * weight;
+  }
+  // Neighbouring hues belong together: a sky is rarely one hue.
+  const near = bins.map((_, i) => bins[i]!.score + 0.5 * (bins[(i + 1) % BINS]!.score + bins[(i + BINS - 1) % BINS]!.score));
+  const best = near.indexOf(Math.max(...near));
+  const pick = bins[best]!;
+  if (pick.score < (px.length / 4) * 0.02) return null;
+  const hex = (v: number) => Math.round(v / pick.score).toString(16).padStart(2, "0");
+  return `#${hex(pick.r)}${hex(pick.g)}${hex(pick.b)}`;
+}

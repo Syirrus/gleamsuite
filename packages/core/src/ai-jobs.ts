@@ -66,6 +66,8 @@ export interface AIJob {
   outcome: AIJobOutcome | null;
   /** The person has seen how it ended, so the list may fold it away. */
   seen: boolean;
+  /** Its latest run on the server, which can be watched and answered from anywhere; null for a tab's own task. */
+  run?: string | null;
   createdAt: string;
   updatedAt: string;
 }

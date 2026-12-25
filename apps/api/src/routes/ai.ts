@@ -1,6 +1,6 @@
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
 import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
@@ -18,7 +18,7 @@ import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
 import { fetchImage, openPage } from "../webpage";
 import { ownResearch, researchOn, saveSource } from "../research";
 import { MAX_PDF_BYTES, PdfError, storedPdf } from "../pdf";
-import { stepEnded, stepStarted } from "../jobs";
+import { serverRunsOn, stepEnded, stepStarted } from "../jobs";
 import { ScanStop, scanProgress, scansYieldTo, startScan, stopScan, withStoredScans, type PageReader } from "../scans";
 
 interface StoredAI {
@@ -412,6 +412,7 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
     keepEarlier: (await getSetting<boolean>("ai_keep_earlier")) !== false,
     photoLocation: (await getSetting<boolean>("ai_photo_location")) === true,
+    serverRuns: await serverRunsOn(),
     refsAllowed: (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint(c),
     configured: !!c,
     provider: c?.provider ?? null,
@@ -446,33 +447,24 @@ const running = new Map<string, Running>();
 // Someone waiting for an answer goes before the next page of a scan.
 scansYieldTo(() => running.size > 0);
 
-function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running, "id" | "startedAt" | "stop">) {
+interface Stream {
+  abort: AbortController;
+  timedOut: () => boolean;
+  send: (event: AIStreamEvent) => void;
+  finish: () => void;
+}
+
+/** A request to the model as admins see it: listed while it runs, stopped by them or by the time limit. */
+function begin(info: Omit<Running, "id" | "startedAt" | "stop">, send: (event: AIStreamEvent) => void): Stream {
   const abort = new AbortController();
   const runId = id();
-  let ended = false;
   let timedOut = false;
-  // The response closing before we ended it means the reader left: Stop, a closed tab, a dropped connection.
-  const gone = () => {
-    if (!ended) abort.abort();
-  };
-  reply.raw.on("close", gone);
-  req.raw.socket.on("close", gone);
   const timer = config.aiMaxSeconds
     ? setTimeout(() => {
         timedOut = true;
         abort.abort();
       }, config.aiMaxSeconds * 1000)
     : null;
-  reply.hijack();
-  reply.raw.writeHead(200, {
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    "x-accel-buffering": "no",
-    connection: "keep-alive",
-  });
-  const send = (event: AIStreamEvent) => {
-    if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-  };
   running.set(runId, {
     ...info,
     id: runId,
@@ -488,9 +480,35 @@ function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running
     timedOut: () => timedOut,
     send,
     finish: () => {
-      ended = true;
       running.delete(runId);
       if (timer) clearTimeout(timer);
+    },
+  };
+}
+
+function openStream(req: FastifyRequest, reply: FastifyReply, info: Omit<Running, "id" | "startedAt" | "stop">): Stream {
+  let ended = false;
+  reply.hijack();
+  reply.raw.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    "x-accel-buffering": "no",
+    connection: "keep-alive",
+  });
+  const stream = begin(info, (event) => {
+    if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  });
+  // The response closing before we ended it means the reader left: Stop, a closed tab, a dropped connection.
+  const gone = () => {
+    if (!ended) stream.abort.abort();
+  };
+  reply.raw.on("close", gone);
+  req.raw.socket.on("close", gone);
+  return {
+    ...stream,
+    finish: () => {
+      ended = true;
+      stream.finish();
       req.raw.socket.off("close", gone);
       if (!reply.raw.writableEnded) reply.raw.end();
     },
@@ -512,6 +530,139 @@ const aiErrorFor = (user: { isAdmin: boolean }, message: string) => {
   }
   return user.isAdmin ? message : message.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"')]+/gi, "the AI service");
 };
+
+const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
+const agentStepBody = z
+  .object({
+    module: z.enum(["docs", "sheets", "slides", "drive"]),
+    fileId: z.string(),
+    context: z.string().max(60_000).optional(),
+    meta: z.record(z.string(), z.string().max(MAX_META)).optional(),
+    references: z.array(z.string().max(64)).max(REF_FILES).optional(),
+    /** The attached pictures that are given with the messages, in their order. */
+    photos: z.array(z.string().max(64)).max(MAX_PHOTOS).optional(),
+    /** The person switched on web search for this request. */
+    web: z.boolean().optional(),
+    /** The conversation has saved sources, so the assistant may look in them again. */
+    saved: z.boolean().optional(),
+    /** Older answers were left out of the conversation, so it may read one of them again. */
+    earlier: z.boolean().optional(),
+    /** How far it may research, scaled below to the model's context. */
+    depth: z.enum(["quick", "standard", "deep"]).optional(),
+    /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
+    jobId: z.string().max(64).optional(),
+    messages: z
+      .array(
+        z.union([
+          z.object({
+            role: z.literal("user"),
+            // The request itself, and the passages from saved sources that go with it.
+            content: z.string().max(80_000),
+            images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4 + MAX_PHOTOS).optional(),
+          }),
+          z.object({
+            role: z.literal("assistant"),
+            content: z.string().max(60_000),
+            toolCalls: z.array(toolCall).max(50).optional(),
+            providerData: z.unknown().optional(),
+          }),
+          z.object({ role: z.literal("tool"), toolCallId: z.string().max(200), name: z.string().max(100), content: z.string().max(60_000) }),
+        ]),
+      )
+      .min(1)
+      // A request with messages added to it on the way runs for more steps than a plain one.
+      .max(200),
+  });
+
+/**
+ * One turn of the assistant's model, for someone who is signed in. `open` starts whatever its events go to, once
+ * nothing stands in the way any more; until then what is wrong is thrown.
+ */
+async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, "error">, open: (info: Omit<Running, "id" | "startedAt" | "stop">) => Stream): Promise<void> {
+  const { user } = ctx;
+  if (!user) throw new HttpError(401, "Sign in to continue");
+  const body = agentStepBody.parse(input);
+  if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
+  // The assistant proposes edits, so it is for people who may edit the file. In Drive there is no single file:
+  // the changes it proposes there go through the ordinary file routes, which check each item.
+  const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
+  const simple = (await getSetting<boolean>("ai_simple")) === true;
+  const web = !!body.web && !simple && (await webSearchOn());
+  const { config } = await resolveConfig();
+  const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
+  const maps = web && (await mapsOn());
+  const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
+  if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
+  if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
+  const provider = createProvider(config);
+  let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
+  if (body.references?.length) {
+    if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
+      throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
+    }
+    // The last two things the user wrote, so "and what does it say about costs?" still finds the right part.
+    const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [withoutSaved(m.content)] : [])).slice(-2).join("\n").slice(-4000);
+    const refs = await readReferences(ctx, body.references, { about, photos: body.photos });
+    const shown = (body.photos ?? []).flatMap((p) => refs.info.find((f) => f.id === p && f.picture)?.name ?? []);
+    // Refused before anything is written, so the browser can go on without the photos and tell the person.
+    if (shown.length && !(await canSee(config).catch(() => false))) throw new HttpError(400, "The AI model in use cannot see pictures.");
+    if (shown.length) system += `\n\n${photoNote(shown, web)}`;
+    if (refs.block) system += `\n\n${refs.block}`;
+    // The app checks every search against these files and asks the user first; this keeps that from being needed.
+    if (refs.texts.length && web) {
+      system += `\n\nKeep what is in the attached files off the web: never put names, numbers, amounts or wording from them into a search. Search only for general background that the files do not hold. A search that uses details from them waits for the user's permission first.`;
+    }
+  }
+
+  const thinking = await thinkingFor();
+  const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;
+  const { abort, send, finish, timedOut } = open({ userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
+  if (job) stepStarted(job);
+
+  try {
+    // A small model may call a tool that does not exist. It gets the names of those that do.
+    const messages = (body.messages as AIAgentMessage[]).map((m) =>
+      m.role === "tool" && /^Error: Unknown tool\b/.test(m.content) ? { ...m, content: `${m.content} There is no tool with that name, so nothing was done. The tools you have: ${tools.map((t) => t.name).join(", ")}.` } : m,
+    );
+    const cut = new AbortController();
+    for await (const chunk of untilLooping(provider.stream({ system, messages, tools, signal: AbortSignal.any([abort.signal, cut.signal]), thinking }), () => cut.abort())) {
+      if (chunk.type !== "done") send(chunk);
+      else {
+        await db.query(
+          "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
+          [id(), user.id, body.module, `${body.module}.agent`, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
+        );
+        if (job) await db.query("update ai_jobs set context = $2, beat_at = now() where id = $1", [job, chunk.usage.inputTokens + chunk.usage.outputTokens]);
+        send(chunk);
+      }
+    }
+  } catch (err) {
+    if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
+    else if (!abort.signal.aborted) {
+      if (!(err instanceof AIError)) log.error(err);
+      send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : brokeOff(err) });
+    }
+  } finally {
+    if (job) stepEnded(job);
+    finish();
+  }
+}
+
+/** One turn of the model for a run on this server: its events go to `send`, and `signal` stops it. */
+export const runAgentStep = (ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, "error">, send: (event: AIStreamEvent) => void, signal: AbortSignal): Promise<void> =>
+  agentStep(ctx, input, log, (info) => {
+    const stream = begin(info, send);
+    const stop = () => stream.abort.abort();
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    return {
+      ...stream,
+      finish: () => {
+        signal.removeEventListener("abort", stop);
+        stream.finish();
+      },
+    };
+  });
 
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/config", async (req) => {
@@ -553,6 +704,8 @@ export async function aiRoutes(app: FastifyInstance) {
         refsLocalOnly: z.boolean().optional(),
         keepEarlier: z.boolean().optional(),
         photoLocation: z.boolean().optional(),
+        /** Requests in Drive and Re:Search run on the server rather than in the browser. */
+        serverRuns: z.boolean().optional(),
         thinking: z.enum(THINKING).optional(),
         /** The model's context size in tokens; null goes back to what the service reports. */
         contextTokens: z.number().int().min(1000).max(10_000_000).nullable().optional(),
@@ -567,6 +720,7 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.keepEarlier !== undefined) await setSetting("ai_keep_earlier", body.keepEarlier);
     if (body.refsLocalOnly !== undefined) await setSetting("ai_refs_local", body.refsLocalOnly);
     if (body.photoLocation !== undefined) await setSetting("ai_photo_location", body.photoLocation);
+    if (body.serverRuns !== undefined) await setSetting("ai_server_runs", body.serverRuns);
     return await publicConfig(await resolveConfig());
   });
 
@@ -1208,115 +1362,8 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   app.post("/ai/agent", { bodyLimit: 9 * 1024 * 1024 }, async (req, reply) => {
-    const user = await requireUser(req);
-    const ctx = await getCtx(req);
-    const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
-    const body = z
-      .object({
-        module: z.enum(["docs", "sheets", "slides", "drive"]),
-        fileId: z.string(),
-        context: z.string().max(60_000).optional(),
-        meta: z.record(z.string(), z.string().max(MAX_META)).optional(),
-        references: z.array(z.string().max(64)).max(REF_FILES).optional(),
-        /** The attached pictures that are given with the messages, in their order. */
-        photos: z.array(z.string().max(64)).max(MAX_PHOTOS).optional(),
-        /** The person switched on web search for this request. */
-        web: z.boolean().optional(),
-        /** The conversation has saved sources, so the assistant may look in them again. */
-        saved: z.boolean().optional(),
-        /** Older answers were left out of the conversation, so it may read one of them again. */
-        earlier: z.boolean().optional(),
-        /** How far it may research, scaled below to the model's context. */
-        depth: z.enum(["quick", "standard", "deep"]).optional(),
-        /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
-        jobId: z.string().max(64).optional(),
-        messages: z
-          .array(
-            z.union([
-              z.object({
-                role: z.literal("user"),
-                // The request itself, and the passages from saved sources that go with it.
-                content: z.string().max(80_000),
-                images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4 + MAX_PHOTOS).optional(),
-              }),
-              z.object({
-                role: z.literal("assistant"),
-                content: z.string().max(60_000),
-                toolCalls: z.array(toolCall).max(50).optional(),
-                providerData: z.unknown().optional(),
-              }),
-              z.object({ role: z.literal("tool"), toolCallId: z.string().max(200), name: z.string().max(100), content: z.string().max(60_000) }),
-            ]),
-          )
-          .min(1)
-          // A request with messages added to it on the way runs for more steps than a plain one.
-          .max(200),
-      })
-      .parse(req.body);
-    if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
-    // The assistant proposes edits, so it is for people who may edit the file. In Drive there is no single file:
-    // the changes it proposes there go through the ordinary file routes, which check each item.
-    const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
-    const simple = (await getSetting<boolean>("ai_simple")) === true;
-    const web = !!body.web && !simple && (await webSearchOn());
-    const { config } = await resolveConfig();
-    const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
-    const maps = web && (await mapsOn());
-    const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
-    if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
-    if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
-    const provider = createProvider(config);
-    let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
-    if (body.references?.length) {
-      if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
-        throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
-      }
-      // The last two things the user wrote, so "and what does it say about costs?" still finds the right part.
-      const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [withoutSaved(m.content)] : [])).slice(-2).join("\n").slice(-4000);
-      const refs = await readReferences(ctx, body.references, { about, photos: body.photos });
-      const shown = (body.photos ?? []).flatMap((p) => refs.info.find((f) => f.id === p && f.picture)?.name ?? []);
-      // Refused before anything is written, so the browser can go on without the photos and tell the person.
-      if (shown.length && !(await canSee(config).catch(() => false))) throw new HttpError(400, "The AI model in use cannot see pictures.");
-      if (shown.length) system += `\n\n${photoNote(shown, web)}`;
-      if (refs.block) system += `\n\n${refs.block}`;
-      // The app checks every search against these files and asks the user first; this keeps that from being needed.
-      if (refs.texts.length && web) {
-        system += `\n\nKeep what is in the attached files off the web: never put names, numbers, amounts or wording from them into a search. Search only for general background that the files do not hold. A search that uses details from them waits for the user's permission first.`;
-      }
-    }
-
-    const thinking = await thinkingFor();
-    const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;
-    const { abort, send, finish, timedOut } = openStream(req, reply, { userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
-    if (job) stepStarted(job);
-
-    try {
-      // A small model may call a tool that does not exist. It gets the names of those that do.
-      const messages = (body.messages as AIAgentMessage[]).map((m) =>
-        m.role === "tool" && /^Error: Unknown tool\b/.test(m.content) ? { ...m, content: `${m.content} There is no tool with that name, so nothing was done. The tools you have: ${tools.map((t) => t.name).join(", ")}.` } : m,
-      );
-      const cut = new AbortController();
-      for await (const chunk of untilLooping(provider.stream({ system, messages, tools, signal: AbortSignal.any([abort.signal, cut.signal]), thinking }), () => cut.abort())) {
-        if (chunk.type !== "done") send(chunk);
-        else {
-          await db.query(
-            "insert into ai_usage (id, user_id, module, task, provider, model, input_tokens, output_tokens) values ($1,$2,$3,$4,$5,$6,$7,$8)",
-            [id(), user.id, body.module, `${body.module}.agent`, provider.id, chunk.model, chunk.usage.inputTokens, chunk.usage.outputTokens],
-          );
-          if (job) await db.query("update ai_jobs set context = $2, beat_at = now() where id = $1", [job, chunk.usage.inputTokens + chunk.usage.outputTokens]);
-          send(chunk);
-        }
-      }
-    } catch (err) {
-      if (timedOut()) send({ type: "error", message: TIME_LIMIT_MESSAGE });
-      else if (!abort.signal.aborted) {
-        if (!(err instanceof AIError)) req.log.error(err);
-        send({ type: "error", message: err instanceof AIError ? aiErrorFor(user, err.message) : brokeOff(err) });
-      }
-    } finally {
-      if (job) stepEnded(job);
-      finish();
-    }
+    await requireUser(req);
+    await agentStep(await getCtx(req), req.body, req.log, (info) => openStream(req, reply, info));
   });
 
   /** Token usage per user and module. Members see their own; admins see everyone. */

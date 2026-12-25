@@ -365,6 +365,35 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     sql: `alter table research add column quick boolean not null default false;
     create index research_quick on research(updated_at) where quick`,
   },
+  {
+    // Requests to the assistant that this server works on itself. A row holds all it takes to go on after a restart:
+    // the request, the last saved step, what there is to see, and how far approved changes have been made. `holder`
+    // and `beat_at` are the lease: a server that has not renewed it lets another one take the run over.
+    id: "016_ai_runs",
+    sql: `create table ai_runs (
+      id text primary key,
+      job_id text not null references ai_jobs(id) on delete cascade,
+      user_id text not null references users(id) on delete cascade,
+      client_key text not null,
+      turn_key text not null,
+      phase text not null,
+      request jsonb not null,
+      links jsonb not null default '[]'::jsonb,
+      snapshot jsonb,
+      extra jsonb,
+      view jsonb not null,
+      n bigint not null,
+      log jsonb,
+      words jsonb not null default '[]'::jsonb,
+      holder text,
+      beat_at timestamptz not null default now(),
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      unique (user_id, client_key)
+    );
+    create index ai_runs_job on ai_runs(job_id, created_at desc);
+    create index ai_runs_open on ai_runs(beat_at) where phase <> 'ended'`,
+  },
 ];
 
 export let db: Db;

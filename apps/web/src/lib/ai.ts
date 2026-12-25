@@ -1,5 +1,5 @@
 "use client";
-import type { AIAgentMessage, AIModule, AIStreamEvent, AITaskId, AITaskInput } from "@gleamsuite/core";
+import { PICTURE_SIDE, TEXT_SIDE, type AIAgentMessage, type AIModule, type AIStreamEvent, type AITaskId, type AITaskInput } from "@gleamsuite/core";
 import { stepReader, type AgentStep, type StepWatch } from "@gleamsuite/core/agent";
 import { api } from "./api";
 
@@ -91,12 +91,6 @@ export async function runAgentStep(
   return step.end();
 }
 
-/**
- * The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. Reading text
- * exactly, as on a receipt, needs more.
- */
-const PICTURE_SIDE = 1024;
-const TEXT_SIDE = 2048;
 
 /** Shrinks a picture in the browser and returns it as a JPEG data URL. */
 async function shrinkPicture(blob: Blob, side = PICTURE_SIDE, most = 1_900_000): Promise<string> {

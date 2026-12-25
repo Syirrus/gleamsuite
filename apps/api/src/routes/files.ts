@@ -158,6 +158,19 @@ async function resolveParent(ctx: Ctx, parentId: string | null | undefined): Pro
 /** Exported copies waiting for a zip download: per person and export, which files have a copy and in which format. */
 const staged = new Map<string, { at: number; files: Map<string, string> }>();
 
+/** The id a run of the assistant has set aside for a file it makes, so that after a break it is not made twice. */
+const madeId = z.string().regex(/^[\w-]{16,64}$/).optional();
+/** The file under such an id, when it was made before the break. One that was only half made goes, to be made again. */
+async function alreadyMade(ctx: Ctx, fileId: string | undefined): Promise<FileMeta | null> {
+  if (!ctx.run || !ctx.user || !fileId) return null;
+  const [row] = await db.query<FileRow & { whole: boolean }>(`${SELECT.replace(/^select /i, "select exists(select 1 from ydocs y where y.file_id = f.id) as whole, ")} where f.id = $1`, [fileId]);
+  if (!row) return null;
+  if (row.owner_id !== ctx.user.id) throw new HttpError(409, "That file cannot be made");
+  if (row.whole || !isEditorKind(row.kind)) return toMeta(row, "owner");
+  await db.query("delete from files where id = $1", [fileId]);
+  return null;
+}
+
 export async function fileRoutes(app: FastifyInstance) {
   /** List: a folder (`parent`), a view (`view=shared|recent|starred|trash`) or a search (`q`). */
   app.get("/files", async (req) => {
@@ -300,8 +313,11 @@ export async function fileRoutes(app: FastifyInstance) {
         parentId: z.string().nullable().optional(),
         // A new document can start with content: its saved state, base64, as the assistant builds it in the browser.
         state: z.string().max(900_000).optional(),
+        id: madeId,
       })
       .parse(req.body);
+    const there = await alreadyMade(ctx, body.id);
+    if (there) return { file: there };
     if (body.state !== undefined && body.kind !== "doc") throw new HttpError(400, "Only a new document can start with content");
     const parent = await resolveParent(ctx, body.parentId);
     let state: Buffer | null = null;
@@ -320,7 +336,7 @@ export async function fileRoutes(app: FastifyInstance) {
       doc.destroy();
       await assertQuota(user.id, state.length);
     }
-    const fileId = id();
+    const fileId = (ctx.run && body.id) || id();
     await db.query("insert into files (id, owner_id, parent_id, name, kind, size, search_text) values ($1, $2, $3, $4, $5, $6, $7)", [
       fileId,
       user.id,
@@ -503,7 +519,10 @@ export async function fileRoutes(app: FastifyInstance) {
     const { id: fileId } = req.params as { id: string };
     const { file } = await requireAccess(ctx, fileId, "viewer");
     if (file.kind === "folder") throw new HttpError(400, "Folders cannot be copied yet");
-    const copyId = id();
+    const wanted = z.object({ id: madeId }).parse(req.body ?? {}).id;
+    const there = await alreadyMade(ctx, wanted);
+    if (there) return { file: there };
+    const copyId = (ctx.run && wanted) || id();
     const original = isEditorKind(file.kind) ? await currentState(fileId) : null;
     const media = original ? await mediaIn(ctx, original) : [];
     await assertQuota(user.id, media.reduce((sum, m) => sum + Number(m.size), Number(file.size)));

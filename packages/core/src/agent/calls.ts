@@ -102,3 +102,10 @@ export async function researchByName(api: CallApi, o: { request: string; page: b
   const named = researchNamed(o.request, research.filter((r) => r.id !== o.own));
   return named.some((r) => o.now.some((b) => b.id === r.id)) ? [] : named;
 }
+
+/** A town the person named, on the map; null when there is none. */
+export async function findPlace(api: CallApi, lang: string, name: string): Promise<Point | null> {
+  const { map } = await api<{ map: MapView | null }>("/ai/places", { body: { of: name, one: true, lang } });
+  const at = map?.places[0];
+  return at ? { lat: at.lat, lon: at.lon } : null;
+}

@@ -1,5 +1,5 @@
 import {
-  PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, type AIToolCall, type FileKind, type FileRead,
+  PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -736,4 +736,64 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
         .join("\n"),
     }),
   };
+}
+
+/** What setting the wallpaper needs from where it runs. */
+export interface WallpaperEnv {
+  api: CallApi;
+  /** Makes a picture from Drive the wallpaper. Throws with words for the model when it cannot be read. */
+  photo: (item: TreeItem) => Promise<Wallpaper>;
+  /** The colour of the wallpaper picture stored under this name. */
+  accent: (photo: string) => Promise<string | null>;
+  save: (next: Wallpaper) => Promise<Wallpaper>;
+}
+
+/** The assistant's set_wallpaper: a picture from the listing or a built-in wallpaper, with its softness. */
+export async function setWallpaperFrom(env: WallpaperEnv, a: Record<string, unknown>, numbered: TreeItem[]): Promise<string> {
+  const { user } = await env.api<{ user: User }>("/auth/me");
+  let wall = cleanWallpaper(user.wallpaper);
+  const said: string[] = [];
+  if (a.picture !== undefined && a.picture !== null) {
+    const i = Number(a.picture);
+    const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
+    if (!item) return fail(`picture must be a number from 1 to ${numbered.length}.`);
+    if (item.kind !== "blob" || !PICTURE_FILE.test(item.name)) return fail(`Item ${i} ("${item.name}") is not a picture.`);
+    wall = await env.photo(item);
+    said.push(`"${item.name}" is now the wallpaper`);
+  } else if (typeof a.builtin === "string") {
+    const preset = WALLPAPER_PRESETS.find((p) => p.id === a.builtin);
+    if (a.builtin === "none") {
+      wall = { ...wall, kind: "none" };
+      said.push("The wallpaper is off");
+    } else if (preset) {
+      wall = { ...wall, kind: "preset", preset: preset.id };
+      said.push(`The wallpaper is now ${preset.name}`);
+    } else return fail(`builtin must be none or one of ${WALLPAPER_PRESETS.map((p) => p.id).join(", ")}.`);
+  }
+  const blur = typeof a.blur === "number" ? a.blur : undefined;
+  const shade = typeof a.shade === "number" ? a.shade : undefined;
+  const depth = typeof a.depth === "boolean" ? a.depth : undefined;
+  let matchAccent = typeof a.match_accent === "boolean" ? a.match_accent : undefined;
+  let photoAccent = wall.photoAccent;
+  // A picture uploaded before colours were picked gets its colour now.
+  if (matchAccent && wall.kind === "photo" && !photoAccent && wall.photo) {
+    photoAccent = (await env.accent(wall.photo).catch(() => null)) ?? undefined;
+    if (!photoAccent) {
+      matchAccent = undefined;
+      said.push("the picture has too little colour to match the accent to it");
+    }
+  }
+  wall = await env.save({
+    ...wall,
+    ...(blur !== undefined ? { blur } : {}),
+    ...(shade !== undefined ? { shade } : {}),
+    ...(depth !== undefined ? { depth } : {}),
+    ...(matchAccent !== undefined ? { matchAccent, photoAccent } : {}),
+  });
+  if (blur !== undefined) said.push(`blur ${wall.blur}`);
+  if (shade !== undefined) said.push(`shade ${wall.shade}%`);
+  if (depth !== undefined) said.push(`depth ${wall.depth ? "on" : "off"}`);
+  if (matchAccent !== undefined) said.push(wall.matchAccent ? "the accent now follows the wallpaper's colour" : "the accent is the theme's own again");
+  if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade, depth or match_accent to change.");
+  return `${said.join(", ")}. It shows behind My Drive and Re:Search; the user can fine-tune it in Settings › Appearance.`;
 }

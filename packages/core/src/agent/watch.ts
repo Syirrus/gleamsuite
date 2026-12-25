@@ -3,6 +3,7 @@ import type { DriveTree, Handoff } from "./drive";
 import type { Verdict } from "./evidence";
 import type { Brought, HeldChoice, HeldQuery, RunView } from "./host";
 import type { Patch } from "./patch";
+import type { QueuedMessage } from "./queue";
 import type { Turn } from "./turns";
 
 /*
@@ -42,6 +43,10 @@ export interface RunRequest {
   person: { language: string; zone: string; miles: boolean };
   /** The task this carries on: the one whose question it answers. */
   continue?: string;
+  /** The run before this one in the conversation: changes it proposed and nobody decided on go away. */
+  previous?: string;
+  /** Messages that wait their turn after this one. */
+  queue?: QueuedMessage[];
 }
 
 /** Something for the screen of whoever is watching right now. */
@@ -50,9 +55,14 @@ export type RunEffect = { do: "open"; item: { id: string; name: string; kind: st
 /** Everything there is to see of a run. */
 export interface RunState extends RunView {
   id: string;
+  /** The task it is listed as. */
+  job: string;
   status: AIJobStatus;
-  /** When it began, by the server's clock, and how long it has taken. */
+  /** How long it has taken, as of when this was sent. */
   seconds: number;
+  /** The run that took up the next message in the queue, or the answer to this one's question. */
+  next: string | null;
+  title: string;
   asked: { text: string; answering: string | null };
   /** The conversation it was asked in, without this exchange. */
   turns: Turn[];
@@ -87,7 +97,9 @@ export type RunEvent = { n: number; state: RunState } | { n: number; patch: Patc
 /** What the person says to a run on the way. */
 export type RunWord =
   /** A message to take in at the next step, with the files attached by now. */
-  | { say: "message"; id: string; text: string; refs?: string[] }
+  | { say: "message"; id: string; text: string; now: boolean; refs?: string[] }
+  /** Takes a message out of the queue again. */
+  | { say: "unqueue"; id: string }
   /** Go on with what was read of the scans so far. */
   | { say: "enough" }
   | { say: "search"; choice: HeldChoice }

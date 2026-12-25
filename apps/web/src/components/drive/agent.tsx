@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { PICTURE_FILE, WALLPAPER_PRESETS, cleanWallpaper, type FileKind, type User } from "@gleamsuite/core";
-import { driveTools, madeBy, runDriveOps as runOps, type DriveOp, type DriveToolOptions, type Handoff, type TreeItem } from "@gleamsuite/core/agent";
+import type { FileKind } from "@gleamsuite/core";
+import { driveTools, madeBy, runDriveOps as runOps, setWallpaperFrom, type DriveOp, type DriveToolOptions, type Handoff, type WallpaperEnv } from "@gleamsuite/core/agent";
 import { api } from "@/lib/api";
 import { saveWallpaper, storedPictureAccent, uploadWallpaper } from "@/lib/wallpaper";
 import { describePicture } from "@/lib/ai";
@@ -10,10 +10,6 @@ import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { docStateFromMarkdown } from "@/components/docs/newDocState";
 
 export type { DriveOp, TreeItem } from "@gleamsuite/core/agent";
-
-const fail = (message: string): never => {
-  throw new Error(message);
-};
 
 /** Runs steps against the server in order and returns the steps that take them back, in the order to run them. */
 export const runDriveOps = (ops: DriveOp[], real = new Map<string, string>(), by: "assistant" | "hand" = "hand") => runOps({ api, docState: docStateFromMarkdown }, ops, { real, by });
@@ -39,59 +35,18 @@ function RowsTable({ rows }: { rows: string[][] }) {
   );
 }
 
-/** The assistant's set_wallpaper: a picture from the listing or a built-in wallpaper, with its softness. */
-async function setWallpaperFrom(a: Record<string, unknown>, numbered: TreeItem[]): Promise<string> {
-  const { user } = await api<{ user: User }>("/auth/me");
-  let wall = cleanWallpaper(user.wallpaper);
-  const said: string[] = [];
-  if (a.picture !== undefined && a.picture !== null) {
-    const i = Number(a.picture);
-    const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
-    if (!item) return fail(`picture must be a number from 1 to ${numbered.length}.`);
-    if (item.kind !== "blob" || !PICTURE_FILE.test(item.name)) return fail(`Item ${i} ("${item.name}") is not a picture.`);
+const wallpaper: WallpaperEnv = {
+  api,
+  photo: async (item) => {
     const res = await fetch(`/api/files/${item.id}/download`, { credentials: "same-origin" });
-    if (!res.ok) return fail(`"${item.name}" could not be read (${res.status}).`);
+    if (!res.ok) throw new Error(`"${item.name}" could not be read (${res.status}).`);
     const blob = await res.blob();
     // The download may not say it is a picture; the name already did.
-    wall = await uploadWallpaper(blob.type.startsWith("image/") ? blob : new Blob([blob], { type: "image/jpeg" }));
-    said.push(`"${item.name}" is now the wallpaper`);
-  } else if (typeof a.builtin === "string") {
-    const preset = WALLPAPER_PRESETS.find((p) => p.id === a.builtin);
-    if (a.builtin === "none") {
-      wall = { ...wall, kind: "none" };
-      said.push("The wallpaper is off");
-    } else if (preset) {
-      wall = { ...wall, kind: "preset", preset: preset.id };
-      said.push(`The wallpaper is now ${preset.name}`);
-    } else return fail(`builtin must be none or one of ${WALLPAPER_PRESETS.map((p) => p.id).join(", ")}.`);
-  }
-  const blur = typeof a.blur === "number" ? a.blur : undefined;
-  const shade = typeof a.shade === "number" ? a.shade : undefined;
-  const depth = typeof a.depth === "boolean" ? a.depth : undefined;
-  let matchAccent = typeof a.match_accent === "boolean" ? a.match_accent : undefined;
-  let photoAccent = wall.photoAccent;
-  // A picture uploaded before colours were picked gets its colour now.
-  if (matchAccent && wall.kind === "photo" && !photoAccent && wall.photo) {
-    photoAccent = (await storedPictureAccent(`/api/wallpapers/${wall.photo}`).catch(() => null)) ?? undefined;
-    if (!photoAccent) {
-      matchAccent = undefined;
-      said.push("the picture has too little colour to match the accent to it");
-    }
-  }
-  wall = await saveWallpaper({
-    ...wall,
-    ...(blur !== undefined ? { blur } : {}),
-    ...(shade !== undefined ? { shade } : {}),
-    ...(depth !== undefined ? { depth } : {}),
-    ...(matchAccent !== undefined ? { matchAccent, photoAccent } : {}),
-  });
-  if (blur !== undefined) said.push(`blur ${wall.blur}`);
-  if (shade !== undefined) said.push(`shade ${wall.shade}%`);
-  if (depth !== undefined) said.push(`depth ${wall.depth ? "on" : "off"}`);
-  if (matchAccent !== undefined) said.push(wall.matchAccent ? "the accent now follows the wallpaper's colour" : "the accent is the theme's own again");
-  if (!said.length) return fail("Give a picture, a built-in wallpaper, or a blur, shade, depth or match_accent to change.");
-  return `${said.join(", ")}. It shows behind My Drive and Re:Search; the user can fine-tune it in Settings › Appearance.`;
-}
+    return uploadWallpaper(blob.type.startsWith("image/") ? blob : new Blob([blob], { type: "image/jpeg" }));
+  },
+  accent: (photo) => storedPictureAccent(`/api/wallpapers/${photo}`),
+  save: saveWallpaper,
+};
 
 /** Tools of the Drive assistant in the browser, with what the panel shows of its plan. */
 export function createDriveAgent({ onApplied, onHandoff, onMade, ...opts }: Omit<DriveToolOptions, "api" | "look" | "setWallpaper"> & {
@@ -102,7 +57,7 @@ export function createDriveAgent({ onApplied, onHandoff, onMade, ...opts }: Omit
   /** After the changes are made: the one file they created, when they made exactly one and handed nothing over. */
   onMade?: (file: { id: string; kind: FileKind; name: string }) => void;
 }): AgentConfig {
-  const { plan, ...tools } = driveTools({ ...opts, api, look: describePicture, setWallpaper: setWallpaperFrom });
+  const { plan, ...tools } = driveTools({ ...opts, api, look: describePicture, setWallpaper: (a, numbered) => setWallpaperFrom(wallpaper, a, numbered) });
   return {
     ...tools,
     changes: () => "drive",

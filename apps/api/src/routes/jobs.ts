@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { JOB_DID_MAX, JOB_MIN_RESERVE, JOB_STATE_LIMIT, jobRequestLine, type AIJobList, type AIJobPulse } from "@gleamsuite/core";
+import { JOB_MIN_RESERVE, JOB_STATE_LIMIT, jobRequestLine, type AIJobList, type AIJobPulse } from "@gleamsuite/core";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting, deleteSetting } from "../db";
 import { HttpError, id } from "../util";
-import { JOB_COLUMNS, gauges, isHeld, jobLimits, runAdmission, sweepJobs, toJob, type JobRow, type StoredOutcome } from "../jobs";
+import { JOB_COLUMNS, SERVER_HOLDER, addOutcome, gauges, isHeld, jobLimits, runAdmission, sweepJobs, toJob, type JobRow } from "../jobs";
 import { modelContextTokens } from "./ai";
 
 const holder = z.string().min(8).max(64);
@@ -151,6 +151,7 @@ export async function jobRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const { holder: h } = z.object({ holder }).parse(req.body);
     const row = await own(user.id, (req.params as { id: string }).id);
+    if (row.run_id && row.holder?.startsWith(SERVER_HOLDER)) throw new HttpError(409, "The server works on this. Open it to follow along.");
     const rows = await db.query<{ state: unknown }>(
       `update ai_jobs set holder = $2, beat_at = now(), stop_requested = false, answer = null,
          status = case when status in ('running', 'queued') then 'stopped' else status end, updated_at = now()
@@ -164,6 +165,10 @@ export async function jobRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const row = await own(user.id, (req.params as { id: string }).id);
     if (row.status !== "running" && row.status !== "queued") return { ok: true };
+    if (row.run_id && row.holder?.startsWith(SERVER_HOLDER)) {
+      await app.runner.stop(user.id, row.run_id);
+      return { ok: true };
+    }
     // A task nobody holds is stopped here; otherwise its tab stops it and reports.
     if (isHeld(row)) await db.query("update ai_jobs set stop_requested = true where id = $1", [row.id]);
     else await db.query("update ai_jobs set status = 'stopped', updated_at = now() where id = $1", [row.id]);
@@ -175,6 +180,7 @@ export async function jobRoutes(app: FastifyInstance) {
     const { text } = z.object({ text: z.string().trim().min(1).max(4000) }).parse(req.body);
     const row = await own(user.id, (req.params as { id: string }).id);
     if (row.status !== "asking") throw new HttpError(409, "The assistant is not waiting for an answer");
+    if (row.run_id && row.holder?.startsWith(SERVER_HOLDER)) return { ok: true, run: await app.runner.reply(user.id, row.run_id, text) };
     if (!isHeld(row)) throw new HttpError(409, "The tab that ran this task is closed. Resume it here to answer.");
     await db.query("update ai_jobs set answer = $2 where id = $1", [row.id, text]);
     return { ok: true };
@@ -191,17 +197,7 @@ export async function jobRoutes(app: FastifyInstance) {
       })
       .parse(req.body);
     const row = await own(user.id, (req.params as { id: string }).id);
-    const before = row.outcome?.undo === "done" ? null : row.outcome;
-    const steps = body.steps || before?.steps ? [...(body.steps ?? []), ...(before?.steps ?? [])] : null;
-    const next: StoredOutcome = {
-      did: [...(before?.did ?? []), ...body.did.map((d) => (d.length > 300 ? `${d.slice(0, 299)}…` : d))].slice(0, JOB_DID_MAX),
-      count: (before?.count ?? 0) + body.did.length,
-      file: before ? null : (body.file ?? null),
-      undo: steps?.length ? "ready" : null,
-      steps: steps?.length ? steps : null,
-      at: new Date().toISOString(),
-    };
-    await db.query("update ai_jobs set outcome = $2::jsonb where id = $1", [row.id, JSON.stringify(next)]);
+    await addOutcome(db.query, row.id, body);
     return { ok: true };
   });
 

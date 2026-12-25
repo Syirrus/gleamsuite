@@ -1,0 +1,187 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
+import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
+import { requireAccess } from "../access";
+import { getCtx, requireUser, stillSignedIn } from "../auth";
+import { serverRunsOn } from "../jobs";
+import { HttpError } from "../util";
+
+/*
+ * Requests to the assistant that the server works on, for whoever asks, watches and answers them: see runner.ts.
+ */
+
+const someId = z.string().min(1).max(64);
+const text = z.string().max(40_000);
+const queued = z.object({ id: someId, text, now: z.boolean().optional() });
+
+/** What was said before, as the conversation keeps it. It goes to the model as this person's own words, whatever is in it. */
+const turn = z.looseObject({
+  key: z.string().max(64).optional(),
+  ask: z.string().max(60_000),
+  said: z.string().max(200_000),
+  proposed: z.array(z.string().max(10_000)).max(1_000),
+  outcome: z.enum(["applied", "discarded", "pending", "none"]).optional(),
+});
+
+const verdict = z.union([z.enum(["right", "wrong"]), z.looseObject({})]);
+
+const request = z.object({
+  key: z.string().min(8).max(64),
+  folderId: someId.nullable(),
+  title: z.string().max(300),
+  page: z.boolean(),
+  quick: z.boolean(),
+  instruction: z.string().trim().min(1).max(60_000),
+  answering: z.string().max(4_000).nullable(),
+  turns: z.array(turn).max(2_000),
+  used: z.number().min(0).max(100_000_000),
+  refs: z.array(someId).max(MAX_ATTACHED),
+  alsoScans: z.array(someId).max(MAX_ATTACHED * 10),
+  web: z.boolean(),
+  webChoice: z.boolean(),
+  discover: z.boolean(),
+  depth: z.enum(["quick", "standard", "deep"]),
+  verdicts: z.array(z.tuple([z.string().max(4_000), verdict])).max(2_000),
+  allowed: z.array(someId).max(1_000),
+  handed: z.enum(["apply", "review"]).nullable(),
+  autoApply: z.boolean(),
+  research: someId.nullable(),
+  keep: z.boolean(),
+  brought: z.array(z.object({ id: someId, title: z.string().max(300), sources: z.number(), fresh: z.boolean() })).max(MAX_BROUGHT),
+  person: z.object({ language: z.string().regex(/^[a-z]{2,3}$/), zone: z.string().max(100).refine(knownZone, "is not a time zone"), miles: z.boolean() }),
+  continue: someId.optional(),
+  previous: someId.optional(),
+  queue: z.array(queued).max(MAX_QUEUED).optional(),
+});
+function knownZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const word = z.discriminatedUnion("say", [
+  z.object({ say: z.literal("message"), id: someId, text: text.trim().min(1), now: z.boolean(), refs: z.array(someId).max(MAX_ATTACHED).optional() }),
+  z.object({ say: z.literal("unqueue"), id: someId }),
+  z.object({ say: z.literal("enough") }),
+  z.object({ say: z.literal("search"), choice: z.enum(["with", "without", "skip"]) }),
+  z.object({ say: z.literal("where"), point: z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(), town: z.string().trim().min(1).max(120).optional() }),
+]);
+
+/** A watcher is told this often that the connection stands; it is also when its sign-in is looked at again. */
+const PING_MS = 20_000;
+/** How often a run that does not work here at the moment is looked at. */
+const LOOK_MS = 1_500;
+/** What a slow connection may have waiting before it is dropped: it comes back for all there is to see. */
+const BACKLOG = 4 * 1024 * 1024;
+
+export async function runRoutes(app: FastifyInstance) {
+  const runIdOf = (req: { params: unknown }) => (req.params as { id: string }).id;
+
+  /** Asks. The answer comes at once; the work goes on whether or not anyone watches. */
+  app.post("/ai/runs", { bodyLimit: 8 * 1024 * 1024 }, async (req) => {
+    const user = await requireUser(req);
+    const ctx = await getCtx(req);
+    if (!(await serverRunsOn())) throw new HttpError(403, "The assistant does not run on the server here. An admin can change that in Settings › AI.");
+    const body = request.parse(req.body) as RunRequest;
+    if (body.folderId) await requireAccess(ctx, body.folderId, "viewer");
+    return app.runner.ask(user.id, ctx.linkIds, body);
+  });
+
+  /**
+   * What there is to see of a run, then whatever happens, as numbered events. Someone who was away says which number
+   * they saw last and gets the rest. It ends when nothing more can happen without the person.
+   */
+  app.get("/ai/runs/:id/events", async (req, reply) => {
+    const user = await requireUser(req);
+    const runId = runIdOf(req);
+    const { after } = z.object({ after: z.coerce.number().int().min(0).default(0) }).parse(req.query);
+    if (!(await app.runner.belongs(user.id, runId))) throw new HttpError(404, "That request is gone");
+    reply.hijack();
+    const { raw } = reply;
+    raw.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
+    let last = after;
+    let gone = false;
+    let wake: () => void = () => {};
+    const end = () => {
+      gone = true;
+      wake();
+    };
+    raw.on("close", end);
+    const guest = { runId, end, look: () => wake() };
+    app.runner.guests.add(guest);
+    const send = (event: RunEvent) => {
+      if (gone) return;
+      last = event.n;
+      raw.write(`data: ${JSON.stringify(event)}\n\n`);
+      if (raw.writableLength > BACKLOG) raw.destroy();
+    };
+    const ping = setInterval(() => {
+      raw.write(": still here\n\n");
+      stillSignedIn(req).then((yes) => yes || end(), () => {});
+    }, PING_MS);
+    try {
+      while (!gone) {
+        const run = app.runner.get(runId);
+        if (run) {
+          const stop = run.watch(last, send);
+          await Promise.race([run.over.then(() => run.lastWords()), new Promise<void>((resolve) => (wake = resolve))]);
+          stop();
+          // It may go on at another place, or have ended: what is written down says which.
+          continue;
+        }
+        const now = await app.runner.written(runId);
+        if (!now) break;
+        if (now.n > last) {
+          const all = await app.runner.view(runId);
+          if (all) send(all);
+        }
+        if (now.phase === "ended" && now.status !== "asking" && now.status !== "review") {
+          send({ n: Math.max(last, now.n), end: true });
+          break;
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, LOOK_MS);
+          wake = () => (clearTimeout(timer), resolve());
+        });
+      }
+    } catch (err) {
+      req.log.error(err);
+    } finally {
+      clearInterval(ping);
+      app.runner.guests.delete(guest);
+      if (!raw.writableEnded) raw.end();
+    }
+  });
+
+  /** Something for a run on its way: a message, or the answer to what it asks before it can go on. */
+  app.post("/ai/runs/:id/say", async (req) => {
+    const user = await requireUser(req);
+    await app.runner.say(user.id, runIdOf(req), word.parse(req.body));
+    return { ok: true };
+  });
+
+  /** Answers the question a run ended with. The answer is a run of its own. */
+  app.post("/ai/runs/:id/answer", async (req) => {
+    const user = await requireUser(req);
+    const body = z.object({ text: text.trim().min(1) }).parse(req.body);
+    return { id: await app.runner.reply(user.id, runIdOf(req), body.text) };
+  });
+
+  /** Makes the changes a run proposed, or discards them. */
+  app.post("/ai/runs/:id/decide", async (req) => {
+    const user = await requireUser(req);
+    const { apply } = z.object({ apply: z.boolean() }).parse(req.body);
+    await app.runner.decide(user.id, runIdOf(req), apply);
+    return { ok: true };
+  });
+
+  app.post("/ai/runs/:id/stop", async (req) => {
+    const user = await requireUser(req);
+    await app.runner.stop(user.id, runIdOf(req));
+    return { ok: true };
+  });
+}

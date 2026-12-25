@@ -231,6 +231,8 @@ export interface AIPublicConfig {
   keepEarlier: boolean;
   /** The admin lets the assistant read where a photo was taken, when the photo records it. */
   photoLocation: boolean;
+  /** Requests in Drive and Re:Search run on the server, and go on when the browser is closed. */
+  serverRuns: boolean;
   /** Whether other files may be attached as reference material with the current endpoint. */
   refsAllowed: boolean;
   /** How hard the model is asked to think, set by an admin. */
@@ -2180,3 +2182,10 @@ export type AIStreamEvent =
   | { type: "error"; message: string }
   /** The model only repeated itself, so it was stopped: this many characters of its answer are worth keeping. */
   | { type: "looping"; keep: number };
+
+/**
+ * The longest side a picture is sent at: enough to tell what it shows, small enough to send quickly. Reading text
+ * exactly, as on a receipt, needs more.
+ */
+export const PICTURE_SIDE = 1024;
+export const TEXT_SIDE = 2048;

@@ -1,10 +1,15 @@
-import { JOB_KEEP_MS, JOB_MIN_RESERVE, JOB_QUIET_MS, admit, type AIContextGauge, type AIJob, type AIJobLive, type AIJobOutcome, type AIJobStatus, type AIModule } from "@gleamsuite/core";
-import { db, getSetting } from "./db";
+import { JOB_DID_MAX, JOB_KEEP_MS, JOB_MIN_RESERVE, JOB_QUIET_MS, admit, type AIContextGauge, type AIJob, type AIJobLive, type AIJobOutcome, type AIJobStatus, type AIModule } from "@gleamsuite/core";
+import { db, getSetting, type Query } from "./db";
 
 /**
- * Background AI tasks, kept in `ai_jobs`. The work itself runs in a browser tab; the server keeps what the tab
- * reports, so the list is the same on every device, and decides which tasks may start so the model is not swamped.
+ * Background AI tasks, kept in `ai_jobs`. The work itself runs in a browser tab, or on this server (runner.ts); this keeps what the
+ * holder reports, so the list is the same on every device, and decides which tasks may start so the model is not swamped.
  */
+
+/** Who holds a task that runs on a server. */
+export const SERVER_HOLDER = "server:";
+/** The admin's choice of where requests in Drive and Re:Search run. */
+export const serverRunsOn = async () => (await getSetting<boolean>("ai_server_runs")) === true;
 
 /** What is stored of an outcome: what the list shows, and the steps that take it back until they are used. */
 export interface StoredOutcome extends AIJobOutcome {
@@ -33,10 +38,12 @@ export interface JobRow {
   updated_at: Date | string;
   outcome: StoredOutcome | null;
   seen_at: Date | string | null;
+  /** The latest run of this task on the server, when it ran here. */
+  run_id: string | null;
 }
 
 export const JOB_COLUMNS =
-  "id, user_id, module, file_id, title, request, status, context, live, (state is not null) as has_state, holder, stop_requested, answer, beat_at, queued_at, created_at, updated_at, outcome, seen_at";
+  "id, user_id, module, file_id, title, request, status, context, live, (state is not null) as has_state, holder, stop_requested, answer, beat_at, queued_at, created_at, updated_at, outcome, seen_at, (select r.id from ai_runs r where r.job_id = ai_jobs.id order by r.created_at desc, r.id limit 1) as run_id";
 
 /** Tasks in the middle of a model step, by id: the tab may be quiet for minutes while the model thinks. */
 const stepping = new Map<string, number>();
@@ -75,6 +82,7 @@ export function toJob(row: JobRow, now = Date.now()): AIJob {
     resumable: row.has_state,
     outcome: row.outcome ? { did: row.outcome.did, count: row.outcome.count, file: row.outcome.file ?? null, undo: row.outcome.undo } : null,
     seen: !!row.seen_at,
+    run: row.run_id ?? null,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };
@@ -140,14 +148,33 @@ export function runAdmission(jobId: string, limits: Limits): Promise<boolean> {
 
 /**
  * Finished tasks stay a week as a record of what was done; what they saved for Resume goes after a day, as it is large.
- * Tasks whose tab went away a day ago are dropped, and so are cleared ones once "Put back" is no longer on offer.
+ * Tasks whose tab went away a day ago are dropped (what waits on the person in a run of the server's stays a week), and so are cleared ones once "Put back" is no longer on offer.
  */
 export async function sweepJobs(): Promise<void> {
   await db.query(
     `delete from ai_jobs where cleared_at < now() - interval '1 hour'
        or (status in ('done', 'failed', 'stopped') and updated_at < now() - $1::integer * interval '1 second')
-       or (status not in ('done', 'failed', 'stopped') and updated_at < now() - interval '24 hours' and (status not in ('running', 'queued') or beat_at < now() - interval '24 hours'))`,
+       or (status not in ('done', 'failed', 'stopped') and updated_at < now() - (case when holder like '${SERVER_HOLDER}%' then interval '7 days' else interval '24 hours' end) and (status not in ('running', 'queued') or beat_at < now() - interval '24 hours'))`,
     [JOB_KEEP_MS / 1000],
   );
+  // What a run went by goes with it; what there is to see of it stays as long as the task.
+  await db.query("update ai_runs set snapshot = null, extra = null where snapshot is not null and phase = 'ended' and updated_at < now() - interval '24 hours'");
   await db.query("update ai_jobs set state = null where state is not null and status in ('done', 'failed', 'stopped') and updated_at < now() - interval '24 hours'");
+}
+
+/** Notes what a task changed. A second round of changes in the same task adds to the first. */
+export async function addOutcome(query: Query, jobId: string, made: { did: string[]; file?: AIJobOutcome["file"]; steps: unknown[] | null }): Promise<void> {
+  const [row] = await query<{ outcome: StoredOutcome | null }>("select outcome from ai_jobs where id = $1", [jobId]);
+  if (!row) return;
+  const before = row.outcome?.undo === "done" ? null : row.outcome;
+  const steps = made.steps || before?.steps ? [...(made.steps ?? []), ...(before?.steps ?? [])] : null;
+  const next: StoredOutcome = {
+    did: [...(before?.did ?? []), ...made.did.map((d) => (d.length > 300 ? `${d.slice(0, 299)}…` : d))].slice(0, JOB_DID_MAX),
+    count: (before?.count ?? 0) + made.did.length,
+    file: before ? null : (made.file ?? null),
+    undo: steps?.length ? "ready" : null,
+    steps: steps?.length ? steps : null,
+    at: new Date().toISOString(),
+  };
+  await query("update ai_jobs set outcome = $2::jsonb where id = $1", [jobId, JSON.stringify(next)]);
 }

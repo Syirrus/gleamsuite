@@ -87,7 +87,16 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   return (await res.json()) as T;
 }
 
-export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong");
+/** How each browser says that a request got no answer. */
+const NO_LINE = /^(load failed|failed to fetch|networkerror|network error|the (network connection|internet connection)|fetch failed)/i;
+/** What to tell the person. The browser's own words for a mistake in GleamSuite help nobody but us, so they go to the console. */
+export function errorMessage(err: unknown): string {
+  if (!(err instanceof Error)) return "Something went wrong";
+  if (!(err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError)) return err.message;
+  if (NO_LINE.test(err.message)) return "Your GleamSuite does not answer. Check the connection and try again.";
+  console.error(err);
+  return "Something went wrong in GleamSuite. Try it again.";
+}
 
 /** Uploads an image, video or audio file attached to a document and returns its URL. */
 export async function uploadMedia(fileId: string, file: File): Promise<string> {

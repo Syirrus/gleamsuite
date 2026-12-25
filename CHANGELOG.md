@@ -2,6 +2,11 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- Moving a chat to the trash in the app no longer shows an error next to "Moved to the trash". The chat was moved all the same.
+- When a request gets no answer, or something breaks inside GleamSuite, the message says so in plain words instead of the browser's own.
+
 ## 0.9.7
 
 - Files open in the app on your phone. A document is one readable column of text: tap a paragraph to change its words. In a spreadsheet, tap a cell to see what is in it, and tap again to change it in a bar above the keyboard; two fingers make the grid larger or smaller. Slides lie below each other, and a tap shows one full screen, where you tap words to change them. Others see your changes at once.

@@ -22,8 +22,10 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   ];
   const closing = React.useRef(false);
   const go = (to: 0 | 1, o: { from?: number; speed?: number } = {}) => {
+    const el = place.current;
+    // What was chosen here may have taken the whole screen away, and the sheet with it: a chat that went to the trash.
+    if (!el) return;
     closing.current = to === 1;
-    const el = place.current!;
     if (to) {
       // On its way out it is only a picture: what lies below can be used again at once. Opening it by the attribute
       // leaves it where it is, without the focus and without keeping the rest out of reach.

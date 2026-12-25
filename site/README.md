@@ -4,7 +4,7 @@ One static page: [`index.html`](index.html), with the demo clips in [`media/`](m
 it can be served from any static host. The page itself makes no outside requests. On gleamsuite.cloud, Cloudflare adds
 its Web Analytics script, which counts visits without cookies (turn it off under the Pages project's **Metrics**).
 
-The version in the badge at the top of the page (`0.9.4`) is written by hand: update it with each release.
+The version in the badge at the top of the page (`0.9.5`) is written by hand: update it with each release.
 
 ## Before you publish
 

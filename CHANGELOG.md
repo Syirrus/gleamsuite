@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.5
 
 - Speaking looks new, wherever there is a microphone. A line of light runs round the box while it listens. Your voice is written into the line as a wave, and the words rise out of it as they are understood. In a document, the cursor opens into the microphone.
 - With Ramble on, a second light runs the other way and a second strand twists through the wave. When you finish, your words melt back into a wave and the clean text rises out of it.

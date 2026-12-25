@@ -2,9 +2,10 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.8
 
 - Moving a chat to the trash in the app no longer shows an error next to "Moved to the trash". The chat was moved all the same.
+- The assistant's panel on the web shows only the model's name below the box. Speed and context are in the counter that takes the place of the box while it works.
 - When a request gets no answer, or something breaks inside GleamSuite, the message says so in plain words instead of the browser's own.
 
 ## 0.9.7

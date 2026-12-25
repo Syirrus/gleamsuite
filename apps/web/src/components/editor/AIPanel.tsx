@@ -2526,28 +2526,24 @@ export function AIPanel({
   const hint = hints.find((h) => !closedHints.has(h.id));
   const hintLine = hint && <HintLine key={`${hint.id}-${runId}`} text={hint.text} actions={hint.actions} onClose={() => setClosedHints((c) => new Set([...c, hint.id]))} />;
 
-  /** How full the model's context is, under the box; it follows a run live. */
+  /** On the page for Re:Search: how full the model's context is, under the box; it follows a run live. */
   const meter = (end: React.ReactNode) => (
-    <div className={cn("@container flex items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted", page && "gs-under-box flex-wrap")}>
+    <div className={"gs-under-box @container flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted"}>
       {shownUsed === 0 ? (
         <span />
       ) : (
         <span
           // Said by the counter already, while that shows.
           className={cn("flex shrink-0 items-center gap-2 tabular-nums transition-opacity duration-200", counter.shown && "opacity-0")}
-          title={
-            page
-              ? "How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves."
-              : "How much of what the model can hold the last request used: the file outline, attached files, your requests and its answers. When it gets too much, older answers are shortened by themselves."
-          }
+          title="How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves."
         >
           {status?.contextTokens ? (
-            <span className={cn("h-1 shrink-0 overflow-hidden rounded-full bg-surface-2", page ? "w-24" : "w-14")} aria-hidden>
+            <span className={"h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface-2"} aria-hidden>
               <span className="block h-full rounded-full bg-accent transition-[width] duration-500 ease-out" style={{ width: `${Math.max(2, full)}%` }} />
             </span>
           ) : null}
           <span className="truncate tabular-nums">
-            {/* Where the line is narrow, as in a side panel, the figures shorten so the speed tiles fit beside them. */}
+            {/* Where the line is narrow, as in a small window, the figures shorten so the speed tiles fit beside them. */}
             <span className="@max-[24rem]:hidden">
               {status?.contextTokens
                 ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens`
@@ -2567,7 +2563,7 @@ export function AIPanel({
           )}
         </span>
       )}
-      {page && workedFrom && !running && <WorkedFrom given={workedFrom} file={false} />}
+      {workedFrom && !running && <WorkedFrom given={workedFrom} file={false} />}
       {end}
     </div>
   );
@@ -3122,7 +3118,8 @@ export function AIPanel({
                 <WorkedFrom given={workedFrom} file />
               </div>
             )}
-            {meter(status?.model ? <span className="min-w-0 truncate" title={status.model}>{status.model}</span> : null)}
+            {/* The counter in the box says how fast it writes and how full the context is. */}
+            {status?.model && <p className="truncate px-2 text-xs text-muted" title={status.model}>{status.model}</p>}
           </div>
           {picking && (
             <ReferencePicker

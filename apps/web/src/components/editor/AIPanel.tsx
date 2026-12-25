@@ -7,7 +7,7 @@ import { Copy,
   ScanText,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
-import { leftSomething, mustWait, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
+import { headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -50,24 +50,6 @@ const IMAGES_KEY = "gleamsuite.ai.images";
 /** A token count in full, so it can be watched climbing: 7,712. */
 const exact = (n: number) => Math.round(n).toLocaleString("en-US");
 const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n));
-
-/** Markup taken off a line so it reads as plain words in the one-line preview. */
-// Underscores inside a word, as in a tool name, are kept; those used for emphasis go.
-const plainLine = (line: string) => line.replace(/[*`#>]+|(?<!\w)_+|_+(?!\w)/g, "").replace(/\s+/g, " ").trim();
-
-/**
- * The line that sums up where the reasoning is: the latest heading the model wrote, such as "**Reading the file**",
- * or else the latest finished sentence. It changes only when a thought is complete, so it does not flicker.
- */
-function headline(text: string): string {
-  const headings = [...text.matchAll(/^\s*(?:#{1,6}\s+(.+)|\*\*(.+?)\*\*:?)\s*$/gm)];
-  const heading = headings.at(-1);
-  if (heading && heading.index >= text.length - 1500) return plainLine(heading[1] ?? heading[2] ?? "");
-  const tail = text.slice(-800);
-  const sentences = tail.match(/[^.!?\n]+[.!?]+(?=\s|$)/g);
-  const last = sentences?.at(-1) ?? tail.trimEnd().split("\n").pop() ?? "";
-  return plainLine(last);
-}
 
 /** The model's reasoning as it arrives: one sliding headline while closed, the full text streaming in on a click. */
 function Thinking({ text, active }: { text: string; active: boolean }) {
@@ -1576,7 +1558,7 @@ export function AIPanel({
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const reading = scanning ? `Reading the scan, page ${Math.min(scanning.done + 1, scanning.total)} of ${scanning.total}` : null;
-  const phase = reading ? reading : waiting ? "Waiting for room" : where || held ? "Waiting for your answer" : searching ? (searching.map ? "Looking on the map" : searching.deep ? "Searching and reading the top pages" : "Searching the web") : live?.edit?.name === ADD_DRAWING_TOOL ? "Drawing" : live?.edit ? "Writing changes" : output && !live?.thinking ? "Writing the reply" : live?.thinking ? "Thinking" : "Waiting for the model";
+  const phase = phaseOf({ scanning, waiting, searching, live, output }, !!(where || held));
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
   const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching || reading ? phase : null;
   const shortPhase = phase;

@@ -6,3 +6,6 @@ export * from "./step";
 export * from "./turns";
 export * from "./loop";
 export * from "./finish";
+export * from "./drive";
+export * from "./patch";
+export * from "./watch";

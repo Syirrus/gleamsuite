@@ -1,13 +1,7 @@
-import { fileHref, type FileKind } from "@gleamsuite/core";
+import { fileHref } from "@gleamsuite/core";
+import type { Handoff } from "@gleamsuite/core/agent";
 
-/** A file the Drive assistant handed work to: its own assistant opens with the request and proposes the rest. */
-export interface Handoff {
-  id: string;
-  kind: FileKind;
-  name: string;
-  /** The request, with the material it needs, as the file's assistant receives it. */
-  text: string;
-}
+export { handoffText, type Handoff } from "@gleamsuite/core/agent";
 
 const KEY = "gs:handoffs";
 
@@ -23,12 +17,6 @@ function read(): Handoff[] {
 function write(list: Handoff[]): void {
   if (list.length) sessionStorage.setItem(KEY, JSON.stringify(list));
   else sessionStorage.removeItem(KEY);
-}
-
-/** The request and material as the file's assistant receives them. Material cannot close its own block. */
-export function handoffText(request: string, material: string): string {
-  const safe = material.replace(/<\/?handoff_material\b/gi, "<\u200bhandoff_material");
-  return material.trim() ? `${request.trim()}\n\n<handoff_material>\n${safe.trim()}\n</handoff_material>` : request.trim();
 }
 
 /** Starts a run of hand-offs, one file after another, and gives the address of the first. */

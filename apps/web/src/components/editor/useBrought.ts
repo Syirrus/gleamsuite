@@ -1,8 +1,9 @@
 "use client";
 import * as React from "react";
-import { MAX_BROUGHT, meansAtHand, researchNamed, speaksOfResearch, type ResearchInfo } from "@gleamsuite/core";
-import type { Brought } from "@gleamsuite/core/agent";
-import { Keeper, fileResearch, listResearch, readTabs } from "@/lib/research";
+import { MAX_BROUGHT, type ResearchInfo } from "@gleamsuite/core";
+import { researchByName, type Brought } from "@gleamsuite/core/agent";
+import { api } from "@/lib/api";
+import { Keeper, fileResearch, readTabs } from "@/lib/research";
 import { verdictsOf, type Verdict } from "./FactCheck";
 
 export { WHICH_RESEARCH, type Brought } from "@gleamsuite/core/agent";
@@ -69,11 +70,7 @@ export function useBrought(fileId: string, given: Keeper | null | undefined, onC
    */
   const byName = React.useCallback(
     async (request: string, page: boolean, answering: boolean): Promise<{ found?: Brought; which?: string[] }> => {
-      if (page && !answering && !speaksOfResearch(request)) return {};
-      if (now.current.length && meansAtHand(request)) return {};
-      const { research } = await listResearch().catch(() => ({ research: [] as ResearchInfo[] }));
-      const named = researchNamed(request, research.filter((r) => r.id !== keeper?.id));
-      if (named.some((r) => now.current.some((b) => b.id === r.id))) return {};
+      const named = await researchByName(api, { request, page, answering, now: now.current, own: keeper?.id });
       if (named.length > 1) return { which: named.slice(0, 4).map((r) => r.title) };
       if (named[0] && add(named[0]) === "added") return { found: now.current.at(-1)! };
       return {};

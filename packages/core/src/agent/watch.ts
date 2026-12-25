@@ -1,0 +1,130 @@
+import { ADD_DRAWING_TOOL, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
+import type { DriveTree, Handoff } from "./drive";
+import type { Verdict } from "./evidence";
+import type { Brought, HeldChoice, HeldQuery, RunView } from "./host";
+import type { Patch } from "./patch";
+import type { Turn } from "./turns";
+
+/*
+ * Runs that the server carries out, as whoever watches them sees them. A run belongs to the server: phones and
+ * browsers start it, follow it and answer it, and may leave and come back at any time.
+ */
+
+/** A request for the server to work on. */
+export interface RunRequest {
+  /** Made by the client: sent again after a dropped connection, the request is still asked once. */
+  key: string;
+  /** The Drive folder it is about; null for the top of My Drive. */
+  folderId: string | null;
+  /** What the task list calls it. */
+  title: string;
+  page: boolean;
+  quick: boolean;
+  instruction: string;
+  answering: string | null;
+  turns: Turn[];
+  used: number;
+  refs: string[];
+  alsoScans: string[];
+  web: boolean;
+  webChoice: boolean;
+  discover: boolean;
+  depth: SearchDepth;
+  verdicts: [string, Verdict][];
+  allowed: string[];
+  handed: "apply" | "review" | null;
+  /** The person's setting to apply changes without asking; what must wait for them waits all the same. */
+  autoApply: boolean;
+  /** The research it belongs to, and whether the conversation is kept at all. */
+  research: string | null;
+  keep: boolean;
+  brought: Brought[];
+  person: { language: string; zone: string; miles: boolean };
+  /** The task this carries on: the one whose question it answers. */
+  continue?: string;
+}
+
+/** Something for the screen of whoever is watching right now. */
+export type RunEffect = { do: "open"; item: { id: string; name: string; kind: string } } | { do: "wallpaper" };
+
+/** Everything there is to see of a run. */
+export interface RunState extends RunView {
+  id: string;
+  status: AIJobStatus;
+  /** When it began, by the server's clock, and how long it has taken. */
+  seconds: number;
+  asked: { text: string; answering: string | null };
+  /** The conversation it was asked in, without this exchange. */
+  turns: Turn[];
+  /** The finished exchange. */
+  turn: Turn | null;
+  ended: "done" | "stopped" | "failed" | null;
+  /** Why the changes wait although the person set them to be applied by themselves. */
+  waits: AIHeldReason | null;
+  /** The folder as it was when the run began: the numbers in its changes count by this. */
+  tree: DriveTree | null;
+  folderId: string | null;
+  refs: string[];
+  /** Attached files whose details the person allowed in searches. */
+  allowed: string[];
+  page: boolean;
+  quick: boolean;
+  research: { id: string; title: string } | null;
+  /** Why the answer is not kept, in words for the person. */
+  problem: string | null;
+  brought: Brought[];
+  /** It waits for the person: may it search with these details, or where are they. */
+  held: HeldQuery | null;
+  where: { what: string; exact: boolean; problem?: string } | null;
+  effects: RunEffect[];
+  /** What was done with the proposed changes. */
+  settled: { kind: "applied" | "discarded"; items: string[]; file: { id: string; kind: FileKind; name: string } | null; handoffs: Handoff[] } | null;
+}
+
+/** What is sent to a watcher: all of it at first or after too long away, then only what changed. */
+export type RunEvent = { n: number; state: RunState } | { n: number; patch: Patch } | { n: number; end: true };
+
+/** What the person says to a run on the way. */
+export type RunWord =
+  /** A message to take in at the next step, with the files attached by now. */
+  | { say: "message"; id: string; text: string; refs?: string[] }
+  /** Go on with what was read of the scans so far. */
+  | { say: "enough" }
+  | { say: "search"; choice: HeldChoice }
+  /** Where the person is: a point from their browser, a town, or neither. */
+  | { say: "where"; point?: { lat: number; lon: number }; town?: string };
+
+/** What a run is doing at this moment, in a few words. */
+export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "live" | "output">, asks: boolean): string {
+  if (v.scanning) return `Reading the scan, page ${Math.min(v.scanning.done + 1, v.scanning.total)} of ${v.scanning.total}`;
+  if (v.waiting) return "Waiting for room";
+  if (asks) return "Waiting for your answer";
+  if (v.searching) return v.searching.map ? "Looking on the map" : v.searching.deep ? "Searching and reading the top pages" : "Searching the web";
+  if (v.live?.edit) return v.live.edit.name === ADD_DRAWING_TOOL ? "Drawing" : "Writing changes";
+  if (v.output && !v.live?.thinking) return "Writing the reply";
+  return v.live?.thinking ? "Thinking" : "Waiting for the model";
+}
+
+/** Markup taken off a line so it reads as plain words in the one-line preview. */
+// Underscores inside a word, as in a tool name, are kept; those used for emphasis go.
+const plainLine = (line: string) => line.replace(/[*`#>]+|(?<!\w)_+|_+(?!\w)/g, "").replace(/\s+/g, " ").trim();
+
+/**
+ * The line that sums up where the reasoning is: the latest heading the model wrote, such as "**Reading the file**",
+ * or else the latest finished sentence. It changes only when a thought is complete, so it does not flicker.
+ */
+export function headline(text: string): string {
+  const headings = [...text.matchAll(/^\s*(?:#{1,6}\s+(.+)|\*\*(.+?)\*\*:?)\s*$/gm)];
+  const heading = headings.at(-1);
+  if (heading && heading.index >= text.length - 1500) return plainLine(heading[1] ?? heading[2] ?? "");
+  const tail = text.slice(-800);
+  const sentences = tail.match(/[^.!?\n]+[.!?]+(?=\s|$)/g);
+  const last = sentences?.at(-1) ?? tail.trimEnd().split("\n").pop() ?? "";
+  return plainLine(last);
+}
+
+export const EMPTY_VIEW: RunView = {
+  output: "", activity: [], notices: [], question: null, nextSteps: [], staged: [], cannot: [], live: null, used: 0, liveUsed: null, rate: null, waiting: false,
+  searching: null, scanning: null, searched: false, found: [], evidence: [], media: [], map: null, still: false, fromScan: false, answeredFrom: [], aboutFile: null,
+  workedFrom: null, shownLinks: "", queue: [], added: [],
+};

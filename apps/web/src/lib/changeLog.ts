@@ -1,9 +1,9 @@
 import type * as Y from "yjs";
 import {
-  asksChanges, asksOwnFiles, batchNow, changeBlock, changesBetween, fileShape,
+  asksChanges, batchNow, changeBlock, changesBetween, fileShape,
   type ChangeBatch, type FileKind, type FileShape, type Here,
 } from "@gleamsuite/core";
-import type { Told } from "@gleamsuite/core/agent";
+import { changeRoom, soon, tellDriveChanges, type Told } from "@gleamsuite/core/agent";
 import { ApiError, api } from "./api";
 
 /*
@@ -20,9 +20,6 @@ interface Log {
   base: { at: string; shape: FileShape } | null;
   since: string | null;
 }
-
-/** The log only ever helps: a request does not wait longer than this for it. */
-const PATIENCE_MS = 4_000;
 
 class ChangeKeeper {
   private log: Promise<Log> | null = null;
@@ -103,27 +100,16 @@ export async function applyLogged(of: Logged | undefined, made: { ask: string; d
   void keeper.look(after, made);
 }
 
-const soon = <T,>(p: Promise<T | null>): Promise<T | null> => Promise.race([p, new Promise<null>((done) => setTimeout(() => done(null), PATIENCE_MS))]);
-
 /** What the model is told about earlier changes with a request. Null when nothing is known, or it cannot be had now. */
 export async function tellChanges(of: Logged | undefined, o: { ask: string; contextTokens?: number; page?: boolean }): Promise<Told | null> {
   if (!of) return null;
+  if (of === "drive") return tellDriveChanges(api, o);
   const about = asksChanges(o.ask);
-  const small = !!o.contextTokens && o.contextTokens < 24_000;
-  const chars = about ? (small ? 3_000 : 7_000) : small ? 700 : 1_500;
-  if (of === "drive") {
-    // Searching the web for how something changed is not about the person's files.
-    const own = asksOwnFiles(o.ask);
-    if (!about || (o.page && !own)) return null;
-    const log = await soon(api<{ batches: ChangeBatch[] }>("/drive/changes").catch(() => null));
-    const block = log && changeBlock({ batches: log.batches, now: null, ask: o.ask, here: {}, chars, of: "Drive" });
-    return block ? { ...block, own, fate: () => null } : null;
-  }
   const now = fileShape(of.kind, of.doc);
   if (!now) return null;
   const log = await soon(keeperOf(of.fileId).look(now));
   if (!log) return null;
-  const block = changeBlock({ batches: log.batches, now, ask: o.ask, here: of.here, chars, ...(log.since ? { since: log.since } : {}) });
+  const block = changeBlock({ batches: log.batches, now, ask: o.ask, here: of.here, chars: changeRoom(about, o.contextTokens), ...(log.since ? { since: log.since } : {}) });
   return {
     text: block?.text ?? "",
     about,

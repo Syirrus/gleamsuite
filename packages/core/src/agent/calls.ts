@@ -1,5 +1,8 @@
-import type { AIReferenceInfo, AIToolCall, FileRead, MapView, Place, Point, Route, SavedPick, ScanProgress, TravelBy } from "../index";
-import type { CallApi } from "./host";
+import {
+  asksChanges, asksOwnFiles, changeBlock, meansAtHand, researchNamed, speaksOfResearch,
+  type ChangeBatch, type ResearchInfo, type AIReferenceInfo, type AIToolCall, type FileRead, type MapView, type Place, type Point, type Route, type SavedPick, type ScanProgress, type TravelBy,
+} from "../index";
+import type { Brought, CallApi, Told } from "./host";
 
 /* The calls to GleamSuite's own API that the assistant makes the same way wherever it runs. */
 
@@ -65,4 +68,37 @@ export const rough = (p: Point): Point => ({ lat: Number(p.lat.toFixed(2)), lon:
 export async function fetchRoute(api: CallApi, lang: string, from: Point, to: Place, by: TravelBy): Promise<NonNullable<MapView["route"]>> {
   const { route } = await api<{ route: Omit<Route, "to"> }>("/ai/route", { body: { from: { lat: from.lat, lon: from.lon }, to: { lat: to.lat, lon: to.lon }, by, lang } });
   return { ...route, to: to.id };
+}
+
+/** The log only ever helps: a request does not wait longer than this for it. */
+export const PATIENCE_MS = 4_000;
+export const soon = <T,>(p: Promise<T | null>): Promise<T | null> => Promise.race([p, new Promise<null>((done) => setTimeout(() => done(null), PATIENCE_MS))]);
+
+/** How much is told of earlier changes with a request. */
+export const changeRoom = (about: boolean, contextTokens?: number) => {
+  const small = !!contextTokens && contextTokens < 24_000;
+  return about ? (small ? 3_000 : 7_000) : small ? 700 : 1_500;
+};
+
+/** What the model is told about earlier changes in Drive, whose log the server keeps. */
+export async function tellDriveChanges(api: CallApi, o: { ask: string; contextTokens?: number; page?: boolean }): Promise<Told | null> {
+  const about = asksChanges(o.ask);
+  // Searching the web for how something changed is not about the person's files.
+  const own = asksOwnFiles(o.ask);
+  if (!about || (o.page && !own)) return null;
+  const log = await soon(api<{ batches: ChangeBatch[] }>("/drive/changes").catch(() => null));
+  const block = log && changeBlock({ batches: log.batches, now: null, ask: o.ask, here: {}, chars: changeRoom(about, o.contextTokens), of: "Drive" });
+  return block ? { ...block, own, fate: () => null } : null;
+}
+
+/**
+ * Research that a request speaks of in words, such as "use my facelift research": none, one, or several that could be
+ * meant. On Re:Search only when it says research: a question there may well hold the name of an earlier one.
+ */
+export async function researchByName(api: CallApi, o: { request: string; page: boolean; answering: boolean; now: Brought[]; own: string | null | undefined }): Promise<ResearchInfo[]> {
+  if (o.page && !o.answering && !speaksOfResearch(o.request)) return [];
+  if (o.now.length && meansAtHand(o.request)) return [];
+  const { research } = await api<{ research: ResearchInfo[] }>("/research").catch(() => ({ research: [] as ResearchInfo[] }));
+  const named = researchNamed(o.request, research.filter((r) => r.id !== o.own));
+  return named.some((r) => o.now.some((b) => b.id === r.id)) ? [] : named;
 }

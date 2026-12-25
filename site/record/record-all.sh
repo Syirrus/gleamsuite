@@ -15,6 +15,7 @@ export BASE="http://localhost:$web"
 pids=()
 stop() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
   rm -rf "$work"
 }
 trap stop EXIT
@@ -24,12 +25,12 @@ echo "Building the web app…"
 
 node "$here/demo-model.mjs" > "$work/model.log" 2>&1 & pids+=($!)
 node "$here/demo-search.mjs" > "$work/search.log" 2>&1 & pids+=($!)
-(cd "$root/apps/api" && API_PORT="$api" PUBLIC_WEB_URL="$BASE" PUBLIC_WS_URL="ws://localhost:$api/ws" DATA_DIR="$work/data" APP_SECRET="demo-$(openssl rand -hex 16)" exec npx tsx src/index.ts) > "$work/api.log" 2>&1 & pids+=($!)
-(cd "$root/apps/web" && API_INTERNAL_URL="http://localhost:$api" exec npx next start -p "$web") > "$work/web.log" 2>&1 & pids+=($!)
+(cd "$root/apps/api" && API_PORT="$api" PUBLIC_WEB_URL="$BASE" PUBLIC_WS_URL="ws://localhost:$api/ws" DATA_DIR="$work/data" APP_SECRET="demo-$(openssl rand -hex 16)" exec node --import tsx src/index.ts) > "$work/api.log" 2>&1 & pids+=($!)
+(cd "$root/apps/web" && API_INTERNAL_URL="http://localhost:$api" exec node "$root/node_modules/next/dist/bin/next" start -p "$web") > "$work/web.log" 2>&1 & pids+=($!)
 
 echo "Waiting for GleamSuite…"
 for _ in $(seq 1 60); do
-  curl -fs -o /dev/null "$BASE/login" && break
+  curl -fs -o /dev/null "$BASE/api/auth/status" && break
   sleep 1
 done
 

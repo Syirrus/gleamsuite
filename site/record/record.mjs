@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
 const sharp = createRequire(import.meta.url)("sharp");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => {
@@ -461,6 +461,60 @@ const CLIPS = {
     });
   },
 
+  /** Three stills of the app on a phone, side by side on the website: an answer coming in, a document, a spreadsheet. */
+  async phone({ ctx, admin }) {
+    await must(admin.request.put(`${BASE}/api/settings/ai/mode`, { data: { serverRuns: true } }));
+    await must(admin.request.put(`${BASE}/api/settings/app`, { data: { on: true } }));
+    const { deviceScaleFactor: _, ...device } = devices["iPhone 14"];
+    const small = await ctx.browser().newContext({ ...device, viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, colorScheme: THEME, baseURL: BASE, storageState: await ctx.storageState() });
+    try {
+      const page = await small.newPage();
+      const take = async (name) => {
+        mkdirSync(OUT, { recursive: true });
+        await sharp(await page.screenshot()).webp({ quality: 86 }).toFile(path.join(OUT, `phone-${name}-${THEME}.webp`));
+        console.log(`  phone-${name}-${THEME}.webp`);
+      };
+      const send = async (text) => {
+        await page.locator(".app-box textarea").last().fill(text);
+        await page.getByRole("button", { name: "Send", exact: true }).last().tap();
+      };
+      for (const [name, kind, file, text] of [
+        ["doc", "doc", "Garden plan", "Write a one-page plan for our community garden this spring"],
+        ["sheet", "sheet", "Garden budget", "Make a budget for four raised beds, with a total and a chart"],
+      ]) {
+        const made = await must(small.request.post("/api/files", { data: { kind, name: file } }));
+        await page.goto(`/m/file/${made.file.id}`);
+        await page.getByPlaceholder("Ask for a change").waitFor();
+        await sleep(900);
+        await send(text);
+        const yes = page.getByRole("button", { name: /^Make (this|\d+) change/ });
+        await yes.waitFor({ timeout: 25_000 }).catch(async (err) => {
+          await take(`failed-${name}`);
+          throw err;
+        });
+        await sleep(600);
+        await yes.tap();
+        await sleep(2600);
+        await take(name);
+      }
+      await page.goto("/m");
+      await page.locator(".app-box textarea").waitFor();
+      await sleep(900);
+      await page.getByRole("button", { name: "Add files and options" }).tap();
+      await sleep(700);
+      await page.getByText("Search the web").tap();
+      await sleep(300);
+      await page.keyboard.press("Escape");
+      await sleep(700);
+      await send("What should a beginner grow in a raised bed?");
+      // In the middle of the answer, with the counter where the message box was.
+      await page.waitForFunction('document.querySelector(".gs-place[data-counting]") && /within a month/.test(document.body.innerText)', null, { timeout: 30_000 });
+      await take("chat");
+    } finally {
+      await small.close();
+    }
+  },
+
   async look({ page, req }) {
     for (const [name, kind] of [["Community garden", "folder"], ["Personal", "folder"], ["Garden budget", "sheet"], ["Kickoff deck", "slides"], ["Seed list", "doc"]]) {
       await must(req.post(`${BASE}/api/files`, { data: { name, kind } }));
@@ -628,7 +682,7 @@ try {
       continue;
     }
     console.log(`${clip} (${THEME})`);
-    const who = await person(browser, admin, clip);
+    const who = { ...(await person(browser, admin, clip)), admin };
     try {
       await act(who);
     } finally {

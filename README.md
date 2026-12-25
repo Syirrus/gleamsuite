@@ -193,11 +193,11 @@ Close the panel and a small pill in the corner shows what the assistant is doing
 
 ## On your phone (preview)
 
-GleamSuite can be an app on an iPhone or Android phone: chats with the assistant, Re:Search and Drive, with room to read. An admin switches it on in **Settings > Phone app**. Scan the code there with the phone, sign in, and add it to the home screen; the page says how.
+GleamSuite can be an app on an iPhone or Android phone: chats with the assistant, Re:Search, Drive and your files, with room to read. An admin switches it on in **Settings > Phone app**. Scan the code there with the phone, sign in, and add it to the home screen; the page says how.
 
 - **It comes from your server, not from an app store.** The phone has to reach the server at the same address, over Tailscale or another private network for example, and the address must be `https://` for it to install properly.
 - **Answers go on while the phone is away.** The server does the work, and several chats can be at work at once. In the app, a banner says when another chat is done or needs you.
-- **Changes to files wait for you**, with an Undo afterwards. Work inside a document, spreadsheet or presentation still needs the app to be open.
+- **Changes to files wait for you**, with an Undo afterwards. Work inside a document, spreadsheet or presentation goes on without you too.
 - **Notifications when it is closed.** The app offers them during a longer answer, or switch them on in its Settings > Notifications. They say no more than "Your answer is ready", unless you choose for that phone to show what it is about. There is nothing to set up. They pass through Apple's or Google's push service, encrypted so that only your phone can read them. On an iPhone, add the app to the home screen first (iOS 16.4 or later).
 - **Face ID, Touch ID, or your phone's fingerprint or face unlock.** Switch it on in the app under Settings > Face ID and lock. The server itself keeps the lock: after the time you choose it gives that phone nothing until you unlock. Your password always works too.
 - **Lost the phone?** Sign it out from any other device, under Settings > Signing in.
@@ -205,7 +205,6 @@ GleamSuite can be an app on an iPhone or Android phone: chats with the assistant
 - **Documents, spreadsheets and presentations open in the app.** Read them in comfort, tap a paragraph, a cell or the words on a slide to change them, and ask the assistant for everything else. Others see your changes at once, and Undo takes back your last one, also the assistant's. **Open full editor**, behind the three dots, has all the tools.
 - **No chat or file is stored on the phone.** It keeps the app's own code, so that it opens quickly, and nothing is shown without a connection. The one exception: if the connection goes while you change a file, a copy of that file waits on the phone until your changes are sent, and is then deleted.
 - **Speak instead of typing**, with [Ramble](#dictation) too, when a speech service is connected.
-- Not there yet: editing made for a small screen. Files open in the web version until then.
 
 Face ID and other passkeys belong to one address. `PUBLIC_WEB_URL` must be exactly the `https://` address you open, with a name and not an IP address. If it is not, the app says so, and the lock opens with your password instead. Changing the name later means making new passkeys.
 
@@ -304,6 +303,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `REDIS_URL` | Needed only with more than one API replica. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (AWS S3, R2, Garage). Empty = local disk. |
 | `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. Passkeys, and with them Face ID, only work at the address in `PUBLIC_WEB_URL`. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
+| `TRUSTED_PROXIES` | How many proxies people come through before they reach GleamSuite, 1 by default. Say 2 with a CDN in front of your own proxy. The limits on sign-in tries go by the address it leads to. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |
 | `POSTGRES_HOST`, `POSTGRES_PASSWORD` | Instead of `DATABASE_URL`: the database host and password as separate values (also `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PORT`) |

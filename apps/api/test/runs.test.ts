@@ -501,6 +501,8 @@ describe("a conversation", () => {
     const research = await until(async () => (await stateOf(id)).view.research?.id, "its research");
     expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: id });
     expect((await req("GET", `/ai/runs/${id}`)).json).toMatchObject({ research: { id: research }, page: true });
+    // Listed before the model is asked: only from then on is there something to let go.
+    await until(() => model.held.length, "the model");
     letGo();
     await settled(id);
     expect((await req("GET", `/ai/runs?research=${research}`)).json).toEqual({ run: null });
@@ -546,6 +548,7 @@ describe("a chat in the app", () => {
     const { id } = await chat("Tell me a long story about otters");
     const working = await until(async () => (await chats()).chats.find((c) => /otters/.test(c.title)), "the chat to be listed");
     expect(working).toMatchObject({ chat: true, state: "working" });
+    await until(() => model.held.length, "the model");
     letGo();
     const s = await settled(id);
     expect(s.research!.id).toBe(working.id);

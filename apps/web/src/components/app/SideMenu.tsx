@@ -19,6 +19,31 @@ const fetchChats = (q: string, before?: string | null) => {
   return api<List>(`/chats${query ? `?${query}` : ""}`, { prompt: true });
 };
 
+/** One chat. The menu hears of every request, also while it is closed, and most of the time no row is any different. */
+const Row = React.memo(function Row({ c, here, finding, onOpen, onRemove }: { c: ChatInfo; here: boolean; finding: boolean; onOpen: (id: string) => void; onRemove: (row: HTMLElement) => void }) {
+  return (
+    <Slip id={c.id} title={c.title} onRemove={onRemove}>
+      <button type="button" className="app-chat" aria-current={here ? "page" : undefined} onClick={() => onOpen(c.id)}>
+        <span>
+          <b>{c.title}</b>
+          {c.found && <small>{c.found}</small>}
+        </span>
+        {finding && !c.chat && <BookOpen size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Topic" />}
+        {c.state && <span className="app-dot" style={{ flex: "none", padding: 0 }} data-busy={c.state === "working" || undefined} role="img" aria-label={c.state === "working" ? "Being worked on" : "Waits for you"} />}
+      </button>
+    </Slip>
+  );
+});
+/** The new list, with the chats of the old one where they are the same. */
+const taken = (was: List | null, got: List): List => {
+  const old = new Map(was?.chats.map((c) => [c.id, c]));
+  const chats = got.chats.map((c) => {
+    const o = old.get(c.id);
+    return o && JSON.stringify(o) === JSON.stringify(c) ? o : c;
+  });
+  return was && was.next === got.next && was.chats.length === chats.length && chats.every((c, i) => c === was.chats[i]) ? was : { chats, next: got.next };
+};
+
 /** What it showed last, so that it is full from the first moment after coming back from a file. */
 let last: List | null = null;
 
@@ -37,7 +62,7 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
       if (!words) last = got;
       await still();
       if (mine !== at.current) return;
-      setList((was) => (JSON.stringify(was) === JSON.stringify(got) ? was : got));
+      setList((was) => taken(was, got));
       setFailed(false);
     } catch {
       if (mine === at.current) setFailed(true);
@@ -80,6 +105,13 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
     onClose(true);
     nav.open(path);
   };
+  const open = React.useCallback(
+    (id: string) => {
+      onClose();
+      nav.chat(id);
+    },
+    [onClose],
+  );
   const box = React.useRef<HTMLDivElement>(null);
   const { gone, remove } = useSlips(box, list?.chats.map((c) => c.id) ?? [], { on, onGone: (id) => id === current && app.newChat() });
   const chats = list?.chats.filter((c) => !gone.has(c.id)) ?? [];
@@ -119,24 +151,7 @@ export const SideMenu = React.memo(function SideMenu({ on, current, onClose, ref
                 {heading}
               </p>
             ),
-            <Slip key={c.id} id={c.id} title={c.title} onRemove={remove}>
-              <button
-                type="button"
-                className="app-chat"
-                aria-current={c.id === current ? "page" : undefined}
-                onClick={() => {
-                  onClose();
-                  nav.chat(c.id);
-                }}
-              >
-                <span>
-                  <b>{c.title}</b>
-                  {c.found && <small>{c.found}</small>}
-                </span>
-                {find && !c.chat && <BookOpen size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Topic" />}
-                {c.state && <span className="app-dot" style={{ flex: "none", padding: 0 }} data-busy={c.state === "working" || undefined} role="img" aria-label={c.state === "working" ? "Being worked on" : "Waits for you"} />}
-              </button>
-            </Slip>,
+            <Row key={c.id} c={c} here={c.id === current} finding={!!find} onOpen={open} onRemove={remove} />,
           ];
         })}
         {!list && !failed && (

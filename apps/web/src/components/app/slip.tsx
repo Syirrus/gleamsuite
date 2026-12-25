@@ -182,7 +182,13 @@ export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string
     if (!on) close();
   }, [on, close]);
 
-  return { gone, remove };
+  // The same one all along, so that a row is drawn again only when something in it changes.
+  const latest = React.useRef(remove);
+  React.useLayoutEffect(() => {
+    latest.current = remove;
+  });
+  const go = React.useCallback((row: HTMLElement) => latest.current(row), []);
+  return { gone, remove: go };
 }
 
 /** One such row around its own button. */

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ArrowUp, FileText, Image as ImageIcon, Mic, Plus, Square, X } from "lucide-react";
+import { ArrowUp, FileText, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
 import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
 import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
@@ -48,8 +48,24 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
   }, [text]);
   const { voice } = useVoice();
   /** Spoken words land in the box first, so they can be checked before anything is sent. */
-  const spoken = useSpokenField(box);
+  const spoken = useSpokenField(box, {
+    onSaid: () => {
+      const [exact, short] = [said.current, draft.get()];
+      said.current = null;
+      if (exact !== null && exact !== short) setSummed({ exact, short });
+    },
+  });
   const speaking = spoken.state !== "off";
+  /** What stood in the box before Ramble summed it up. A phone has no Undo at hand, so a button swaps the two. */
+  const said = React.useRef<string | null>(null);
+  const [summed, setSummed] = React.useState<{ exact: string; short: string } | null>(null);
+  const { state: hears } = spoken;
+  React.useEffect(() => {
+    if (hears === "starting") said.current = null;
+    if (hears === "summing") said.current = box.current!.value;
+  }, [hears]);
+  // Once either is changed by hand there is no going back without losing that.
+  const other = !summed || speaking ? null : text === summed.short ? { text: summed.exact, label: "My exact words", icon: Quote } : text === summed.exact ? { text: summed.short, label: "Summary", icon: Sparkles } : null;
   React.useImperativeHandle(fill, () => (more: string) => {
     const now = draft.get();
     change(now.trim() ? `${more}\n\n${now}` : more);
@@ -122,6 +138,11 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
           </button>
         )}
         <span className="app-tags">
+          {other && (
+            <button type="button" className="app-tag" onPointerDown={(e) => e.preventDefault()} onClick={() => change(other.text)}>
+              <other.icon size={14} aria-hidden /> {other.label}
+            </button>
+          )}
           {tags.map((t) => (
             <button key={t.label} type="button" className="app-tag" aria-label={`Switch off: ${t.label}`} onClick={t.off}>
               {t.label} <X size={14} />

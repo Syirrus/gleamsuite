@@ -8,6 +8,8 @@ What changed in each version, newest first. The version an install runs is shown
 - Reading further up in a chat, the text no longer moves by a line when older messages come in above.
 - Screen readers can tell rows, columns, charts and pictures of a spreadsheet apart.
 - With very large text, the tiles behind the plus take two rows instead of running into the edge.
+- A document and the installation steps can be scrolled with a keyboard alone.
+- In Safari's engine, the end of an answer could stay out of sight for up to 20 seconds, for example the changes that wait for your OK below a file. It now shows at once.
 
 From a security review of the whole app. It found nothing serious; these are the gaps that are closed now:
 

@@ -16,7 +16,7 @@ export function InstallScreen() {
   return (
     <>
       <ScreenBar big="Add to your phone" />
-      <div className="app-scroll pb-10">
+      <div role="region" aria-label="How to add the app" tabIndex={0} className="app-scroll pb-10">
         <h1 className="app-big">Add {branding.workspaceName} to your phone</h1>
         <div className="app-column px-[22px]">
           {installed ? (

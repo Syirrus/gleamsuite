@@ -272,6 +272,21 @@ describe("watching", () => {
     expect(two.state!.output).toBe("Once upon a time there was an end.");
   });
 
+  it("sends something small after the last event, as Safari's engine may keep a part of it back until then", async () => {
+    const { id } = await ask("A long story with a pause");
+    const ctl = new AbortController();
+    const res = await fetch(`${base()}/api/ai/runs/${id}/events`, { headers: { cookie }, signal: ctl.signal });
+    let got = "";
+    const reading = (async () => {
+      for await (const p of res.body!.pipeThrough(new TextDecoderStream())) got += p;
+    })().catch(() => {});
+    await until(() => /Once upon a time/.test(got) && /\n\n:\n\n$/.test(got), "the line after it", 3_000);
+    ctl.abort();
+    await reading;
+    letGo();
+    await settled(id);
+  });
+
   it("gives what there is and lets go of the connection, for a page out of sight", async () => {
     const { id } = await ask("A long story in the background");
     await until(async () => (await req("GET", "/ai/jobs")).json && model.held.length, "the model");

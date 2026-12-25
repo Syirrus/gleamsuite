@@ -424,6 +424,7 @@ Work that Drive hands to a file runs on the server as well. Only when the server
 - Switching apps 20 times during an answer loses nothing. **Tested** with the connection cut each time: every word once, live and after a reload. Still to do: a real phone.
 - After an hour in the background, an old chat opens on a real iPhone without closing the app. Seen to fail with 0.9.6. A request without an answer is now asked again after 5, 8 and 20 seconds, but how Safari treats a connection that died in its sleep can only be tested on the phone.
 - Everything can be reached with VoiceOver and TalkBack, and works at the largest text size. **Every screen passes the automatic check** (axe, WCAG 2.2 AA) in light and dark, with the text size Small and with text nearly twice as large. Still to do: VoiceOver and TalkBack themselves.
+- The app works in Safari's engine. **Tested** in WebKit on Linux: every screen, a chat with the counter, and a change by the assistant to a document, a spreadsheet and slides. That showed the end of a run arriving late, which is fixed. Drawing speed says nothing there without a graphics chip.
 - The security review has no open findings. **Done**: nothing serious; four medium and nine small gaps, all closed, with tests for the lock, passwords, searches, changes from the web and limits.
 
 ## Risks

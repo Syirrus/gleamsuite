@@ -86,6 +86,11 @@ const word = z.discriminatedUnion("say", [
 
 /** A watcher is told this often that the connection stands; it is also when its sign-in is looked at again. */
 const PING_MS = 20_000;
+/**
+ * WebKit may hand over only the first part of what came in, and the rest not before something else arrives. So when
+ * nothing follows an event, a few empty lines do: otherwise the last word of a run could wait for the next ping.
+ */
+const NUDGES_MS = [60, 250, 1_000];
 /** How often a run that does not work here at the moment is looked at. */
 const LOOK_MS = 1_500;
 /** What a slow connection may have waiting before it is dropped: it comes back for all there is to see. */
@@ -131,11 +136,17 @@ export async function runRoutes(app: FastifyInstance) {
     const letGo = holdLine((await getCtx(req)).session, end);
     const guest = { runId, end, look: () => wake() };
     app.runner.guests.add(guest);
+    let nudge: ReturnType<typeof setTimeout> | undefined;
+    const nudgeSoon = (i = 0) => {
+      clearTimeout(nudge);
+      if (i < NUDGES_MS.length) nudge = setTimeout(() => (raw.write(":\n\n"), nudgeSoon(i + 1)), NUDGES_MS[i]);
+    };
     const send = (event: RunEvent) => {
       if (gone) return;
       last = event.n;
       raw.write(`data: ${JSON.stringify(event)}\n\n`);
       if (raw.writableLength > BACKLOG) raw.destroy();
+      else nudgeSoon();
     };
     const ping = setInterval(() => {
       raw.write(": still here\n\n");
@@ -175,6 +186,7 @@ export async function runRoutes(app: FastifyInstance) {
       req.log.error(err);
     } finally {
       clearInterval(ping);
+      clearTimeout(nudge);
       letGo();
       app.runner.guests.delete(guest);
       if (!raw.writableEnded) raw.end();

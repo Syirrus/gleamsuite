@@ -157,7 +157,7 @@ export default function DocFile({ collab, onEditing, onUndo, place }: FileViewPr
 
   return (
     <>
-      <div ref={box} className="app-scroll app-doc" data-editing={editing || undefined} onClick={onClick}>
+      <div ref={box} role="region" aria-label="Text of the document" tabIndex={editing ? undefined : 0} className="app-scroll app-doc" data-editing={editing || undefined} onClick={onClick}>
         <EditorContent editor={editor} />
         {empty && !editing && <p className="app-doc-empty">{readOnly ? "This document is empty." : "Nothing here yet. Tap to write, or say below what it should be about."}</p>}
       </div>

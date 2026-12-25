@@ -12,7 +12,8 @@ import { phoneOf } from "./install";
 export interface PushHere {
   key: string;
   device: string;
-  here: { detail: boolean } | null;
+  /** `problem`: why the last notification could not be sent, in words. */
+  here: { detail: boolean; problem?: string } | null;
   mail: { ready: boolean; on: boolean };
 }
 /** What stands in the way, if anything: no secure address, not on the home screen yet, a browser without it, or the person said no. */

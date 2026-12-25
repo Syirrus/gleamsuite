@@ -119,8 +119,8 @@ export function NotifyScreen() {
       toast("Sent. It should be here in a moment.");
     } catch (err) {
       toast(errorMessage(err), "error");
-      load();
     } finally {
+      load();
       setBusy(false);
     }
   };
@@ -159,6 +159,11 @@ export function NotifyScreen() {
                     </button>
                   )}
                 </div>
+                {now.here?.problem && (
+                  <p role="alert" className="app-hint px-[22px] pt-3" style={{ color: "var(--danger)" }}>
+                    The last notification did not get through. {now.here.problem}
+                  </p>
+                )}
                 {on && (
                   <>
                     <Example detail={now.here!.detail} />

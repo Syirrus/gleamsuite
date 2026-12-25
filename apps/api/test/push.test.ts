@@ -258,6 +258,10 @@ describe("a notification", () => {
       throw Object.assign(new Error("no"), { statusCode: 403 });
     };
     expect((await phone.req("POST", "/push/test")).json.error).toMatch(/clock/);
+    // The person can read it afterwards too, until one gets through again.
+    expect((await phone.req("GET", "/push")).json.here).toEqual({ detail: false, problem: expect.stringMatching(/\(403\).*clock/) });
+    answer = () => {};
+    expect((await phone.req("POST", "/push/test")).status).toBe(200);
     expect((await phone.req("GET", "/push")).json.here).toEqual({ detail: false });
   });
 });

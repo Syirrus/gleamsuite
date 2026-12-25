@@ -83,7 +83,7 @@ const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Sends one message to one device. False when the device does not take messages any more, which also forgets it. Throws
- * when it could not be delivered for now.
+ * when it could not be delivered for now, and keeps why.
  */
 export async function sendPush(device: { id: string; address: string }, message: PushMessage): Promise<boolean> {
   const plain = decrypt(device.address);
@@ -92,19 +92,30 @@ export async function sendPush(device: { id: string; address: string }, message:
   const to = JSON.parse(plain) as PushAddress;
   if (!isPushService(to.endpoint)) return forget();
   const keys = await pushKeys();
+  const note = (problem: string | null) => db.query("update push_devices set problem = $2 where id = $1 and problem is distinct from $2", [device.id, problem]);
   for (let tries = 0; ; tries++) {
     try {
       await post.send(to, JSON.stringify(message), {
         vapidDetails: { subject: CONTACT, ...keys }, TTL: KEEP_S, urgency: "high", topic: sha256(message.about).slice(0, 32), timeout: 10_000,
       });
-      return true;
     } catch (err) {
       const status = (err as { statusCode?: number }).statusCode;
       if (status === 404 || status === 410) return forget();
-      if ((status !== undefined && status < 500 && status !== 429) || tries >= 2) throw err;
+      if ((status !== undefined && status < 500 && status !== 429) || tries >= 2) {
+        // Kept for the person: otherwise only the server's log would know why nothing comes.
+        await note(status === undefined ? "away" : String(status));
+        throw err;
+      }
       await pause(1_000 * 4 ** tries);
+      continue;
     }
+    await note(null);
+    return true;
   }
 }
+
+/** Why a message did not get through, in words that say what to do. */
+export const pushProblem = (problem: string): string =>
+  problem === "away" ? "Your server could not reach the notification service. It needs a connection to the internet for this." : `The notification service did not take the message (${problem}). Check that your server's clock is right.`;
 
 export const testMessage = (): PushMessage => ({ title: PLAIN_NEWS.test, body: "", url: "/m/settings/notifications", about: "test", count: 0 });

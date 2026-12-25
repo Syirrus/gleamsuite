@@ -4,7 +4,7 @@ import type { Device } from "@gleamsuite/core";
 import { LOCKED, createSession, cutLines, endSessions, getCtx, isLocked, notSure, renewSession, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
 import { mailReady } from "../mail";
-import { addPushDevice, pushKeys, sendPush, testMessage } from "../push";
+import { addPushDevice, pushKeys, pushProblem, sendPush, testMessage } from "../push";
 import { HttpError, rateLimiter } from "../util";
 
 /*
@@ -121,12 +121,13 @@ export async function deviceRoutes(app: FastifyInstance) {
 
   /* ---------------- notifications ---------------- */
 
-  const mine = async (session: string) => (await db.query<{ id: string; address: string; detail: boolean }>("select id, address, detail from push_devices where session_id = $1", [session]))[0];
+  const mine = async (session: string) => (await db.query<{ id: string; address: string; detail: boolean; problem: string | null }>("select id, address, detail, problem from push_devices where session_id = $1", [session]))[0];
+  const told = (d: Awaited<ReturnType<typeof mine>>) => (d ? { detail: d.detail, ...(d.problem ? { problem: pushProblem(d.problem) } : {}) } : null);
 
   app.get("/push", async (req) => {
     const { user, session } = await here(req);
     const device = await mine(session);
-    return { key: (await pushKeys()).publicKey, device: session.slice(0, SHORT), here: device ? { detail: device.detail } : null, mail: { ready: await mailReady(), on: !!user.prefs?.mailTasks } };
+    return { key: (await pushKeys()).publicKey, device: session.slice(0, SHORT), here: told(device), mail: { ready: await mailReady(), on: !!user.prefs?.mailTasks } };
   });
 
   /** This device gets notifications, at the address its browser gave it. Without `detail` it stays as it was chosen before. */
@@ -135,8 +136,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     const body = z.object({ address: address.optional(), detail: z.boolean().optional() }).parse(req.body);
     if (body.address) await addPushDevice(user.id, session, body.address, body.detail);
     else if (body.detail !== undefined) await db.query("update push_devices set detail = $2 where session_id = $1", [session, body.detail]);
-    const device = await mine(session);
-    return { here: device ? { detail: device.detail } : null };
+    return { here: told(await mine(session)) };
   });
 
   app.delete("/push", async (req) => {
@@ -164,7 +164,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     } catch (err) {
       const { statusCode, message } = err as Error & { statusCode?: number };
       req.log.warn({ status: statusCode, reason: message }, "a test notification could not be delivered");
-      throw new HttpError(502, statusCode === undefined ? "Your server could not reach the notification service. It needs a connection to the internet for this." : `The notification service did not take the message (${statusCode}). Check that your server's clock is right.`);
+      throw new HttpError(502, pushProblem(statusCode === undefined ? "away" : String(statusCode)));
     }
     if (!arrived) throw new HttpError(410, "This phone's address for notifications is no longer valid. Switch them off and on again.");
     return { ok: true };

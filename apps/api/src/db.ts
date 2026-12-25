@@ -456,6 +456,11 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       expires_at timestamptz not null
     )`,
   },
+  {
+    // Why the last notification did not reach the phone's service: "away", or the number it answered with.
+    id: "020_push_problem",
+    sql: "alter table push_devices add column problem text",
+  },
 ];
 
 export let db: Db;

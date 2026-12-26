@@ -6,6 +6,7 @@ import { config } from "./config";
 import { db, initDb } from "./db";
 import { initStorage } from "./storage";
 import { initRooms } from "./rooms";
+import { LookFirst } from "./shield";
 import { HttpError } from "./util";
 import { authRoutes } from "./routes/auth";
 import { fileRoutes } from "./routes/files";
@@ -13,6 +14,7 @@ import { sharingRoutes } from "./routes/sharing";
 import { commentRoutes } from "./routes/comments";
 import { collabRoutes } from "./routes/collab";
 import { aiRoutes } from "./routes/ai";
+import { anonymizerRoutes } from "./routes/anonymizer";
 import { jobRoutes } from "./routes/jobs";
 import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
@@ -57,6 +59,8 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
   await app.register(websocket, { options: { maxPayload: 16 * 1024 * 1024 } });
 
   app.setErrorHandler((err: any, req, reply) => {
+    // The app offers to look through the file right away.
+    if (err instanceof LookFirst) return reply.status(err.status).send({ error: err.message, look: [{ ...err.file, state: err.state }] });
     if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
     if (err instanceof ZodError) {
       const issue = err.issues[0];
@@ -93,6 +97,7 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
       await api.register(sharingRoutes);
       await api.register(commentRoutes);
       await api.register(aiRoutes);
+      await api.register(anonymizerRoutes);
       await api.register(jobRoutes);
       await api.register(runRoutes);
       await api.register(changeRoutes);

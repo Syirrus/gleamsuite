@@ -473,6 +473,32 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index ai_run_files_file on ai_run_files(file_id)`,
   },
+  {
+    // The anonymizer: the words a person hides from the AI service, and the files they looked through for them. A word
+    // taken off the list is kept as gone, so that its number is never given to another. Of a file only fingerprints of
+    // its text are kept, and what was marked in it and let stand.
+    id: "022_anonymizer",
+    sql: `create table hidden_words (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      text text not null,
+      kind text not null,
+      n integer not null,
+      gone boolean not null default false,
+      created_at timestamptz not null default now()
+    );
+    create unique index hidden_words_text on hidden_words(user_id, lower(text));
+    create table file_checks (
+      user_id text not null references users(id) on delete cascade,
+      file_id text not null references files(id) on delete cascade,
+      mark text not null,
+      seen jsonb not null default '[]'::jsonb,
+      kept jsonb not null default '[]'::jsonb,
+      at timestamptz not null default now(),
+      primary key (user_id, file_id)
+    );
+    create index file_checks_file on file_checks(file_id)`,
+  },
 ];
 
 export let db: Db;

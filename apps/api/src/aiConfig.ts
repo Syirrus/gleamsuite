@@ -1,0 +1,111 @@
+import type { AIModelChoice, AIProviderId, AIPublicConfig, UserPrefs } from "@gleamsuite/core";
+import { PROVIDER_DEFAULTS, configFromEnv, type AIProviderConfig } from "@gleamsuite/core/ai";
+import { db, getSetting } from "./db";
+import { decrypt } from "./util";
+
+/*
+ * Which AI model a request goes to. The admin sets up one for everybody, and may add others for people to choose from.
+ */
+
+export interface StoredAI {
+  provider: AIProviderId;
+  model: string;
+  baseUrl?: string;
+  apiKeyEnc?: string;
+}
+/** One of the other models people may choose. */
+export interface StoredModel extends StoredAI {
+  id: string;
+  /** What people see in place of the model's own name. */
+  name?: string;
+  /** How much it holds, when the service does not say. */
+  contextTokens?: number;
+}
+
+/** The model for a request. `id` is null for the one the admin set up for everybody. */
+export interface ChosenModel extends AIProviderConfig {
+  id: string | null;
+  name?: string;
+  contextTokens?: number;
+}
+
+export interface Resolved {
+  config: ChosenModel | null;
+  source: AIPublicConfig["source"];
+}
+
+const opened = (s: StoredAI): AIProviderConfig => ({
+  provider: s.provider,
+  model: s.model || PROVIDER_DEFAULTS[s.provider].model,
+  baseUrl: s.baseUrl || undefined,
+  apiKey: s.apiKeyEnc ? (decrypt(s.apiKeyEnc) ?? undefined) : undefined,
+});
+
+export const storedModels = async (): Promise<StoredModel[]> => (await getSetting<StoredModel[]>("ai_models")) ?? [];
+
+/** Workspace settings win over environment variables. */
+async function mainModel(): Promise<Resolved> {
+  const stored = await getSetting<StoredAI>("ai");
+  if (stored?.provider) return { source: "settings", config: { ...opened(stored), id: null } };
+  const fromEnv = configFromEnv();
+  return fromEnv ? { config: { ...fromEnv, id: null }, source: "env" } : { config: null, source: "none" };
+}
+
+/** The model one person's request goes to: `model` when the request names one, else what they chose, else everybody's. */
+export async function resolveConfig(who?: { prefs?: UserPrefs } | null, model?: string | null): Promise<Resolved> {
+  const main = await mainModel();
+  const wanted = model === undefined ? who?.prefs?.model : model;
+  if (!wanted || !main.config) return main;
+  const other = (await storedModels()).find((m) => m.id === wanted);
+  return other ? { source: main.source, config: { ...opened(other), id: other.id, ...(other.name ? { name: other.name } : {}), ...(other.contextTokens ? { contextTokens: other.contextTokens } : {}) } } : main;
+}
+
+/** Whether a model is on this machine or the local network, so that what is sent does not leave it. */
+export function isLocalEndpoint(c: { provider?: AIProviderId; baseUrl?: string; model?: string } | null): boolean {
+  const baseUrl = c?.baseUrl || (c?.provider ? PROVIDER_DEFAULTS[c.provider].baseUrl : "");
+  // Ollama on this machine passes these on to its own service on the internet.
+  if (!baseUrl || /[:-]cloud$/i.test(c?.model ?? "")) return false;
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return false;
+  }
+  return (
+    host === "localhost" || host === "::1" || host === "host.docker.internal" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal") ||
+    !host.includes(".") ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
+    /^f[cd][0-9a-f]{2}:/.test(host)
+  );
+}
+
+/**
+ * The model for the next step of a request that began with `model`. A request goes on with the one it began with, only
+ * not outside the network once the person chose one inside: what is read for them from then on is not covered.
+ */
+export async function stepModel(who: { prefs?: UserPrefs }, model: string | null | undefined): Promise<Resolved> {
+  const now = await resolveConfig(who);
+  if (model === undefined || (now.config?.id ?? null) === model) return now;
+  const began = await resolveConfig(who, model);
+  return !isLocalEndpoint(began.config) && isLocalEndpoint(now.config) ? now : began;
+}
+
+/** The models to choose from, the one for everybody first. One alone is nothing to choose from. */
+export async function modelChoices(): Promise<AIModelChoice[]> {
+  const main = (await mainModel()).config;
+  if (!main) return [];
+  const all: AIModelChoice[] = [{ id: null, name: main.model, provider: main.provider, local: isLocalEndpoint(main) }];
+  for (const m of await storedModels()) all.push({ id: m.id, name: m.name || m.model, provider: m.provider, local: isLocalEndpoint({ provider: m.provider, baseUrl: m.baseUrl, model: m.model }) });
+  return all;
+}
+
+/** Whether the text of a person's files may go to their AI service: an admin can keep it on this network. */
+export async function filesMayGo(who?: { prefs?: UserPrefs } | null, model?: string | null): Promise<boolean> {
+  return (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint((await resolveConfig(who, model)).config);
+}
+
+/** The models of the workspace changed: whether the anonymizer is on goes by itself again for whom the service moved in or out of the network. */
+export async function modelsChanged(wasLocal: boolean): Promise<void> {
+  const local = isLocalEndpoint((await mainModel()).config);
+  if (local !== wasLocal) await db.query("update users set prefs = prefs - 'anonymizer' where prefs ? 'anonymizer' and not (prefs ? 'model')");
+}

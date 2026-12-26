@@ -20,6 +20,7 @@ import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { fileResearch } from "./research";
 import { modelContextTokens, runAgentStep } from "./routes/ai";
 import { BEFORE_ASSISTANT, documentNow, mergeEdit } from "./rooms";
+import { LookFirst } from "./shield";
 import { HttpError, id } from "./util";
 import { config } from "./config";
 import { tellAsking, tellSoon } from "./tell";
@@ -611,7 +612,7 @@ class Run {
         how = "failed";
         const words = this.why === "long" ? "This took longer than a request may, so it was stopped. What it had until then is kept." : messageOf(err);
         if (!(err instanceof Refused || err instanceof Unfit) && !this.why && (inside(err) || !(err instanceof Error && /model|AI|request/i.test(err.message)))) this.runner.app.log.warn({ err }, "a request to the assistant failed");
-        this.show("notices", (n) => [...n, { kind: "error", text: words }]);
+        this.show("notices", (n) => [...n, { kind: "error", text: words, ...(err instanceof LookFirst && err.state !== "cannot" ? { look: [{ ...err.file, state: err.state }] } : {}) }]);
       }
     } finally {
       clearTimeout(long);

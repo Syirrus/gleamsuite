@@ -14,6 +14,7 @@ export const SCAN_PROBLEM = {
   away: "the AI service did not answer",
   outside: "files may not be sent to an AI service outside this network",
   none: "no AI service is set up",
+  covered: "the user's anonymizer is on, and pictures of pages cannot be covered yet",
 } as const;
 export type ScanProblem = keyof typeof SCAN_PROBLEM;
 

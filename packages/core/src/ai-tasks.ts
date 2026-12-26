@@ -1,3 +1,4 @@
+import type { AnonymizerSetting } from "./anonymizer";
 import { BORDER_PLACES, BORDER_STYLES } from "./borders";
 import { MERGE_WAYS } from "./merges";
 import { CURRENCY_CODES, DATE_FORMATS, FUNCTION_NAMES } from "./formula";
@@ -250,6 +251,34 @@ export interface AIPublicConfig {
   discover?: boolean;
   /** Where that number comes from: reported by the AI service, typed in by an admin, or the model's published size. */
   contextSource: "service" | "admin" | "model" | null;
+  /** The models to choose from, everybody's first; empty when there is only that one. */
+  models?: AIModelChoice[];
+  /** Which of them this person uses. */
+  chosen?: string | null;
+  /** The person's anonymizer: names and the like do not reach the AI service. See anonymizer.ts. */
+  anonymizer?: { on: boolean; set: AnonymizerSetting };
+}
+
+export interface AIModelChoice {
+  /** Null for the one the admin set up for everybody. */
+  id: string | null;
+  name: string;
+  provider: AIProviderId;
+  /** It runs on this network. */
+  local: boolean;
+}
+
+/** One of the other models people may choose from, as the admin sees it. */
+export interface AIOtherModel {
+  id: string;
+  name?: string;
+  provider: AIProviderId;
+  model: string;
+  baseUrl?: string;
+  contextTokens?: number;
+  hasApiKey: boolean;
+  local: boolean;
+  caps: AICapabilities | null;
 }
 
 export interface AICapabilities {

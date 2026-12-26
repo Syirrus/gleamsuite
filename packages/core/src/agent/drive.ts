@@ -1,5 +1,5 @@
 import {
-  PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type User, type Wallpaper,
+  HELD_BACK, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -613,9 +613,11 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
 
   /** What was read in this conversation, for the check of what a web search would tell. */
   const opened = new Set<string>();
+  const held = new Map<string, HeldFile>();
   return {
     alwaysReview: true,
     opened: () => [...opened],
+    held: () => [...held.values()],
     getInput: () => ({ context: listing }),
     read: async (call, request = "", untilRead) => {
       if (call.name === "set_wallpaper") return opts.setWallpaper(call.arguments, numbered);
@@ -655,6 +657,11 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
             const t = texts.get(f.id);
             const head = `#${picked[n]} ${base.pathOf(f.id)}`;
             if (f.kind === "folder") return `${head}: a folder; read the files inside it instead.`;
+            if (t?.held) {
+              held.set(f.id, { id: f.id, name: f.name, state: t.held });
+              return `${head}: ${HELD_BACK[t.held]}. No tool can read it. Go on without it, and tell the user in a few words that it was left out; the app shows them how to look through it.`;
+            }
+            held.delete(f.id);
             if (t?.why) return `${head}: could not be read: ${PDF_TROUBLE[t.why]}${t.scan?.problem ? `. Reading the pages stopped: ${SCAN_PROBLEM[t.scan.problem]}` : t.scan ? "; they are not read yet" : ""}. No other tool can read it either; tell the user so if the request needs it.`;
             if (!t?.readable) return `${head}: this kind of file cannot be read (only documents, spreadsheets, presentations, PDFs and plain text can).`;
             if (!t.text.trim()) return `${head}: empty.`;

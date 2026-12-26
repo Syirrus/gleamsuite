@@ -8,6 +8,8 @@ export * from "./places";
 export * from "./additions";
 export * from "./ai-jobs";
 export * from "./search-privacy";
+export * from "./anonymizer";
+export * from "./look";
 export * from "./pdf-text";
 export * from "./checked-document";
 export * from "./corrections";

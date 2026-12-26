@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
+import { CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
 import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting } from "../db";
@@ -10,7 +10,9 @@ import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, id, notFound, rateLimiter } from "../util";
 import { fetchImage } from "../webpage";
 import { signedMedia } from "../websearch";
-import { filesMayGo, referenceTexts } from "./ai";
+import { filesMayGo, resolveConfig } from "../aiConfig";
+import { Shield, withName } from "../shield";
+import { lookOf, referenceTexts } from "./ai";
 
 /** One saved question and answer; an answer is some pages long at most. */
 const TURN_CHARS = 400_000;
@@ -380,12 +382,35 @@ export async function researchRoutes(app: FastifyInstance) {
       `select ${SOURCE_COLUMNS}, text from research_sources where research_id = any($1::text[]) and kind <> 'picture' and deleted_at is null and text <> '' order by read_at desc, id limit 200`,
       [from],
     );
-    const mayGo = await filesMayGo();
+    const mayGo = await filesMayGo(user);
+    // With the anonymizer on, of a file goes only what its person looked through, also when it was read before that.
+    const shield = mayGo ? await Shield.of(user, (await resolveConfig(user)).config) : null;
+    const ctx = await getCtx(req);
+    const looks = new Map<string, Promise<LookBlock[] | null>>();
+    const looked = (fileId: string) => {
+      const known = looks.get(fileId);
+      if (known) return known;
+      const look = (async () => {
+        const { file } = await requireAccess(ctx, fileId, "viewer");
+        const found = file.kind === "folder" ? null : await lookOf(file);
+        return found && !(await shield!.holds(file, found.blocks)) ? withName(file.name, found.blocks) : null;
+      })().catch((err: unknown) => {
+        if (err instanceof HttpError && err.status < 500) return null;
+        throw err;
+      });
+      looks.set(fileId, look);
+      return look;
+    };
+    const fileMayGo = async (r: { file_id: string | null; text: string }) => {
+      if (!mayGo || !shield) return mayGo;
+      const blocks = r.file_id ? await looked(r.file_id) : null;
+      return !!blocks && withinLook(r.text, blocks);
+    };
     const seen = new Set<string>();
     let sources: SavedText[] = [];
     for (const r of rows) {
       const place = r.url ?? r.file_id ?? r.id;
-      if (seen.has(place) || (r.kind === "file" && (!mayGo || (r.file_id && body.skip?.includes(r.file_id))))) continue;
+      if (seen.has(place) || (r.kind === "file" && ((r.file_id && body.skip?.includes(r.file_id)) || !(await fileMayGo(r))))) continue;
       seen.add(place);
       sources.push({ id: r.id, kind: r.kind, title: r.title, text: r.text, ...(r.url ? { url: r.url } : {}), ...(r.file_id ? { fileId: r.file_id } : {}), ...(r.date ? { date: r.date } : {}), readAt: new Date(r.read_at).toISOString(), ...(r.research_id === own?.id ? {} : { brought: true }) });
     }
@@ -403,7 +428,8 @@ export async function researchRoutes(app: FastifyInstance) {
     if (brought.length && !body.looking) {
       const turns = await db.query<{ research_id: string; n: number; turn: SavedTurn; created_at: Date }>("select research_id, n, turn, created_at from research_turns where research_id = any($1::text[]) order by n", [brought.map((b) => b.id)]);
       // An answer may be based on the person's own files, which an admin may want to keep on this network.
-      const onFiles = mayGo ? new Set<string>() : new Set((await db.query<{ id: string }>("select id from research_sources where research_id = any($1::text[]) and kind = 'file'", [brought.map((b) => b.id)])).map((r) => r.id));
+      const onFiles = new Set<string>();
+      if (!mayGo || shield) for (const r of await db.query<{ id: string; file_id: string | null; text: string }>("select id, file_id, text from research_sources where research_id = any($1::text[]) and kind = 'file'", [brought.map((b) => b.id)])) if (!(await fileMayGo(r))) onFiles.add(r.id);
       talk = brought.flatMap((b) =>
         turns
           .filter((t) => t.research_id === b.id && !(t.turn.from ?? []).some((f) => onFiles.has(f)))

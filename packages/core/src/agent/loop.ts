@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  type AIAgentMessage, type AIReferenceInfo, type AIReferences, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  heldNote, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -123,6 +123,15 @@ function nowLine(zone: string): string {
  * With `from`, a saved task carries on from where it stopped. Throws when the model fails, and as an abort when stopped.
  */
 export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, signal: AbortSignal, from?: JobSnapshot): Promise<void> {
+  const held = new Map<string, HeldFile>();
+  await work(host, o, record, signal, held, from);
+  // What the anonymizer kept back is said below the answer, with the way to look through it.
+  for (const f of host.tools.held?.() ?? []) held.set(f.id, f);
+  const notes = signal.aborted ? [] : heldNote([...held.values()]);
+  if (notes.length) host.show("notices", (n) => [...n, ...notes.map((note) => ({ kind: "warn" as const, ...note }))]);
+}
+
+async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: AbortSignal, held: Map<string, HeldFile>, from?: JobSnapshot): Promise<void> {
   const { show, tools: agent, keeper, brought } = host;
   const { module, fileId, page, quick, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn, depth, verdicts, images: wantImages, allowed, handed } = o;
   /** What a file's assistant looked up is kept; what it was asked about the file itself is not research. */
@@ -168,6 +177,8 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   };
 
   const status = await host.status();
+  /** Choosing another model counts from the next request on. */
+  const model = status?.chosen !== undefined ? { model: status.chosen } : {};
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
   // A task that moved to a background copy of the file waits for that copy to open.
@@ -196,6 +207,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
       refInfo = await host.api<AIReferences>("/ai/references", { body: { ids: refs } }).then((r) => r.files).catch(() => refInfo);
     }
   }
+  for (const f of refInfo) if (f.held) held.set(f.id, { id: f.id, name: f.name, state: f.held });
   show("fromScan", refInfo.some((f) => !!f.scan?.done && f.words > 0));
   show("answeredFrom", refs);
   if (page || ofFile || keeper?.id) keeper?.read(refs);
@@ -247,7 +259,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
   let photoTokens = 0;
   /** Makes attached photos ready to send, as many as there is room for, and says which could not go along. */
   const takePhotos = async (list: AIReferenceInfo[]): Promise<string[]> => {
-    const wanted = list.filter((f) => f.picture && !photos.some((p) => p.id === f.id));
+    const wanted = list.filter((f) => f.picture && !f.held && !photos.some((p) => p.id === f.id));
     if (!wanted.length) return [];
     if (blind) {
       show("notices", (n) => [...n, { kind: "warn", text: `The AI model in use cannot see pictures, so ${wanted.length === 1 ? `“${wanted[0]!.name}” was` : "the attached photos were"} not sent. An admin can choose one that can in Settings › AI.` }]);
@@ -562,6 +574,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
     if (!item) return false;
     show("queue", (q) => q.filter((x) => x.id !== item.id));
     const fresh = host.attached().ids.filter((id) => !refs.includes(id));
+    for (const f of host.attached().info) if (f.held) held.set(f.id, { id: f.id, name: f.name, state: f.held });
     const more = await takePhotos(host.attached().info.filter((r) => fresh.includes(r.id) || (r.folderId && fresh.includes(r.folderId))));
     messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple), ...(more.length ? { images: more } : {}) });
     show("added", (a) => [...a, { id: item.id, text: item.text, when: null, reply: "" }]);
@@ -617,7 +630,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
+        { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
         {
           signal,
           onDelta: (t) => show("output", addStep(before, t)),
@@ -684,7 +697,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
         const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-        const body = { module, fileId, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
+        const body = { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
         record.askNext = async (s) => cleanSteps((await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
       }
       const open = gaps();

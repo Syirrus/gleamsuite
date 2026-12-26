@@ -20,6 +20,7 @@ const STOPPED: Record<ScanProblem, string> = {
   away: "a scan; the model did not answer",
   outside: "a scan; it may not leave this network",
   none: "a scan; no AI model is set up",
+  covered: "a scan; the anonymizer cannot cover it yet",
 };
 
 /** What the label of a file says after its name. */

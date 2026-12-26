@@ -372,6 +372,8 @@ describe("research", () => {
     expect((await search({ said: "Jansen asks 8450 euros, is that fair?" })).held).toBeUndefined();
     expect((await search({}, bob)).held).toBeUndefined();
     await data.setSetting("ai", { provider: "openai", model: "gpt", baseUrl: "https://api.example.com/v1" });
+    // The anonymizer would hold back a file nobody looked through; see anonymizer.test.ts.
+    await ann.req("PUT", "/anonymizer", { set: "off" });
     await data.setSetting("ai_refs_local", true);
     expect(await found()).toBe(0);
     // Nor does an answer that was made from it, when the research is brought in elsewhere.

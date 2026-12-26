@@ -3,16 +3,18 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIProviderId, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, untilLooping, withoutSaved } from "@gleamsuite/core";
-import { AIError, PROVIDER_DEFAULTS, complete, configFromEnv, createProvider, type AIProviderConfig } from "@gleamsuite/core/ai";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
+import { type ChosenModel, type Resolved, type StoredAI, type StoredModel, filesMayGo, isLocalEndpoint, modelChoices, modelsChanged, resolveConfig, stepModel, storedModels } from "../aiConfig";
+import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
 import { fileDetails } from "../details";
 import { currentState } from "../rooms";
 import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
-import { HttpError, decrypt, encrypt, id, rateLimiter } from "../util";
+import { HttpError, encrypt, id, rateLimiter } from "../util";
 import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, mapsOn, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting, withLead } from "../websearch";
 import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
 import { fetchImage, openPage } from "../webpage";
@@ -20,13 +22,6 @@ import { ownResearch, researchOn, saveSource } from "../research";
 import { MAX_PDF_BYTES, PdfError, storedPdf } from "../pdf";
 import { serverRunsOn, stepEnded, stepStarted } from "../jobs";
 import { ScanStop, scanProgress, scansYieldTo, startScan, stopScan, withStoredScans, type PageReader } from "../scans";
-
-interface StoredAI {
-  provider: AIProviderId;
-  model: string;
-  baseUrl?: string;
-  apiKeyEnc?: string;
-}
 
 const squeeze = promisify(gzip);
 const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
@@ -51,48 +46,9 @@ const lang = z.string().regex(/^[a-z]{2,3}$/).optional();
 /** A description that is really the model saying it could not make the picture out. */
 const NO_LOOK = /\b(cannot|can't|unable to|not able to) (identify|see|view|make out|determine|describe)\b|re-?upload|provide (a|the|more) (image|picture|context)/i;
 
-/** Workspace settings win over environment variables. */
-async function resolveConfig(): Promise<{ config: AIProviderConfig | null; source: AIPublicConfig["source"] }> {
-  const stored = await getSetting<StoredAI>("ai");
-  if (stored?.provider) {
-    return {
-      source: "settings",
-      config: {
-        provider: stored.provider,
-        model: stored.model || PROVIDER_DEFAULTS[stored.provider].model,
-        baseUrl: stored.baseUrl || undefined,
-        apiKey: stored.apiKeyEnc ? (decrypt(stored.apiKeyEnc) ?? undefined) : undefined,
-      },
-    };
-  }
-  const fromEnv = configFromEnv();
-  return fromEnv ? { config: fromEnv, source: "env" } : { config: null, source: "none" };
-}
-
 interface StoredCaps extends AICapabilities {
   /** The provider, endpoint and model the test ran against. */
   key: string;
-}
-
-/** True when the AI endpoint is on this machine or the local network, so file contents do not leave it. */
-/** Whether the text of a person's files may go to the AI service: an admin can keep it on this network. */
-export async function filesMayGo(): Promise<boolean> {
-  return (await getSetting<boolean>("ai_refs_local")) !== true || isLocalEndpoint((await resolveConfig()).config);
-}
-function isLocalEndpoint(c: Pick<AIProviderConfig, "baseUrl"> | null): boolean {
-  if (!c?.baseUrl) return false;
-  let host: string;
-  try {
-    host = new URL(c.baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  } catch {
-    return false;
-  }
-  return (
-    host === "localhost" || host === "::1" || host === "host.docker.internal" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal") ||
-    !host.includes(".") ||
-    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
-    /^f[cd][0-9a-f]{2}:/.test(host)
-  );
 }
 
 const REF_FILES = MAX_ATTACHED;
@@ -116,7 +72,10 @@ interface FileText {
   /** For a PDF with pages that are pictures: how far reading them is, and the ones that have not been read. */
   scan?: ScanProgress;
   unread?: string;
+  /** The anonymizer keeps it back: the person did not look through it as it is now. */
+  held?: HeldBack;
 }
+const heldBack = (held: HeldBack): FileText => ({ text: "", truncated: false, readable: false, held });
 
 /** The text a stored PDF has of its own, and its pages that are pictures; or why it cannot be read at all. */
 async function openPdf(key: string, size: number): Promise<{ pdf: PdfText; pictures: number[]; scan: boolean } | PdfTrouble> {
@@ -130,7 +89,7 @@ async function openPdf(key: string, size: number): Promise<{ pdf: PdfText; pictu
  * The text of a stored PDF, with what was read from its scanned pages so far. Of a long one come its opening and the
  * parts that have the most to do with `about`.
  */
-async function pdfFileText(key: string, size: number, cap: number, about: string): Promise<FileText> {
+async function pdfFileText(key: string, size: number, cap: number, about: string, shield?: { of: Shield; row: FileRow } | null): Promise<FileText> {
   const file = await openPdf(key, size);
   if (typeof file === "string") return { text: "", truncated: false, readable: false, why: file };
   let pdf = file.pdf;
@@ -142,15 +101,23 @@ async function pdfFileText(key: string, size: number, cap: number, about: string
     const unread = file.pictures.filter((p) => !stored.read.has(p));
     if (unread.length) more.unread = pageRanges(unread);
   }
+  if (file.scan && !more.scan?.done && shield) return { ...heldBack("cannot"), pages: pdf.total };
   if (file.scan && !more.scan?.done) return { text: "", truncated: false, readable: false, why: "scan", ...more };
+  const held = shield && (await shield.of.holds(shield.row, lookAtPages(pdf.pages)));
+  if (held) return heldBack(held);
   const { text, cut } = pdfExcerpt(pdf, cap, about);
   return { text, truncated: cut, readable: true, whole: pdf.pages.map((p) => p.join("\n")).join("\n"), ...more };
 }
 
-/** The text inside one file, cut to `cap` characters. Of the uploads, plain text and PDFs can be read. */
-async function fileText(row: FileRow, cap: number, about = ""): Promise<FileText> {
+/**
+ * The text inside one file, cut to `cap` characters. Of the uploads, plain text and PDFs can be read. With a `shield`
+ * only what the person looked through, which is checked against the very text that is given.
+ */
+async function fileText(row: FileRow, cap: number, about = "", shield: Shield | null = null): Promise<FileText> {
   if (isEditorKind(row.kind as FileKind)) {
     const state = await currentState(row.id);
+    const held = shield && (await shield.holds(row, blocksOfState(row.kind as FileKind, state)));
+    if (held) return heldBack(held);
     if (!state) return { text: "", truncated: false, readable: true };
     const doc = new Y.Doc();
     Y.applyUpdate(doc, new Uint8Array(state));
@@ -160,10 +127,26 @@ async function fileText(row: FileRow, cap: number, about = ""): Promise<FileText
   }
   if (row.blob_key && (TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
     const all = (await readAll(row.blob_key)).toString("utf8");
+    const held = shield && (await shield.holds(row, lookAtText(row.name, all)));
+    if (held) return heldBack(held);
     return { text: all.slice(0, cap), truncated: all.length > cap, readable: true };
   }
-  if (row.blob_key && isPdfFile(row)) return pdfFileText(row.blob_key, Number(row.size), cap, about);
-  return { text: "", truncated: false, readable: false };
+  if (row.blob_key && isPdfFile(row)) return pdfFileText(row.blob_key, Number(row.size), cap, about, shield && { of: shield, row });
+  return { text: "", truncated: false, readable: false, ...(shield && row.kind === "blob" && PICTURE_FILE.test(row.name) ? { held: "cannot" as const } : {}) };
+}
+
+/** All the text of a file, for its person to look through. Null when there is none to look at. */
+export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unread?: string } | null> {
+  if (isEditorKind(row.kind as FileKind)) return { blocks: blocksOfState(row.kind as FileKind, await currentState(row.id)) };
+  if (!row.blob_key) return null;
+  if ((TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, (await readAll(row.blob_key)).toString("utf8")) };
+  if (!isPdfFile(row)) return null;
+  const file = await openPdf(row.blob_key, Number(row.size));
+  if (typeof file === "string") return null;
+  const stored = file.pictures.length ? await withStoredScans(row.blob_key, file.pdf) : null;
+  if (file.scan && !stored?.read.size) return null;
+  const unread = file.pictures.filter((p) => !stored?.read.has(p));
+  return { blocks: lookAtPages((stored?.pdf ?? file.pdf).pages), ...(unread.length ? { unread: pageRanges(unread) } : {}) };
 }
 
 /** What the model may tell the user about a scan that was not read. */
@@ -182,7 +165,7 @@ const READ_CHARS_EACH = 6_000;
 async function readReferences(
   ctx: Ctx,
   ids: string[],
-  { gone, about, photos = [] }: { gone?: string[]; about?: string; photos?: string[] } = {},
+  { gone, about, photos = [], shield = null }: { gone?: string[]; about?: string; photos?: string[]; shield?: Shield | null } = {},
 ): Promise<{ info: AIReferenceInfo[]; folders: AIReferenceFolder[]; block: string; texts: { id: string; attached: string; name: string; text: string }[] }> {
   const files: { row: FileRow; attached: string }[] = [];
   const folders: AIReferenceFolder[] = [];
@@ -214,7 +197,7 @@ async function readReferences(
   // A file attached by itself and with its folder counts once.
   const each = files.filter((f, i) => files.findIndex((o) => o.row.id === f.row.id) === i).slice(0, REF_FILES);
   // Several PDFs are read side by side.
-  const reads = await Promise.all(each.map((f) => fileText(f.row, REF_CHARS_EACH, about)));
+  const reads = await Promise.all(each.map((f) => fileText(f.row, REF_CHARS_EACH, about, shield)));
   for (const [i, { row, attached }] of each.entries()) {
     const folder = folders.find((f) => f.id === row.parent_id);
     if (folder) folder.used++;
@@ -227,7 +210,7 @@ async function readReferences(
     }
     budget -= text.length;
     const words = text.match(/\S+/g)?.length ?? 0;
-    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(row.kind === "blob" && PICTURE_FILE.test(row.name) ? { picture: true } : {}), ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(why ? { why } : {}), ...(folder ? { folderId: folder.id } : {}) });
+    info.push({ id: row.id, name: row.name, kind: row.kind, readable, words, truncated, ...(row.kind === "blob" && PICTURE_FILE.test(row.name) ? { picture: true } : {}), ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(why ? { why } : {}), ...(read.held ? { held: read.held } : {}), ...(folder ? { folderId: folder.id } : {}) });
     if (readable && text) {
       // A search is checked against all of a PDF: which parts were given differs from one request to the next.
       texts.push({ id: row.id, attached, name: row.name, text: read.whole ?? text });
@@ -240,7 +223,7 @@ async function readReferences(
   // The model is told of what it did not get, so it says so instead of guessing what is in it.
   const unread = info.filter((f) => !f.readable && !photos.includes(f.id));
   const missing = unread.length
-    ? `The user also attached ${unread.length === 1 ? "a file" : "files"} whose content cannot be read, so you have not seen it: ${unread.map((f) => `${JSON.stringify(f.name)}${f.picture ? " (a picture that was not shown to you: the AI model in use cannot see pictures, the picture could not be opened, or there were too many)" : f.why ? ` (${PDF_TROUBLE[f.why]}${scanNote(f.scan)})` : ""}`).join(", ")}. If the request needs it, tell the user you could not read it and why; never guess what it says.`
+    ? `The user also attached ${unread.length === 1 ? "a file" : "files"} whose content cannot be read, so you have not seen it: ${unread.map((f) => `${JSON.stringify(f.name)}${f.held ? ` (${HELD_BACK[f.held]})` : f.picture ? " (a picture that was not shown to you: the AI model in use cannot see pictures, the picture could not be opened, or there were too many)" : f.why ? ` (${PDF_TROUBLE[f.why]}${scanNote(f.scan)})` : ""}`).join(", ")}. If the request needs it, tell the user you could not read it and why; never guess what it says.`
     : "";
   const given = parts.length
     ? [
@@ -255,12 +238,20 @@ async function readReferences(
 /** The text of files as they are now, for keeping with research; those that are gone or cannot be read are left out. */
 export const referenceTexts = async (ctx: Ctx, ids: string[]): Promise<{ id: string; name: string; text: string }[]> => (await readReferences(ctx, ids, { gone: [] })).texts;
 
-const capsKey = (c: AIProviderConfig) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
+const capsKey = (c: ChosenModel) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
+
+/** What the connection test found for a model. Before there were several to choose from, only the last test was kept. */
+async function capsFor(c: ChosenModel): Promise<StoredCaps | null> {
+  const key = capsKey(c);
+  const all = (await getSetting<Record<string, StoredCaps>>("ai_caps_each")) ?? {};
+  const last = await getSetting<StoredCaps>("ai_caps");
+  return all[key] ?? (last?.key === key ? last : null);
+}
 
 /** A small solid red square, for asking the model what it sees. */
 const TEST_PICTURE = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAT0lEQVR42u3PQQkAAAgEsIty/VMZxQi+hcEKLNO+FgEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQGBywKkKwEPXi+AaQAAAABJRU5ErkJggg==";
 
-const seesPictures = async (config: AIProviderConfig): Promise<boolean> => {
+const seesPictures = async (config: ChosenModel): Promise<boolean> => {
   const seen = await complete(createProvider(config), {
     system: "You are a connection test.",
     messages: [{ role: "user", content: "What colour is this square? Answer with one word.", images: [TEST_PICTURE] }],
@@ -273,10 +264,10 @@ const seesPictures = async (config: AIProviderConfig): Promise<boolean> => {
 /** Models that were found to see pictures, or not, when the connection test in the settings has not said so. */
 const sees = new Map<string, boolean>();
 /** Whether the model sees pictures. One without eyes may well make up what is in them, so it is asked something with a known answer first. */
-async function canSee(config: AIProviderConfig): Promise<boolean> {
+async function canSee(config: ChosenModel): Promise<boolean> {
   const key = capsKey(config);
-  const caps = await getSetting<StoredCaps>("ai_caps");
-  if (caps?.key === key) return caps.vision;
+  const caps = await capsFor(config);
+  if (caps) return caps.vision;
   const known = sees.get(key);
   if (known !== undefined) return known;
   const seen = await seesPictures(config);
@@ -287,10 +278,12 @@ async function canSee(config: AIProviderConfig): Promise<boolean> {
 const SCAN_TOKENS = 6000;
 
 /** Has the AI model write out the picture of a page. What is wrong with the service or its settings stops the whole file. */
-function pageReader(userId: string): PageReader {
+function pageReader(user: Pick<User, "id" | "prefs">): PageReader {
+  const userId = user.id;
   return async (jpeg) => {
-    const { config } = await resolveConfig();
+    const { config } = await resolveConfig(user);
     if (!config) throw new ScanStop("none");
+    if (await Shield.of(user, config)) throw new ScanStop("covered");
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) throw new ScanStop("outside");
     const image = `data:image/jpeg;base64,${jpeg.toString("base64")}`;
     try {
@@ -355,8 +348,8 @@ const lastLoaded = new Map<string, number>();
  * model was started with, then the places where other servers say it, and Claude models use their published size.
  * When nobody says, it stays unknown.
  */
-async function contextWindow(c: AIProviderConfig | null): Promise<{ tokens: number | null; source: AIPublicConfig["contextSource"] }> {
-  const set = Number(await getSetting<number>("ai_context"));
+async function contextWindow(c: ChosenModel | null): Promise<{ tokens: number | null; source: AIPublicConfig["contextSource"] }> {
+  const set = c?.id ? Number(c.contextTokens) : Number(await getSetting<number>("ai_context"));
   if (Number.isFinite(set) && set > 0) return { tokens: set, source: "admin" };
   if (!c) return { tokens: null, source: null };
   if (c.provider === "anthropic") return { tokens: /haiku-4/.test(c.model) ? 200_000 : 1_000_000, source: "model" };
@@ -393,10 +386,11 @@ export async function modelContextTokens(): Promise<number | null> {
   return (await contextWindow((await resolveConfig()).config)).tokens;
 }
 
-async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>): Promise<AIPublicConfig> {
+async function publicConfig(resolved: Resolved, user?: Pick<User, "prefs"> | null): Promise<AIPublicConfig> {
   const c = resolved.config;
-  const stored = c ? await getSetting<StoredCaps>("ai_caps") : null;
-  const caps = c && stored?.key === capsKey(c) ? { tools: stored.tools, vision: stored.vision, testedAt: stored.testedAt } : null;
+  const stored = c ? await capsFor(c) : null;
+  const caps = stored ? { tools: stored.tools, vision: stored.vision, testedAt: stored.testedAt } : null;
+  const models = await modelChoices();
   const context = await contextWindow(c);
   return {
     caps,
@@ -422,6 +416,9 @@ async function publicConfig(resolved: Awaited<ReturnType<typeof resolveConfig>>)
     baseUrl: c?.baseUrl ?? null,
     hasApiKey: !!c?.apiKey,
     source: resolved.source,
+    models: models.length > 1 ? models : [],
+    chosen: c?.id ?? null,
+    ...(user && c ? { anonymizer: anonymizerFor(user.prefs, !isLocalEndpoint(c)) } : {}),
   };
 }
 
@@ -554,6 +551,8 @@ const agentStepBody = z
     depth: z.enum(["quick", "standard", "deep"]).optional(),
     /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
     jobId: z.string().max(64).optional(),
+    /** The model the request began with, so that choosing another one meanwhile does not move it. Null is everybody's. */
+    model: z.string().max(64).nullable().optional(),
     messages: z
       .array(
         z.union([
@@ -577,6 +576,13 @@ const agentStepBody = z
       .max(400),
   });
 
+/** Refuses a request about an open file while something in it was not looked at. */
+async function mayGoOpen(shield: Shield, file: FileRow): Promise<void> {
+  if (!isEditorKind(file.kind as FileKind)) return;
+  const held = await shield.holdsOpen(file, blocksOfState(file.kind as FileKind, await currentState(file.id)));
+  if (held) throw new LookFirst(file, held);
+}
+
 /**
  * One turn of the assistant's model, for someone who is signed in. `open` starts whatever its events go to, once
  * nothing stands in the way any more; until then what is wrong is thrown.
@@ -591,13 +597,20 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const target = body.module !== "drive" ? await requireAccess(ctx, body.fileId, "editor") : null;
   const simple = (await getSetting<boolean>("ai_simple")) === true;
   const web = !!body.web && !simple && (await webSearchOn());
-  const { config } = await resolveConfig();
+  const { config } = await stepModel(user, body.model);
   const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
   const maps = web && (await mapsOn());
   const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
   if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
   if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
-  const provider = createProvider(config);
+  const shield = await Shield.of(user, config);
+  const typed = typedIn(body.messages);
+  if (shield) {
+    await shield.learn(typed);
+    if (target) await mayGoOpen(shield, target.file);
+  }
+  /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
+  const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[])] : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
@@ -605,8 +618,9 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     }
     // The last two things the user wrote, so "and what does it say about costs?" still finds the right part.
     const about = body.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [withoutSaved(m.content)] : [])).slice(-2).join("\n").slice(-4000);
-    const refs = await readReferences(ctx, body.references, { about, photos: body.photos });
-    const shown = (body.photos ?? []).flatMap((p) => refs.info.find((f) => f.id === p && f.picture)?.name ?? []);
+    const refs = await readReferences(ctx, body.references, { about, photos: shield ? [] : body.photos, shield });
+    loose.push(...refs.info.filter((f) => f.held).map((f) => f.name));
+    const shown = (shield ? [] : (body.photos ?? [])).flatMap((p) => refs.info.find((f) => f.id === p && f.picture)?.name ?? []);
     // Refused before anything is written, so the browser can go on without the photos and tell the person.
     if (shown.length && !(await canSee(config).catch(() => false))) throw new HttpError(400, "The AI model in use cannot see pictures.");
     if (shown.length) system += `\n\n${photoNote(shown, web)}`;
@@ -617,6 +631,9 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     }
   }
 
+  // From here on everything goes through the gate of the person's anonymizer.
+  const direct = createProvider(config);
+  const provider = shield ? guarded(direct, await shield.coverWith(loose, typed.join("\n"))) : direct;
   const thinking = await thinkingFor();
   const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;
   const { abort, send, finish, timedOut } = open({ userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
@@ -670,7 +687,7 @@ export const runAgentStep = (ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogg
 export async function aiRoutes(app: FastifyInstance) {
   app.get("/ai/config", async (req) => {
     const ctx = await getCtx(req);
-    const pub = await publicConfig(await resolveConfig());
+    const pub = await publicConfig(await resolveConfig(ctx.user), ctx.user);
     // Endpoint details are for admins; everyone else only needs to know whether AI works.
     return ctx.user?.isAdmin ? pub : { ...pub, baseUrl: null, hasApiKey: false };
   });
@@ -690,12 +707,18 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.provider === "custom" && !body.baseUrl) throw new HttpError(400, "A base URL is required for a custom endpoint");
     if (!body.model && !PROVIDER_DEFAULTS[body.provider].model) throw new HttpError(400, "Enter a model name");
     const previous = await getSetting<StoredAI>("ai");
+    const wasLocal = isLocalEndpoint((await resolveConfig()).config);
     const next: StoredAI = { provider: body.provider, model: body.model, baseUrl: body.baseUrl || undefined };
     if (body.apiKey === undefined) {
       // A key is only reused for the same provider and endpoint it was entered for.
       if (previous?.provider === next.provider && (previous.baseUrl ?? "") === (next.baseUrl ?? "")) next.apiKeyEnc = previous.apiKeyEnc;
     } else if (body.apiKey) next.apiKeyEnc = encrypt(body.apiKey);
     await setSetting("ai", next);
+    // The other models at the same service go on with its new key.
+    const others = await storedModels();
+    const same = (m: StoredModel) => m.provider === next.provider && (m.baseUrl ?? "") === (next.baseUrl ?? "") && !!m.apiKeyEnc && m.apiKeyEnc === previous?.apiKeyEnc;
+    if (next.apiKeyEnc !== previous?.apiKeyEnc && others.some(same)) await setSetting("ai_models", others.map((m) => (same(m) ? { ...m, apiKeyEnc: next.apiKeyEnc } : m)));
+    await modelsChanged(wasLocal);
     return await publicConfig(await resolveConfig());
   });
 
@@ -725,6 +748,83 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.photoLocation !== undefined) await setSetting("ai_photo_location", body.photoLocation);
     if (body.serverRuns !== undefined) await setSetting("ai_server_runs", body.serverRuns);
     return await publicConfig(await resolveConfig());
+  });
+
+  /** The other models people may choose from, for admins. Keys never leave the server. */
+  const others = async (): Promise<AIOtherModel[]> =>
+    Promise.all(
+      (await storedModels()).map(async ({ apiKeyEnc, ...m }) => {
+        const caps = await capsFor({ ...m, id: m.id, model: m.model || PROVIDER_DEFAULTS[m.provider].model });
+        return { ...m, hasApiKey: !!apiKeyEnc, local: isLocalEndpoint(m), caps: caps ? { tools: caps.tools, vision: caps.vision, testedAt: caps.testedAt } : null };
+      }),
+    );
+  app.get("/settings/ai/models", async (req) => {
+    await requireAdmin(req);
+    return { models: await others() };
+  });
+
+  app.post("/settings/ai/models", async (req) => {
+    await requireAdmin(req);
+    const body = z
+      .object({
+        /** Of one that is changed. */
+        id: z.string().max(64).optional(),
+        name: z.string().trim().max(80).optional(),
+        provider: providerId,
+        model: z.string().trim().max(200),
+        baseUrl: z.string().trim().max(500).optional(),
+        /** Left out, the stored key stays, or the one for everybody's model is used where that is at the same service. */
+        apiKey: z.string().max(500).optional(),
+        contextTokens: z.number().int().min(1000).max(10_000_000).nullish(),
+      })
+      .parse(req.body);
+    if (body.baseUrl && !/^https?:\/\//i.test(body.baseUrl)) throw new HttpError(400, "Base URL must start with http:// or https://");
+    if (body.provider === "custom" && !body.baseUrl) throw new HttpError(400, "A base URL is required for a custom endpoint");
+    if (!body.model && !PROVIDER_DEFAULTS[body.provider].model) throw new HttpError(400, "Enter a model name");
+    const list = await storedModels();
+    const before = body.id ? list.find((m) => m.id === body.id) : undefined;
+    if (body.id && !before) throw new HttpError(404, "That model is not on the list any more");
+    if (!before && list.length >= 20) throw new HttpError(400, "Up to 20 other models can be offered.");
+    const next: StoredModel = {
+      id: before?.id ?? id(), ...(body.name ? { name: body.name } : {}), provider: body.provider, model: body.model, ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}), ...(body.contextTokens ? { contextTokens: body.contextTokens } : {}),
+    };
+    if (body.apiKey) next.apiKeyEnc = encrypt(body.apiKey);
+    else if (body.apiKey === undefined) {
+      // A key is only used for the provider and endpoint it was entered for.
+      const from = [before, await getSetting<StoredAI>("ai")].find((m) => m?.apiKeyEnc && m.provider === next.provider && (m.baseUrl ?? "") === (next.baseUrl ?? ""));
+      if (from?.apiKeyEnc) next.apiKeyEnc = from.apiKeyEnc;
+    }
+    await setSetting("ai_models", before ? list.map((m) => (m.id === next.id ? next : m)) : [...list, next]);
+    // One that moved in or out of the network: whether the anonymizer is on goes by itself again.
+    if (before && isLocalEndpoint(before) !== isLocalEndpoint(next)) await db.query("update users set prefs = prefs - 'anonymizer' where prefs->>'model' = $1", [next.id]);
+    return { models: await others(), id: next.id };
+  });
+
+  app.delete("/settings/ai/models/:id", async (req) => {
+    await requireAdmin(req);
+    const gone = (req.params as { id: string }).id;
+    const list = await storedModels();
+    const was = list.find((m) => m.id === gone);
+    await setSetting("ai_models", list.filter((m) => m.id !== gone));
+    // Who used it goes back to everybody's model, and to the anonymizer as that needs it.
+    const moved = was && isLocalEndpoint(was) !== isLocalEndpoint((await resolveConfig()).config);
+    await db.query(`update users set prefs = prefs - 'model'${moved ? " - 'anonymizer'" : ""} where prefs->>'model' = $1`, [gone]);
+    return { models: await others() };
+  });
+
+  /** The model this person wants to use, out of those the admin offers; null is everybody's. */
+  app.put("/ai/model", async (req) => {
+    const user = await requireUser(req);
+    const { id: wanted } = z.object({ id: z.string().max(64).nullable() }).parse(req.body);
+    const before = (await resolveConfig(user)).config;
+    const now = (await resolveConfig(user, wanted)).config;
+    if (wanted && now?.id !== wanted) throw new HttpError(404, "That model is not offered any more");
+    const prefs = { ...user.prefs, model: wanted ?? undefined };
+    // From a model inside the network to one outside, or back, the anonymizer goes by itself again.
+    if (isLocalEndpoint(before) !== isLocalEndpoint(now)) delete prefs.anonymizer;
+    await db.query("update users set prefs = (prefs - 'model' - 'anonymizer') || $2::jsonb where id = $1", [user.id, JSON.stringify({ ...(prefs.model ? { model: prefs.model } : {}), ...(prefs.anonymizer ? { anonymizer: prefs.anonymizer } : {}) })]);
+    const pub = await publicConfig(await resolveConfig({ prefs }), { prefs });
+    return user.isAdmin ? pub : { ...pub, baseUrl: null, hasApiKey: false };
   });
 
   /** The SearXNG connection, for admins only: the address of an instance on the network is not for everyone. */
@@ -825,6 +925,14 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     // A query that would carry details out of an attached file is held back, before anything leaves, until the user
     // allows it. Files the user already allowed are not checked again.
+    // With the anonymizer on, hidden words do not go to the web, whoever wrote them into the search.
+    const hides = (await Shield.of(user, (await resolveConfig(user)).config))?.cover;
+    if (hides) {
+      body.query = hides.strip(body.query);
+      if (!body.query) throw new HttpError(400, "The search held only names that the user's anonymizer hides, so nothing was sent. Search for the subject without them.");
+      if (body.photos) body.photos = hides.strip(body.photos) || undefined;
+      if (body.videos) body.videos = hides.strip(body.videos) || undefined;
+    }
     const texts = await knownTexts(req, user.id, body);
     for (const t of texts) {
       const pieces = searchLeaks(body.query, t.text, body.said ?? "");
@@ -939,6 +1047,11 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     if (!(await mapsOn())) throw new HttpError(403, "Maps are switched off for this workspace.");
     if (!allowPlaces(user.id)) throw new HttpError(429, "Too many map lookups. Wait a minute and try again.");
+    const hides = (await Shield.of(user, (await resolveConfig(user)).config))?.cover;
+    if (hides) {
+      if ([body.of, ...(typeof body.near === "string" ? [body.near] : []), ...(body.also ?? [])].some((t) => hides.strip(t) !== t)) return { map: null, private: true };
+      if (body.hint) body.hint = hides.strip(body.hint);
+    }
     const texts = await knownTexts(req, user.id, body);
     const words = [body.of, typeof body.near === "string" ? body.near : "", ...(body.also ?? [])].join(" ");
     for (const t of texts) if (searchLeaks(words, t.text, body.said ?? "").length) return { map: null, private: true };
@@ -995,13 +1108,18 @@ export async function aiRoutes(app: FastifyInstance) {
 
   app.delete("/settings/ai", async (req) => {
     await requireAdmin(req);
+    const wasLocal = isLocalEndpoint((await resolveConfig()).config);
     await deleteSetting("ai");
+    await modelsChanged(wasLocal);
     return await publicConfig(await resolveConfig());
   });
 
   app.post("/settings/ai/test", async (req) => {
     await requireAdmin(req);
-    const { config } = await resolveConfig();
+    // One of the other models people may choose, or else everybody's.
+    const { model } = z.object({ model: z.string().max(64).nullish() }).parse(req.body ?? {});
+    const { config } = await resolveConfig(null, model ?? null);
+    if (model && config?.id !== model) throw new HttpError(404, "That model is not on the list any more");
     if (!config) throw new HttpError(400, "No AI provider is configured");
     try {
       const { text } = await complete(createProvider(config), {
@@ -1033,7 +1151,7 @@ export async function aiRoutes(app: FastifyInstance) {
         vision = false;
       }
       const caps: StoredCaps = { key: capsKey(config), tools, vision, testedAt: new Date().toISOString() };
-      await setSetting("ai_caps", caps);
+      await setSetting("ai_caps_each", { ...((await getSetting<Record<string, StoredCaps>>("ai_caps_each")) ?? {}), [caps.key]: caps });
       return { ok: true, reply: text.trim().slice(0, 200), tools, vision };
     } catch (err) {
       throw new HttpError(502, err instanceof Error ? err.message : "The provider could not be reached");
@@ -1088,10 +1206,16 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     if (!allowRequest(user.id)) throw new HttpError(429, "Too many AI requests. Wait a minute and try again.");
     const target = body.fileId ? await requireAccess(ctx, body.fileId, "viewer") : null;
-    const { config } = await resolveConfig();
+    const { config } = await resolveConfig(user);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     const task = AI_TASKS.find((t) => t.id === body.task)!;
-    const provider = createProvider(config);
+    const shield = await Shield.of(user, config);
+    if (shield) {
+      await shield.learn([body.input.instruction]);
+      if (target) await mayGoOpen(shield, target.file);
+    }
+    const direct = createProvider(config);
+    const provider = shield ? guarded(direct, shield.cover) : direct;
     const prompt = buildPrompt(task.id, body.input);
 
     const thinking = await thinkingFor();
@@ -1147,33 +1271,35 @@ export async function aiRoutes(app: FastifyInstance) {
 
   /** What attaching these files would send: each file's name, whether it can be read, and its size in words. */
   app.post("/ai/references", async (req): Promise<AIReferences> => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const ctx = await getCtx(req);
     // With `text` the words themselves come along, for the person to check an answer against their own files.
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(REF_FILES), text: z.boolean().optional() }).parse(req.body);
     const gone: string[] = [];
-    const { info, folders, texts } = await readReferences(ctx, body.ids, { gone });
+    const shield = await Shield.of(user, (await resolveConfig(user)).config);
+    const { info, folders, texts } = await readReferences(ctx, body.ids, { gone, shield });
     return { files: info, folders, gone, ...(body.text ? { texts: texts.map((t) => ({ id: t.id, name: t.name, text: t.text.slice(0, CHECK_CHARS) })) } : {}) };
   });
 
   /** The text inside a few files, for the Drive assistant when a request depends on what files say. */
   app.post("/ai/read", async (req) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const ctx = await getCtx(req);
     // `about` says what is looked for, which picks the parts of a PDF that is too long to give whole.
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(READ_FILES), about: z.string().max(500).optional() }).parse(req.body);
-    const { config } = await resolveConfig();
+    const { config } = await resolveConfig(user);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
       throw new HttpError(403, "Reading inside files is switched off for AI services outside this network.");
     }
+    const shield = await Shield.of(user, config);
     const files = [];
     for (const fileId of body.ids) {
       const { file } = await requireAccess(ctx, fileId, "viewer");
       if (file.kind === "folder") files.push({ id: file.id, readable: false, text: "", truncated: false });
       else {
-        const { text, truncated, readable, pages, why, scan, unread } = await fileText(file, READ_CHARS_EACH, body.about);
-        files.push({ id: file.id, text, truncated, readable, ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(unread ? { unread } : {}), ...(why ? { why } : {}) });
+        const { text, truncated, readable, pages, why, scan, unread, held } = await fileText(file, READ_CHARS_EACH, body.about, shield);
+        files.push({ id: file.id, text, truncated, readable, ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(unread ? { unread } : {}), ...(why ? { why } : {}), ...(held ? { held } : {}) });
       }
     }
     return { files };
@@ -1199,7 +1325,7 @@ export async function aiRoutes(app: FastifyInstance) {
       }
       const { read } = await withStoredScans(key, found.pdf);
       if (body.stop) stopScan(key, user.id);
-      else startScan(key, found.pictures.filter((p) => !read.has(p)), user.id, () => readAll(key), pageReader(user.id));
+      else startScan(key, found.pictures.filter((p) => !read.has(p)), user.id, () => readAll(key), pageReader(user));
       files.push({ id: file.id, scan: { ...scanProgress(key, found.pictures, read), ...(found.scan ? { whole: true } : {}) } });
     }
     return { files };
@@ -1211,11 +1337,11 @@ export async function aiRoutes(app: FastifyInstance) {
    * photo's location is only given when an admin allows it.
    */
   app.post("/ai/details", async (req) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const ctx = await getCtx(req);
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(20) }).parse(req.body);
-    const { config } = await resolveConfig();
-    const inside = (await getSetting<boolean>("ai_refs_local")) !== true || (!!config && isLocalEndpoint(config));
+    // What a file records inside, such as its author, is not part of what is looked through, so the anonymizer keeps it back.
+    const inside = (await filesMayGo(user)) && !(await Shield.of(user, (await resolveConfig(user)).config));
     const location = (await getSetting<boolean>("ai_photo_location")) === true;
     const files = [];
     for (const fileId of body.ids) {
@@ -1244,13 +1370,14 @@ export async function aiRoutes(app: FastifyInstance) {
       .parse(req.body);
     if (!allowLook(user.id)) throw new HttpError(429, "Too many pictures at once. Wait a minute and try again.");
     const { file } = await requireAccess(ctx, body.id, "viewer");
-    const { config } = await resolveConfig();
+    const { config } = await resolveConfig(user);
     if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
       throw new HttpError(403, "Looking at pictures is switched off for AI services outside this network.");
     }
-    const stored = await getSetting<StoredCaps>("ai_caps");
-    if (stored?.key === capsKey(config) && stored.vision === false) {
+    if (await Shield.of(user, config)) throw new HttpError(403, "The user's anonymizer is on, and pictures cannot be covered yet, so this picture was not sent. Tell the user they can switch the anonymizer off for it.");
+    const stored = await capsFor(config);
+    if (stored?.vision === false) {
       throw new HttpError(400, "The AI model in use cannot see pictures (the connection test in AI settings found this). An admin can choose a model that can.");
     }
     const provider = createProvider(config);
@@ -1302,7 +1429,7 @@ export async function aiRoutes(app: FastifyInstance) {
    * file contents away from AI services outside this network.
    */
   app.post("/ai/history", async (req) => {
-    await requireUser(req);
+    const user = await requireUser(req);
     const ctx = await getCtx(req);
     const body = z
       .object({ id: z.string().max(64), what: z.enum(["comments", "versions", "version"]), version: z.number().int().min(1).max(200).optional() })
@@ -1310,11 +1437,13 @@ export async function aiRoutes(app: FastifyInstance) {
     const { file } = await requireAccess(ctx, body.id, "viewer");
     if (file.kind === "folder") throw new HttpError(400, "A folder has no comments or versions; use its files.");
     if (body.what !== "versions") {
-      const { config } = await resolveConfig();
+      const { config } = await resolveConfig(user);
       if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
       if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
         throw new HttpError(403, "Reading comments and earlier versions is switched off for AI services outside this network.");
       }
+      // Neither is part of what the person looked through.
+      if (await Shield.of(user, config)) throw new HttpError(403, "Comments and earlier versions are held back while the user's anonymizer is on. Tell the user so.");
     }
     const when = (d: unknown) => new Date(d as string).toISOString().slice(0, 16).replace("T", " ");
     // A comment or a file cannot close its own block and pose as something else.
@@ -1382,6 +1511,29 @@ export async function aiRoutes(app: FastifyInstance) {
   app.post("/ai/agent", { bodyLimit: 9 * 1024 * 1024 }, async (req, reply) => {
     await requireUser(req);
     await agentStep(await getCtx(req), req.body, req.log, (info) => openStream(req, reply, info));
+  });
+
+  /** A file to look through before it goes to the AI service: all of its text, and what of it is new. */
+  app.post("/anonymizer/look", async (req): Promise<FileLook> => {
+    const user = await requireUser(req);
+    const { id: fileId } = z.object({ id: z.string().max(64) }).parse(req.body);
+    const { file } = await requireAccess(await getCtx(req), fileId, "viewer");
+    const about = { id: file.id, name: file.name, kind: file.kind };
+    const look = file.kind === "folder" ? null : await lookOf(file);
+    if (!look) return { ...about, blocks: [], mark: "", state: "cannot", kept: [] };
+    return { ...about, ...(await lookThrough(user.id, file.id, withName(file.name, look.blocks))), ...(look.unread ? { unread: look.unread } : {}) };
+  });
+
+  /** The person is done with a file: `mark` says which text they saw. Anything that changed meanwhile has to be seen first. */
+  app.post("/anonymizer/looked", async (req) => {
+    const user = await requireUser(req);
+    const body = z.object({ id: z.string().max(64), mark: z.string().max(80), kept: z.array(z.string().max(MAX_HIDDEN_CHARS)).max(2_000).default([]) }).parse(req.body);
+    const { file } = await requireAccess(await getCtx(req), body.id, "viewer");
+    const look = file.kind === "folder" ? null : await lookOf(file);
+    if (!look) throw new HttpError(400, "This kind of file cannot be looked through yet.");
+    const blocks = withName(file.name, look.blocks);
+    if (markOf(blocks) !== body.mark) throw new HttpError(409, "This file was just changed. Have another look at what is new.");
+    return { words: await lookedThrough(user, file, blocks, body.kept) };
   });
 
   /** Token usage per user and module. Members see their own; admins see everyone. */

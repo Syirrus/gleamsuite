@@ -109,6 +109,10 @@ export interface UserPrefs {
   ramble?: boolean;
   /** An email about long tasks, when no device of theirs can get notifications. */
   mailTasks?: boolean;
+  /** The AI model they chose, out of those the admin offers. */
+  model?: string;
+  /** Whether names and the like are replaced before they reach the AI service, as they chose it for a service of this kind. */
+  anonymizer?: { on: boolean; outside: boolean };
 }
 
 /** Identity used for presence; guests arriving through a share link have no id. */

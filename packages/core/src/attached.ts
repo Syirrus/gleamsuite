@@ -1,5 +1,6 @@
 /** Drive files attached to a request as reference material, and how they are taken off again. */
 
+import type { HeldBack } from "./anonymizer";
 import type { ScanProgress } from "./scans";
 
 /** The most files that go with one request, and so the most things that can be attached. */
@@ -74,6 +75,8 @@ export interface AIReferenceInfo {
   truncated: boolean;
   /** The attached folder this file is in, if any. */
   folderId?: string;
+  /** The anonymizer keeps it back. */
+  held?: HeldBack;
 }
 
 /** The text of a file that the Drive assistant reads. */
@@ -87,6 +90,7 @@ export interface FileRead {
   /** Pages that are pictures and have not been read, such as "4-9". */
   unread?: string;
   why?: PdfTrouble;
+  held?: HeldBack;
 }
 
 /** An attached folder. It stands for the files directly inside it. */

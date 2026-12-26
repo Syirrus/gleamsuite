@@ -1,5 +1,5 @@
 import type {
-  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -24,6 +24,8 @@ export interface AgentTools {
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
   /** Files whose text the tools have read, by id. */
   opened?: () => string[];
+  /** Files the tools were not given, because the anonymizer keeps them back. */
+  held?: () => HeldFile[];
   /** Checks a proposed edit, which comes after the `earlier` ones, and describes it for the approval list. Throws when the arguments are wrong. */
   describe: (call: AIToolCall, earlier?: AIToolCall[]) => string;
   /** Applies approved edits in order, as one undo step. */
@@ -87,6 +89,8 @@ export interface StepLine {
 export interface Notice {
   kind: "warn" | "error";
   text: string;
+  /** Files the anonymizer kept back, for the person to look through. */
+  look?: HeldFile[];
 }
 
 export interface Proposed {
@@ -364,5 +368,7 @@ export interface StepBody {
   depth?: SearchDepth;
   saved?: boolean;
   earlier?: boolean;
+  /** The model the request began with, null for everybody's. */
+  model?: string | null;
   messages: AIAgentMessage[];
 }

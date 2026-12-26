@@ -94,23 +94,26 @@ interface Check {
 }
 const checkOf = async (userId: string, fileId: string): Promise<Check | undefined> => (await db.query<Check>("select file_id, mark, seen, kept, at from file_checks where user_id = $1 and file_id = $2", [userId, fileId]))[0];
 
+/** What is surely private in a file is hidden without asking, unless the person let it stand. */
+const hideSure = (user: { id: string; name: string }, blocks: LookBlock[], keep: ReadonlySet<string>) =>
+  hideWords(user.id, findInBlocks(blocks, user.name).filter((f) => f.sure && !keep.has(leftKey(f.text))).map((f) => ({ text: f.text, kind: f.kind })), "app");
+
 /** A file for its person to look through: what is new since the last time is marked. */
-export async function lookThrough(userId: string, fileId: string, blocks: LookBlock[]): Promise<Pick<FileLook, "blocks" | "mark" | "state" | "kept">> {
+export async function lookThrough(user: { id: string; name: string }, fileId: string, blocks: LookBlock[]): Promise<Pick<FileLook, "blocks" | "mark" | "state" | "kept" | "words">> {
   const mark = markOf(blocks);
-  if (tooLong(blocks)) return { blocks: [], mark, state: "cannot", kept: [] };
-  const check = await checkOf(userId, fileId);
-  if (!check) return { blocks, mark, state: "new", kept: [] };
+  if (tooLong(blocks)) return { blocks: [], mark, state: "cannot", kept: [], words: await hiddenWords(user.id) };
+  const check = await checkOf(user.id, fileId);
+  const words = await hideSure(user, blocks, new Set(check?.kept));
+  if (!check) return { blocks, mark, state: "new", kept: [], words };
   const seen = new Set(check.seen);
-  return check.mark === mark ? { blocks, mark, state: "ready", kept: check.kept } : { blocks: blocks.map((b) => (seen.has(blockKey(b)) ? b : { ...b, fresh: true })), mark, state: "changed", kept: check.kept };
+  return check.mark === mark ? { blocks, mark, state: "ready", kept: check.kept, words } : { blocks: blocks.map((b) => (seen.has(blockKey(b)) ? b : { ...b, fresh: true })), mark, state: "changed", kept: check.kept, words };
 }
 
 /** The person looked through the file as it is now. `kept` is what they let stand of what was marked. */
 export async function lookedThrough(user: { id: string; name: string }, file: FileRow, blocks: LookBlock[], kept: string[]): Promise<HiddenWord[]> {
   if (tooLong(blocks)) throw new HttpError(400, "This file is too long to be looked through.");
   const keep = new Set(kept.map(leftKey));
-  // What is surely private is hidden, unless they let it stand.
-  const sure = findInBlocks(blocks, user.name).filter((f) => f.sure && !keep.has(leftKey(f.text)));
-  const words = await hideWords(user.id, sure.map((f) => ({ text: f.text, kind: f.kind })), "app");
+  const words = await hideSure(user, blocks, keep);
   await db.query(
     `insert into file_checks (user_id, file_id, mark, seen, kept) values ($1, $2, $3, $4::jsonb, $5::jsonb)
      on conflict (user_id, file_id) do update set mark = excluded.mark, seen = excluded.seen, kept = excluded.kept, at = now()`,

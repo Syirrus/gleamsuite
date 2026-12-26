@@ -317,6 +317,6 @@ describe("other models", () => {
     await req("PUT", "/ai/model", { id }, as);
     expect((await req("PUT", "/ai/model", { id: "nope" }, as)).status).toBe(404);
     expect((await req("DELETE", `/settings/ai/models/${id}`)).json.models).toEqual([]);
-    expect((await req("GET", "/ai/config", undefined, as)).json).toMatchObject({ model: "m:cloud", chosen: null, models: [], anonymizer: { on: true } });
+    expect((await req("GET", "/ai/config", undefined, as)).json).toMatchObject({ model: "m:cloud", chosen: null, models: [{ id: null, name: "m:cloud", by: "Own service" }], anonymizer: { on: true } });
   });
 });

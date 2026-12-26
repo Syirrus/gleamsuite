@@ -251,7 +251,7 @@ export interface AIPublicConfig {
   discover?: boolean;
   /** Where that number comes from: reported by the AI service, typed in by an admin, or the model's published size. */
   contextSource: "service" | "admin" | "model" | null;
-  /** The models to choose from, everybody's first; empty when there is only that one. */
+  /** The models to choose from, everybody's first. */
   models?: AIModelChoice[];
   /** Which of them this person uses. */
   chosen?: string | null;
@@ -263,7 +263,8 @@ export interface AIModelChoice {
   /** Null for the one the admin set up for everybody. */
   id: string | null;
   name: string;
-  provider: AIProviderId;
+  /** Whose service it is, in words: "OpenAI", "LM Studio". */
+  by: string;
   /** It runs on this network. */
   local: boolean;
 }

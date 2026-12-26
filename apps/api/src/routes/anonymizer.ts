@@ -11,10 +11,10 @@ import { anonymizerFor, hiddenWords, hideWords, lookedAt, showWord } from "../sh
  * what reads files for the AI service. See ../shield.ts.
  */
 
-async function stateOf(user: Pick<User, "id" | "prefs">): Promise<AnonymizerState> {
+async function stateOf(user: Pick<User, "id" | "name" | "isAdmin" | "prefs">): Promise<AnonymizerState> {
   const { config } = await resolveConfig(user);
   const outside = !!config && !isLocalEndpoint(config);
-  return { ...anonymizerFor(user.prefs, outside), outside, words: await hiddenWords(user.id) };
+  return { ...anonymizerFor(user.prefs, outside), outside, words: await hiddenWords(user.id), own: user.name, admin: user.isAdmin };
 }
 
 export async function anonymizerRoutes(app: FastifyInstance) {
@@ -28,7 +28,7 @@ export async function anonymizerRoutes(app: FastifyInstance) {
     const anonymizer = set === "auto" ? undefined : { on: set === "on", outside };
     if (anonymizer) await db.query("update users set prefs = prefs || $2::jsonb where id = $1", [user.id, JSON.stringify({ anonymizer })]);
     else await db.query("update users set prefs = prefs - 'anonymizer' where id = $1", [user.id]);
-    return stateOf({ id: user.id, prefs: { ...user.prefs, anonymizer } });
+    return stateOf({ ...user, prefs: { ...user.prefs, anonymizer } });
   });
 
   app.post("/anonymizer/words", async (req): Promise<{ words: HiddenWord[] }> => {

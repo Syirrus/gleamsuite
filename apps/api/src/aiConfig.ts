@@ -90,12 +90,20 @@ export async function stepModel(who: { prefs?: UserPrefs }, model: string | null
   return !isLocalEndpoint(began.config) && isLocalEndpoint(now.config) ? now : began;
 }
 
-/** The models to choose from, the one for everybody first. One alone is nothing to choose from. */
+const KNOWN: [RegExp, string][] = [
+  [/openrouter\.ai/, "OpenRouter"], [/groq\.com/, "Groq"], [/mistral\.ai/, "Mistral"], [/together\.(ai|xyz)/, "Together"], [/deepseek\.com/, "DeepSeek"], [/fireworks\.ai/, "Fireworks"], [/cerebras\.ai/, "Cerebras"],
+  [/x\.ai/, "xAI"], [/googleapis\.com/, "Google"], [/azure\.com/, "Azure"], [/:1234\b/, "LM Studio"], [/:11434\b/, "Ollama"], [/openai\.com/, "OpenAI"], [/anthropic\.com/, "Anthropic"],
+];
+/** Whose service it is, in words. The address itself is for admins only. */
+const serviceOf = (m: { provider: AIProviderId; baseUrl?: string }): string =>
+  KNOWN.find(([at]) => at.test(m.baseUrl ?? ""))?.[1] ?? (m.provider === "custom" || (m.baseUrl && m.provider === "openai") ? "Own service" : PROVIDER_DEFAULTS[m.provider].label);
+
+/** The models to choose from, the one for everybody first. */
 export async function modelChoices(): Promise<AIModelChoice[]> {
   const main = (await mainModel()).config;
   if (!main) return [];
-  const all: AIModelChoice[] = [{ id: null, name: main.model, provider: main.provider, local: isLocalEndpoint(main) }];
-  for (const m of await storedModels()) all.push({ id: m.id, name: m.name || m.model, provider: m.provider, local: isLocalEndpoint({ provider: m.provider, baseUrl: m.baseUrl, model: m.model }) });
+  const all: AIModelChoice[] = [{ id: null, name: main.model, by: serviceOf(main), local: isLocalEndpoint(main) }];
+  for (const m of await storedModels()) all.push({ id: m.id, name: m.name || m.model || PROVIDER_DEFAULTS[m.provider].model, by: serviceOf(m), local: isLocalEndpoint({ provider: m.provider, baseUrl: m.baseUrl, model: m.model }) });
   return all;
 }
 

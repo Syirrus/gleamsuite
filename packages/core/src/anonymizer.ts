@@ -573,7 +573,7 @@ export function heldNote(files: readonly HeldFile[]): { text: string; look?: Hel
   const look = files.filter((f) => f.state !== "cannot");
   const were = (list: readonly HeldFile[]) => (list.length === 1 ? "was" : "were");
   return [
-    ...(look.length ? [{ text: `${names(look)} ${were(look)} left out: ${look.every((f) => f.state === "changed") ? "changed since you looked" : "you have not looked through " + (look.length === 1 ? "it" : "them") + " yet"}.`, look }] : []),
+    ...(look.length ? [{ text: `${names(look)} ${were(look)} left out: ${look.every((f) => f.state === "changed") ? `${look.length === 1 ? "it has" : "they have"} changed since you looked` : "you have not looked through " + (look.length === 1 ? "it" : "them") + " yet"}.`, look }] : []),
     ...(never.length ? [{ text: `${names(never)} ${were(never)} left out: the anonymizer cannot cover ${never.length === 1 ? "this kind of file" : "these kinds of files"} yet.` }] : []),
   ];
 }
@@ -592,10 +592,17 @@ export interface FileLook {
   kept: string[];
   /** Pages that are pictures: they are not in the text, and stay here. */
   unread?: string;
+  /** The name of the person who looks, which is found by itself. */
+  own: string;
+  /** What is hidden now. What is surely private in the file is on it already. */
+  words: HiddenWord[];
 }
 
 /** The person's anonymizer, as the screens show it. */
 export interface AnonymizerState {
+  /** Whose it is: their own name is found by itself, and an admin is told where models are added. */
+  own: string;
+  admin: boolean;
   on: boolean;
   set: AnonymizerSetting;
   /** The AI service in use is outside the network. */
@@ -683,4 +690,13 @@ export function findInBlocks(blocks: readonly LookBlock[], own = ""): BlockFound
 }
 
 /** A suggestion the person let stand, as it is remembered: the same words are not asked about again in that file. */
+/** What it probably is that somebody marked by hand. They can say otherwise. */
+export function guessKind(text: string): HiddenKind {
+  const whole = findPrivate(text).find((f) => f.end - f.at >= text.trim().length - 1);
+  if (whole) return whole.kind;
+  if (/\d/.test(text)) return "code";
+  const words = text.trim().split(/\s+/);
+  return words.length <= 4 && words.every((w) => /^\p{Lu}/u.test(w) || PARTICLES.has(w.toLowerCase())) ? "person" : "detail";
+}
+
 export const leftKey = (text: string): string => nameKey(text).slice(0, 80);

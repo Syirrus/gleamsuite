@@ -8,7 +8,7 @@ import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuit
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
 import { type ChosenModel, type Resolved, type StoredAI, type StoredModel, filesMayGo, isLocalEndpoint, modelChoices, modelsChanged, resolveConfig, stepModel, storedModels } from "../aiConfig";
-import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
+import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, hiddenWords, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
 import { fileDetails } from "../details";
 import { currentState } from "../rooms";
 import { readAll } from "../storage";
@@ -390,7 +390,6 @@ async function publicConfig(resolved: Resolved, user?: Pick<User, "prefs"> | nul
   const c = resolved.config;
   const stored = c ? await capsFor(c) : null;
   const caps = stored ? { tools: stored.tools, vision: stored.vision, testedAt: stored.testedAt } : null;
-  const models = await modelChoices();
   const context = await contextWindow(c);
   return {
     caps,
@@ -416,7 +415,7 @@ async function publicConfig(resolved: Resolved, user?: Pick<User, "prefs"> | nul
     baseUrl: c?.baseUrl ?? null,
     hasApiKey: !!c?.apiKey,
     source: resolved.source,
-    models: models.length > 1 ? models : [],
+    models: await modelChoices(),
     chosen: c?.id ?? null,
     ...(user && c ? { anonymizer: anonymizerFor(user.prefs, !isLocalEndpoint(c)) } : {}),
   };
@@ -1518,10 +1517,10 @@ export async function aiRoutes(app: FastifyInstance) {
     const user = await requireUser(req);
     const { id: fileId } = z.object({ id: z.string().max(64) }).parse(req.body);
     const { file } = await requireAccess(await getCtx(req), fileId, "viewer");
-    const about = { id: file.id, name: file.name, kind: file.kind };
+    const about = { id: file.id, name: file.name, kind: file.kind, own: user.name };
     const look = file.kind === "folder" ? null : await lookOf(file);
-    if (!look) return { ...about, blocks: [], mark: "", state: "cannot", kept: [] };
-    return { ...about, ...(await lookThrough(user.id, file.id, withName(file.name, look.blocks))), ...(look.unread ? { unread: look.unread } : {}) };
+    if (!look) return { ...about, blocks: [], mark: "", state: "cannot", kept: [], words: await hiddenWords(user.id) };
+    return { ...about, ...(await lookThrough(user, file.id, withName(file.name, look.blocks))), ...(look.unread ? { unread: look.unread } : {}) };
   });
 
   /** The person is done with a file: `mark` says which text they saw. Anything that changed meanwhile has to be seen first. */

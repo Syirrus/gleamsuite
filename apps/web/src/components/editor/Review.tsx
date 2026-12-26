@@ -466,6 +466,8 @@ export default function Review({ files, done }: Asked) {
   React.useLayoutEffect(() => {
     const el = place.current!;
     if (!el.open) el.showModal();
+    // Not the way out: what the screen is about is read out first.
+    el.querySelector<HTMLElement>("[data-about]")?.focus({ preventScroll: true });
     slide.go(act.current.parts(), 0, { from: 1, then: () => slide.rest(0) });
     return () => {
       slide.rest();
@@ -515,7 +517,7 @@ export default function Review({ files, done }: Asked) {
           <button type="button" className="gs-look-round" aria-label="Close" onClick={close}>
             <X size={22} strokeWidth={1.75} />
           </button>
-          <div tabIndex={-1} autoFocus>
+          <div tabIndex={-1} data-about="">
             <b>{look && "name" in look ? look.name : file.name}</b>
             <small>{files.length > 1 ? `${at + 1} of ${files.length}: h` : "H"}ighlight what the AI must not see</small>
           </div>

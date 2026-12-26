@@ -88,3 +88,4 @@
   .gs-look-seg > button { min-height: 34px; }
 }
 @media (prefers-reduced-motion: reduce) { .gs-hid::before, .gs-look-ghost { animation: none; } .gs-hid > b, .gs-look-seg::before { transition: none; } }
+.gs-look [data-about] { outline: none; }

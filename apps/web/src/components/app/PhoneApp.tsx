@@ -4,11 +4,13 @@ import { useRouter } from "next/navigation";
 import type { Branding, User } from "@gleamsuite/core";
 import { FileScreenGhost } from "@/components/editor/FileCover";
 import { itemHref } from "@/lib/itemHref";
+import { useSysAdmin, warmServers } from "@/lib/addons";
 import { listResearch } from "@/lib/research";
 import { appIsBack, openedFile, setInApp, type Covered } from "@/lib/inApp";
 import { chatOf, freshChat, keepOpen, startFresh } from "./chat";
 import { useAIStatus } from "@/lib/aiStatus";
 import { ChatScreen } from "./ChatScreen";
+import { AddonsScreen } from "./AddonsScreen";
 import { AppContext, type App } from "./context";
 import { DevicesScreen } from "./DevicesScreen";
 import { DriveScreen, warmDrive } from "./DriveScreen";
@@ -22,9 +24,11 @@ import { followKeyboard } from "@/lib/keyboard";
 import { Slide, still, type Part } from "@/lib/motion";
 import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
-import { HOME, alreadyShown, folderPath, nav, screenOf, useStack } from "./nav";
+import { HOME, alreadyShown, folderPath, nav, screenOf, serverPath, useStack } from "./nav";
 import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
+import { ServerScreen } from "./ServerScreen";
+import { ServersScreen } from "./ServersScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { SideMenu } from "./SideMenu";
 import { rowTakes } from "./slip";
@@ -41,6 +45,12 @@ const Screen = React.memo(function Screen({ path }: { path: string }) {
   switch (s.at) {
     case "research":
       return <ResearchScreen />;
+    case "servers":
+      return <ServersScreen />;
+    case "server":
+      return <ServerScreen id={s.id} />;
+    case "addons":
+      return <AddonsScreen />;
     case "drive":
       return <DriveScreen folder={s.folder} />;
     case "file":
@@ -82,10 +92,11 @@ const onLine = (fn: () => void) => {
   };
 };
 
-export function PhoneApp({ user, branding }: { user: User; branding: Branding }) {
+export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: Branding; /** This person may use sys:admin. */ sysAdmin: boolean }) {
   const router = useRouter();
   const stack = useStack();
   const status = useAIStatus();
+  const servers = useSysAdmin(sysAdmin);
   const online = React.useSyncExternalStore(onLine, () => navigator.onLine, () => true);
   const [menu, setMenu] = React.useState(false);
   const [, again] = React.useReducer((n: number) => n + 1, 0);
@@ -185,6 +196,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
     if (!open) return;
     warmDrive();
     warm("research", listResearch);
+    if (servers) warmServers();
   };
 
   const before = React.useRef(stack);
@@ -352,12 +364,14 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
       openMenu: () => act.current.showMenu(true),
       back: () => act.current.leave(),
       begin: (text, o = {}) => {
-        const next = startFresh();
+        const next = startFresh(o.addon);
         next.folderId = o.folderId ?? null;
         void next.ask(text, status, { research: !!o.research, web: !!o.web, refs: o.refs ?? [] });
         nav.chat(null);
         again();
       },
+      openChat: nav.chat,
+      openServers: (id) => nav.open(serverPath(id)),
       openFile: (file) => {
         if (file.kind === "folder") {
           names.set(file.id, file.name);
@@ -395,7 +409,7 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
           </section>
         )}
         <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => closeMenu()} />
-        <SideMenu ref={menuBox} on={menu} current={chat.view.id} onClose={closeMenu} />
+        <SideMenu ref={menuBox} servers={servers} on={menu} current={chat.view.id} onClose={closeMenu} />
         <News front={top.length ? null : chat} file={front?.at === "file" ? front.id : null} />
         <EdgeStrip />
       </div>

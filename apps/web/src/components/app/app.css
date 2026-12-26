@@ -312,6 +312,11 @@
 .app-sheet-veil { position: absolute; inset: 0; background: rgb(0 0 0 / 0.34); will-change: opacity; }
 .app-sheet { --ease: cubic-bezier(0.22, 1, 0.36, 1); --wash: color-mix(in srgb, var(--accent) 14%, var(--bg)); position: fixed; inset: auto 0 0; width: 100%; max-width: 34rem; max-height: 92dvh; margin: 0 auto; padding: 0 18px calc(20px + env(safe-area-inset-bottom, 0px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border-radius: 32px 32px 0 0; background: var(--bg); color: var(--text); font-size: 1.0625rem; line-height: 1.5; -webkit-tap-highlight-color: transparent; will-change: transform; }
 .app-grab { position: sticky; top: 0; z-index: 1; display: grid; place-items: center; height: 30px; margin: 0 -18px; background: var(--bg); outline: none !important; }
+/* On a wide page of the web version it comes in from the right. */
+.app-sheet-place[data-side] .app-sheet { inset: 0 0 0 auto; width: 500px; max-width: 92vw; max-height: none; height: 100%; margin: 0; padding: 26px 26px 30px; border-radius: 0; border-left: 1px solid var(--border); font-size: 0.9375rem; }
+.app-sheet-place[data-side] .app-grab { position: absolute; height: 0; overflow: hidden; }
+.app-sheet-place[data-side] h2 { padding-right: 44px; }
+.app-sheet-x { position: absolute; top: 18px; right: 18px; color: var(--muted); }
 .app-grab::before { width: 40px; height: 5px; border-radius: 3px; background: var(--border); content: ""; }
 .app-sheet h2 { padding: 0 6px 10px; font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; overflow-wrap: anywhere; }
 .app-sheet .app-row { padding-inline: 8px; border-radius: 16px; }
@@ -327,11 +332,71 @@
 .app-field { display: block; width: 100%; min-height: 50px; padding: 11px 18px; border: 1px solid var(--border); border-radius: 25px; background: var(--surface); font-size: max(16px, 1.0625rem); outline: none; }
 .app-field:focus { border-color: var(--accent); }
 
+/* ---------------- servers ---------------- */
+
+.app-form { display: grid; gap: 16px; }
+.app-form > * { min-width: 0; }
+.app-form > h2 { padding-bottom: 0; }
+.app-form > .app-hint:first-child { margin-bottom: -12px; }
+.app-form label:not(.app-btn) { display: grid; gap: 7px; }
+.app-form label > span { padding: 0 6px; font-weight: 600; }
+.app-form label > small { padding: 0 6px; color: var(--muted); font-size: 0.875rem; line-height: 1.4; }
+.app-field.app-key { border-radius: 20px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 16px; line-height: 1.4; resize: none; }
+.app-pick { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 11px 16px 11px 18px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); font-weight: 560; line-height: 1.3; text-align: left; transition: background 0.3s, border-color 0.2s; }
+.app-pick > span { flex: 1; min-width: 0; }
+.app-pick small { display: block; margin-top: 2px; color: var(--muted); font-size: 0.875rem; font-weight: 400; }
+.app-pick > i { display: grid; flex: none; place-items: center; width: 26px; height: 26px; border: 1.5px solid var(--border); border-radius: 50%; }
+.app-pick[aria-checked="true"] { border-color: var(--accent); background: var(--wash); }
+.app-pick[aria-checked="true"] > i { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.app-code { display: flex; align-items: center; min-height: 48px; padding: 3px 3px 3px 16px; border-radius: 18px; background: var(--surface-2); }
+.app-code > code { flex: 1; min-width: 0; padding: 9px 0; overflow-x: auto; scrollbar-width: none; font-size: 0.875rem; line-height: 1.45; white-space: pre; -webkit-user-select: text; user-select: text; }
+.app-code[data-wrap] > code { padding-right: 13px; overflow-wrap: anywhere; white-space: normal; }
+.app-link { min-height: 40px; color: var(--accent); font-weight: 600; text-align: left; }
+.app-form > .app-link { justify-self: center; margin-top: -6px; text-align: center; }
+.app-about { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; margin: 0; line-height: 1.4; }
+.app-form > .app-about { padding: 16px 18px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
+.app-about dt { color: var(--muted); }
+.app-about dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.app-about dd > i { display: block; height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+.app-about dd > i > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.app-about dd > i > i[data-full] { background: var(--danger); }
+.app-commands { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 0.9375rem; line-height: 1.4; }
+.app-ai > .app-commands { padding-left: 16px; margin-top: -8px; border-left: 1px solid var(--border); color: var(--muted); animation: app-rise 0.3s var(--ease); }
+:is(.app-commands, .app-steps) code { display: block; margin-top: 5px; padding: 8px 12px; overflow-x: auto; scrollbar-width: none; border-radius: 12px; background: var(--surface-2); color: var(--text); font-size: 0.8125rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.app-chart, .app-saves { min-width: 0; }
+.app-saves { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 16px 16px; }
+.app-saves > .app-btn { flex: 1 1 auto; white-space: nowrap; }
+.app-chart { margin: 0; padding: 15px 18px 14px; }
+.app-chart + .app-chart { border-top: 1px solid var(--border); }
+.app-chart figcaption { margin-bottom: 10px; font-weight: 600; line-height: 1.35; }
+.app-bars { display: grid; gap: 11px; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; line-height: 1.3; }
+.app-bars li { display: grid; grid-template-columns: 1fr auto; gap: 5px 14px; }
+.app-bars span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-bars b { font-weight: 560; font-variant-numeric: tabular-nums; }
+.app-bars i { max-width: 100%; grid-column: 1 / -1; height: 6px; border-radius: 1px 3px 3px 1px; background: var(--gs-series-1); }
+.app-bar-title small { display: block; overflow: hidden; margin-top: -1px; color: var(--muted); font-size: 0.75rem; font-weight: 450; line-height: 1.2; text-align: center; text-overflow: ellipsis; }
+
+/* The same screens in the web version, beside its menu: see Desk.tsx. The text is as large as on its other pages. */
+.app[data-desk] { --top: 0px; --bot: 0px; --bar: 58px; position: relative; inset: auto; width: 100%; height: 100%; font-size: 0.9375rem; line-height: 1.5; }
+.app[data-desk] .app-view { will-change: auto; }
+.app[data-desk] :is(input, textarea).app-field, .app[data-desk] .app-box textarea { font-size: max(16px, 0.9375rem); }
+@media (hover: hover) and (pointer: fine) {
+  .app[data-desk] .app-box textarea, .app-sheet-place[data-side] .app-field { font-size: 0.9375rem; }
+  .app[data-desk] :is(.app-row, .app-chip, .app-ic):hover, .app-sheet-place[data-side] :is(.app-row, .app-ic, .app-pick:not([aria-checked="true"])):hover { background: var(--surface-2); }
+}
+.app[data-desk] .app-row { min-height: 58px; }
+/* The box to write in is at the bottom. */
+html:has(.app[data-desk]) .gs-toasts { top: 68px; bottom: auto; }
+.app[data-desk] .app-big { padding-top: 18px; font-size: 1.6rem; }
+.app[data-desk] .app-scroll { scrollbar-width: thin; }
+.app[data-desk] .app-chips { justify-content: center; flex-wrap: wrap; }
+.app[data-desk] .app-me { max-width: 75%; }
+
 /* ---------------- settings and appearance ---------------- */
 
 .app-sec { padding: 26px var(--side) 12px; font-size: 1rem; font-weight: 600; }
 .app-group { margin: 0 16px 14px; overflow: hidden; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
-.app-group > .app-row + .app-row { border-top: 1px solid var(--border); }
+.app-group > .app-row + .app-row, .app-entry + .app-entry { border-top: 1px solid var(--border); }
 .app-pals { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 14px 12px; padding: 0 var(--side); }
 .app-pals button { font-size: 0.875rem; font-weight: 550; line-height: 1.2; text-align: center; }
 .app-pals i { display: flex; align-items: flex-end; gap: 6px; height: 66px; margin-bottom: 8px; padding: 11px; border-radius: 18px; box-shadow: inset 0 0 0 1px var(--border); }

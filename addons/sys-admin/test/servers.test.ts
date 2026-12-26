@@ -80,7 +80,7 @@ describe("adding a server", () => {
     expect(fake.tried).toEqual([]);
 
     expect((await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: "SHA256:other", password: "correct horse" })).status).toBe(409);
-    expect((await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: shown.fingerprint, password: "wrong" })).status).toBe(401);
+    expect((await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: shown.fingerprint, password: "wrong" })).status).toBe(422);
     writeFileSync(path.join(home, "before"), "");
     const done = await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: shown.fingerprint, password: "correct horse" });
     expect(done.status).toBe(200);
@@ -112,7 +112,7 @@ describe("adding a server", () => {
     expect((await ask("POST", "/servers", { name: "OWN" })).body.error).toContain("already a server");
     const shown = (await ask("POST", `/servers/${server.id}/connect`, { host: "127.0.0.1", port: fake.port, user: "root" })).body;
     const no = await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: shown.fingerprint });
-    expect(no).toMatchObject({ status: 401, body: { error: expect.stringContaining("did not let “root” in") } });
+    expect(no).toMatchObject({ status: 422, body: { error: expect.stringContaining("did not let “root” in") } });
     fake.allowed.push(pair.publicKey);
     expect((await ask("POST", `/servers/${server.id}/confirm`, { fingerprint: shown.fingerprint })).body.server.ready).toBe(true);
     expect((await ask("DELETE", `/servers/${server.id}`)).status).toBe(200);

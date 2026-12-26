@@ -231,7 +231,7 @@ export class Servers {
       return line;
     } catch (err) {
       if (this.lines.get(server.id) === line) this.lines.delete(server.id);
-      if (err instanceof Trouble && (err.status === 401 || err.status === 409)) this.refused.set(server.id, { until: Date.now() + REFUSED, why: err });
+      if (err instanceof Trouble && (err.status === 422 || err.status === 409)) this.refused.set(server.id, { until: Date.now() + REFUSED, why: err });
       throw err;
     }
   }

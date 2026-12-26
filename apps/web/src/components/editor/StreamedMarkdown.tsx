@@ -140,7 +140,7 @@ function windowStart(text: string, upto: number, keep: number): number {
  * `lively` plays the text effect chosen in the settings, or the one given as `effect`; without it the text fades in softly.
  * With `atOnce`, what there is by now is simply there: it was written while nobody looked.
  */
-export function StreamedMarkdown({ text, streaming, className, keep, lively = false, atOnce = false, effect: given, number }: { atOnce?: boolean; number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
+export function StreamedMarkdown({ text, streaming, className, keep, lively = false, atOnce = false, effect: given, number, onWhole }: { /** Told when all of the text stands there, and when more of it comes in. */ onWhole?: (whole: boolean) => void;  atOnce?: boolean; number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
   const [chosen] = useTextEffect();
   const effect: TextEffect = lively ? (given ?? chosen) : "soft";
   const due = useSmoothLength(text, streaming, atOnce);
@@ -156,6 +156,7 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
   const back = React.useRef<HTMLDivElement>(null);
   const front = React.useRef<HTMLDivElement>(null);
   const show = React.useRef<LetterShow | null>(null);
+  React.useEffect(() => onWhole?.(!animating), [animating, onWhole]);
   const marks = React.useRef<Mark[]>([]);
   const renderedLength = React.useRef(0);
   const wasAnimating = React.useRef(false);

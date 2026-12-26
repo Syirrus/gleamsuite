@@ -127,8 +127,8 @@ export class Glide {
   constructor(
     private readonly box: HTMLElement,
     private readonly o: {
-      /** The newest question, and the end of what follows it. */
-      marks: () => { question: HTMLElement; end: HTMLElement } | null;
+      /** The newest question, and the end of what follows it. At `rest` it stops before: only a glimpse of what comes below. */
+      marks: () => { question: HTMLElement; end: HTMLElement; rest?: Element | null } | null;
       /** Something is still arriving. */
       busy: () => boolean;
       /** The end is out of view and it does not follow: time for the arrow. */
@@ -167,7 +167,10 @@ export class Glide {
     const max = farthest(box);
     if (!marks) return max;
     const top = box.getBoundingClientRect().top - box.scrollTop;
-    return goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: marks.end.getBoundingClientRect().bottom - top, height: heightOf(box), max });
+    const to = (end: Element) => goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: end.getBoundingClientRect().bottom - top, height: heightOf(box), max });
+    // Whoever went on below it by hand is not taken back.
+    const rest = marks.rest ? to(marks.rest) : -1;
+    return rest >= box.scrollTop - 1 ? rest : to(marks.end);
   }
 
   private measure() {

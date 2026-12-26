@@ -224,6 +224,7 @@ const answered = z.object({
       server: text(100),
       serverId: text(100),
       ran: z.array(z.object({ title: text(100), command: text(2_000) })).max(20),
+      counted: text(80).optional(),
       tables: z
         .array(
           z.object({
@@ -257,7 +258,7 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
     server = more?.serverId ?? null;
     looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command }));
     ok = !isError;
-    return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, tables: (more?.tables ?? []) as AddonTable[] };
+    return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
   } finally {
     await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))", [
       id(), user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null,

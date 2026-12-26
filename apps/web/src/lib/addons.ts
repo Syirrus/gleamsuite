@@ -1,0 +1,112 @@
+"use client";
+import * as React from "react";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonUsers } from "@gleamsuite/core";
+import { api, errorMessage } from "./api";
+
+/*
+ * Addons, and the servers of sys:admin. One copy of each for the whole page, so that a server added in one place shows
+ * in every other.
+ */
+
+function shared<T>(fetch: () => Promise<T>) {
+  let now: { data: T | null; error: string | null } = { data: null, error: null };
+  let turn = 0;
+  const waiting = new Set<() => void>();
+  const set = (next: typeof now) => {
+    now = next;
+    waiting.forEach((fn) => fn());
+  };
+  const load = async () => {
+    const mine = ++turn;
+    try {
+      const data = await fetch();
+      if (mine === turn) set({ data, error: null });
+    } catch (err) {
+      if (mine === turn) set({ data: now.data, error: errorMessage(err) });
+    }
+  };
+  return {
+    load,
+    now: () => now,
+    set: (data: T | null) => {
+      turn++;
+      set({ data, error: null });
+    },
+    subscribe: (fn: () => void) => {
+      waiting.add(fn);
+      return () => void waiting.delete(fn);
+    },
+  };
+}
+const EMPTY = { data: null, error: null };
+
+/* ---- which addons this person has ---- */
+
+const addons = shared(() => api<{ addons: AddonInfo[] }>("/addons").then((r) => r.addons));
+/** Whether this person may use sys:admin. `first` is what the page came with, so that the menu is right at once. */
+export function useSysAdmin(first: boolean): boolean {
+  const { data } = React.useSyncExternalStore(addons.subscribe, addons.now, () => EMPTY);
+  return data ? data.some((a) => a.id === SYS_ADMIN) : first;
+}
+/** What an admin sees and sets. Every other place hears of it. */
+export const allAddons = () => api<{ addons: AddonInfo[] }>("/addons?all=1").then((r) => r.addons);
+export async function setAddon(id: AddonInfo["id"], to: { on?: boolean; who?: AddonUsers; people?: string[]; agree?: boolean }): Promise<AddonInfo[]> {
+  const { addons: all } = await api<{ addons: AddonInfo[] }>(`/addons/${id}`, { method: "PUT", body: to });
+  void addons.load();
+  return all;
+}
+
+/* ---- a person's servers ---- */
+
+const BASE = `/addons/${SYS_ADMIN}/servers`;
+const servers = shared(() => api<{ servers: AddonServer[] }>(BASE, { prompt: true }).then((r) => r.servers));
+export function useServers(want = true): { servers: AddonServer[] | null; error: string | null; load: () => Promise<void> } {
+  const { data, error } = React.useSyncExternalStore(servers.subscribe, servers.now, () => EMPTY);
+  React.useEffect(() => void (want && servers.load()), [want]);
+  return { servers: data, error, load: servers.load };
+}
+/** Ready before the list is opened. */
+export const warmServers = () => void (servers.now().data || servers.load());
+
+const put = (server: AddonServer) => {
+  const all = servers.now().data ?? [];
+  servers.set(all.some((s) => s.id === server.id) ? all.map((s) => (s.id === server.id ? server : s)) : [...all, server]);
+  return server;
+};
+const ask = <T,>(at: string, body: object, method: "POST" | "PATCH" = "POST") => api<T>(`${BASE}${at}`, { method, body });
+
+export const addServer = (o: { name: string; key?: string; passphrase?: string }) => ask<{ server: AddonServer }>("", o).then((r) => put(r.server));
+export const renameServer = (id: string, name: string) => ask<{ server: AddonServer }>(`/${id}`, { name }, "PATCH").then((r) => put(r.server));
+export async function removeServer(id: string): Promise<void> {
+  await api(`${BASE}/${id}`, { method: "DELETE" });
+  servers.set((servers.now().data ?? []).filter((s) => s.id !== id));
+}
+/** The server shows who it is; nobody signs in yet. */
+export const connectServer = (id: string, o: { host: string; user: string }) => ask<{ fingerprint: string; file: string; known: boolean }>(`/${id}/connect`, o);
+export const confirmServer = (id: string, o: { fingerprint: string; password?: string }) => ask<{ server: AddonServer }>(`/${id}/confirm`, o).then((r) => put(r.server));
+export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id}/refresh`, {}).then((r) => put(r.server));
+export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);
+
+/* ---- in words ---- */
+
+/** Which way there is to a server, by its address. */
+export function wayTo(host: string): string {
+  const [a, b] = host.split(".").map(Number) as [number, number];
+  if (/\.ts\.net$/i.test(host) || (/^\d+\.\d+\.\d+\.\d+$/.test(host) && a === 100 && b >= 64 && b < 128) || /^fd7a:115c:a1e0:/i.test(host)) return "over Tailscale";
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) ? a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b < 32) : /^(localhost|[^.:]+|.*\.(local|lan|internal|home\.arpa))$/i.test(host) || /^(::1|f[cd]|fe80:)/i.test(host)) return "on your network";
+  return "on the internet";
+}
+export const placeName = (s: Pick<AddonServer, "host" | "port" | "user">) => `${s.user}@${s.host.includes(":") ? `[${s.host}]` : s.host}${s.port === 22 ? "" : `:${s.port}`}`;
+const gb = (n: number) => (n >= 10 ? Math.round(n) : Math.round(n * 10) / 10).toLocaleString();
+export const machine = (about: NonNullable<AddonServer["about"]>) => `${about.cpus} ${about.cpus === 1 ? "processor" : "processors"}, ${gb(about.memoryMb / 1024)} GB memory`;
+export const disk = (about: NonNullable<AddonServer["about"]>) => `${gb(about.diskUsedGb)} of ${gb(about.diskGb)} GB used`;
+
+export const ADDON_WHO: Record<AddonUsers, string> = { me: "Only me", admins: "Admins", chosen: "Chosen people" };
+/** What is in the way, for an admin. */
+export const ADDON_STATE: Record<NonNullable<AddonInfo["admin"]>["state"], string | null> = {
+  ready: null,
+  missing: "Not installed yet. It runs in a container of its own: the README says how to add it, under “sys:admin”.",
+  away: "Installed, but its container does not answer. Check that it runs.",
+  refused: "Its container answers, but with another SYSADMIN_SECRET than this server. Give both the same.",
+  changed: "It offers other tools than when you switched it on, so it stands still until you agree.",
+};

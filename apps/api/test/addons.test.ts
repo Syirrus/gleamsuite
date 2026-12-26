@@ -187,6 +187,15 @@ describe("servers", () => {
     await put({ who: "me", people: [] });
   });
 
+  it("say why they let nobody in, and can be tried again", async () => {
+    const { server } = (await req("POST", S, { name: "web-9" })).json;
+    const { fingerprint } = (await req("POST", `${S}/${server.id}/connect`, { host: "127.0.0.1", port: ssh.port, user: "maria" })).json;
+    const no = await req("POST", `${S}/${server.id}/confirm`, { fingerprint, password: "wrong" });
+    expect(no).toMatchObject({ status: 422, json: { error: expect.stringContaining("did not let “maria” in") } });
+    expect((await req("POST", `${S}/${server.id}/confirm`, { fingerprint, password: "correct horse" })).json).toMatchObject({ server: { ready: true } });
+    await req("DELETE", `${S}/${server.id}`);
+  });
+
   it("cannot be touched by the assistant, whose requests come from this server", async () => {
     const { actAs } = await import("../src/auth");
     const [me] = await db.query<{ id: string }>("select id from users where email = 'ann@example.com'");

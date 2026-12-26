@@ -12,7 +12,7 @@ import type { Collab } from "@/lib/collab";
 import { takeAllHandoffs, type Handoff } from "@/lib/handoff";
 import { ACTIVE, FINISHED, HOLDER, MODULE_OF, NEEDS_YOU, Runner, jobsStore, useTasks, type RunnerInfo, type TaskRow } from "@/lib/jobs";
 import type { AIJobList, AIJobView } from "@gleamsuite/core";
-import { RUN_LOOK, openRunIn } from "@/lib/serverRun";
+import { RUN_LOOK, aboutRun, openRunIn } from "@/lib/serverRun";
 import { undoTask } from "./takeBack";
 import { openBackground, type BackgroundAgent } from "./background";
 
@@ -26,6 +26,8 @@ import { openBackground, type BackgroundAgent } from "./background";
 
 /** What a request on the search page is called in the task list, now and up to version 0.8. */
 const SEARCH_TITLES = ["Re:Search", "My Search"];
+/** And in sys:admin, which has a page of its own for its chats. */
+const SERVERS_TITLE = "sys:admin";
 
 /** What an open editor hands its assistant. */
 export interface DockInfo {
@@ -521,6 +523,10 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
         if (row.module === "drive") {
           // A request asked on Re:Search goes on there, with its sources; others open in Drive's panel.
           const { run } = row;
+          if (row.title === SERVERS_TITLE && run) {
+            drive.current?.hide();
+            return void aboutRun(run).then(({ research }) => router.push(research ? `/sys-admin/chat/${research.id}` : "/sys-admin"), (err) => toast(errorMessage(err), "error"));
+          }
           if (SEARCH_TITLES.includes(row.title)) {
             if (!drive.current?.pick(row.id) && run) void drive.current?.follow(run).catch((err) => toast(errorMessage(err), "error"));
             else if (!run && row.status === "paused") void askAgainRef.current(row);
@@ -706,7 +712,7 @@ function Attention({ open, seen: markSeen, notifyOn }: { open: (row: TaskRow) =>
       if (before === undefined || before === row.status || watched.has(row.id)) continue;
       // The app on the phone tells of its chats itself.
       if ((row.module === "drive" || row.run) && /^\/m(\/|$)/.test(window.location.pathname)) continue;
-      const search = row.module === "drive" && SEARCH_TITLES.includes(row.title);
+      const search = row.module === "drive" && (row.title === SERVERS_TITLE || SEARCH_TITLES.includes(row.title));
       const name = `“${search ? (row.request.length > 60 ? `${row.request.slice(0, 60).trimEnd()}…` : row.request) : row.title}”`;
       if (row.status === "asking" || row.status === "review") {
         const text = row.status === "asking" ? `The assistant has a question about ${name}` : `${row.live.staged ?? "Some"} ${row.live.staged === 1 ? "change" : "changes"} ready to review in ${name}`;

@@ -46,7 +46,7 @@ const where = ({ host, port }: Place) => (port === 22 ? host : `${host}, port ${
 function explain(err: Error & { level?: string; code?: string }, place: Place, user: string): Trouble {
   const at = where(place);
   if (err instanceof Trouble) return err;
-  if (err.level === "client-authentication") return new Trouble(`${at} did not let “${user}” in. Check the user name, and that the key or password belongs to it.`, 401);
+  if (err.level === "client-authentication") return new Trouble(`${at} did not let “${user}” in. Check the user name, and that the key or password belongs to it.`, 422);
   switch (err.code) {
     case "ENOTFOUND":
     case "EAI_AGAIN":

@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { redirect } from "next/navigation";
+import type { AddonInfo } from "@gleamsuite/core";
 import { PhoneApp } from "@/components/app/PhoneApp";
-import { getBranding, getMe, requireUser } from "@/lib/server";
+import { getBranding, getMe, requireUser, serverApi } from "@/lib/server";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { workspaceName } = await getBranding();
@@ -20,11 +21,11 @@ export const viewport: Viewport = {
 export default async function PhoneLayout({ children }: { children: React.ReactNode }) {
   // Locked, the page comes empty and keeps its address: the lock lies over it, and what is there follows when it is open.
   if ((await getMe()).locked) return null;
-  const [user, branding] = await Promise.all([requireUser("/m"), getBranding()]);
+  const [user, branding, mine] = await Promise.all([requireUser("/m"), getBranding(), serverApi<{ addons: AddonInfo[] }>("/addons")]);
   if (!branding.app) redirect("/drive");
   return (
     <>
-      <PhoneApp user={user} branding={branding} />
+      <PhoneApp user={user} branding={branding} sysAdmin={!!mine?.addons.length} />
       {children}
     </>
   );

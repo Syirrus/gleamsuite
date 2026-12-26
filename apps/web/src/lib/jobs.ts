@@ -364,6 +364,9 @@ export interface TaskRow extends AIJob {
 
 type Listener = () => void;
 
+/** The request of each chat that is on screen in the phone app or in sys:admin: whoever reads it needs no word that it is answered. */
+export const chatsOnScreen = new Map<object, string>();
+
 /** What the task list shows, shared by the sidebar, the pill and the editor's assistant button. */
 class JobsStore {
   list: AIJobList | null = null;
@@ -386,6 +389,10 @@ class JobsStore {
   private inView(): Set<string> {
     const out = new Set<string>();
     this.runners.forEach((r) => r.watched && r.ran.forEach((id) => out.add(id)));
+    if (chatsOnScreen.size) {
+      const runs = new Set(chatsOnScreen.values());
+      for (const job of this.list?.jobs ?? []) if (job.run && runs.has(job.run)) out.add(job.id);
+    }
     return out;
   }
 

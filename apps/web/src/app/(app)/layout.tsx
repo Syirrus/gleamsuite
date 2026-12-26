@@ -1,14 +1,15 @@
 import { Suspense } from "react";
+import type { AddonInfo } from "@gleamsuite/core";
 import { AppShell } from "@/components/shell/AppShell";
 import { LeftApp } from "@/lib/inApp";
-import { getBranding, requireUser } from "@/lib/server";
+import { getBranding, requireUser, serverApi } from "@/lib/server";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const [user, branding] = await Promise.all([requireUser(), getBranding()]);
+  const [user, branding, mine] = await Promise.all([requireUser(), getBranding(), serverApi<{ addons: AddonInfo[] }>("/addons")]);
   return (
     <Suspense>
       <LeftApp />
-      <AppShell user={user} branding={branding}>
+      <AppShell user={user} branding={branding} sysAdmin={!!mine?.addons.length}>
         {children}
       </AppShell>
     </Suspense>

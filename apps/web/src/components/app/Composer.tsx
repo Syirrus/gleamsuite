@@ -43,6 +43,8 @@ export interface ComposerProps {
   /** Something is being chosen to go along. */
   adding?: boolean;
   tags?: { label: string; off: () => void }[];
+  /** Before the tags: what the message is about, such as the server that was chosen. */
+  about?: React.ReactNode;
   /** Puts text into the box from outside. */
   fill?: React.RefObject<((text: string) => void) | null>;
   /** The figures that take the box's place while it is at work. */
@@ -57,7 +59,7 @@ const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
  * The box to write in: one slim line at rest, which opens when it is tapped and as long as there is something in it.
  * While the assistant works the counter takes its place; the options are a sheet.
  */
-export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], fill, count = NO_COUNT, options }: ComposerProps) {
+export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], about, fill, count = NO_COUNT, options }: ComposerProps) {
   const app = useApp();
   const [text, setText] = React.useState(draft.get);
   const box = React.useRef<HTMLTextAreaElement>(null);
@@ -208,13 +210,14 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         )}
         <OptionsButton on={safe} hidden={typed.hidden} className="app-opts" onClick={() => setChoosing(true)} />
         <span className="app-tags">
+          {about}
           {other && (
             <button type="button" className="app-tag" onPointerDown={(e) => e.preventDefault()} onClick={() => change(other.text)}>
               <other.icon size={14} aria-hidden /> {other.label}
             </button>
           )}
           {tags.map((t) => (
-            <button key={t.label} type="button" className="app-tag" aria-label={`Switch off: ${t.label}`} onClick={t.off}>
+            <button key={t.label} type="button" className="app-tag" onPointerDown={(e) => e.preventDefault()} aria-label={`Switch off: ${t.label}`} onClick={t.off}>
               {t.label} <X size={14} />
             </button>
           ))}
@@ -260,6 +263,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       {/* Not inside the dock, which moves with the keyboard and would take it along. */}
       {choosing && createPortal(
         <Sheet label="Options" onClose={() => setChoosing(false)}>
+          {app.desk && <h2>Options</h2>}
           <Options sheet status={app.status} web={options?.web} more={options?.more} />
         </Sheet>,
         document.querySelector(".app")!,

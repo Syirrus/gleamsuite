@@ -2,10 +2,11 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Search, Settings, Star, Sun, Trash2, Users } from "lucide-react";
+import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Search, Server, Settings, Star, Sun, Trash2, Users } from "lucide-react";
 import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
+import { useServers, useSysAdmin } from "@/lib/addons";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
@@ -26,6 +27,33 @@ const NAV = [
   { href: "/drive?view=trash", view: "trash", label: "Trash", short: "Trash", icon: Trash2 },
 ];
 
+const SERVERS = { href: "/sys-admin", view: null, label: "sys:admin", short: "Servers", icon: Server };
+/** The servers, under their entry in the menu while one is there. */
+function ServerList({ pathname, onCount }: { pathname: string; onCount: (shown: number) => void }) {
+  const { servers } = useServers();
+  const ready = servers?.filter((s) => s.ready) ?? [];
+  const shown = Math.min(ready.length, 5);
+  React.useEffect(() => {
+    onCount(shown);
+    return () => onCount(0);
+  }, [shown, onCount]);
+  if (!shown) return null;
+  return (
+    <ul className="mb-1 ml-[1.35rem] max-h-[10rem] space-y-0.5 overflow-y-auto border-l border-border pl-2.5">
+      {ready.map((s) => {
+        const href = `/sys-admin/server/${s.id}`;
+        return (
+          <li key={s.id}>
+            <Link href={href} aria-current={pathname === href ? "page" : undefined} className={cn("block truncate rounded-md px-2.5 py-1.5 text-[13px]", pathname === href ? "font-medium text-accent" : "text-muted hover:bg-surface-2 hover:text-text")}>
+              {s.name}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** Searching and what came of it: one place in the menu, for the search page and the record of each topic. */
 const atSearch = (pathname: string) => pathname.startsWith("/search") || pathname.startsWith("/research");
 
@@ -33,7 +61,7 @@ export const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
 
 /** Header with the workspace logo, search and account menu, plus the Drive sidebar. */
-export function AppShell({ user, branding, children }: { user: User; branding: Branding; children: React.ReactNode }) {
+export function AppShell({ user, branding, sysAdmin, children }: { user: User; branding: Branding; /** This person may use sys:admin. */ sysAdmin: boolean; children: React.ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
@@ -42,6 +70,10 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
   const view = params.get("view");
   const inSettings = pathname.startsWith("/settings");
   const { home } = useAssistant();
+  const atServers = pathname.startsWith("/sys-admin");
+  const hasServers = useSysAdmin(sysAdmin);
+  const [listed, setListed] = React.useState(0);
+  const places = hasServers ? [...NAV.slice(0, 2), SERVERS, ...NAV.slice(2)] : NAV;
 
   // The wallpaper shows behind My Drive and Re:Search; a change anywhere (settings, the assistant) shows at once.
   const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(user.wallpaper));
@@ -163,10 +195,10 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Drive" className="gs-glass hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface p-3 md:flex">
+          <nav aria-label="Drive" style={{ "--gs-more-places": `${(hasServers ? 2.4 : 0) + listed * 2.1}rem` } as React.CSSProperties} className="gs-glass hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface p-3 md:flex">
             <ul className="space-y-0.5">
-              {NAV.map((item) => {
-                const active = item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+              {places.map((item) => {
+                const active = item === SERVERS ? atServers : item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
                 // Files dragged from the list can be dropped on the Trash.
                 const bin = item.view === "trash";
                 return (
@@ -196,6 +228,7 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
                     >
                       <item.icon size={17} /> {item.label}
                     </Link>
+                    {item === SERVERS && atServers && <ServerList pathname={pathname} onCount={setListed} />}
                   </li>
                 );
               })}
@@ -220,8 +253,8 @@ export function AppShell({ user, branding, children }: { user: User; branding: B
 
         {/* On phones the sidebar is replaced by a bar along the bottom. */}
         <nav aria-label="Drive" className="gs-glass flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
-          {NAV.map((item) => {
-            const active = item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
+          {places.map((item) => {
+            const active = item === SERVERS ? atServers : item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
             return (
               <Link
                 key={item.label}

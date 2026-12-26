@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { ArrowDown, BookOpen, ChevronDown, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
+import { ArrowDown, BookOpen, ChevronDown, ChevronLeft, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
 import { RESEARCH_TITLE, greeting } from "@gleamsuite/core";
 import type { FileRun } from "@gleamsuite/core/agent";
 import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
+import { useServers } from "@/lib/addons";
 import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
 import { useJobs } from "@/components/jobs/JobsHost";
@@ -20,6 +21,7 @@ import { keepWeb, useApp, webKept } from "./context";
 import { Exchange, Question } from "./Exchange";
 import { MenuIcon } from "./MenuIcon";
 import { PlusSheet } from "./PlusSheet";
+import { useServerPick } from "./ServerPick";
 import { Sheet } from "./Sheet";
 
 // Both are large and rarely needed at first.
@@ -27,6 +29,7 @@ const FactCheckDialog = dynamic(() => import("@/components/editor/FactCheck").th
 const MakeDialog = dynamic(() => import("@/components/research/MakeDialog").then((m) => m.MakeDialog), { ssr: false });
 
 const STARTS = ["What did I work on this week?", "Tidy my Drive", "Write a thank-you note", "Help me plan my weekend"];
+const SERVER_STARTS = ["How are my servers doing?", "Anything wrong in the logs?", "Which updates are due?"];
 /** So many exchanges are drawn at once; the older ones follow when there is time. */
 const AT_FIRST = 6;
 const THEN = 12;
@@ -72,7 +75,7 @@ function ChatOptions({ chat, onClose, onGone }: { chat: Chat; onClose: () => voi
             <button type="button" className="app-row" onClick={() => setNaming(true)}>
               <Pencil size={22} strokeWidth={1.75} className="shrink-0" /> <span>Rename</span>
             </button>
-            {!view.research && (
+            {!view.research && !view.addon && (
               <button type="button" className="app-row" onClick={() => void attempt(async () => (await keepAsResearch(id), chat.about({ research: true }), toast("Now a topic in Re:Search")))}>
                 <BookOpen size={22} strokeWidth={1.75} className="shrink-0" />
                 <span>
@@ -122,6 +125,13 @@ function Loading() {
       </div>
     </div>
   );
+}
+
+/** Which server a chat of sys:admin is about, under its title. */
+function About({ on }: { on: string | null }) {
+  const { servers } = useServers();
+  const name = servers?.find((s) => s.id === on)?.name;
+  return <small>{name ? `sys:admin, ${name}` : "sys:admin"}</small>;
 }
 
 export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on top of it. */ front: boolean }) {
@@ -210,7 +220,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     const el = box.current;
     if (!el || empty) return;
     const g = (glide.current = new Glide(el, {
-      marks: () => (newest.current && end.current ? { question: newest.current, end: end.current } : null),
+      marks: () => (newest.current && end.current ? { question: newest.current, end: end.current, rest: newest.current.querySelector("[data-rest]") } : null),
       busy: () => isBusy.current,
       onAway: setAway,
       onRide: () => room.current(),
@@ -274,6 +284,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     before.current = null;
   }, [from]);
 
+  const servers = useServerPick(view.addon ? view.addon.on : undefined, (id) => chat.choose(id));
   const kept = status?.research !== false;
   const unset = status?.configured === false;
   // One list with the one on its way at the end: when the server has taken it, the same place on the page goes on.
@@ -330,7 +341,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         <WorkspaceLogo name={app.branding.workspaceName} logoUrl={app.branding.logoUrl} logoDarkUrl={app.branding.logoDarkUrl} size={54} showName={false} />
       </span>
       {/* The hour is the phone's own, which the server does not know. */}
-      <h2 suppressHydrationWarning>{greeting(app.user.name)}</h2>
+      <h2 suppressHydrationWarning>{view.addon ? "What about your servers?" : greeting(app.user.name)}</h2>
       {unset ? (
         <p>The assistant is not set up yet. An admin can connect one in the web version, in Settings › AI.</p>
       ) : (
@@ -341,24 +352,36 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   return (
     <>
       <header className="app-bar">
-        <button type="button" className="app-ic" aria-label="Open the menu" onClick={app.openMenu}>
-          <MenuIcon />
-        </button>
+        {app.desk ? (
+          <button type="button" className="app-ic" aria-label="Back to sys:admin" onClick={() => app.openServers()}>
+            <ChevronLeft size={26} strokeWidth={1.75} />
+          </button>
+        ) : (
+          <button type="button" className="app-ic" aria-label="Open the menu" onClick={app.openMenu}>
+            <MenuIcon />
+          </button>
+        )}
         {view.id && view.load !== "gone" ? (
           <button type="button" className="app-bar-title" aria-label={`${view.title || "Chat"}: options`} onClick={() => setSheet("about")}>
-            <span>{view.title}</span>
+            <span>
+              {view.title}
+              {view.addon && <About on={view.addon.on} />}
+            </span>
             <ChevronDown size={16} strokeWidth={2} className="shrink-0 text-muted" />
           </button>
         ) : (
           <h1 className="app-bar-title">
-            <span>{view.title}</span>
+            <span>
+              {view.title}
+              {view.addon && <About on={view.addon.on} />}
+            </span>
           </h1>
         )}
         <button type="button" className="app-ic" aria-label="New chat" disabled={empty && !view.id} onClick={app.newChat}>
           <SquarePen size={22} strokeWidth={1.75} />
         </button>
       </header>
-      {!app.online && <p role="status" className="app-offline">No connection. What is being worked on goes on without your phone.</p>}
+      {!app.online && <p role="status" className="app-offline">No connection. What is being worked on goes on without {app.desk ? "this page" : "your phone"}.</p>}
       <div className="app-feedbox">
         {empty ? (
           <div className="app-scroll">
@@ -403,7 +426,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         </button>
         {empty && view.load === "ready" && !unset && (
           <div className="app-chips">
-            {STARTS.map((s) => (
+            {(view.addon ? SERVER_STARTS : STARTS).map((s) => (
               <button key={s} type="button" className="app-chip" onClick={() => send(s)}>
                 {s}
               </button>
@@ -427,9 +450,9 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
             ))}
           </ul>
         )}
-        {busy && run && <BellOffer key={run.id} />}
+        {busy && run && !app.desk && <BellOffer key={run.id} />}
         <Composer
-          placeholder={run?.question && !busy ? "Your answer" : busy ? "Add something" : view.research ? "Ask a follow-up" : "Ask anything"}
+          placeholder={run?.question && !busy ? "Your answer" : busy ? "Add something" : view.research ? "Ask a follow-up" : view.addon ? "Ask about servers" : "Ask anything"}
           draft={{ get: () => chat.draft, set: (t) => (chat.draft = t) }}
           busy={busy}
           disabled={unset || view.load === "gone" || view.load === "trashed"}
@@ -438,12 +461,13 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           onPlus={status?.refsAllowed === false ? undefined : () => setSheet("plus")}
           options={{
             web: canWeb && !view.research && !study ? { on: web, set: (on) => (keepWeb(on), setWeb(on)) } : null,
-            more: canWeb && !view.research && <OptionSwitch on={study} set={setStudy} icon={<BookOpen size={22} strokeWidth={1.75} />} label="Research" about="Reads more, kept as a topic" />,
+            more: canWeb && !view.research && !view.addon && <OptionSwitch on={study} set={setStudy} icon={<BookOpen size={22} strokeWidth={1.75} />} label="Research" about="Reads more, kept as a topic" />,
           }}
           attach={attach}
           adding={sheet === "plus"}
           fill={fill}
           count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null, compacted: null } : {}), texts: () => [...view.turns.flatMap((t) => [t.ask, t.said]), run?.asked.text] }}
+          about={servers.chip}
           tags={study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []}
         />
         {view.load === "trashed" && (
@@ -455,6 +479,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           </p>
         )}
       </footer>
+      {servers.sheet}
       {sheet === "plus" && (
         <PlusSheet attach={attach} onClose={() => setSheet(null)} />
       )}

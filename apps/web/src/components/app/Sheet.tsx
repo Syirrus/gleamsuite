@@ -1,6 +1,8 @@
 "use client";
 import * as React from "react";
+import { X } from "lucide-react";
 import { Slide, type Part } from "@/lib/motion";
+import { AppContext } from "./context";
 import { carriesOn, useSwipe } from "./gestures";
 
 /** Whether what the finger is on has a list that can still go down itself. */
@@ -11,7 +13,7 @@ function scrolled(target: EventTarget | null, box: HTMLElement): boolean {
 
 /**
  * A sheet from the bottom. It is a real dialog, so the rest is out of reach meanwhile, and Escape or Android's back
- * button closes it. It can also be pulled down.
+ * button closes it. It can also be pulled down. On a wide page of the web version it comes in from the right.
  */
 export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
   const place = React.useRef<HTMLDialogElement>(null);
@@ -22,8 +24,10 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
     done.current = onClose;
   });
   const [slide] = React.useState(() => new Slide(0));
+  const desk = !!React.useContext(AppContext)?.desk;
+  const [side] = React.useState(() => desk && window.matchMedia("(min-width: 48rem)").matches);
   const parts = (): Part[] => [
-    { el: box.current!, pose: (at) => ({ transform: `translateY(${at * 104}%)` }) },
+    { el: box.current!, pose: (at) => ({ transform: `${side ? "translateX" : "translateY"}(${at * 104}%)` }) },
     { el: veil.current!, pose: (at) => ({ opacity: String(1 - at) }) },
   ];
   const closing = React.useRef(false);
@@ -59,7 +63,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   }, [slide]);
   useSwipe(box, "y", (direction, target) => {
     const el = box.current!;
-    if (closing.current || direction < 0 || scrolled(target, el)) return null;
+    if (side || closing.current || direction < 0 || scrolled(target, el)) return null;
     const size = el.offsetHeight;
     const start = slide.hold(parts());
     return {
@@ -72,6 +76,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
       ref={place}
       aria-label={label}
       className="app-sheet-place"
+      data-side={side || undefined}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -81,6 +86,11 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
       <div ref={box} className="app-sheet">
         {/* The focus starts here and not in a field, which would bring up the keyboard. */}
         <div className="app-grab" tabIndex={-1} autoFocus />
+        {side && (
+          <button type="button" className="app-ic app-sheet-x" aria-label="Close" onClick={close}>
+            <X size={21} strokeWidth={1.75} />
+          </button>
+        )}
         {typeof children === "function" ? children(close) : children}
       </div>
     </dialog>

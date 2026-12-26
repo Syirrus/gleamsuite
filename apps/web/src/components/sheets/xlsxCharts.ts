@@ -7,7 +7,7 @@ import { colToName, parseRangeA1, quoteSheetName } from "@gleamsuite/core/formul
  * file are written and read here.
  */
 
-/** The light theme's series colours, as in sheets.css: a file has no dark mode. */
+/** The light theme's series colours, as in chart.css: a file has no dark mode. */
 const SERIES = ["257DE0", "F47230", "00B894", "F2A600", "EE7FAC", "008A17", "6A4CE2", "EC4647"];
 
 const NS_CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";

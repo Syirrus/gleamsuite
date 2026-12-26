@@ -17,7 +17,7 @@ export interface Tool {
 }
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; serverId: string; ran: { title: string; command: string }[]; tables?: Table[] };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string }[]; counted?: string; tables?: Table[] };
   isError?: boolean;
 }
 
@@ -88,7 +88,7 @@ const oldest = (text: string, most: number): string => (text.length <= most ? te
 
 const say = (server: Server, text: string, looks: Look[], tables?: Table[]): Answer => ({
   content: [{ type: "text", text }],
-  structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l) => ({ title: l.title, command: l.shown })), ...(tables?.length ? { tables } : {}) },
+  structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l) => ({ title: l.title, command: l.shown })), ...(tables?.length ? { counted: "Web requests", tables } : {}) },
 });
 
 type Args = Record<string, unknown>;
@@ -108,8 +108,9 @@ export async function call(servers: Servers, owner: string, name: string, args: 
   switch (name) {
     case "look_at_server": {
       const asked = Array.isArray(args.parts) ? args.parts : [args.parts];
-      const ids = [...new Set(asked)].filter((p): p is PartId => PART_IDS.includes(p as PartId));
-      if (!ids.length) throw new Trouble(`Say which parts: ${PART_IDS.join(", ")}.`, 400);
+      const known = [...new Set(asked)].filter((p): p is PartId => PART_IDS.includes(p as PartId));
+      // A small model may make up a name. The overview is what it mostly means: load, memory and disk.
+      const ids: PartId[] = known.length ? known : ["overview"];
       const looks: Look[] = ids.map((id) => PARTS[id]);
       const { parts, late } = await servers.look(server, looks, { seconds: ids.includes("disk_use") ? 90 : 40, bytes: 600_000, signal });
       const each = Math.floor(MOST / ids.length);

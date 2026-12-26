@@ -19,6 +19,7 @@ import { VideoCards } from "@/components/editor/WebVideos";
 import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
+import { Commands, Counts } from "./Looks";
 
 const LONG = 700;
 const host = (url: string) => {
@@ -88,6 +89,9 @@ function Steps({ steps }: { steps: StepLine[] }) {
         <span key={i}>
           {s.text}
           {s.detail && <span className="block opacity-75">{s.detail}</span>}
+          {s.code?.map((c, n) => (
+            <code key={n}>{c}</code>
+          ))}
         </span>
       ))}
     </div>
@@ -375,6 +379,7 @@ export interface ExchangeProps {
 /** One question and its answer: at work, just finished, or from long ago, always drawn the same. */
 export const Exchange = React.memo(function Exchange({ chat, view, turn, run, steps, files, handed, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
   const toast = useToast();
+  const app = useApp();
   const busy = working(run);
   const said = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
   const lines = run ? run.activity : (steps?.steps ?? []);
@@ -386,6 +391,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const map = run ? run.map : (turn?.map ?? null);
   // What comes with the answer stands above it only when it was there first: text being read is never pushed down.
   const above = React.useRef<boolean | null>(null);
+  const [whole, setWhole] = React.useState(false);
   if (media.length || map) above.current ??= !said || !busy;
   const { list } = numbered(said, done?.sources ?? run?.found ?? []);
   const order = React.useRef(new Map<string, number>());
@@ -393,6 +399,10 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const number = React.useCallback((url: string) => order.current.get(url), []);
   const asks = run?.question ?? (turn?.question ? { text: turn.question, options: [] } : null);
   const looked = run ? run.searched || run.found.length > 0 : !!steps?.searched || sources.length > 0;
+  // What ran on servers. While it works, the steps have it.
+  const looks = done?.looks ?? [];
+  const ran = Math.max(looks.length, lines.reduce((n, s) => n + (s.kind === "step" ? (s.code?.length ?? 0) : 0), 0));
+  const servers = [...new Set(looks.map((l) => l.server))];
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
   const asked = run?.asked.text ?? turn?.ask ?? "";
   const covered = useCovered([asked, said], !busy);
@@ -415,7 +425,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
       <Question text={(peeks && covered?.[0]) || asked} added={(run ? run.added.map((a) => a.text) : turn?.added) ?? []} files={files} />
       <div ref={end} className="app-ai">
         {/* The line stays once there are steps, and gives its place to the text when there are none: nothing moves. */}
-        {(did || (busy && !said)) && (
+        {(did || looks.length > 0 || (busy && !said)) && (
           <Fold
             className="app-work"
             label={
@@ -426,18 +436,19 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 </>
               ) : (
                 <span>
-                  {looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
+                  {ran ? `Looked at ${plural(ran, "thing")}${servers.length === 1 ? ` on ${servers[0]}` : ""}` : looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
                   {!busy && seconds >= 1 ? ` in ${clock(seconds)}` : ""}
                 </span>
               )
             }
           >
-            {lines.length > 0 ? <Steps steps={lines} /> : <p className="app-steps">Nothing to show yet.</p>}
+            {lines.length > 0 ? <Steps steps={lines} /> : looks.length > 0 ? <Commands looks={looks} /> : <p className="app-steps">Nothing to show yet.</p>}
           </Fold>
         )}
         {above.current && shows}
-        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown lively={!!run} atOnce={!!run && view.atOnce} number={number} text={(peeks && covered?.[1]) || said} streaming={busy} className="gs-answer app-said text-text" /></div>}
+        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={(peeks && covered?.[1]) || said} streaming={busy} className="gs-answer app-said text-text" /></div>}
         {!above.current && shows}
+        {!busy && (whole || !said.trim()) && !!done?.counts?.length && <Counts counts={done.counts} folderId={chat.folderId} onOpen={app.openFile} />}
         {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (
           <p className="app-work">
             <span className="app-dot" data-busy />

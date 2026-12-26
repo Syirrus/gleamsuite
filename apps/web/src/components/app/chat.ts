@@ -1,8 +1,9 @@
 "use client";
 import * as React from "react";
-import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, researchTitle, splitRequest, type AIPublicConfig, type Research } from "@gleamsuite/core";
+import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, researchTitle, splitRequest, type AddonChoice, type AIPublicConfig, type Research } from "@gleamsuite/core";
 import { MAX_QUEUED, newMessage, verdictsOf, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
 import { ApiError, errorMessage } from "@/lib/api";
+import { chatsOnScreen } from "@/lib/jobs";
 import { RESEARCH_CHANGED, fetchResearch, saveVerdict, type KeyedTurn } from "@/lib/research";
 import { askServer, decideRun, followRun, openRunsOf, stopRun, tellRun } from "@/lib/serverRun";
 import { keepWhereabouts, locate, pageLanguage, usesMiles, whereabouts, type Whereabouts } from "@/lib/whereabouts";
@@ -34,6 +35,8 @@ export interface ChatView {
   title: string;
   /** Research has its sources listed and is asked in Research mode. */
   research: boolean;
+  /** The addon it belongs to, and the server it is about. */
+  addon: AddonChoice | null;
   load: "ready" | "loading" | "gone" | "trashed" | "failed";
   /** The exchanges before the one that is followed. */
   turns: KeyedTurn[];
@@ -58,7 +61,9 @@ export interface AskWith {
   refs: Attached[];
 }
 
-const NEW: ChatView = { id: null, title: "", research: false, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, atOnce: false, deciding: null };
+const NEW: ChatView = { id: null, title: "", research: false, addon: null, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, atOnce: false, deciding: null };
+/** What the list of tasks calls a request in sys:admin. */
+export const ADDON_TITLE = "sys:admin";
 const key = () => crypto.getRandomValues(new Uint32Array(4)).join("");
 
 export const working = (run: RunState | null) => run?.status === "running" || run?.status === "queued";
@@ -86,7 +91,18 @@ export class Chat {
 
   private readonly listeners = new Set<() => void>();
   private watch: AbortController | null = null;
-  private runId: string | null = null;
+  private asked: string | null = null;
+  private get runId() {
+    return this.asked;
+  }
+  private set runId(id: string | null) {
+    this.asked = id;
+    this.onScreen();
+  }
+  private onScreen() {
+    if (this.shown && this.asked) chatsOnScreen.set(this, this.asked);
+    else chatsOnScreen.delete(this);
+  }
   /** Requests this phone asked: their place in the queue and their answers are sent from here. */
   private stopping = false;
   private town: string | null = null;
@@ -96,7 +112,7 @@ export class Chat {
   private loadedAt = 0;
   private later: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(id: string | null, about?: Partial<Pick<ChatView, "title" | "research">>) {
+  constructor(id: string | null, about?: Partial<Pick<ChatView, "title" | "research" | "addon">>) {
     this.view = { ...NEW, ...about, id, load: id ? "loading" : "ready" };
   }
 
@@ -114,6 +130,7 @@ export class Chat {
   show(on: boolean) {
     if (on === this.shown) return;
     this.shown = on;
+    this.onScreen();
     if (!on) {
       this.watch?.abort();
       this.watch = null;
@@ -163,7 +180,8 @@ export class Chat {
     const { info } = research;
     this.verdicts = new Map(verdictsOf(research.checks));
     const turns = research.turns.map((t) => ({ ...t.turn, key: t.key }));
-    const about = { title: info.title, research: !info.chat, load: info.trashedAt ? ("trashed" as const) : ("ready" as const) };
+    const addon = info.addon && { ...info.addon, ...(this.chosen === undefined ? {} : { on: this.chosen }) };
+    const about = { title: info.title, research: !info.chat, addon: addon ?? null, load: info.trashedAt ? ("trashed" as const) : ("ready" as const) };
     const next = open ?? this.runId;
     // Nothing was asked since: the newest answer stays as it was drawn, with its steps.
     const same = !open && !!this.runId && !!this.view.run && turns.length <= this.view.turns.length + 1;
@@ -171,6 +189,14 @@ export class Chat {
     else if (open) this.set({ ...about, ...(this.view.run ? {} : { turns }) });
     else this.set({ ...about, turns, run: null, fresh: false });
     if (next && this.shown && (open || same)) this.follow(next);
+  }
+
+  /** The server chosen here for what is asked next, before the chat itself knows. */
+  private chosen: string | null | undefined;
+  choose(server: string | null) {
+    if (!this.view.addon) return;
+    this.chosen = server;
+    this.set({ addon: { ...this.view.addon, on: server } });
   }
 
   /* ---------------- asking ---------------- */
@@ -187,7 +213,7 @@ export class Chat {
     this.set({ sending: { text, answering, problem: null }, fresh: true, ...(this.view.id ? {} : { title: this.view.title || researchTitle(splitRequest(text).request) }) });
     const request: RunRequest = {
       key: (answering && previous ? `a:${previous}` : `n:${key()}`).slice(0, 64),
-      folderId: this.folderId, title: research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, instruction: text, answering, turns: [], used: run?.used ?? 0,
+      folderId: this.folderId, title: this.view.addon ? ADDON_TITLE : research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, ...(this.view.addon ? { addon: this.view.addon } : {}), instruction: text, answering, turns: [], used: run?.used ?? 0,
       // What was attached before stays part of the conversation, unless it may be why the last request failed.
       refs: [...new Set([...w.refs.map((r) => r.id), ...(run && run.ended !== "failed" ? run.refs : [])])].slice(0, MAX_ATTACHED), alsoScans: [], web: w.web, webChoice: !research && !!status?.webSearch && !status.simple, discover: false, depth: DEFAULT_SEARCH_DEPTH,
       verdicts: [...this.verdicts], allowed: run?.allowed ?? [], opens: [...new Set([...(run?.opens ?? []), ...this.lookedAt])], handed: null, autoApply: false, research: this.view.id, keep: true, brought: run?.brought ?? [],
@@ -374,7 +400,7 @@ export class Chat {
     this.set({
       run: s, sending: null, atOnce, turns: s.turns, load: this.view.load === "loading" ? "ready" : this.view.load, queue,
       ...(s.research ? { id: s.research.id, title: s.research.title } : {}),
-      research: this.view.research || (s.page && !!s.research),
+      research: this.view.research || (s.page && !!s.research), addon: this.view.addon ?? s.addon ?? null,
       // Decided, or it could not be done and waits again.
       ...(s.settled || (s.status === "review" && (before?.status !== "review" || before.id !== s.id)) ? { deciding: null } : {}),
       ...(s.where ? {} : { whereProblem: null }),
@@ -411,7 +437,7 @@ const open = new Map<string, Chat>();
 let fresh: Chat | null = null;
 /** The one new chat, until it has an address. The server, which only draws the first screen, keeps none. */
 export const freshChat = (): Chat => (typeof window === "undefined" ? new Chat(null) : (fresh ??= new Chat(null)));
-export const startFresh = (): Chat => (fresh = new Chat(null));
+export const startFresh = (addon: AddonChoice | null = null): Chat => (fresh = new Chat(null, { addon }));
 
 /** The chat with this id, as it was left if it was open before. */
 export function chatOf(id: string): Chat {

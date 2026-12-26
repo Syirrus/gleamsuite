@@ -439,7 +439,7 @@ export function TasksSection() {
       <div className={cn("gs-collapse", open && "gs-open")}>
         <div>
           {/* The places above it and the storage below stay in sight on a low window. */}
-          <div className="max-h-[min(45vh,max(6rem,calc(100dvh-29rem)))] overflow-y-auto pb-1 pt-1">
+          <div className="max-h-[min(45vh,max(6rem,calc(100dvh-29rem-var(--gs-more-places,0rem))))] overflow-y-auto pb-1 pt-1">
             <TaskListBody rows={rows} />
           </div>
         </div>

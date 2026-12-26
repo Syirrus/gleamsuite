@@ -1,0 +1,22 @@
+/* The colours of the series of a chart, in the order they are given out. */
+:is(.gs-sheets, .gs-chart) {
+  --gs-series-1: #257de0;
+  --gs-series-2: #f47230;
+  --gs-series-3: #00b894;
+  --gs-series-4: #f2a600;
+  --gs-series-5: #ee7fac;
+  --gs-series-6: #008a17;
+  --gs-series-7: #6a4ce2;
+  --gs-series-8: #ec4647;
+}
+
+.dark :is(.gs-sheets, .gs-chart) {
+  --gs-series-1: #338ced;
+  --gs-series-2: #e76624;
+  --gs-series-3: #00a888;
+  --gs-series-4: #d28e05;
+  --gs-series-5: #e24d8b;
+  --gs-series-6: #0aac23;
+  --gs-series-7: #9887ef;
+  --gs-series-8: #eb6263;
+}

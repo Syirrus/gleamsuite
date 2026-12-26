@@ -103,6 +103,8 @@ export interface AddonAnswer {
   /** It did not work; the text says why. */
   bad: boolean;
   looks: AddonLook[];
+  /** What the tables are of: "Web requests". */
+  counted?: string;
   tables: AddonTable[];
 }
 

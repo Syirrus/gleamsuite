@@ -14,6 +14,7 @@ export function SettingsNav({ isAdmin, app }: { isAdmin: boolean; /** The phone 
     { href: "/settings/branding", label: "Branding" },
     { href: "/settings/ai", label: "AI" },
     { href: "/settings/usage", label: "AI usage" },
+    ...(isAdmin ? [{ href: "/settings/addons", label: "Addons" }] : []),
     ...(isAdmin ? [{ href: "/settings/mail", label: "Mail" }] : []),
     ...(isAdmin ? [{ href: "/settings/users", label: "Admin: people and AI" }] : []),
   ];

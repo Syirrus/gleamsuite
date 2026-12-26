@@ -948,7 +948,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           record.read = true;
           record.looks = [...(record.looks ?? []), ...got.looks].slice(-60);
           if (got.tables.length) {
-            const count: AddonCount = { title: `${got.looks[0]?.title ?? "Counted"}, ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
+            const count: AddonCount = { title: `${got.counted || "Counted"} on ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
             record.counts = [...(record.counts ?? []), count].slice(-MAX_COUNTS);
           }
           const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, lookups.size)))) : MOST_LOOKED;

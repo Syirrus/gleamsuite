@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { BellRing, ChevronRight, Fingerprint, Globe, LogOut, MonitorSmartphone, Palette, ScanFace, Server, Smartphone, type LucideIcon } from "lucide-react";
+import { BellRing, Blocks, ChevronRight, Fingerprint, Globe, LogOut, MonitorSmartphone, Palette, ScanFace, Server, Smartphone, type LucideIcon } from "lucide-react";
 import { useWay } from "@/lib/passkeys";
 import { signOutHere } from "@/lib/signOut";
 import { useApp } from "./context";
@@ -49,6 +49,11 @@ export function SettingsScreen() {
           <Row to="devices" icon={MonitorSmartphone} label="Devices" about="Where you are signed in" />
           {!installed && <Row to="install" icon={Smartphone} label="Add to this phone" about="Opens like any other app" />}
         </div>
+        {user.isAdmin && (
+          <div className="app-group">
+            <Row to="addons" icon={Blocks} label="Addons" about="More that the assistant can do" />
+          </div>
+        )}
         {status?.configured && (
           <div className="app-group">
             <div className="app-row" style={{ background: "none" }}>

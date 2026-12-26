@@ -1,19 +1,22 @@
 "use client";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, EyeOff, FileText, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, EyeOff, FileText, Folder, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
 import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
-import { Options, OptionsButton } from "@/components/editor/Options";
+import { Options, OptionsButton, type Here } from "@/components/editor/Options";
 import { FileShield } from "@/components/editor/Shielded";
 import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import type { FileMeta } from "@gleamsuite/core";
 import type { RunState } from "@gleamsuite/core/agent";
 import { hideWords, useTyped } from "@/lib/anonymizer";
 import { useVoice } from "@/lib/dictation";
 import { makeRoom } from "@/lib/keyboard";
+import { mentionAt, useMentioned } from "@/lib/mention";
 import { lookThrough, mayGo, staysHere, useLookAtNew, useLooked, type ToLook } from "@/lib/review";
 import { reshape } from "@/lib/reshape";
-import type { Attach } from "./attach";
+import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
+import { useWithin, type Attach } from "./attach";
 import { useApp } from "./context";
 import { Sheet } from "./Sheet";
 
@@ -51,6 +54,8 @@ export interface ComposerProps {
   count?: Figures & { asks: boolean };
   /** What the options here have beside the model and the anonymizer. */
   options?: { web?: { on: boolean; set: (on: boolean) => void } | null; more?: React.ReactNode };
+  /** The conversation it belongs to: the files that went along in it, and the words that were hidden here by hand. */
+  talk?: { files: readonly string[]; hid: Set<string> };
 }
 const NO_FILES: Attach["list"] = [];
 const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
@@ -59,7 +64,7 @@ const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
  * The box to write in: one slim line at rest, which opens when it is tapped and as long as there is something in it.
  * While the assistant works the counter takes its place; the options are a sheet.
  */
-export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], about, fill, count = NO_COUNT, options }: ComposerProps) {
+export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], about, fill, count = NO_COUNT, options, talk }: ComposerProps) {
   const app = useApp();
   const [text, setText] = React.useState(draft.get);
   const box = React.useRef<HTMLTextAreaElement>(null);
@@ -115,15 +120,16 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
   }, [slim]);
   /* With the anonymizer on, what is attached is looked through first: at once, and otherwise before it goes. */
   const files = attach?.list ?? NO_FILES;
-  const looked = useLooked(files.map((f) => f.id));
-  useLookAtNew(files, !adding && !attach?.uploading);
+  const within = useWithin(files, safe);
+  const looked = useLooked((within ?? files).map((f) => f.id));
+  useLookAtNew(within ?? NO_FILES, !!within && !adding && !attach?.uploading);
   const [checking, setChecking] = React.useState(false);
-  const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking && !checking;
+  const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking && !checking && (!safe || !!within);
   const send = async () => {
     if (!ready) return;
-    if (safe && (files.length || file)) {
+    if (safe && (within!.length || file)) {
       setChecking(true);
-      const may = await mayGo([...(file ? [file] : []), ...files]).finally(() => setChecking(false));
+      const may = await mayGo([...(file ? [file] : []), ...within!]).finally(() => setChecking(false));
       if (!may) return;
     }
     counter.sent();
@@ -134,6 +140,24 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     if (!hasKeyboard()) box.current?.blur();
   };
   const sentAt = React.useRef(0);
+  const [own] = React.useState(() => new Set<string>());
+  const here: Here = { texts: () => [text, ...(count?.texts?.() ?? [])], files: [...(file ? [file.id] : []), ...(within ?? files).map((f) => f.id), ...(talk?.files ?? [])], added: talk?.hid ?? own };
+
+  /* Typing @ offers files and folders, narrowed by what follows it. */
+  const [at, setAt] = React.useState<ReturnType<typeof mentionAt>>(null);
+  const found = useMentioned(attach && app.status?.refsAllowed !== false && focused && at ? at.q.trim() : null, 8);
+  const seek = (el: HTMLTextAreaElement) => {
+    const next = mentionAt(el.value, el.selectionStart);
+    setAt((now) => (now?.at === next?.at && now?.q === next?.q ? now : next));
+  };
+  const add = (f: FileMeta) => {
+    attach!.addDrive(f);
+    const name = `${f.name} `;
+    change(text.slice(0, at!.at) + name + text.slice(at!.at + 1 + at!.q.length).replace(/^ /, ""));
+    setAt(null);
+    const caret = at!.at + name.length;
+    requestAnimationFrame(() => box.current?.setSelectionRange(caret, caret));
+  };
   const stops = busy && !text.trim() && !speaking;
   const listens = spoken.state === "on";
   // An empty box has nothing to send, so the button takes speech.
@@ -156,9 +180,9 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         <div className="app-files">
           {attach.list.map((f) => (
             <span key={f.id} className="app-file">
-              {f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
+              {f.kind === "folder" ? <Folder size={18} strokeWidth={1.75} className="shrink-0" /> : f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
               <span>{f.name}</span>
-              {looked && f.progress === undefined && (
+              {looked && f.kind !== "folder" && f.progress === undefined && (
                 <button type="button" className="app-file-shield" disabled={staysHere(f)} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])}>
                   <FileShield id={f.id} looked={looked} picture={staysHere(f)} />
                 </button>
@@ -180,9 +204,17 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         enterKeyHint={onPlus ? "enter" : "send"}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
-        onChange={(e) => change(e.target.value)}
+        onChange={(e) => {
+          change(e.target.value);
+          seek(e.target);
+        }}
+        onSelect={(e) => seek(e.currentTarget)}
         onScroll={(e) => e.currentTarget.toggleAttribute("data-more", e.currentTarget.scrollTop > 1)}
         onKeyDown={(e) => {
+          if (found?.length && (e.key === "Escape" || ((e.key === "Enter" || e.key === "Tab") && hasKeyboard() && !e.nativeEvent.isComposing))) {
+            e.preventDefault();
+            return e.key === "Escape" ? setAt(null) : add(found[0]!);
+          }
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || (onPlus && !hasKeyboard())) return;
           e.preventDefault();
           void send();
@@ -192,7 +224,22 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       <span className="app-shine" aria-hidden>
         <i />
       </span>
-      {typed.ask && !speaking && (
+      {!!found?.length && !speaking && (
+        // The keyboard stays while something is picked.
+        <div className="app-at" role="listbox" aria-label="Files and folders to add" onPointerDown={(e) => e.preventDefault()}>
+          {found.map((f) => {
+            const on = files.some((a) => a.id === f.id);
+            return (
+              <button key={f.id} type="button" role="option" aria-selected={on} onClick={() => add(f)}>
+                <KindIcon file={f} size={20} />
+                <span>{f.name}</span>
+                <small>{on ? "Added" : KIND_LABEL[f.kind]}</small>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {typed.ask && !speaking && !found?.length && (
         <span key={typed.ask.text} className="app-hide" role="status" onPointerDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => void hideWords([typed.ask!]).catch(() => {})}>
             <EyeOff size={17} strokeWidth={1.9} aria-hidden /> <span>Hide {typed.ask.text}</span>
@@ -217,7 +264,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
             </button>
           )}
           {tags.map((t) => (
-            <button key={t.label} type="button" className="app-tag" onPointerDown={(e) => e.preventDefault()} aria-label={`Switch off: ${t.label}`} onClick={t.off}>
+            <button key={t.label} type="button" className="app-tag" aria-label={`Switch off: ${t.label}`} onPointerDown={(e) => e.preventDefault()} onClick={t.off}>
               {t.label} <X size={14} />
             </button>
           ))}
@@ -264,7 +311,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       {choosing && createPortal(
         <Sheet label="Options" onClose={() => setChoosing(false)}>
           {app.desk && <h2>Options</h2>}
-          <Options sheet status={app.status} web={options?.web} more={options?.more} />
+          <Options sheet status={app.status} web={options?.web} more={options?.more} here={here} />
         </Sheet>,
         document.querySelector(".app")!,
       )}

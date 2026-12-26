@@ -1,7 +1,7 @@
 import type { AddonChoice, AddonCount, AddonId, AddonLook } from "./addons";
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
-import type { LooseWord } from "./anonymizer";
+import type { LabelledWord, LooseWord } from "./anonymizer";
 import { searchTerms } from "./pdf-text";
 import { naming } from "./saved-sources";
 
@@ -111,6 +111,8 @@ export interface SavedTurn {
   open?: boolean;
   /** Words in it that the anonymizer covered without asking. */
   loose?: LooseWord[];
+  /** Words that the AI service only got as labels while it wrote this: those that stand in it, or else one of them. */
+  hid?: LabelledWord[];
 }
 
 /** Research that goes with a file: what the file was made from, and what its own assistant looked up for it. */

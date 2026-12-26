@@ -193,6 +193,11 @@
 .app-row:active { background: var(--surface-2); }
 .app-list { padding: 0 6px; }
 .app-list > .app-row, .app-list > li > .app-row, .app-list .app-slip-in > .app-row { border-radius: 20px; }
+/* A row with a button of its own beside it. */
+.app-pair { display: flex; align-items: center; }
+.app-pair > .app-row { min-width: 0; }
+.app-pair > .app-row:not(:last-child) { padding-right: 4px; }
+.app-pair > .app-ic { margin-right: 4px; }
 .app-list + .app-list { margin-top: 8px; }
 .app-coming { position: relative; overflow: hidden; border-radius: 20px; }
 .app-coming-bar { position: absolute; inset: auto 16px 2px 72px; height: 3px; border-radius: 2px; background: var(--accent); transform-origin: 0 50%; transition: transform 0.3s ease-out; }
@@ -247,6 +252,13 @@
 .app-hide > button:first-child { padding-left: 14px; }
 .app-hide > button:last-child { flex: none; justify-content: center; width: 40px; color: var(--muted); }
 .app-hide span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What @ offers: files and folders, over the box as well. */
+.app-at { position: absolute; right: 0; bottom: calc(100% + 8px); left: 0; z-index: 1; display: grid; max-height: min(16rem, 34dvh); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; border: 1px solid var(--border); border-radius: 24px; background: var(--surface); box-shadow: 0 10px 34px -14px rgb(0 0 0 / 0.4); animation: app-rise 0.26s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.app-at > button { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 46px; padding: 0 12px; border-radius: 18px; text-align: left; }
+.app-at > button:active { background: var(--wash); }
+@media (hover: hover) { .app-at > button:is(:hover, :first-child) { background: var(--surface-2); } }
+.app-at span { flex: 1; min-width: 0; overflow: hidden; font-size: 1rem; text-overflow: ellipsis; white-space: nowrap; }
+.app-at small { flex: none; color: var(--muted); font-size: 0.8125rem; }
 .app-tags { display: flex; flex: 1; min-width: 0; gap: 6px; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
 .app-tags::-webkit-scrollbar { display: none; }
 .app-tag { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: 18px; background: var(--wash); color: var(--accent); font-size: 0.875rem; font-weight: 570; white-space: nowrap; }
@@ -319,6 +331,9 @@
 .app-sheet-x { position: absolute; top: 18px; right: 18px; color: var(--muted); }
 .app-grab::before { width: 40px; height: 5px; border-radius: 3px; background: var(--border); content: ""; }
 .app-sheet h2 { padding: 0 6px 10px; font-size: 1.375rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.25; overflow-wrap: anywhere; }
+.app-sheet .gs-take-off { padding: 0 8px; font-size: 1rem; }
+.app-sheet .gs-take-off .gs-opt { margin-inline: 0; width: 100%; padding-inline: 0; }
+.app-sheet .gs-take-off-end { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 .app-sheet .app-row { padding-inline: 8px; border-radius: 16px; }
 .app-sheet .app-row + .app-row { border-top: 1px solid var(--border); border-radius: 0; }
 .app-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.7rem, 1fr)); gap: 10px; margin-bottom: 12px; }

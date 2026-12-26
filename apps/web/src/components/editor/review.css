@@ -77,9 +77,14 @@
 .gs-look-say b { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .gs-look-say small { display: block; color: var(--muted); font-size: 0.875em; }
 .gs-look-say > form { display: flex; flex: 1; gap: 8px; }
-.gs-look-say input, .gs-look-say select { height: 44px; border: 0; border-radius: 22px; background: var(--surface-2); color: var(--text); font-size: max(16px, 1em); }
+/* What was hidden: a name, an amount, a place. */
+.gs-look-kinds { position: relative; display: flex; gap: 6px; margin: 0 -14px 10px; padding: 0 18px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; animation: gs-look-kinds 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.gs-look-kinds::-webkit-scrollbar { display: none; }
+.gs-look-kinds > button { flex: none; min-height: 40px; padding: 0 15px; border: 1px solid var(--border); border-radius: 20px; font-size: 0.9375em; font-weight: 550; white-space: nowrap; transition: background 0.18s, color 0.18s, border-color 0.18s; }
+.gs-look-kinds > button[aria-checked="true"] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+@keyframes gs-look-kinds { from { opacity: 0; transform: translateY(8px); } }
+.gs-look-say input { height: 44px; border: 0; border-radius: 22px; background: var(--surface-2); color: var(--text); font-size: max(16px, 1em); }
 .gs-look-say input { flex: 1; min-width: 0; padding: 0 16px; }
-.gs-look-say select { flex: none; max-width: 7.4em; padding: 0 8px; }
 .gs-look-pill { flex: none; min-height: 44px; padding: 0 17px; border-radius: 22px; background: var(--surface-2); font-weight: 600; transition: opacity 0.2s, transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 .gs-look-pill:active { transform: scale(0.95); }
 .gs-look-pill[data-go] { background: var(--accent); color: var(--accent-fg); }
@@ -100,9 +105,13 @@
   .gs-look { font-size: 0.9375rem; }
   .gs-look-box { left: auto; width: 560px; box-shadow: -20px 0 50px -30px rgb(0 0 0 / 0.5); }
   .gs-look-round:hover, .gs-look-pill:not([data-go]):hover { background: color-mix(in srgb, var(--text) 9%, var(--surface-2)); }
-  .gs-look-pill, .gs-look-say input, .gs-look-say select { min-height: 40px; height: 40px; }
-  .gs-look-say input, .gs-look-say select { font-size: 1em; }
+  .gs-look-pill, .gs-look-say input { min-height: 40px; height: 40px; }
+  .gs-look-say input { font-size: 1em; }
+  /* With a mouse there is no swiping sideways. */
+  .gs-look-kinds { flex-wrap: wrap; overflow: visible; }
+  .gs-look-kinds > button { min-height: 32px; padding: 0 12px; }
+  .gs-look-kinds > button:not([aria-checked="true"]):hover { background: var(--surface-2); }
   .gs-look-seg > button { min-height: 34px; }
 }
-@media (prefers-reduced-motion: reduce) { .gs-look-beam { display: none; } .gs-hid::before, .gs-look-ghost { animation: none; } .gs-hid > b, .gs-look-seg::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gs-look-beam { display: none; } .gs-hid::before, .gs-look-ghost, .gs-look-kinds { animation: none; } .gs-hid > b, .gs-look-seg::before { transition: none; } }
 .gs-look [data-about] { outline: none; }

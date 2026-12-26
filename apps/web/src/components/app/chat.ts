@@ -81,6 +81,8 @@ export class Chat {
   folderId: string | null = null;
   /** The files that went along with a question, and the steps of its answer, by its number: for as long as the visit lasts. */
   readonly went = new Map<number, Attached[]>();
+  /** Words that were put on the anonymizer's list by hand while it was open. */
+  readonly hid = new Set<string>();
   readonly steps = new Map<number, { steps: StepLine[]; seconds: number; searched: boolean }>();
   /** The files whose own assistants took over from a question, by its number. */
   readonly handed = new Map<number, FileRun[]>();

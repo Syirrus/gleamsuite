@@ -2,7 +2,7 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, Eye, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, openMeans, openQuestion, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type AskedFile, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
@@ -11,6 +11,7 @@ import { glideToEnd } from "@/lib/glide";
 import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
 import { hideWords, useTyped } from "@/lib/anonymizer";
 import { lookThrough, mayGo, useLookAtNew } from "@/lib/review";
+import { mentionAt, namedFirst } from "@/lib/mention";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { askServer, decideRun, fileOfRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
@@ -42,7 +43,7 @@ import { AttachedFiles } from "./AttachedFiles";
 import { DrawingThumb, LiveDrawing } from "./DrawingView";
 import { CounterPlace, useCounter } from "./Counter";
 import { OptionSwitch, Options, OptionsButton } from "./Options";
-import { LookButton, useCovered, useUnderlined } from "./Shielded";
+import { LookButton, ShieldNote, useCovered, useUnderlined } from "./Shielded";
 import { useSlim, useWriting } from "./useSlim";
 import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
@@ -647,16 +648,6 @@ type Pickable = { file: FileMeta } | { research: ResearchInfo };
 /** Whether a name has every word of what was typed, as far as it was typed. */
 const matches = (name: string, typed: string) => typed.toLowerCase().split(/\s+/).every((w) => name.toLowerCase().includes(w));
 
-/** The "@name" being typed just before the caret, if any: an @ at the start or after a space, then up to 40 characters on one line. */
-function mentionAt(text: string, caret: number): { at: number; q: string } | null {
-  const before = text.slice(0, caret);
-  const at = before.lastIndexOf("@");
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]!))) return null;
-  const q = before.slice(at + 1);
-  if (q.length > 40 || /[\n@]/.test(q) || /^\s/.test(q)) return null;
-  return { at, q };
-}
-
 /** Lets the user pick other Drive files to give the assistant as reference material. */
 function ReferencePicker({ exclude, without, chosen, onPick, onBring, onClose }: {
   exclude: string;
@@ -907,6 +898,8 @@ export function AIPanel({
   const mode = picked ?? (agent ? "agent" : "task");
   /** What the assistant did on the way, shown as a timeline. */
   const [activity, setActivity] = React.useState<StepLine[]>([]);
+  /** What the AI service only got as labels, in the request that is shown. */
+  const [hid, setHid] = React.useState<RunView["hid"]>([]);
   /** Warnings and failures, shown after the reply. */
   const [notices, setNotices] = React.useState<Notice[]>([]);
   /** The request being worked on, and the question it answers when it is an answer. */
@@ -1215,14 +1208,12 @@ export function AIPanel({
           listResearch().then((r) => r.research, () => []),
         ]).then(([all, research]) => {
           if (!live) return;
-          // Files whose name holds what was typed come before those that only mention it inside.
           const q = mentionQuery.toLowerCase();
-          const named = (f: FileMeta) => (q && f.name.toLowerCase().includes(q) ? 0 : 1);
-          const files = all.filter((f) => f.id !== collab.fileId);
+          const files = namedFirst(all.filter((f) => f.id !== collab.fileId), q);
           const subjects = inOrder(research.filter((r) => r.id !== keeper?.id && matches(r.title, q))).slice(0, q ? MENTION_ROWS - 1 : 3);
           setMentionFiles([
             ...subjects.map((research) => ({ research })),
-            ...files.map((f, i) => ({ f, i })).sort((a, b) => named(a.f) - named(b.f) || a.i - b.i).map((x) => ({ file: x.f })),
+            ...files.map((file) => ({ file })),
           ].slice(0, MENTION_ROWS + Math.min(subjects.length, 2)));
           setMentionRow(0);
         });
@@ -1469,6 +1460,7 @@ export function AIPanel({
     },
     queue: (next) => changeQueue((now) => (typeof next === "function" ? next(now) : next)),
     added: (next) => changeAdded((now) => (typeof next === "function" ? next(now) : next)),
+    hid: setHid,
   };
   const show: Show = (key, next) => setters[key](next);
 
@@ -2078,12 +2070,14 @@ export function AIPanel({
     setFound([]);
     setMedia([]);
     setMap(null);
+    setHid([]);
     setBare(null);
     setSearched(false);
   };
   const newConversation = () => {
     if (onNew) return onNew();
     reset();
+    hidHere.clear();
     setEvidence([]);
     setAboutFile(null);
     setWorkedFrom(null);
@@ -2100,6 +2094,7 @@ export function AIPanel({
     const last = entry.turns.at(-1);
     if (!last) return;
     reset();
+    hidHere.clear();
     setEvidence([]);
     setAboutFile(null);
     setWorkedFrom(null);
@@ -2116,6 +2111,7 @@ export function AIPanel({
     setMedia(last.media ?? []);
     setMap(last.map ?? null);
     setBare(last.bare ?? null);
+    setHid(last.hid ?? []);
     setReopened(true);
     setRunId((n) => n + 1);
   };
@@ -2206,6 +2202,7 @@ export function AIPanel({
   const slim = starts ? null : counter.shown || (!atWriting && !instruction && spoken.state === "off" && !picking);
   useSlim(boxed, feed, slim);
   const [choosing, setChoosing] = React.useState(false);
+  const [hidHere] = React.useState(() => new Set<string>());
   const typed = useTyped(instruction);
   const safe = !!status?.anonymizer?.on;
   /** What was attached by itself, not with a folder: looked through at once, and otherwise before a request goes. */
@@ -2224,10 +2221,10 @@ export function AIPanel({
       if (may) form.current?.requestSubmit();
     });
   };
-  const covered = useCovered([asked?.text, output], mode === "agent" && !running);
+  const covered = useCovered([asked?.text, output], hid, mode === "agent" && !running);
   const [peeks, setPeeks] = React.useState(false);
   const answerBox = React.useRef<HTMLDivElement>(null);
-  useUnderlined(answerBox, !running && !peeks && !!covered, output);
+  useUnderlined(answerBox, !running && !peeks && !!covered, hid, output);
   const full = status?.contextTokens ? Math.min(100, Math.round((shownUsed / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
@@ -2378,6 +2375,7 @@ export function AIPanel({
           children: (
             <Options
               status={status} onDone={() => setChoosing(false)}
+              here={{ texts: () => [instruction, asked?.text, output, ...turns.flatMap((t) => [t.ask, t.said])], files: [...(collab.fileId ? [collab.fileId] : []), ...refIds, ...refInfo.map((f) => f.id)], added: hidHere }}
               web={webChoice ? { on: webOn, set: (on) => (localStorage.setItem(WEB_KEY, on ? "on" : "off"), setWebOn(on)) } : null}
               jobs={page || running || modes.length < 2 ? undefined : { now: mode === "task" ? task.label : (modes.find((m) => m.checked)?.label ?? ""), items: modes }}
               more={!page && toggles.map(({ picture, label, set, on }) => (
@@ -2831,15 +2829,11 @@ export function AIPanel({
                   <span>Each page is read once. Reading goes on when you close this.</span>
                 </div>
               )}
+              {mode === "agent" && output && <ShieldNote className="gs-rise" hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
               {output && (
                 <div ref={answerBox} className="gs-rise">
-                  <StreamedMarkdown lively text={(peeks && covered?.[1]) || output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
+                  <StreamedMarkdown lively text={output} instead={peeks ? covered?.[1] : null} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
                 </div>
-              )}
-              {covered && (
-                <button type="button" aria-pressed={peeks} onClick={() => setPeeks(!peeks)} className="gs-rise inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text aria-pressed:text-accent">
-                  <Eye size={13} /> {peeks ? "Labels, as the AI sees it" : "What the AI sees"}
-                </button>
               )}
               {mode === "agent" && !running && output && bare && (
                 <BareNote
@@ -2996,7 +2990,7 @@ export function AIPanel({
                   <p className="mt-1 max-w-64 text-xs leading-relaxed text-muted">
                     {mode === "agent"
                       ? config.module === "drive"
-                        ? "The assistant finds, opens and sorts your files. It asks before it changes anything."
+                        ? status && !status.local ? "Your AI service is outside your network, so it only sees the files and folders you add: type @ and a name. It asks before it changes anything." : "The assistant finds, opens and sorts your files. It asks before it changes anything."
                         : "The assistant lists the changes it wants to make. Nothing changes until you apply them."
                       : "The answer appears here. You decide whether it goes into the file."}
                   </p>

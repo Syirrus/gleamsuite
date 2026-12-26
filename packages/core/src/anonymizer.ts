@@ -9,13 +9,15 @@ import type { ScanProgress, Spotted } from "./scans";
 import { EVERYDAY_WORDS } from "./everyday-words";
 import { FIRST_NAMES, WORDY_NAMES } from "./first-names";
 
-export const HIDDEN_KINDS = ["person", "company", "address", "phone", "email", "account", "host", "code", "detail"] as const;
+export const HIDDEN_KINDS = ["person", "company", "place", "address", "phone", "email", "date", "amount", "account", "host", "code", "project", "detail"] as const;
 export type HiddenKind = (typeof HIDDEN_KINDS)[number];
 
-/** The word in a label, and what people read. */
+/** The word in a label. */
 export const HIDDEN_LABEL: Record<HiddenKind, string> = {
-  person: "Person", company: "Company", address: "Address", phone: "Phone", email: "Email", account: "Account", host: "Host", code: "Code", detail: "Detail",
+  person: "Person", company: "Company", place: "Place", address: "Address", phone: "Phone", email: "Email", date: "Date", amount: "Amount", account: "Account", host: "Host", code: "Code", project: "Project", detail: "Detail",
 };
+/** What people choose among when they say what something is. */
+export const KIND_NAME: Record<HiddenKind, string> = { ...HIDDEN_LABEL, detail: "Something else" };
 
 export interface HiddenWord {
   id: string;
@@ -70,6 +72,8 @@ function letters(word: string): string {
 const patternOf = (text: string, kind: HiddenKind): string =>
   kind === "person" || kind === "company" ? text.split(/[\s,\-\u2010-\u2015]+/).filter(Boolean).map(letters).join(GAP) : text.split(/[\s,]+/).filter(Boolean).map(letters).join("[\\s,]+");
 const DIGITS: ReadonlySet<HiddenKind> = new Set(["phone", "account"]);
+/** What a spreadsheet may show in another way than it was typed. */
+const VALUES: ReadonlySet<HiddenKind> = new Set(["date", "amount", "detail"]);
 const digitsOf = (s: string) => s.replace(/\D/g, "");
 /** Without the zeros in front, which a spreadsheet takes away from a number. */
 const numberOf = (s: string) => digitsOf(s).replace(/^0+(?=\d{5})/, "");
@@ -312,6 +316,8 @@ const between = ([at, end]: [number, number]) => ({ at, end });
 export const LOOSE_FROM = 100_001;
 /** A word that was covered without asking. The answer it came back in keeps it, so it stays covered in what follows. */
 export type LooseWord = Pick<HiddenWord, "text" | "kind">;
+/** A word as the AI service got it: by its label. */
+export type LabelledWord = Pick<HiddenWord, "text" | "kind" | "n">;
 
 export interface HiddenHit {
   at: number;
@@ -373,7 +379,7 @@ export class Cover {
     };
     /** What stands for the same without a label of its own; never in the place of a word of the list. */
     const alike = (term: Term) => {
-      if (term.word.kind === "detail") for (const text of [...dateWays(term.text), ...amountWays(term.text)]) more.push({ term, text, capital: false });
+      if (VALUES.has(term.word.kind)) for (const text of [...dateWays(term.text), ...amountWays(term.text)]) more.push({ term, text, capital: false });
       if (!/\p{L}/u.test(term.text) || NO_SPACES.test(term.text) || term.word.kind === "email" || term.word.kind === "code") return;
       const others = term.text.length > 2 ? spellings(term.text) : [];
       if (term.word.kind === "address") for (const text of [term.text, ...others]) others.push(...streetWays(text));
@@ -515,6 +521,9 @@ export class Cover {
   }
 
   /** The label for exactly this way of writing. */
+  /** The words that a label was put in the place of. */
+  private readonly went = new Set<HiddenWord>();
+
   private labelFor(term: Term, raw: string): string {
     const text = written(raw);
     if (text === term.text) return term.label;
@@ -535,6 +544,13 @@ export class Cover {
   /** The hidden words in a text, in their order. Addresses of pages are left out: they are covered as a whole. */
   hits(text: string, typed = false): HiddenHit[] {
     return this.find(text, typed).map(({ at, end, term }) => ({ at, end, word: term.word, label: this.labelFor(term, text.slice(at, end)) }));
+  }
+
+  /** Whether part of a name would still go out: "Mario Keller" while only "Mario" is hidden. */
+  halfHidden(name: string): boolean {
+    let rest = name;
+    for (const h of this.hits(name).reverse()) rest = `${rest.slice(0, h.at)} ${rest.slice(h.end)}`;
+    return rest !== name && rest.split(/\s+/).some((w) => /^\p{Lu}[\p{L}'’-]+/u.test(w) && !NOT_NAMES.has(w.toLowerCase()) && !/^(?:jr|sr|mr|mrs|ms|dr|prof|herr|frau)\b/i.test(w));
   }
 
   /** Whether an address of a page or for mail gives a hidden word away, however it is joined. */
@@ -568,13 +584,14 @@ export class Cover {
         const end = /[).,;:!?\]}*_]+$/.exec(m)?.[0] ?? "";
         const address = m.slice(0, m.length - end.length);
         const term = address.includes("@") && !address.includes("/") ? this.termOf(address) : undefined;
-        if (term) return this.labelFor(term, address) + end;
+        if (term) return this.went.add(term.word) && this.labelFor(term, address) + end;
         return this.tells(address) ? this.another(`Link\u0000${address}`, "Link", address) + end : m;
       });
     }
     let covered = "";
     let done = 0;
     for (const { at, end, term } of this.find(out, typed)) {
+      this.went.add(term.word);
       covered += out.slice(done, at) + this.labelFor(term, out.slice(at, end));
       done = end;
     }
@@ -607,6 +624,13 @@ export class Cover {
       at = m.index + m[0].length;
     }
     return out + text.slice(at);
+  }
+
+  /** The words that went to the AI service as labels since this was asked last, in the order they came up. */
+  takeWent(): LabelledWord[] {
+    const out = [...this.went].map(({ text, kind, n }) => ({ text, kind, n }));
+    this.went.clear();
+    return out;
   }
 
   /** The words that are on no list and came back in what the model wrote, each of them once. */
@@ -828,7 +852,7 @@ export function findPrivate(text: string, { own = "", sureOnly = false, server =
   }
   if (!sureOnly) {
     if (!server) {
-      each(BORN, "detail", false, 1);
+      each(BORN, "date", false, 1);
       each(REFERENCED, "code", false, 2, (s) => digitsOf(s).length >= 3 && !/^(?:19|20)\d{2}$/.test(s));
       each(FIRM, "company", false);
     }
@@ -924,10 +948,29 @@ export interface FileLook {
   own: string;
   /** What is hidden now. What is surely private in the file is on it already. */
   words: HiddenWord[];
+  files: HiddenIn[];
+}
+
+/** A file the person looked through, and which of their hidden words stand in it. */
+export interface HiddenIn {
+  id: string;
+  name: string;
+  words: string[];
+}
+/** What is hidden, and where it was found. */
+export interface HiddenList {
+  words: HiddenWord[];
+  files: HiddenIn[];
+}
+/** The words that a file has for itself: they stand in no other one that was looked through. */
+export function onlyIn(fileId: string, { words, files }: HiddenList): HiddenWord[] {
+  const own = new Set(files.find((f) => f.id === fileId)?.words);
+  const others = new Set(files.flatMap((f) => (f.id === fileId ? [] : f.words)));
+  return words.filter((w) => own.has(w.id) && !others.has(w.id));
 }
 
 /** The person's anonymizer, as the screens show it. */
-export interface AnonymizerState {
+export interface AnonymizerState extends HiddenList {
   /** Whose it is: their own name is found by itself, and an admin is told where models are added. */
   own: string;
   admin: boolean;
@@ -937,7 +980,6 @@ export interface AnonymizerState {
   outside: boolean;
   /** There is a model on the own network that may read scans and photos, so these can be looked through as well. */
   reads: boolean;
-  words: HiddenWord[];
 }
 
 /** Headings of columns whose cells are about people. */
@@ -946,7 +988,7 @@ const COLUMNS: [RegExp, HiddenKind, boolean][] = [
   [/^(?:phone|tel|telephone|telefon|mobile|mobil|cell|fax|handy)(?:\s?(?:no|nr|number))?\.?$/i, "phone", true],
   [/^(?:(?:home |street |postal |billing |shipping )?address|adresse|anschrift|street|straße|adres|dirección)$/i, "address", true],
   [/^(?:iban|account|konto|ssn|social security|passport|tax id|steuer-?id|insurance|customer|client|employee|patient|member|policy|personal)(?:\s?(?:no|nr|number|nummer|id|#))?\.?$/i, "account", true],
-  [/^(?:date of birth|dob|birth ?da(?:y|te)|born|geburtsdatum|geboren)$/i, "detail", false],
+  [/^(?:date of birth|dob|birth ?da(?:y|te)|born|geburtsdatum|geboren)$/i, "date", false],
   [/^(?:(?:full |first |last |middle |given |family |employee |customer |client |patient |contact |tenant |guest )?name|surname|vorname|nachname|name, vorname|employee|patient|tenant|contact(?: person)?|assignee|owner|manager|student|teacher|salesperson|mitarbeiter(?:in)?|ansprechpartner|kunde|kundin|customer|client|nom|prénom|nombre|apellidos?|naam)$/i, "person", false],
   [/^(?:company|firm|firma|supplier|vendor|lieferant|unternehmen|organi[sz]ation|employer|société|empresa|bedrijf)(?: name)?$/i, "company", false],
 ];
@@ -1057,13 +1099,31 @@ export function withSpotted(blocks: readonly LookBlock[], found: readonly BlockF
   return [...placed.values()].flat().sort((a, b) => a.block - b.block || (a.cell ?? 0) - (b.cell ?? 0) || a.at - b.at);
 }
 
+const MONTH = "(?:jan|feb|f[ée]v|mar|m[äa]r|apr|avr|abr|ma[iy]|mei|jun|juin|jul|juil|aug|ao[uû]|ago|se[pt]|o[ck]t|nov|de[cz]|dic|ene)\\p{L}{0,7}\\.?";
+/** "14 May 2026", "May 14th", "Mai 2026". */
+const DATED = new RegExp(`^(?:\\d{1,2}(?:st|nd|rd|th|\\.)? ${MONTH}(?:,? \\d{2,4})?|${MONTH} (?:\\d{1,2}(?:st|nd|rd|th)?(?:,? \\d{4})?|\\d{4}))$`, "iu");
+/** "$5,200.00", "1.234,50 €", "12 %" and, without a sign, a number written like one of them. */
+const PRICED = /^[-+−]?\s?(?:(?:\p{Sc}|[A-Z]{3}\s)\s?\d[\d.,'’\s]*|\d[\d.,'’\s]*(?:\p{Sc}|\s?%|\s[A-Z]{3}|\s?(?:k|m|mio\.?|million|euros?|dollars?|pounds?))|\d{1,3}(?:[.,'’]\d{3})+(?:[.,]\d{1,2})?|\d+[.,]\d{2})$/u;
+
+/** Words that stand in the headings and cells of tables with a capital, and are nobody's name. */
+const HEADINGS = new Set(
+  "actual amount annual annually asset balance bonus budget capital cash category client code cost costs date debt department description discount expense expenses fee forecast fund gross growth income inventory invoice item items launch loan loss margin market marketing monthly net number operating order orders paid payment payments payroll phase plan planned plans price prices product products profit project projects purchase quantity quarter quarterly rate region release rent report revenue salaries salary saving savings share shipping staff status stock strategy supplier supplies target task team tax taxes total type unit units vendor wage wages weekly yearly".split(" "),
+);
+
 /** What it probably is that somebody marked by hand. They can say otherwise. */
 export function guessKind(text: string): HiddenKind {
-  const whole = findPrivate(text).find((f) => f.end - f.at >= text.trim().length - 1);
+  text = text.trim();
+  const whole = findPrivate(text).find((f) => f.end - f.at >= text.length - 1);
   if (whole) return whole.kind;
+  if (dateWays(text).length || DATED.test(text)) return "date";
+  if (PRICED.test(text)) return "amount";
   if (/\d/.test(text)) return "code";
-  const words = text.trim().split(/\s+/);
-  return words.length <= 4 && words.every((w) => /^\p{Lu}/u.test(w) || PARTICLES.has(w.toLowerCase())) ? "person" : "detail";
+  const words = text.split(/\s+/);
+  if (words.length > 4 || !words.every((w) => /^\p{Lu}/u.test(w) || PARTICLES.has(w.toLowerCase()))) return "detail";
+  const known = words.map((w) => w.toLowerCase());
+  // "Quarterly Revenue" is nobody, "Mark Baker" is.
+  if (known.some((w, i) => FIRST_NAMES.has(w) || (WORDY_NAMES.has(w) && i < words.length - 1))) return "person";
+  return known.some((w) => EVERYDAY_WORDS.has(w) || HEADINGS.has(w)) ? "detail" : "person";
 }
 
 /** A suggestion the person let stand, as it is remembered: the same words are not asked about again in that file. */

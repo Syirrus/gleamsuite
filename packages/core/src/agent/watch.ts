@@ -203,5 +203,5 @@ export function headline(text: string): string {
 export const EMPTY_VIEW: RunView = {
   output: "", activity: [], notices: [], question: null, nextSteps: [], staged: [], cannot: [], live: null, used: 0, liveUsed: null, compacted: null, rate: null, waiting: false,
   searching: null, scanning: null, looking: false, searched: false, found: [], evidence: [], media: [], map: null, still: false, fromScan: false, answeredFrom: [], aboutFile: null,
-  workedFrom: null, shownLinks: "", queue: [], added: [],
+  workedFrom: null, shownLinks: "", queue: [], added: [], hid: [],
 };

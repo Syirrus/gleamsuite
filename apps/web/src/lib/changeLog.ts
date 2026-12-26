@@ -42,7 +42,7 @@ export async function applyLogged(of: Logged | undefined, made: { ask: string; d
 }
 
 /** What the model is told about earlier changes with a request. Null when nothing is known, or it cannot be had now. */
-export async function tellChanges(of: Logged | undefined, o: { ask: string; contextTokens?: number; page?: boolean; strict?: boolean }): Promise<Told | null> {
+export async function tellChanges(of: Logged | undefined, o: { ask: string; contextTokens?: number; page?: boolean }): Promise<Told | null> {
   if (!of) return null;
   return of === "drive" ? tellDriveChanges(api, o) : tellFileChanges(keeperOf(of.fileId), of, o);
 }

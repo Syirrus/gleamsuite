@@ -1,5 +1,5 @@
 import {
-  asksChanges, asksOwnFiles, asksWhatIDid, changeBlock, meansAtHand, researchNamed, speaksOfResearch,
+  asksChanges, asksOwnFiles, changeBlock, meansAtHand, researchNamed, speaksOfResearch,
   type ChangeBatch, type ResearchInfo, type AIReferenceInfo, type AIToolCall, type FileRead, type MapView, type Place, type Point, type Route, type SavedPick, type ScanProgress, type TravelBy,
 } from "../index";
 import type { Brought, CallApi, Told } from "./host";
@@ -90,11 +90,11 @@ export const changeRoom = (about: boolean, contextTokens?: number) => {
 };
 
 /** What the model is told about earlier changes in Drive, whose log the server keeps. */
-export async function tellDriveChanges(api: CallApi, o: { ask: string; contextTokens?: number; page?: boolean; strict?: boolean }): Promise<Told | null> {
+export async function tellDriveChanges(api: CallApi, o: { ask: string; contextTokens?: number; page?: boolean }): Promise<Told | null> {
   const about = asksChanges(o.ask);
   // Searching the web for how something changed is not about the person's files.
   const own = asksOwnFiles(o.ask);
-  if (!about || (o.page && !own) || (o.strict && !own && !asksWhatIDid(o.ask))) return null;
+  if (!about || (o.page && !own)) return null;
   const log = await soon(api<{ batches: ChangeBatch[] }>("/drive/changes").catch(() => null));
   const block = log && changeBlock({ batches: log.batches, now: null, ask: o.ask, here: {}, chars: changeRoom(about, o.contextTokens), of: "Drive" });
   return block ? { ...block, own, fate: () => null } : null;

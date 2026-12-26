@@ -4,6 +4,7 @@ import { Camera, Check, Folder, FolderPlus, Image as ImageIcon, Paperclip } from
 import type { FileMeta } from "@gleamsuite/core";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { api } from "@/lib/api";
+import { namedFirst } from "@/lib/mention";
 import { FindBox } from "./FindBox";
 import { PHONE_FOLDER, type Attach } from "./attach";
 import { Sheet } from "./Sheet";
@@ -25,16 +26,23 @@ export function Switch({ on, onChange, icon, label, about, disabled }: { on: boo
   );
 }
 
-/** A file in Drive to go along with the message. */
+const byName = (a: FileMeta, b: FileMeta) => a.name.localeCompare(b.name, undefined, { numeric: true });
+
+/** A file or folder in Drive to go along with the message. */
 function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
   const [q, setQ] = React.useState("");
   const [files, setFiles] = React.useState<FileMeta[] | null>(null);
   React.useEffect(() => {
     let live = true;
+    const get = (path: string) => api<{ files: FileMeta[] }>(path).then((r) => r.files);
+    const typed = q.trim();
     const t = setTimeout(
       () =>
-        api<{ files: FileMeta[] }>(q.trim() ? `/files?q=${encodeURIComponent(q.trim())}` : "/files?view=recent").then(
-          (r) => live && setFiles(r.files.filter((f) => f.kind !== "folder").slice(0, 40)),
+        (typed
+          ? get(`/files?q=${encodeURIComponent(typed)}`).then((all) => namedFirst(all, typed).slice(0, 40))
+          : Promise.all([get("/files?parent=root"), get("/files?view=recent")]).then(([top, recent]) => [...recent.slice(0, 12), ...top.filter((f) => f.kind === "folder").sort(byName)])
+        ).then(
+          (all) => live && setFiles(all),
           () => live && setFiles([]),
         ),
       q ? 220 : 0,
@@ -47,7 +55,7 @@ function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
   return (
     <>
       <h2>Add from Drive</h2>
-      <FindBox value={q} onChange={setQ} placeholder="Search your files" label="Search your files" style={{ margin: "0 0 8px" }} />
+      <FindBox value={q} onChange={setQ} placeholder="Search files and folders" label="Search files and folders" style={{ margin: "0 0 8px" }} />
       <div style={{ minHeight: "42dvh" }}>
         {files?.map((f) => {
           const on = attach.list.some((a) => a.id === f.id);
@@ -62,7 +70,7 @@ function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
             </button>
           );
         })}
-        {files?.length === 0 && <p className="app-hint px-2 py-6 text-center">{q ? "No file has that in its name or text." : "There are no files yet."}</p>}
+        {files?.length === 0 && <p className="app-hint px-2 py-6 text-center">{q ? "No file or folder has that in its name or text." : "There are no files yet."}</p>}
       </div>
       <button type="button" className="app-btn mt-3" data-go data-wide onClick={close}>
         Done

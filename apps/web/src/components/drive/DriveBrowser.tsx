@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   ChevronRight, ClipboardPaste, Copy, Download, FolderInput, FolderOpen, Scissors, SquareCheck, FileText, FolderPlus, History, MoreVertical,
   Pencil, Plus, Presentation, RotateCcw, Share2, Sparkles, Table2, Trash2, Upload, Users, X, Star, LayoutTemplate,
-  Info, LayoutGrid, List,
+  Info, LayoutGrid, List, Shield, ShieldCheck, ShieldOff,
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -25,7 +25,8 @@ import { TranslationMark } from "./TranslationMark";
 import { MoveDialog } from "./MoveDialog";
 import { KIND_LABEL, KindIcon } from "./KindIcon";
 import { FileShield } from "@/components/editor/Shielded";
-import { useLooked } from "@/lib/review";
+import { TakeOff } from "@/components/editor/TakeOff";
+import { lookThrough, useLooked } from "@/lib/review";
 import { FileDetailsList } from "@/components/editor/fileActions";
 import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
 import { mac, mod } from "@/components/editor/Shortcuts";
@@ -116,7 +117,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const [clip, setClipState] = React.useState<{ mode: "cut" | "copy"; ids: string[] } | null>(null);
   const [moving, setMoving] = React.useState(false);
   /** The menu that is open: an item's own or its full one, one for all ticked items, or the empty space's. */
-  const [menu, setMenu] = React.useState<{ on: FileMeta | "ticked" | "space"; full?: boolean; align?: "end"; x: number; y: number } | null>(null);
+  const [menu, setMenu] = React.useState<{ on: FileMeta | "ticked" | "space"; full?: boolean; shield?: boolean; align?: "end"; x: number; y: number } | null>(null);
   /** Where a Shift + click counts from. */
   const anchor = React.useRef<string | null>(null);
   /** What is being dragged from here, so a folder does not offer to take itself in. */
@@ -125,6 +126,8 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   const [creating, setCreating] = React.useState<Exclude<FileKind, "blob"> | null>(null);
   const [templates, setTemplates] = React.useState(false);
   const [renaming, setRenaming] = React.useState<FileMeta | null>(null);
+  /** The file whose anonymizer is about to go. */
+  const [takingOff, setTakingOff] = React.useState<FileMeta | null>(null);
   const [sharing, setSharing] = React.useState<FileMeta | null>(null);
   const [history, setHistory] = React.useState<FileMeta | null>(null);
   const [uploads, setUploads] = React.useState<UploadItem[]>([]);
@@ -316,6 +319,17 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
   /** Progress text while a full download is being prepared. */
   const [zipping, setZipping] = React.useState<string | null>(null);
 
+  /** Whether an AI service may read a file, and what of it stays here: while the anonymizer is on. */
+  const anonymizerItems = (file: FileMeta): MenuItem[] => {
+    if (!looked || file.kind === "folder") return [];
+    const is = looked[file.id];
+    const look = () => void lookThrough([{ id: file.id, name: file.name, mime: file.mime }]);
+    if (!is) return [{ label: "Add the anonymizer", icon: <Shield size={15} />, onSelect: look }];
+    return [
+      { label: is === "changed" ? "Look at what is new" : "Change what is hidden", icon: <ShieldCheck size={15} />, onSelect: look },
+      { label: "Remove the anonymizer", icon: <ShieldOff size={15} />, onSelect: () => setTakingOff(file) },
+    ];
+  };
   const menuItems = (file: FileMeta): MenuItem[] => {
     const owner = file.role === "owner" || file.ownerId === me.id;
     const editable = owner || file.role === "editor";
@@ -359,6 +373,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         onSelect: () => act(() => api(`/files/${file.id}/star`, { method: "PUT", body: { starred: !file.starred } })),
       },
       { label: "Share", icon: <Share2 size={15} />, onSelect: () => setSharing(file) },
+      ...anonymizerItems(file),
       {
         label: "Details",
         icon: <Info size={15} />,
@@ -426,6 +441,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       ...pasteItem(file.kind === "folder" ? file : undefined),
       { ...all, separator: true },
       { label: "Rename", icon: <Pencil size={15} />, shortcut: "F2", disabled: !owns(file) && file.role !== "editor", onSelect: () => setRenaming(file) },
+      ...anonymizerItems(file).slice(0, 1),
       { label: "More…", icon: <MoreVertical size={15} />, onSelect: () => setMenu({ ...m, full: true }) },
       { label: "Move to trash", icon: <Trash2 size={15} />, shortcut: TRASH_KEY, danger: true, separator: true, disabled: !owns(file), onSelect: () => void trash([file.id]) },
     ];
@@ -580,7 +596,21 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
       {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
       <TranslationMark file={file} />
-      {looked?.[file.id] && <FileShield id={file.id} looked={looked} size={14} />}
+      {looked && !inTrash && file.kind !== "folder" && (
+        <button
+          type="button" className={cn("gs-shield-button", !looked[file.id] && "gs-shield-later")} aria-label={`Anonymizer of ${file.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const r = e.currentTarget.getBoundingClientRect();
+            if (looked[file.id]) setMenu({ on: file, shield: true, x: r.left, y: r.bottom + 4 });
+            else void lookThrough([{ id: file.id, name: file.name, mime: file.mime }]);
+          }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <FileShield id={file.id} looked={looked} size={14} />
+        </button>
+      )}
     </>
   );
   const looked = useLooked(React.useMemo(() => files.filter((f) => f.kind !== "folder").map((f) => f.id), [files]));
@@ -985,7 +1015,7 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
             <div
               {...itemProps(file)}
               className={cn(
-                "grid h-full cursor-default items-center gap-3 border-b border-border px-3 text-sm outline-none",
+                "group grid h-full cursor-default items-center gap-3 border-b border-border px-3 text-sm outline-none",
                 COLS,
                 "hover:bg-surface-2 focus-visible:bg-surface-2",
                 itemClass(file),
@@ -1092,7 +1122,22 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
         </section>
       )}
 
-      {menu && <MenuPopup key={menu.full ? "full" : "short"} x={menu.x} y={menu.y} align={menu.align} items={menu.full && typeof menu.on === "object" ? menuItems(menu.on) : shortMenu(menu)} onClose={() => setMenu(null)} />}
+      {menu && <MenuPopup key={menu.full ? "full" : "short"} x={menu.x} y={menu.y} align={menu.align} items={typeof menu.on !== "object" ? shortMenu(menu) : menu.shield ? anonymizerItems(menu.on) : menu.full ? menuItems(menu.on) : shortMenu(menu)} onClose={() => setMenu(null)} />}
+
+      {takingOff && (
+        <Dialog open onClose={() => setTakingOff(null)} title="Remove the anonymizer">
+          <TakeOff file={takingOff} onClose={() => setTakingOff(null)}>
+            {(go, busy) => (
+              <>
+                <Button onClick={() => setTakingOff(null)}>Cancel</Button>
+                <Button variant="primary" disabled={busy} onClick={go}>
+                  Remove
+                </Button>
+              </>
+            )}
+          </TakeOff>
+        </Dialog>
+      )}
 
       {templates && (
         <Dialog open onClose={() => setTemplates(false)} title="New from a template">

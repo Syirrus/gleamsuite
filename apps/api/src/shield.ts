@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, LOOSE_FROM, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc,
-  splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenKind, type HiddenWord, type LookBlock, type LooseWord, type UserPrefs,
+  splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenIn, type HiddenKind, type HiddenList, type HiddenWord, type LookBlock, type LooseWord, type UserPrefs,
 } from "@gleamsuite/core";
 import type { AICompletionRequest, AIProvider } from "@gleamsuite/core/ai";
-import type { FileRow } from "./access";
+import { FILE_COLUMNS, liveRole, type FileRow } from "./access";
 import { isLocalEndpoint, type ChosenModel } from "./aiConfig";
 import { db } from "./db";
 import { HttpError, id } from "./util";
@@ -33,9 +33,28 @@ export class LookFirst extends HttpError {
   readonly file: { id: string; name: string };
 }
 
-const listed = (userId: string) => db.query<HiddenWord & { gone: boolean }>("select id, text, kind, n, gone from hidden_words where user_id = $1 order by created_at, id", [userId]);
+interface Listed extends HiddenWord {
+  gone: boolean;
+  lifted: boolean;
+}
+const listed = (userId: string) => db.query<Listed>("select id, text, kind, n, gone, lifted from hidden_words where user_id = $1 order by created_at, id", [userId]);
+const plain = ({ id, text, kind, n }: HiddenWord): HiddenWord => ({ id, text, kind, n });
 
-export const hiddenWords = async (userId: string): Promise<HiddenWord[]> => (await listed(userId)).filter((w) => !w.gone).map(({ gone: _gone, ...w }) => w);
+const hiddenWords = async (userId: string): Promise<HiddenWord[]> => (await listed(userId)).filter((w) => !w.gone).map(plain);
+
+/** What a person hides, and in which of the files they looked through it stands. Of a file they no longer reach, nothing is said. */
+export async function hiddenList(userId: string): Promise<HiddenList> {
+  const [words, files] = await Promise.all([
+    hiddenWords(userId),
+    db.query<HiddenIn & { mine: boolean }>(
+      `select c.file_id as id, f.name, c.words, f.owner_id = $1 as mine from file_checks c join files f on f.id = c.file_id
+       where c.user_id = $1 and f.trashed_at is null and jsonb_array_length(c.words) > 0 order by c.at desc limit 500`,
+      [userId],
+    ),
+  ]);
+  const seen = await Promise.all(files.map(async ({ mine, ...f }) => (mine || (await liveRole(userId, [], f.id)) ? [f] : [])));
+  return { words, files: seen.flat() };
+}
 
 /** Puts words on the person's list. One that was on it before gets its number back, so that old labels stay true. */
 export async function hideWords(userId: string, items: { text: string; kind: HiddenKind }[], by: "person" | "app" = "person"): Promise<HiddenWord[]> {
@@ -48,7 +67,7 @@ export async function hideWords(userId: string, items: { text: string; kind: Hid
     await db.tx(async (query) => {
       // One at a time for each person: two requests must not give the same number away.
       await query("select id from users where id = $1 for update", [userId]);
-      const now = await query<HiddenWord & { gone: boolean }>("select id, text, kind, n, gone from hidden_words where user_id = $1", [userId]);
+      const now = await query<Listed>("select id, text, kind, n, gone, lifted from hidden_words where user_id = $1", [userId]);
       const byText = new Map(now.map((w) => [w.text.toLowerCase(), w]));
       let count = now.filter((w) => !w.gone).length;
       const next = new Map(HIDDEN_KINDS.map((k) => [k, 1 + Math.max(0, ...now.filter((w) => w.kind === k).map((w) => w.n))]));
@@ -60,11 +79,11 @@ export async function hideWords(userId: string, items: { text: string; kind: Hid
       for (const [key, item] of wanted) {
         const known = byText.get(key);
         // What the person took off the list does not come back by itself.
-        if (known && (!known.gone ? known.kind === item.kind || by === "app" : by === "app")) continue;
+        if (known && (!known.gone ? known.kind === item.kind || by === "app" : by === "app" && !known.lifted)) continue;
         if (!known || known.gone) {
           if (++count > MAX_HIDDEN_WORDS) throw new HttpError(400, `At most ${MAX_HIDDEN_WORDS.toLocaleString("en")} words can be hidden. Take some off the list first.`);
         }
-        if (known) await query("update hidden_words set gone = false, kind = $2, n = $3, text = $4 where id = $1", [known.id, item.kind, known.kind === item.kind ? known.n : number(item.kind), item.text]);
+        if (known) await query("update hidden_words set gone = false, lifted = false, kind = $2, n = $3, text = $4 where id = $1", [known.id, item.kind, known.kind === item.kind ? known.n : number(item.kind), item.text]);
         else await query("insert into hidden_words (id, user_id, text, kind, n) values ($1, $2, $3, $4, $5)", [id(), userId, item.text, item.kind, number(item.kind)]);
       }
     });
@@ -73,8 +92,16 @@ export async function hideWords(userId: string, items: { text: string; kind: Hid
 }
 
 export async function showWord(userId: string, wordId: string): Promise<HiddenWord[]> {
-  await db.query("update hidden_words set gone = true where id = $1 and user_id = $2", [wordId, userId]);
+  await db.query("update hidden_words set gone = true, lifted = false where id = $1 and user_id = $2", [wordId, userId]);
   return hiddenWords(userId);
+}
+
+/** Takes the anonymizer off a file: nobody looked through it any more, and the words that go with it are off the list. */
+export async function forgetFile(userId: string, fileId: string, words: string[]): Promise<void> {
+  await db.tx(async (query) => {
+    await query("delete from file_checks where user_id = $1 and file_id = $2", [userId, fileId]);
+    if (words.length) await query("update hidden_words set gone = true, lifted = true where user_id = $1 and id = any($2::text[]) and not gone", [userId, words]);
+  });
 }
 
 /* ---- what was looked at ---- */
@@ -94,32 +121,53 @@ interface Check {
 }
 const checkOf = async (userId: string, fileId: string): Promise<Check | undefined> => (await db.query<Check>("select file_id, mark, seen, kept, at from file_checks where user_id = $1 and file_id = $2", [userId, fileId]))[0];
 
+/** Which of the hidden words stand in a file. */
+function wordsOf(blocks: readonly LookBlock[], words: HiddenWord[]): string[] {
+  const cover = new Cover(words);
+  return [...new Set(blocks.flatMap((b) => (b.cells ?? [b.text]).flatMap((t) => cover.hits(t).map((h) => h.word.id))))];
+}
+const filling = new Set<string>();
+/** Finds the words of files that were looked through before that was kept: a few at a time, beside everything else. */
+export async function fillWords(userId: string, read: (file: FileRow) => Promise<{ blocks: LookBlock[] } | null>): Promise<void> {
+  if (filling.has(userId)) return;
+  filling.add(userId);
+  try {
+    const rows = await db.query<FileRow>(`select ${FILE_COLUMNS} from files f join file_checks c on c.file_id = f.id and c.user_id = $1 and c.words is null where f.trashed_at is null order by c.at desc limit 20`, [userId]);
+    const words = rows.length ? await hiddenWords(userId) : [];
+    for (const file of rows) {
+      const look = await read(file).catch(() => null);
+      await db.query("update file_checks set words = $3::jsonb where user_id = $1 and file_id = $2 and words is null", [userId, file.id, JSON.stringify(look ? wordsOf(withName(file.name, look.blocks), words) : [])]);
+    }
+  } finally {
+    filling.delete(userId);
+  }
+}
+
 /** What is surely private in a file is hidden without asking, unless the person let it stand. */
 const hideSure = (user: { id: string; name: string }, blocks: LookBlock[], keep: ReadonlySet<string>) =>
   hideWords(user.id, findInBlocks(blocks, user.name).filter((f) => f.sure && !keep.has(leftKey(f.text))).map((f) => ({ text: f.text, kind: f.kind })), "app");
 
 /** A file for its person to look through: what is new since the last time is marked. */
-export async function lookThrough(user: { id: string; name: string }, fileId: string, blocks: LookBlock[]): Promise<Pick<FileLook, "blocks" | "mark" | "state" | "kept" | "words">> {
+export async function lookThrough(user: { id: string; name: string }, fileId: string, blocks: LookBlock[]): Promise<Pick<FileLook, "blocks" | "mark" | "state" | "kept">> {
   const mark = markOf(blocks);
-  if (tooLong(blocks)) return { blocks: [], mark, state: "cannot", kept: [], words: await hiddenWords(user.id) };
+  if (tooLong(blocks)) return { blocks: [], mark, state: "cannot", kept: [] };
   const check = await checkOf(user.id, fileId);
-  const words = await hideSure(user, blocks, new Set(check?.kept));
-  if (!check) return { blocks, mark, state: "new", kept: [], words };
+  await hideSure(user, blocks, new Set(check?.kept));
+  if (!check) return { blocks, mark, state: "new", kept: [] };
   const seen = new Set(check.seen);
-  return check.mark === mark ? { blocks, mark, state: "ready", kept: check.kept, words } : { blocks: blocks.map((b) => (seen.has(blockKey(b)) ? b : { ...b, fresh: true })), mark, state: "changed", kept: check.kept, words };
+  return check.mark === mark ? { blocks, mark, state: "ready", kept: check.kept } : { blocks: blocks.map((b) => (seen.has(blockKey(b)) ? b : { ...b, fresh: true })), mark, state: "changed", kept: check.kept };
 }
 
 /** The person looked through the file as it is now. `kept` is what they let stand of what was marked. */
-export async function lookedThrough(user: { id: string; name: string }, file: FileRow, blocks: LookBlock[], kept: string[]): Promise<HiddenWord[]> {
+export async function lookedThrough(user: { id: string; name: string }, file: FileRow, blocks: LookBlock[], kept: string[]): Promise<void> {
   if (tooLong(blocks)) throw new HttpError(400, "This file is too long to be looked through.");
   const keep = new Set(kept.map(leftKey));
   const words = await hideSure(user, blocks, keep);
   await db.query(
-    `insert into file_checks (user_id, file_id, mark, seen, kept) values ($1, $2, $3, $4::jsonb, $5::jsonb)
-     on conflict (user_id, file_id) do update set mark = excluded.mark, seen = excluded.seen, kept = excluded.kept, at = now()`,
-    [user.id, file.id, markOf(blocks), JSON.stringify(blocks.map(blockKey)), JSON.stringify([...keep].slice(0, 2_000))],
+    `insert into file_checks (user_id, file_id, mark, seen, kept, words) values ($1, $2, $3, $4::jsonb, $5::jsonb, $6::jsonb)
+     on conflict (user_id, file_id) do update set mark = excluded.mark, seen = excluded.seen, kept = excluded.kept, words = excluded.words, at = now()`,
+    [user.id, file.id, markOf(blocks), JSON.stringify(blocks.map(blockKey)), JSON.stringify([...keep].slice(0, 2_000)), JSON.stringify(wordsOf(blocks, words))],
   );
-  return words;
 }
 
 /** Which of these files were looked through, and whether they were changed since: roughly, for a list of files. */
@@ -145,6 +193,7 @@ export class Shield {
     readonly user: { id: string; name: string },
     private words: HiddenWord[],
     private readonly shown: Set<string>,
+    private readonly lifted: HiddenWord[],
     readonly prefs: UserPrefs,
   ) {}
 
@@ -158,11 +207,22 @@ export class Shield {
     const [row] = await db.query<{ name: string; prefs: UserPrefs | null }>("select name, prefs from users where id = $1", [user.id]);
     if (!row || !anonymizerFor(row.prefs ?? {}, !isLocalEndpoint(config)).on) return null;
     const all = await listed(user.id);
-    return new Shield({ id: user.id, name: row.name }, all.filter((w) => !w.gone), new Set(all.filter((w) => w.gone).map((w) => leftKey(w.text))), row.prefs ?? {});
+    return new Shield({ id: user.id, name: row.name }, all.filter((w) => !w.gone).map(plain), new Set(all.filter((w) => w.gone && !w.lifted).map((w) => leftKey(w.text))), all.filter((w) => w.gone && w.lifted).map(plain), row.prefs ?? {});
   }
 
   get cover(): Cover {
     return new Cover(this.words);
+  }
+
+  /**
+   * What was said before in this conversation. A word in it that went off the list with the anonymizer of its file stays
+   * hidden here: it was read, or written down, while it was.
+   */
+  recall(texts: string[]): void {
+    if (!this.lifted.length) return;
+    const cover = new Cover(this.lifted);
+    const there = new Set(texts.flatMap((t) => cover.hits(t, true).map((h) => h.word.id)));
+    this.words = [...this.words, ...this.lifted.filter((w) => there.has(w.id) && !this.words.some((o) => o.id === w.id))];
   }
 
   /** Hides what is surely private in what the person wrote, such as a phone number, from now on. */

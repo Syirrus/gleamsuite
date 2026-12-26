@@ -208,9 +208,9 @@ Close the panel and a small pill in the corner shows what the assistant is doing
 
 If the AI service you use is on the internet, the anonymizer keeps names and numbers out of what it gets. It is on by itself then, and off with a model on your own network.
 
-- **You look, then it goes.** Attach a file and its text opens. Phone numbers, email addresses and account numbers are hidden already, likely names are asked about, and you highlight the rest with your finger or the mouse. Until you have looked through a file, your server does not send its text.
-- **Labels instead of black bars.** The AI reads "[Person 1] rents from [Company 1]", so it can still work with the text. You see the real names, in answers and in your files.
-- **Hidden once, hidden everywhere.** Your list counts for every file, chat and request. It belongs to you alone.
+- **You look, then it goes.** Attach a file and its text opens. Phone numbers, email addresses and account numbers are hidden already, likely names are asked about, and you highlight the rest with your finger or the mouse and say what it is: a person, a place, an amount. Until you have looked through a file, your server does not send its text.
+- **Labels instead of black bars.** The AI reads "[Person 1] rents from [Company 1]", so it can still work with the text. You see the real names, in your files and in answers. A line above each answer says that the AI did not.
+- **Hidden once, hidden everywhere.** Your list counts for every file, chat and request. It belongs to you alone. In Drive, the shield beside a file shows whether you have looked through it, and adds or removes the anonymizer.
 - **Scans and photos are read at home first.** While it is on, only an AI model on your own network looks at them. It writes out what is in them and suggests what to hide, you check that text, and the AI service on the internet gets the text with labels, never the picture. Add a model that can see pictures in **Settings > AI**, under "More models to choose from"; it does not have to be the one you chat with. Without one, scans and photos stay on your server.
 
 It hides what you hid and the patterns it knows. It cannot tell who may be recognised from the rest, such as "the only dentist in the village". For your most sensitive files, use a model on your own network. How it works is in [docs/design/anonymizer.md](docs/design/anonymizer.md).
@@ -239,10 +239,10 @@ Whatever the assistant works with is sent to the AI service set in **Settings > 
 With a service outside your network, three things are different:
 
 - **[The anonymizer](#the-anonymizer) is on by itself.** What you hide goes out as a label, and a file goes only after you have looked through it.
-- **The names in your Drive stay here until they are needed.** The AI gets the list of your files and folders only when it asks for it, for a question about your files. "What time is it in Lima?" goes out as that question alone.
-- **It asks before it opens a file you did not attach.** You see which one, and choose **Allow** or **Don't allow**. No answer counts as no. A yes is for this conversation, and looking through a file the AI asked for counts as one.
+- **It knows only what you add.** It gets neither the text nor the names of what is in your Drive. To let it see a file or a folder, type @ and the name, or use the plus. With a folder go the names of what is in it.
+- **It asks before it opens a file deeper in a folder you added.** You see which one, and choose **Allow** or **Don't allow**. No answer counts as no. A yes is for this conversation, and looking through a file the AI asked for counts as one.
 
-What it can still do without asking: search your Drive for words. It then gets the names of the files that have them, and nothing from inside. The conversation itself goes along with each question, so when you change from a model at home to one outside, the earlier answers go there too.
+The conversation itself goes along with each question, so when you change from a model at home to one outside, the earlier answers go there too.
 
 A model you reach over Tailscale counts as outside your network, because GleamSuite cannot tell whose machine is at the other end.
 
@@ -369,15 +369,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.11 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.11 .
-docker push registry.example.com/gleamsuite-api:0.9.11
-docker push registry.example.com/gleamsuite-web:0.9.11
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.12 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.12 .
+docker push registry.example.com/gleamsuite-api:0.9.12
+docker push registry.example.com/gleamsuite-web:0.9.12
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.9.11 \
+  --set image.tag=0.9.12 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

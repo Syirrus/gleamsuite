@@ -59,7 +59,7 @@ const until = async (done: () => Promise<boolean> | boolean) => {
 };
 const read = (id: string) => until(async () => (await scan(id))?.state === "done");
 const info = async (id: string) => ((await req("POST", "/ai/references", { ids: [id] })).json as AIReferences).files[0]!;
-const ask = (id: string) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", open: false, references: [id], messages: [{ role: "user", content: "What does it say?" }] });
+const ask = (id: string) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", onlyAdded: true, open: false, references: [id], messages: [{ role: "user", content: "What does it say?" }] });
 const outside = () => heard.filter((h) => h.model === "m:cloud").map((h) => h.raw).join("\n");
 const hide = (...words: [string, string][]) => req("POST", "/anonymizer/words", { words: words.map(([text, kind]) => ({ text, kind })) });
 
@@ -169,7 +169,7 @@ describe("a photo", () => {
     await looked(id);
     expect(await info(id)).toMatchObject({ photo: true, readable: true });
     expect(await info(id)).not.toHaveProperty("picture");
-    await req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", open: false, references: [id], photos: [id], messages: [{ role: "user", content: "What does it say?", images: ["data:image/jpeg;base64,AAAA"] }] });
+    await req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", onlyAdded: true, open: false, references: [id], photos: [id], messages: [{ role: "user", content: "What does it say?", images: ["data:image/jpeg;base64,AAAA"] }] });
     await ask(id);
     const out = outside();
     expect(out).toMatch(/Dear \[Person \d\],/);

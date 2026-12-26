@@ -9,7 +9,7 @@ import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth"
 import { formulaResults } from "../fileWork";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
 import { type ChosenModel, type Resolved, type StoredAI, type StoredModel, filesMayGo, isLocalEndpoint, localModels, modelChoices, modelsChanged, resolveConfig, stepModel, storedModels } from "../aiConfig";
-import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, handedIn, hiddenWords, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
+import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, handedIn, hiddenList, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
 import { fileDetails } from "../details";
 import { currentState } from "../rooms";
 import { readAll } from "../storage";
@@ -636,6 +636,7 @@ const aiErrorFor = (user: { isAdmin: boolean }, message: string) => {
 };
 
 const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
+export const labelledWord = z.object({ text: z.string().min(1).max(MAX_HIDDEN_CHARS), kind: z.enum(HIDDEN_KINDS), n: z.number().int().positive() });
 export const looseWord = z.object({ text: z.string().min(1).max(MAX_HIDDEN_CHARS * 2), kind: z.enum(HIDDEN_KINDS) });
 const agentStepBody = z
   .object({
@@ -652,8 +653,8 @@ const agentStepBody = z
     saved: z.boolean().optional(),
     /** Older answers were left out of the conversation, so it may read one of them again. */
     earlier: z.boolean().optional(),
-    /** The names in Drive are not in the context: it asks for them when a request needs them. */
-    unlisted: z.boolean().optional(),
+    /** Of Drive the context has only what the person added to the conversation. */
+    onlyAdded: z.boolean().optional(),
     /** The addon the conversation belongs to, and the server it is about. Only a run on this server may say so. */
     addon: z.object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable() }).optional(),
     /** How far it may research, scaled below to the model's context. */
@@ -715,14 +716,14 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const { config } = await stepModel(user, body.model);
   const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
   const maps = web && (await mapsOn());
-  const own = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier, !!body.unlisted);
+  const own = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
   if (body.addon && (!ctx.run || body.module !== "drive")) throw new HttpError(403, "Addons work only in their own chats.");
   const addon = body.addon ? await addonStep(user, body.addon) : null;
   const tools = own && [...own, ...(addon?.tools ?? [])];
   if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
   if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
-  // The names in Drive go outside only when they are asked for. A page from before that, or a request that began with a model inside, has them.
-  if (body.module === "drive" && body.context && !body.unlisted && !isLocalEndpoint(config)) {
+  // Of Drive, only what the person added goes outside. A page from before that, or a request that began with a model inside, has more.
+  if (body.module === "drive" && !body.onlyAdded && !isLocalEndpoint(config)) {
     throw new HttpError(409, "The names of your files were about to go along to an AI service outside your network, so this was not sent. Ask again. If that does not help, reload the page.");
   }
   if (addon && !isLocalEndpoint(config) && (await getSetting<boolean>("ai_refs_local")) === true) {
@@ -735,6 +736,9 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     if (body.open === undefined && body.messages.some((m) => m.role === "assistant" && m.content)) throw new HttpError(409, "GleamSuite was updated while this page was open. Reload the page, then ask again.");
     if (body.open) throw new HttpError(409, "The anonymizer was switched on while the assistant worked, so the rest was not sent: what it read until then was not checked for private words. Ask again.");
     await shield.learn(typed);
+    // All but what the person asks just now.
+    const last = body.messages.findLastIndex((m) => m.role === "user");
+    shield.recall(body.messages.map((m, i) => (i === last ? m.content.replace(typed.at(-1)!, () => "") : JSON.stringify(m))));
     if (target) await mayGoOpen(shield, target.file);
     for (const used of body.uses ?? []) {
       const { file } = await requireAccess(ctx, used, "viewer");
@@ -747,7 +751,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[], looked), ...handedIn(body.messages)] : [];
   /** What servers said is gone through more closely: names of sites and accounts count too. */
   const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : [])) : [];
-  let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.unlisted);
+  let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.onlyAdded);
   if (addon) system += `\n\n${addon.rules}`;
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
@@ -785,8 +789,9 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     );
     const cut = new AbortController();
     for await (const chunk of untilLooping(provider.stream({ system, messages, tools, signal: AbortSignal.any([abort.signal, cut.signal]), thinking }), () => cut.abort())) {
+      const hid = cover?.takeWent() ?? [];
       const back = cover?.takeLoose() ?? [];
-      if (back.length) send({ type: "guard", loose: back });
+      if (hid.length || back.length) send({ type: "guard", ...(hid.length ? { hid } : {}), ...(back.length ? { loose: back } : {}) });
       if (chunk.type !== "done") send(chunk);
       else {
         await db.query(
@@ -1689,14 +1694,14 @@ export async function aiRoutes(app: FastifyInstance) {
     const photo = isPicture(file) ? { photo: true } : {};
     if (!look) {
       const why = await troubleOf(file);
-      return { ...about, blocks: [], mark: "", state: scan ? "new" : "cannot", kept: [], words: await hiddenWords(user.id), ...(why ? { why } : {}), ...(scan ? { scan } : {}), ...photo };
+      return { ...about, blocks: [], mark: "", state: scan ? "new" : "cannot", kept: [], ...(await hiddenList(user.id)), ...(why ? { why } : {}), ...(scan ? { scan } : {}), ...photo };
     }
     const seen = await lookThrough(user, file.id, withName(file.name, look.blocks));
     // The person sees what formulas give as well. That has no part in whether the file changed: it may do so by itself.
     const shown = seen.blocks.length && look.blocks.some((b) => b.cells?.some((c) => c.startsWith("="))) ? await look.results?.() : undefined;
     const blocks = shown ? withName(file.name, shown).map((b, i) => ({ ...b, ...(seen.blocks[i]?.fresh ? { fresh: true } : {}) })) : seen.blocks;
     if (scan && seen.state === "ready") scan.enough = true;
-    return { ...about, ...seen, blocks, ...(look.unread ? { unread: look.unread } : {}), ...(scan ? { scan } : {}), ...(look.spotted?.length ? { spotted: look.spotted } : {}), ...photo };
+    return { ...about, ...seen, ...(await hiddenList(user.id)), blocks, ...(look.unread ? { unread: look.unread } : {}), ...(scan ? { scan } : {}), ...(look.spotted?.length ? { spotted: look.spotted } : {}), ...photo };
   });
 
   /** The person is done with a file: `mark` says which text they saw. Anything that changed meanwhile has to be seen first. */
@@ -1708,7 +1713,8 @@ export async function aiRoutes(app: FastifyInstance) {
     if (!look) throw new HttpError(400, "This kind of file cannot be looked through yet.");
     const blocks = withName(file.name, look.blocks);
     if (markOf(blocks) !== body.mark) throw new HttpError(409, "This file was just changed. Have another look at what is new.");
-    return { words: await lookedThrough(user, file, blocks, body.kept) };
+    await lookedThrough(user, file, blocks, body.kept);
+    return hiddenList(user.id);
   });
 
   /** Token usage per user and module. Members see their own; admins see everyone. */

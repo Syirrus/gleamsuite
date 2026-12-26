@@ -139,15 +139,16 @@ function windowStart(text: string, upto: number, keep: number): number {
  * `number` gives a link the number of its source, shown small behind its words.
  * `lively` plays the text effect chosen in the settings, or the one given as `effect`; without it the text fades in softly.
  * With `atOnce`, what there is by now is simply there: it was written while nobody looked.
+ * `instead` stands in its place for as long as it is given, without any effect.
  */
-export function StreamedMarkdown({ text, streaming, className, keep, lively = false, atOnce = false, effect: given, number, onWhole }: { /** Told when all of the text stands there, and when more of it comes in. */ onWhole?: (whole: boolean) => void;  atOnce?: boolean; number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
+export function StreamedMarkdown({ text, streaming, className, keep, lively = false, atOnce = false, effect: given, number, onWhole, instead }: { /** Told when all of the text stands there, and when more of it comes in. */ onWhole?: (whole: boolean) => void;  atOnce?: boolean; instead?: string | null; number?: (url: string) => number | undefined; text: string; streaming: boolean; className?: string; keep?: number; lively?: boolean; effect?: TextEffect }) {
   const [chosen] = useTextEffect();
   const effect: TextEffect = lively ? (given ?? chosen) : "soft";
   const due = useSmoothLength(text, streaming, atOnce);
   // Letters that move need their whole word laid out, or it would jump to the next line halfway through.
   const length = effect === "soft" ? due : wholeWords(text, due, !streaming);
-  const visible = text.slice(keep ? windowStart(text, length, keep) : 0, length);
-  const animating = streaming || length < text.length;
+  const visible = instead ?? text.slice(keep ? windowStart(text, length, keep) : 0, length);
+  const animating = instead == null && (streaming || length < text.length);
   const whole = effect !== "soft";
   const html = React.useMemo(() => markdownToHtml(spaceHeadings(animating ? settle(whole ? dropEmptyLine(visible) : visible) : visible)), [visible, animating, whole]);
   const numbered = React.useRef(number);

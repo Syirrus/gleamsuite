@@ -1,10 +1,10 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Eye, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
 import { PICTURE_FILE, approveLabel, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
-import { LookButton, useCovered, useUnderlined } from "@/components/editor/Shielded";
+import { LookButton, ShieldNote, useCovered, useUnderlined } from "@/components/editor/Shielded";
 import { useToast } from "@gleamsuite/ui";
 import { UndoTask } from "@/components/jobs/UndoTask";
 import { useTasks } from "@/lib/jobs";
@@ -405,10 +405,11 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const servers = [...new Set(looks.map((l) => l.server))];
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
   const asked = run?.asked.text ?? turn?.ask ?? "";
-  const covered = useCovered([asked, said], !busy);
+  const hid = busy ? run?.hid : (done?.hid ?? run?.hid);
+  const covered = useCovered([asked, said], hid, !busy);
   const [peeks, setPeeks] = React.useState(false);
   const answer = React.useRef<HTMLDivElement>(null);
-  useUnderlined(answer, !busy && !peeks && !!covered, said);
+  useUnderlined(answer, !busy && !peeks && !!covered, hid, said);
   const shows = (media.length > 0 || map) && (
     <>
       {map && <PlaceMap map={map} page={false} />}
@@ -446,7 +447,8 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
           </Fold>
         )}
         {above.current && shows}
-        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={(peeks && covered?.[1]) || said} streaming={busy} className="gs-answer app-said text-text" /></div>}
+        {said.trim() && <ShieldNote hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
+        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} instead={peeks ? covered?.[1] : null} streaming={busy} className="gs-answer app-said text-text" /></div>}
         {!above.current && shows}
         {!busy && (whole || !said.trim()) && !!done?.counts?.length && <Counts counts={done.counts} folderId={chat.folderId} onOpen={app.openFile} />}
         {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (
@@ -542,11 +544,6 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 }}
               >
                 <Copy size={19} strokeWidth={1.75} />
-              </button>
-            )}
-            {covered && (
-              <button type="button" className="app-ic" aria-label="What the AI sees" aria-pressed={peeks} onClick={() => setPeeks(!peeks)}>
-                <Eye size={20} strokeWidth={1.75} />
               </button>
             )}
             {last && (

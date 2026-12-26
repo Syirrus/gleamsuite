@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LooseWord, type MapView, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -31,6 +31,8 @@ export interface Turn extends Exchange {
   open?: boolean;
   /** Words in it that the anonymizer covered without asking. */
   loose?: LooseWord[];
+  /** Words that the AI service only got as labels while it wrote this: those that stand in it, or else one of them. */
+  hid?: LabelledWord[];
 }
 
 /** What goes along with a request that was put together from more than what somebody typed. */
@@ -117,7 +119,7 @@ export function planAsBefore(o: {
   maps: boolean;
   /** Whether it may look in saved sources again, which is one more tool. */
   saved?: boolean;
-  unlisted?: boolean;
+  onlyAdded?: boolean;
   outline: string;
   meta: Record<string, string> | undefined;
   request: string;
@@ -128,7 +130,7 @@ export function planAsBefore(o: {
   pictures: number;
 }) {
   const fixed =
-    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved, false, o.unlisted) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps, o.unlisted)) +
+    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps, o.onlyAdded)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4) +

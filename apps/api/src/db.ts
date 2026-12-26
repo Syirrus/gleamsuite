@@ -534,6 +534,14 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     alter table research add column addon text;
     alter table research add column addon_on text`,
   },
+  {
+    // Which hidden words stand in a file that was looked through: null for those looked at before this was kept.
+    // `lifted` is a word that went off the list with the anonymizer of its file: unlike one that the person took off by
+    // itself, it may be found again, and in a conversation that has it already it stays hidden.
+    id: "025_hidden_in",
+    sql: `alter table file_checks add column words jsonb;
+      alter table hidden_words add column lifted boolean not null default false`,
+  },
 ];
 
 export let db: Db;

@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { EyeOff, Pencil, X } from "lucide-react";
-import { Cover, HIDDEN_KINDS, HIDDEN_LABEL, MAX_HIDDEN_CHARS, MAX_PDF_MB, READABLE_PICTURE, cleanHidden, findInBlocks, guessKind, leftKey, withSpotted, type FileLook, type HiddenKind, type HiddenWord, type LookBlock, type PdfTrouble, type ScanProblem, type ScanProgress } from "@gleamsuite/core";
+import { Cover, HIDDEN_KINDS, KIND_NAME, MAX_HIDDEN_CHARS, MAX_PDF_MB, READABLE_PICTURE, cleanHidden, findInBlocks, guessKind, leftKey, withSpotted, type FileLook, type HiddenKind, type HiddenWord, type LookBlock, type PdfTrouble, type ScanProblem, type ScanProgress } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 import { coverNow, hideWords, lookAt, lookedAt, readsHere, showWord, useAnonymizer } from "@/lib/anonymizer";
 import { ApiError, errorMessage } from "@/lib/api";
@@ -39,7 +39,18 @@ interface Mark {
 /** One paragraph or cell: its text in pieces, of which some are hidden and some are asked about. */
 const Piece = React.memo(function Piece({ text, as: As = "p", cover, asks, now, fresh, id }: { text: string; as?: React.ElementType; cover: Cover | null; asks: Mark[]; now: string | null; fresh?: boolean; id: string }) {
   const marks: Mark[] = (cover?.hits(text) ?? []).map((h) => ({ at: h.at, end: h.end, hit: { word: h.word, label: h.label } }));
-  for (const a of asks) if (!marks.some((m) => m.at < a.end && a.at < m.end)) marks.push(a);
+  const hits = [...marks];
+  for (const a of asks) {
+    // Of a name that is hidden in part, the rest is asked about.
+    let at = a.at;
+    const ask = (end: number) => text.slice(at, end).trim() && marks.push({ ...a, at: at + /^\s*/.exec(text.slice(at, end))![0].length, end: at + text.slice(at, end).trimEnd().length });
+    for (const h of hits) {
+      if (h.at >= a.end || h.end <= at) continue;
+      ask(h.at);
+      at = h.end;
+    }
+    ask(a.end);
+  }
   marks.sort((a, b) => a.at - b.at);
   const out: React.ReactNode[] = [];
   let i = 0;
@@ -247,6 +258,32 @@ function Photo({ id, name }: { id: string; name: string }) {
   );
 }
 
+const LOOKS: Partial<Record<HiddenKind, string>> = {
+  person: "a name", company: "a company", host: "the address of a computer", address: "an address", phone: "a phone number", email: "an email address", date: "a date of birth", amount: "an amount", account: "an account number", detail: "something private",
+};
+const looksLike = (k: HiddenKind) => (k === "code" ? "This number could be looked up" : `Looks like ${LOOKS[k] ?? `a ${KIND_NAME[k].toLowerCase()}`}`);
+
+/** What it is that was hidden: the AI gets it as [Amount 1] or [Place 2]. In one line on a phone, with the chosen one in view. */
+function Kinds({ word, disabled, onPick }: { word: HiddenWord; disabled: boolean; onPick: (kind: HiddenKind) => void }) {
+  const line = React.useRef<HTMLDivElement>(null);
+  const first = React.useRef(true);
+  React.useLayoutEffect(() => {
+    const el = line.current!;
+    const on = el.querySelector<HTMLElement>("[aria-checked=true]");
+    if (on) el.scrollTo({ left: on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2, behavior: first.current || calm() ? "instant" : "smooth" });
+    first.current = false;
+  }, [word.id, word.kind]);
+  return (
+    <div ref={line} className="gs-look-kinds" role="radiogroup" aria-label={`What “${word.text}” is`}>
+      {HIDDEN_KINDS.map((k) => (
+        <button key={k} type="button" role="radio" aria-checked={word.kind === k} disabled={disabled && word.kind !== k} onClick={() => word.kind !== k && onPick(k)}>
+          {KIND_NAME[k]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const soFarName = (pages: number) => (pages === 1 ? "Go on with the page so far" : `Go on with the ${pages} pages so far`);
 
 /** While the pages of a scan or a photo are read. It goes on when this is closed. */
@@ -301,7 +338,7 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
     const all = new Map<string, Likely>();
     for (const f of found) {
       const key = leftKey(f.text);
-      if (!all.has(key) && !left.has(key) && !(cover?.hits(f.text).length)) all.set(key, { key, text: f.text, kind: f.kind, block: f.block });
+      if (!all.has(key) && !left.has(key) && (!cover?.hits(f.text).length || (f.kind === "person" && cover.halfHidden(f.text)))) all.set(key, { key, text: f.text, kind: f.kind, block: f.block });
     }
     return [...all.values()];
     // The cover is made of the words.
@@ -384,7 +421,6 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
     return () => watch.disconnect();
   }, [upTo]);
 
-  const kindName = (k: HiddenKind) => (k === "person" ? "Looks like a name" : k === "company" ? "Looks like a company" : k === "address" ? "Looks like an address" : k === "code" ? "This number could be looked up" : k === "phone" ? "Looks like a phone number" : k === "email" ? "Looks like an email address" : k === "host" ? "Looks like the address of a computer" : `Looks like ${/^[aeiou]/i.test(k) ? "an" : "a"} ${HIDDEN_LABEL[k].toLowerCase()}`);
   return (
     <>
       <div ref={body} className="gs-look-body" tabIndex={0} aria-label="The text of the file">
@@ -438,15 +474,8 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
             <>
               <span>
                 <b>{word.text}</b>
-                <small>{places ? `Hidden in ${many(places, "place")} here` : "Hidden everywhere"}</small>
+                <small>{places ? `Hidden in ${many(places, "place")} here` : "Hidden everywhere"}. What is it?</small>
               </span>
-              <select value={word.kind} aria-label="What it is" disabled={busy} onChange={(e) => void hide([{ text: word.text, kind: e.target.value as HiddenKind }], true)}>
-                {HIDDEN_KINDS.map((k) => (
-                  <option key={k} value={k}>
-                    {HIDDEN_LABEL[k]}
-                  </option>
-                ))}
-              </select>
               <button
                 type="button" className="gs-look-pill" disabled={busy}
                 onClick={() =>
@@ -465,7 +494,7 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
               <span>
                 <b>{now.text}</b>
                 <small>
-                  {kindName(now.kind)}
+                  {looksLike(now.kind)}
                   {likely.length > 1 && `, ${(likely.length - 1).toLocaleString()} more after it`}
                 </small>
               </span>
@@ -480,7 +509,7 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
             <>
               <span>
                 <b>Anything else?</b>
-                <small>Tap or highlight it. Only you know what gives someone away, such as a rare job.</small>
+                <small>Tap or highlight it, then say what it is. Only you know what gives someone away.</small>
               </span>
               <button type="button" className="gs-look-round" aria-label="Type something to hide" title="Type something to hide" onClick={() => setTyping("")}>
                 <Pencil size={19} strokeWidth={1.75} />
@@ -488,6 +517,7 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
             </>
           )}
         </div>
+        {word && typing === null && <Kinds word={word} disabled={busy} onPick={(kind) => void hide([{ text: word.text, kind }], true)} />}
         <div className="gs-look-end">
           <div className="gs-look-seg" role="group" aria-label="What is shown" data-second={ai || undefined}>
             <button type="button" aria-pressed={!ai} onClick={() => setAi(false)}>

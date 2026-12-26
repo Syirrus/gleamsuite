@@ -1,5 +1,5 @@
 import {
-  HELD_BACK, LIST_ITEMS_TOOL, SAVE_COUNTS_TOOL, chartsIn, countState, type AddonCount, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
+  HELD_BACK, NOTHING_ADDED, SAVE_COUNTS_TOOL, chartsIn, countState, type AddonCount, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -126,7 +126,7 @@ export class DrivePlan {
   constructor(
     items: TreeItem[],
     private rootId: string | null,
-    private byNumber: TreeItem[],
+    private byNumber: readonly (TreeItem | undefined)[],
     private rootName = "",
   ) {
     for (const i of items) this.nodes.set(i.id, { id: i.id, name: i.name, kind: i.kind, parent: i.parentId === rootId || !items.some((x) => x.id === i.parentId) ? ROOT : i.parentId! });
@@ -160,10 +160,9 @@ export class DrivePlan {
     if (same.id.startsWith("new:")) {
       fail(`This plan already makes ${word} "${name}". Put everything for it in that one step, or give this one a different name.`);
     }
-    const n = this.byNumber.findIndex((i) => i.id === same.id) + 1;
-    const where = n ? `item ${n}` : `"${this.pathOf(same.id)}"`;
+    const n = this.byNumber.findIndex((i) => i?.id === same.id) + 1;
     fail(
-      `A ${word} named "${name}" is already there (${where}). To change or add to it, use continue_in_file with ${n ? `item ${n}` : "that file"} and say what its assistant should do; to make another ${word}, give it a different name.`,
+      `A ${word} named "${name}" is already there${n ? ` (item ${n})` : ""}. ${n ? `To change or add to it, use continue_in_file with item ${n} and say what its assistant should do` : "It is not in your list, so only when the user adds it can you change it"}; to make another ${word}, give it a different name.`,
     );
   }
 
@@ -429,14 +428,15 @@ export class DrivePlan {
     }
   }
 
-  /** The tree as it would be, one line per item. */
-  lines(): { text: string; note?: string; trashed?: boolean }[] {
+  /** The tree as it would be, one line per item. `shows`: only of these, and of what is new. */
+  lines(shows: (id: string) => boolean = () => true): { text: string; note?: string; trashed?: boolean }[] {
     const out: { text: string; note?: string; trashed?: boolean }[] = [];
     const walk = (parent: string, depth: number) => {
       const kids = [...this.nodes.values()].filter((n) => n.parent === parent).sort((x, y) => Number(y.kind === "folder") - Number(x.kind === "folder") || x.name.localeCompare(y.name));
       for (const n of kids) {
-        out.push({ text: `${"  ".repeat(depth)}${n.name}${n.kind === "folder" ? "/" : ""}`, note: n.trashed ? "to the trash" : n.note, trashed: n.trashed });
-        if (n.kind === "folder" && !n.trashed) walk(n.id, depth + 1);
+        const there = n.id.startsWith("new:") || shows(n.id);
+        if (there) out.push({ text: `${"  ".repeat(depth)}${n.name}${n.kind === "folder" ? "/" : ""}`, note: n.trashed ? "to the trash" : n.note, trashed: n.trashed });
+        if (n.kind === "folder" && !n.trashed) walk(n.id, depth + (there ? 1 : 0));
       }
     };
     walk(ROOT, 0);
@@ -609,7 +609,7 @@ export interface DriveToolOptions {
   search: (text: string) => Promise<string[]>;
   /** Asks the model what a picture shows, or with `transcribe` to write out its text. */
   look: (fileId: string, question?: string, transcribe?: boolean) => Promise<{ text: string; open?: boolean }>;
-  setWallpaper: (args: Record<string, unknown>, numbered: TreeItem[]) => Promise<string>;
+  setWallpaper: (args: Record<string, unknown>, numbered: readonly (TreeItem | undefined)[]) => Promise<string>;
 }
 
 /** The tools that look into several items at once: how many one call may name, and what is said when it names more. */
@@ -618,6 +618,29 @@ const MOST_LOOKED: Record<string, { count: number; words: string }> = {
   read_details: { count: 20, words: "Ask for the details of at most 20 items in one call; call it again for the next ones." },
   look_at_images: { count: 20, words: "Look at most 20 pictures in one call; call it again for the next ones." },
 };
+
+const MADE = /^(?:Create|Save the answer as) (?:document|spreadsheet|presentation) /;
+/**
+ * The files in Drive that the assistant made in this conversation, by what it said it would do: `lines` are the
+ * changes the person applied. It gave them their names itself, so it may go on in them.
+ */
+export function madeHere(lines: readonly string[], items: readonly TreeItem[]): string[] {
+  const made = lines.flatMap((l) => (MADE.test(l) ? [l.replace(MADE, "").toLowerCase()] : []));
+  if (!made.length) return [];
+  const byId = new Map(items.map((i) => [i.id, i]));
+  return items
+    .filter((i) => {
+      if (!["doc", "sheet", "slides"].includes(i.kind)) return false;
+      const start = `"${i.name.toLowerCase()}"`;
+      const near = made.filter((l) => l.startsWith(start));
+      if (!near.length) return false;
+      const folders: string[] = [];
+      for (let up = i.parentId ? byId.get(i.parentId) : undefined; up; up = up.parentId ? byId.get(up.parentId) : undefined) folders.unshift(up.name.toLowerCase());
+      const where = start + (folders.length ? ` in ${folders.join("/")}/` : "");
+      return near.some((l) => l === where || l.startsWith(`${where} (`) || l.startsWith(`${where}, `));
+    })
+    .map((i) => i.id);
+}
 
 /**
  * The Drive assistant: it sees the names and kinds of the items in one folder tree and proposes folders, moves,
@@ -628,17 +651,35 @@ const MOST_LOOKED: Record<string, { count: number; words: string }> = {
 export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "preview"> & { plan: (calls: AIToolCall[]) => DrivePlan; preview: (calls: AIToolCall[]) => { text: string } } {
   const base = new DrivePlan(opts.items, opts.rootId, []);
   const numbered = [...opts.items].sort((a, b) => base.pathOf(a.id).localeCompare(base.pathOf(b.id)));
-  const replay = (calls: AIToolCall[]) => {
-    const sim = new DrivePlan(opts.items, opts.rootId, numbered, opts.rootName);
+  const replay = (calls: AIToolCall[], by: readonly (TreeItem | undefined)[] = numbered) => {
+    const sim = new DrivePlan(opts.items, opts.rootId, by, opts.rootName);
     for (const call of calls) sim.run(call);
     return sim;
   };
   // What pictures show is kept for this conversation, so a follow-up question does not look at them again.
   const seen = new Map<string, string>();
-  const listing = [
-    `Folder: "${opts.rootName}". ${numbered.length} ${numbered.length === 1 ? "item" : "items"}${opts.truncated ? " (the folder holds more; only these are listed and can be changed)" : ""}.`,
-    ...numbered.map((i, n) => `#${n + 1} ${KIND[i.kind] ?? i.kind}: ${base.pathOf(i.id)}${i.kind === "folder" ? "/" : ""}${i.starred ? " (starred)" : ""}`),
-  ].join("\n");
+  const byId = new Map(opts.items.map((i) => [i.id, i]));
+  /** The items the model may know of, when that is not all of them. They keep the numbers they have among all. */
+  let shown: Set<string> | null = null;
+  /** The items by their number, with a gap for each that the model may not know of. */
+  let known: readonly (TreeItem | undefined)[] = numbered;
+  /** Where an item is, as far as the model may know. */
+  const pathOf = (id: string): string => {
+    if (!shown) return base.pathOf(id);
+    const parts: string[] = [];
+    for (let i = byId.get(id); i && shown.has(i.id); i = i.parentId ? byId.get(i.parentId) : undefined) parts.unshift(i.name);
+    return parts.join("/");
+  };
+  const line = (i: TreeItem, n: number) => `#${n + 1} ${KIND[i.kind] ?? i.kind}: ${pathOf(i.id)}${i.kind === "folder" ? "/" : ""}${i.starred ? " (starred)" : ""}`;
+  const linesOf = (of: (id: string) => boolean) => known.flatMap((i, n) => (i && of(i.id) ? [line(i, n)] : []));
+  const list = () => {
+    const lines = linesOf(() => true);
+    const count = `${lines.length} ${lines.length === 1 ? "item" : "items"}`;
+    if (shown) return lines.length ? [`${count} that the user added.`, ...lines].join("\n") : NOTHING_ADDED;
+    return [`Folder: "${opts.rootName}". ${count}${opts.truncated ? " (the folder holds more; only these are listed and can be changed)" : ""}.`, ...lines].join("\n");
+  };
+  let listing = list();
+  const range = () => (shown ? "of your list" : `from 1 to ${numbered.length}`);
 
   /** What was read in this conversation, for the check of what a web search would tell. */
   const opened = new Set<string>();
@@ -654,23 +695,35 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
   const picks = (call: AIToolCall): number[] => {
     if (HISTORY_TOOLS.includes(call.name)) {
       const i = Number(call.arguments.item);
-      return Number.isInteger(i) && numbered[i - 1] ? [i] : fail(`item must be a number from 1 to ${numbered.length}.`);
+      return Number.isInteger(i) && known[i - 1] ? [i] : fail(`item must be a number ${range()}.`);
     }
     const most = MOST_LOOKED[call.name];
     if (!most) return [];
     const raw = Array.isArray(call.arguments.items) ? call.arguments.items : [call.arguments.items];
     const picked = [...new Set(raw.map(Number))];
-    if (!picked.length || picked.some((i) => !Number.isInteger(i) || !numbered[i - 1])) return fail(`items must be numbers from 1 to ${numbered.length}.`);
+    if (!picked.length || picked.some((i) => !Number.isInteger(i) || !known[i - 1])) return fail(`items must be numbers ${range()}.`);
     return picked.length > most.count ? fail(most.words) : picked;
   };
-  const inListing = (v: unknown) => {
-    const n = Number(/^\s*#?\s*(\d+)\s*$/.exec(String(v ?? ""))?.[1]);
-    return n >= 1 && n <= numbered.length;
-  };
   return {
-    usesNumbers: ({ arguments: a }) =>
-      [a.item, a.picture, ...[a.items].flat(), ...(Array.isArray(a.renames) ? a.renames.map((r: { item?: unknown } | null) => r?.item) : [])].some(inListing) ||
-      [a.to, a.folder].some((v) => typeof v === "number" || /^\s*#/.test(String(v ?? ""))),
+    only: (ids, turns) => {
+      const before = shown;
+      if (!ids) {
+        shown = null;
+        known = numbered;
+        listing = list();
+        return [];
+      }
+      const whole = new Set(ids);
+      const within = (i: TreeItem) => {
+        for (let up: TreeItem | undefined = i; up; up = up.parentId ? byId.get(up.parentId) : undefined) if (whole.has(up.id)) return true;
+        return false;
+      };
+      const made = madeHere(turns.flatMap((t) => (t.outcome === "applied" ? t.proposed : [])), opts.items);
+      const now = (shown = new Set([...opts.items.filter(within).map((i) => i.id), ...made]));
+      known = numbered.map((i) => (now.has(i.id) ? i : undefined));
+      listing = list();
+      return before ? linesOf((id) => !before.has(id)) : [];
+    },
     looksInto: (call) => {
       let picked: number[] = [];
       try {
@@ -678,14 +731,14 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
       } catch {
         /* the tool itself says what is wrong with them */
       }
-      const files = picked.map((i) => numbered[i - 1]!).filter((f) => f.kind !== "folder" && (call.name !== "look_at_images" || isPicture(f)));
+      const files = picked.map((i) => known[i - 1]!).filter((f) => f.kind !== "folder" && (call.name !== "look_at_images" || isPicture(f)));
       return {
         files: files.map((f) => {
-          const where = base.pathOf(f.id).split("/").slice(0, -1).join("/");
+          const where = pathOf(f.id).split("/").slice(0, -1).join("/");
           return { id: f.id, name: f.name, kind: f.kind, ...(where ? { where } : {}) };
         }),
         without: (ids) => {
-          const items = picked.filter((i) => !ids.has(numbered[i - 1]!.id));
+          const items = picked.filter((i) => !ids.has(known[i - 1]!.id));
           return items.length && !HISTORY_TOOLS.includes(call.name) ? { ...call, arguments: { ...call.arguments, items } } : null;
         },
       };
@@ -696,12 +749,11 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
     held: () => [...held.values()],
     getInput: () => ({ context: listing }),
     read: async (call, request = "", untilRead) => {
-      if (call.name === LIST_ITEMS_TOOL) return listing;
-      if (call.name === "set_wallpaper") return opts.setWallpaper(call.arguments, numbered);
+      if (call.name === "set_wallpaper") return opts.setWallpaper(call.arguments, known);
       if (call.name === "open_item") {
         const i = Number(call.arguments.item);
-        const item = Number.isInteger(i) ? numbered[i - 1] : undefined;
-        if (!item) return fail(`item must be a number from 1 to ${numbered.length}.`);
+        const item = Number.isInteger(i) ? known[i - 1] : undefined;
+        if (!item) return fail(`item must be a number ${range()}.`);
         await opts.onOpen(item);
         return `Opened "${item.name}" on the user's screen.`;
       }
@@ -709,16 +761,16 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
         const text = String(call.arguments.text ?? "").trim();
         if (!text) return fail("text is empty.");
         const hits = new Set(await opts.search(text));
-        const found = numbered.map((item, n) => ({ item, n: n + 1 })).filter((x) => hits.has(x.item.id));
+        const found = known.flatMap((item, n) => (item && hits.has(item.id) ? [{ item, n: n + 1 }] : []));
         // Uploads are found by name only, and the model must not take that for an answer about what is in them.
-        const unseen = numbered.flatMap((item, n) => (/\.pdf$/i.test(item.name) && !hits.has(item.id) ? [`#${n + 1}`] : []));
+        const unseen = known.flatMap((item, n) => (item && /\.pdf$/i.test(item.name) && !hits.has(item.id) ? [`#${n + 1}`] : []));
         const note = unseen.length ? `\nPDFs are found by their names only. Read them with read_items and about to know whether they mention it: ${unseen.slice(0, 40).join(", ")}${unseen.length > 40 ? " and more" : ""}.` : "";
         if (!found.length) return `None of the listed items has "${text}" in its name${unseen.length ? ", and no document, spreadsheet or presentation has it in its contents" : " or contents"}.${note}`;
-        return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${base.pathOf(x.item.id)}`).join("\n")}${note}`;
+        return `Items with "${text}" in their name or contents:\n${found.map((x) => `#${x.n} ${pathOf(x.item.id)}`).join("\n")}${note}`;
       }
       if (call.name === "read_items") {
         const picked = picks(call);
-        const files = picked.map((i) => numbered[i - 1]!);
+        const files = picked.map((i) => known[i - 1]!);
         for (const f of files) if (f.kind !== "folder") opened.add(f.id);
         // The parts of a long PDF are picked by what the model looks for, or else by what the user asked.
         const about = (String(call.arguments.about ?? "").trim() || request.trim()).slice(0, 500);
@@ -729,7 +781,7 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
         return files
           .map((f, n) => {
             const t = texts.get(f.id);
-            const head = `#${picked[n]} ${base.pathOf(f.id)}`;
+            const head = `#${picked[n]} ${pathOf(f.id)}`;
             if (f.kind === "folder") return `${head}: a folder; read the files inside it instead.`;
             if (t?.held) {
               held.set(f.id, { id: f.id, name: f.name, state: t.held });
@@ -749,7 +801,7 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
       }
       if (call.name === "read_details") {
         const picked = picks(call);
-        const files = picked.map((i) => numbered[i - 1]!);
+        const files = picked.map((i) => known[i - 1]!);
         for (const f of files) if (f.kind !== "folder") opened.add(f.id);
         const { files: found } = noted(await opts.api<{ files: { id: string; text: string }[] }>("/ai/details", { body: { ids: files.map((f) => f.id) } }));
         const texts = new Map(found.map((t) => [t.id, t.text]));
@@ -757,7 +809,7 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
           .map((f, n) => {
             // What a file records cannot close its own block and pose as something else.
             const safe = (texts.get(f.id) ?? "").replace(/<\/?file_details\b/gi, "<\u200bfile_details");
-            return `#${picked[n]} ${base.pathOf(f.id)}:\n<file_details>\n${safe}\n</file_details>`;
+            return `#${picked[n]} ${pathOf(f.id)}:\n<file_details>\n${safe}\n</file_details>`;
           })
           .join("\n\n")}`;
       }
@@ -772,8 +824,8 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
           while (next < picked.length) {
             const n = next++;
             const i = picked[n]!;
-            const item = numbered[i - 1]!;
-            const head = `#${i} ${base.pathOf(item.id)}`;
+            const item = known[i - 1]!;
+            const head = `#${i} ${pathOf(item.id)}`;
             if (!isPicture(item)) {
               lines[n] = `${head}: not a picture.`;
               continue;
@@ -794,23 +846,23 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
       }
       if (HISTORY_TOOLS.includes(call.name)) {
         const [i] = picks(call);
-        const item = numbered[i! - 1]!;
+        const item = known[i! - 1]!;
         if (item.kind === "folder") return fail(`#${i} is a folder; folders have no comments or versions.`);
-        return `#${i} ${base.pathOf(item.id)}: ${noted(await readHistory(opts.api, item.id, call)).text}`;
+        return `#${i} ${pathOf(item.id)}: ${noted(await readHistory(opts.api, item.id, call)).text}`;
       }
       return fail("There is nothing to read here.");
     },
     // Each step is checked on its own here; the whole plan is checked together before anything is changed.
-    validate: (calls) => void replay(calls),
+    validate: (calls) => void replay(calls, known),
     describe: (call) => {
-      const sim = new DrivePlan(opts.items, opts.rootId, numbered, opts.rootName);
+      const sim = new DrivePlan(opts.items, opts.rootId, known, opts.rootName);
       sim.alone = true;
       return sim.run(call);
     },
-    plan: replay,
+    plan: (calls) => replay(calls),
     preview: (calls) => ({
-      text: replay(calls)
-        .lines()
+      text: replay(calls, known)
+        .lines((id) => !shown || shown.has(id))
         .map((l) => `${l.text}${l.note ? `   (${l.note})` : ""}`)
         .join("\n"),
     }),
@@ -828,7 +880,7 @@ export interface WallpaperEnv {
 }
 
 /** The assistant's set_wallpaper: a picture from the listing or a built-in wallpaper, with its softness. */
-export async function setWallpaperFrom(env: WallpaperEnv, a: Record<string, unknown>, numbered: TreeItem[]): Promise<string> {
+export async function setWallpaperFrom(env: WallpaperEnv, a: Record<string, unknown>, numbered: readonly (TreeItem | undefined)[]): Promise<string> {
   const { user } = await env.api<{ user: User }>("/auth/me");
   let wall = cleanWallpaper(user.wallpaper);
   const said: string[] = [];

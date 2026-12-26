@@ -24,6 +24,16 @@ Not everyone can run a model of their own. With an AI service on the internet, t
 6. **Yours alone.** The list belongs to your account. Other people who can open the file do not see it, and it is never written into the file.
 7. **Deleted with the file.** That you looked at a file is forgotten with the file. The words on your list stay until you take them off, because other files may hold them too.
 
+## Names of files, and files you did not attach
+
+These two rules hold for every AI service outside the network, whether the anonymizer is on or not.
+
+- **No list by itself.** Drive's assistant, chats and Re:Search get no names. The model has a tool for the list (`list_items`), and item numbers it made up before it saw the list are refused. The server refuses a request that brings the list along from a page of an older version.
+- **A question before a file is opened.** The loop (`askToOpen` in `packages/core/src/agent/loop.ts`) asks once per step, for all files the step wants to look into: their text, details, comments, versions or pictures. Attached files, those in an attached folder and those allowed before in the conversation are not asked about. Neither is a file the anonymizer holds back, because nothing of it goes. A no lasts for the request, a yes for the conversation.
+- **What was kept.** The text of files that were read is kept with a conversation, and passages of it go along with later questions. `research_sources.given` says whether the person attached the file or allowed it. Without that, its text does not go outside.
+
+Two things still go without a question: the names of files that contain a word the model searches for, and the earlier answers of the conversation. Changes to files, and work handed to a file's own assistant, always wait for the person's approval.
+
 ## What it cannot do
 
 It hides the words you hid and the patterns it knows. It does not understand who can be recognised from the rest of the text: "the only dentist in the village" says it without a name. That is why you look at each file, and why the screen asks for what only you can know. For the most sensitive files, use a model on your own network.

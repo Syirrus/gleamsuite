@@ -10,7 +10,7 @@ import { readAll, storage } from "../storage";
 import { HttpError, contentDisposition, id, notFound, rateLimiter } from "../util";
 import { fetchImage } from "../webpage";
 import { signedMedia } from "../websearch";
-import { filesMayGo, resolveConfig } from "../aiConfig";
+import { filesMayGo, isLocalEndpoint, resolveConfig } from "../aiConfig";
 import { Shield, withName } from "../shield";
 import { lookOf, looseWord, referenceTexts } from "./ai";
 
@@ -185,8 +185,9 @@ export async function researchRoutes(app: FastifyInstance) {
     const ctx = await getCtx(req);
     const params = z.object({ id: z.string().max(64), key: z.string().min(6).max(64) }).parse(req.params);
     const row = await ownResearch(user.id, params.id);
+    // `given` are the files, or folders of them, that the person attached or let the AI open.
     // `at` is for searches that a browser kept from before, which keep their day.
-    const body = z.object({ turn: savedTurn, files: z.array(z.string().max(64)).max(24).optional(), at: z.string().datetime().optional() }).parse(req.body);
+    const body = z.object({ turn: savedTurn, files: z.array(z.string().max(64)).max(24).optional(), given: z.array(z.string().max(64)).max(2_000).optional(), at: z.string().datetime().optional() }).parse(req.body);
     const at = body.at && Date.parse(body.at) < Date.now() ? new Date(body.at) : new Date();
     const before = await db.query<{ n: number }>(
       `update research_turns set turn = turn || $3::jsonb where research_id = $1 and key = $2 returning n`,
@@ -201,8 +202,9 @@ export async function researchRoutes(app: FastifyInstance) {
     // reads it itself: what is kept here never comes from the browser.
     if (body.files?.length) {
       const texts = await referenceTexts(ctx, body.files);
+      const given = new Set(body.given ?? []);
       const ids: string[] = [];
-      for (const t of texts) ids.push((await saveSource(user.id, row.id, { kind: "file", title: t.name, fileId: t.id, text: t.text })).id);
+      for (const t of texts) ids.push((await saveSource(user.id, row.id, { kind: "file", title: t.name, fileId: t.id, text: t.text, given: given.has(t.id) || given.has(t.attached) })).id);
       if (ids.length) turn.from = [...new Set([...(turn.from ?? []), ...ids])];
     }
     // Postgres refuses the null character in text.
@@ -253,7 +255,7 @@ export async function researchRoutes(app: FastifyInstance) {
         const file = s.blob_key ? await readAll(s.blob_key).catch(() => null) : null;
         const saved = await saveSource(user.id, to, {
           kind: s.kind, title: s.title, text: s.text,
-          ...(s.url ? { url: s.url } : {}), ...(s.file_id ? { fileId: s.file_id } : {}), ...(s.date ? { date: s.date } : {}), ...(s.pages ? { pages: s.pages } : {}),
+          ...(s.url ? { url: s.url } : {}), ...(s.file_id ? { fileId: s.file_id } : {}), ...(s.date ? { date: s.date } : {}), ...(s.pages ? { pages: s.pages } : {}), given: s.given,
           ...(file ? { file: { body: file, mime: s.mime ?? "application/octet-stream" } } : {}),
         });
         // It was read when it was read, not when it was copied.
@@ -369,6 +371,8 @@ export async function researchRoutes(app: FastifyInstance) {
         source: z.string().max(500).optional(),
         /** Files that go along with the request in full already. */
         skip: z.array(z.string().max(64)).max(200).optional(),
+        /** Files that the person attached or let the AI open by now. */
+        given: z.array(z.string().max(64)).max(2_000).optional(),
       })
       .parse(req.body);
     const own = body.own ? await ownResearch(user.id, body.own) : null;
@@ -386,7 +390,11 @@ export async function researchRoutes(app: FastifyInstance) {
     );
     const mayGo = await filesMayGo(user);
     // With the anonymizer on, of a file goes only what its person looked through, also when it was read before that.
-    const shield = mayGo ? await Shield.of(user, (await resolveConfig(user)).config) : null;
+    const { config } = await resolveConfig(user);
+    const shield = mayGo ? await Shield.of(user, config) : null;
+    // What a model on this network read by itself goes to one outside only once the person said so.
+    const outside = !!config && !isLocalEndpoint(config);
+    const given = (r: SourceRow) => !outside || r.given || (!!r.file_id && !!body.given?.includes(r.file_id));
     const ctx = await getCtx(req);
     const looks = new Map<string, Promise<LookBlock[] | null>>();
     const looked = (fileId: string) => {
@@ -412,7 +420,7 @@ export async function researchRoutes(app: FastifyInstance) {
     let sources: SavedText[] = [];
     for (const r of rows) {
       const place = r.url ?? r.file_id ?? r.id;
-      if (seen.has(place) || (r.kind === "file" && ((r.file_id && body.skip?.includes(r.file_id)) || !(await fileMayGo(r))))) continue;
+      if (seen.has(place) || (r.kind === "file" && ((r.file_id && body.skip?.includes(r.file_id)) || !given(r) || !(await fileMayGo(r))))) continue;
       seen.add(place);
       sources.push({ id: r.id, kind: r.kind, title: r.title, text: r.text, ...(r.url ? { url: r.url } : {}), ...(r.file_id ? { fileId: r.file_id } : {}), ...(r.date ? { date: r.date } : {}), readAt: new Date(r.read_at).toISOString(), ...(r.research_id === own?.id ? {} : { brought: true }) });
     }

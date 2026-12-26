@@ -22,6 +22,13 @@ export interface AgentTools {
    * the scanned pages of files read and waits for it. May throw with a message for the model.
    */
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
+  /** For Drive: whether a call goes by numbers of the listing, which a model that has not seen it can only guess. */
+  usesNumbers?: (call: AIToolCall) => boolean;
+  /**
+   * For Drive: the files that a call would tell the model something of from inside, and the call without some of them,
+   * or null when nothing is left of it.
+   */
+  looksInto?: (call: AIToolCall) => { files: AskedFile[]; without: (ids: ReadonlySet<string>) => AIToolCall | null };
   /** Files whose text the tools have read, by id. */
   opened?: () => string[];
   /** Something was read while the anonymizer was off, so it was never checked for private words. */
@@ -130,6 +137,14 @@ export interface HeldQuery {
   pieces: string[];
 }
 
+/** A file that the assistant wants to look into, though the person did not attach it. `where`: the folder it is in. */
+export interface AskedFile {
+  id: string;
+  name: string;
+  kind: string;
+  where?: string;
+}
+
 /** Everything a run shows while it works. */
 export interface RunView {
   output: string;
@@ -216,6 +231,8 @@ export interface RunInput {
   images: boolean;
   /** Attached files whose details the person allowed in searches; what they allow in this run is added. */
   allowed: Set<string>;
+  /** Files that an AI service outside their network may look into, though they are not attached; what they allow in this run is added. */
+  opens: Set<string>;
   /** The request was handed over rather than typed. */
   handed: "apply" | "review" | null;
   /** What came along with its words. */
@@ -296,6 +313,9 @@ export interface JobSnapshot {
   open?: boolean;
   loose?: LooseWord[];
   carried?: Carried;
+  /** The names in Drive did not go along with it, and the files that the person did not let it open. */
+  unlisted?: boolean;
+  closed?: string[];
 }
 
 /** What was changed lately in the file or in Drive, as the app wrote it down. */
@@ -355,11 +375,14 @@ export interface AgentHost {
   brought: RunBrought;
   /** The person's own language, time zone and whether they think in miles. */
   person: { language: string; zone: string; miles: boolean };
-  tellChanges: (o: { ask: string; contextTokens?: number; page?: boolean }) => Promise<Told | null>;
+  /** `strict`: only when it is about the person's own files for sure. */
+  tellChanges: (o: { ask: string; contextTokens?: number; page?: boolean; strict?: boolean }) => Promise<Told | null>;
   /** A picture from Drive, made ready to send. */
   picture: (fileId: string, side: number, most: number) => Promise<string>;
   /** Asks before a search that would carry details out of an attached file. */
   mayISearch: (held: HeldQuery, signal: AbortSignal) => Promise<HeldChoice>;
+  /** Asks before an AI service outside their network looks into files that they did not attach. Null when nobody answers. */
+  mayIOpen: (files: AskedFile[], signal: AbortSignal) => Promise<boolean | null>;
   /** Where the person is, for a map; null when they rather not say. */
   start: (ask: MapAsk, signal: AbortSignal) => Promise<NonNullable<MapView["from"]> | null>;
   /** Waits for room before the first step. Rejects (as an abort) when the run was stopped. */
@@ -379,6 +402,8 @@ export interface StepBody {
   depth?: SearchDepth;
   saved?: boolean;
   earlier?: boolean;
+  /** The names in Drive are not in the context; there is a tool to ask for them. */
+  unlisted?: boolean;
   /** The model the request began with, null for everybody's. */
   model?: string | null;
   messages: AIAgentMessage[];

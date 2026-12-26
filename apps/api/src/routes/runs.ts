@@ -58,6 +58,7 @@ const request = z.object({
   depth: z.enum(["quick", "standard", "deep"]),
   verdicts: z.array(z.tuple([z.string().max(4_000), verdict])).max(2_000),
   allowed: z.array(someId).max(1_000),
+  opens: z.array(someId).max(1_000).optional(),
   handed: z.enum(["apply", "review"]).nullable(),
   carried: z.object({ open: z.boolean().optional(), loose: z.array(looseWord).max(400).optional(), uses: z.array(someId).max(20).optional() }).optional(),
   autoApply: z.boolean(),
@@ -82,6 +83,7 @@ const word = z.discriminatedUnion("say", [
   z.object({ say: z.literal("message"), id: someId, text: text.trim().min(1), now: z.boolean(), refs: z.array(someId).max(MAX_ATTACHED).optional() }),
   z.object({ say: z.literal("unqueue"), id: someId }),
   z.object({ say: z.literal("enough") }),
+  z.object({ say: z.literal("open"), files: z.array(someId).min(1).max(1_000), yes: z.boolean() }),
   z.object({ say: z.literal("search"), choice: z.enum(["with", "without", "skip"]) }),
   z.object({ say: z.literal("where"), point: z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(), town: z.string().trim().min(1).max(120).optional() }),
 ]);

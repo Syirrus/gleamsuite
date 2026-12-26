@@ -2,7 +2,7 @@ import { ADD_DRAWING_TOOL, type AIHeldReason, type AIJobStatus, type FileKind, t
 import type { TableRange } from "../slide-table";
 import type { DriveTree, Handoff } from "./drive";
 import type { Verdict } from "./evidence";
-import type { Brought, HeldChoice, HeldQuery, RunView } from "./host";
+import type { AskedFile, Brought, HeldChoice, HeldQuery, RunView } from "./host";
 import type { Patch } from "./patch";
 import type { QueuedMessage } from "./queue";
 import type { Carried, Turn } from "./turns";
@@ -70,6 +70,8 @@ export interface RunRequest {
   depth: SearchDepth;
   verdicts: [string, Verdict][];
   allowed: string[];
+  /** Files that an AI service outside their network may look into, though they are not attached. */
+  opens?: string[];
   handed: "apply" | "review" | null;
   /** What came along with the words of a request that was handed over. */
   carried?: Carried;
@@ -122,6 +124,8 @@ export interface RunState extends RunView {
   refs: string[];
   /** Attached files whose details the person allowed in searches. */
   allowed: string[];
+  /** Files that they let an AI service outside their network look into. */
+  opens: string[];
   page: boolean;
   quick: boolean;
   chat?: boolean;
@@ -131,6 +135,8 @@ export interface RunState extends RunView {
   brought: Brought[];
   /** It waits for the person: may it search with these details, or where are they. */
   held: HeldQuery | null;
+  /** The same for files that it wants to look into. */
+  opening: AskedFile[] | null;
   where: { what: string; exact: boolean; problem?: string } | null;
   effects: RunEffect[];
   /** What was done with the proposed changes. */
@@ -149,8 +155,17 @@ export type RunWord =
   /** Go on with what was read of the scans so far. */
   | { say: "enough" }
   | { say: "search"; choice: HeldChoice }
+  /** Whether it may look into the files it asked about; an answer to another question than the one it waits for does not count. */
+  | { say: "open"; files: string[]; yes: boolean }
   /** Where the person is: a point from their browser, a town, or neither. */
   | { say: "where"; point?: { lat: number; lon: number }; town?: string };
+
+/** The question before an AI service outside the person's network looks into files that they did not attach, and what a yes means. */
+export const openQuestion = (files: AskedFile[]): string => (files.length === 1 ? `May the AI open “${files[0]!.name}”?` : `May the AI open these ${files.length} files?`);
+export const openMeans = (files: AskedFile[]): string =>
+  files.length === 1
+    ? "You did not attach it, and the AI in use is outside your network. If you allow it, what is in the file can go there, for this conversation."
+    : "You did not attach them, and the AI in use is outside your network. If you allow it, what is in these files can go there, for this conversation.";
 
 /** What a run is doing at this moment, in a few words. */
 export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "live" | "output">, asks: boolean): string {

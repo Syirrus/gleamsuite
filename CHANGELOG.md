@@ -8,6 +8,10 @@ What changed in each version, newest first. The version an install runs is shown
   - The same model suggests what to hide: names, companies, addresses and reference numbers. You decide on each. Phone numbers, email addresses and account numbers are found as before.
   - The screen shows how far the reading is. You can close it and it goes on, or go on with the pages that are read so far.
   - It needs a model that can see pictures, on your own computer or network. It can be one of "More models to choose from" in Settings › AI, and need not be the one you chat with. Without one, scans and photos stay on your server, and the screen says so.
+- **An AI service outside your network no longer gets the names of your files with every question.** It has to ask for the list, and does so when your question is about your files. A general question goes out as that question alone.
+- **It asks before it opens a file you did not attach.** You see which file it wants, and choose "Allow" or "Don't allow". A yes counts for that conversation. If you are away, you can get a notification.
+  - What a model on your own network read by itself is held back when you go on with a model outside, until you allow it. The answers so far do go along, as they are part of the conversation.
+  - With a model on your own network, everything stays as it was.
 - **In the phone app, the options look and work like "add files":** a sheet with a handle that you pull down to close, or tap beside. The check mark in the corner is gone.
 - On the web, the options have their name and a small × at the top, in line with the switches, in place of the check mark.
 - In the phone app, a swipe to the side on a sheet no longer opens the menu behind it, and a list inside a sheet can be scrolled back up without pulling the sheet down.

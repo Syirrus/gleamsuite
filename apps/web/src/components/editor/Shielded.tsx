@@ -22,8 +22,8 @@ export function FileShield({ id, looked, picture, size = 17 }: { id: string; loo
   );
 }
 
-/** For a notice about files that were left out: opens them, and then asks the same again. */
-export function LookButton({ files, again, className }: { files: HeldFile[]; again?: () => void; className?: string }) {
+/** For a notice about files that were left out: opens them, and then asks the same again with those that were looked through. */
+export function LookButton({ files, again, className }: { files: HeldFile[]; again?: (ready: string[]) => void; className?: string }) {
   const todo = files.filter((f) => f.state !== "cannot");
   if (!todo.length) return null;
   return (
@@ -31,7 +31,7 @@ export function LookButton({ files, again, className }: { files: HeldFile[]; aga
       type="button" className={className}
       onClick={() =>
         void lookThrough(todo).then((ready) => {
-          if (ready.length) again?.();
+          if (ready.length) again?.(ready);
         })
       }
     >

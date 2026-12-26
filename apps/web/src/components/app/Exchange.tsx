@@ -1,8 +1,9 @@
 "use client";
 import * as React from "react";
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Eye, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
-import { approveLabel, splitRequest, type AIToolCall } from "@gleamsuite/core";
-import { headline, phaseOf, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
+import { PICTURE_FILE, approveLabel, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
+import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
+import { KindIcon } from "@/components/drive/KindIcon";
 import { LookButton, useCovered, useUnderlined } from "@/components/editor/Shielded";
 import { useToast } from "@gleamsuite/ui";
 import { UndoTask } from "@/components/jobs/UndoTask";
@@ -95,7 +96,7 @@ function Steps({ steps }: { steps: StepLine[] }) {
 
 /** What it is doing at this moment, in words rather than numbers. */
 export function doing(run: RunState): string {
-  const phase = phaseOf(run, !!run.held || !!run.where);
+  const phase = phaseOf(run, !!run.held || !!run.opening || !!run.where);
   if (phase === "Thinking") {
     const thought = headline(run.live?.thinking ?? "");
     return thought && thought.length <= 70 ? thought : phase;
@@ -295,8 +296,51 @@ export function HeldSearch({ held, onPick }: { held: NonNullable<RunState["held"
   );
 }
 
+/** Before an AI outside the network looks into files that were not attached: which ones. */
+export function AskToOpen({ files, onPick }: { files: AskedFile[]; onPick: (yes: boolean) => void }) {
+  const [picked, setPicked] = React.useState(false);
+  // Still there after a while, the answer did not arrive, and can be given again.
+  React.useEffect(() => {
+    const again = picked ? setTimeout(() => setPicked(false), 5_000) : undefined;
+    return () => clearTimeout(again);
+  }, [picked]);
+  const pick = (yes: boolean) => {
+    setPicked(true);
+    onPick(yes);
+  };
+  return (
+    <section aria-label="The AI asks to open a file" className="app-card" data-in>
+      <p className="app-card-head flex gap-2.5">
+        <ShieldAlert size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-accent" /> <span className="min-w-0 break-words">{openQuestion(files)}</span>
+      </p>
+      <div className="app-card-body">
+        <ul className="mb-2.5 grid max-h-60 gap-2.5 overflow-y-auto rounded-xl bg-surface-2 px-3.5 py-3">
+          {files.map((f) => (
+            <li key={f.id} className="flex items-center gap-3">
+              <KindIcon file={{ kind: f.kind as FileKind, mime: PICTURE_FILE.test(f.name) ? "image/" : "" }} size={20} />
+              <span className="min-w-0">
+                <span className="block break-words font-medium">{f.name}</span>
+                {f.where && <small className="block truncate text-[0.8125rem] text-muted">{f.where}</small>}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <p className="app-hint">{openMeans(files)}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 px-4 pb-4">
+        <button type="button" className="app-btn" disabled={picked} onClick={() => pick(false)}>
+          Don’t allow
+        </button>
+        <button type="button" className="app-btn" data-go disabled={picked} onClick={() => pick(true)}>
+          Allow
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** `again`: asks the same once a file that was left out has been looked through. */
-export function Notices({ run, again }: { run: RunState; again?: () => void }) {
+export function Notices({ run, again }: { run: RunState; again?: (ready: string[]) => void }) {
   return run.notices.map((n, i) => (
     <p key={i} role={n.kind === "error" ? "alert" : undefined} className="app-note" data-bad={(n.kind === "error" && !n.look) || undefined}>
       <CircleAlert size={19} strokeWidth={1.75} className="mt-0.5 shrink-0" /> {" "}
@@ -401,6 +445,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
           </p>
         )}
         {run?.held && <HeldSearch key={run.held.query} held={run.held} onPick={chat.search} />}
+        {run?.opening && <AskToOpen key={run.opening.map((f) => f.id).join()} files={run.opening} onPick={chat.open} />}
         {run?.where && (
           <div className="app-where">
             <WhereCard key={view.whereProblem ?? run.where.problem} what={run.where.what} exact={run.where.exact} problem={view.whereProblem ?? run.where.problem} onAnswer={(a) => void chat.where(a)} />
@@ -442,7 +487,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         {handed.map((h) => (
           <FileJob key={h.file.id} given={h} />
         ))}
-        {run && !busy && <Notices run={run} again={last ? () => onAsk(run.asked.text, files) : undefined} />}
+        {run && !busy && <Notices run={run} again={last ? (ready) => (chat.mayOpen(ready), onAsk(run.asked.text, files)) : undefined} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
         {sources.length > 0 && <Sources said={said} sources={sources} />}
         {!busy && last && done?.bare && onLookUp && (

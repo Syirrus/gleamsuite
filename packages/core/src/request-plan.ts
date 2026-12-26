@@ -61,6 +61,8 @@ export interface RequestParts {
   maps: boolean;
   /** Whether it may look in saved sources again, which is one more tool. */
   saved?: boolean;
+  /** The names in Drive did not go along, so there is a tool that lists them. */
+  unlisted?: boolean;
   outline: string;
   meta: Record<string, string> | undefined;
   /** The request as sent, with what stands before it, but without the older part of the conversation. */
@@ -97,10 +99,10 @@ export type RequestPlan =
 export function planRequest(o: RequestParts): RequestPlan {
   // Guesses are made at 4 characters a token. A model that counts more holds that much less of them.
   const holds = Math.floor(o.contextTokens / (o.scale ?? 1));
-  const extra = (o: RequestParts, earlier: boolean) => tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved, earlier) ?? []));
+  const extra = (o: RequestParts, earlier: boolean) => tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved, earlier, o.unlisted) ?? []));
   const fixed =
     extra(o, false) +
-    tokensOf(buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
+    tokensOf(buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps, o.unlisted)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4) +

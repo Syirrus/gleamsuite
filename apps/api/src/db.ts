@@ -505,6 +505,14 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     id: "023_scan_names",
     sql: "alter table scan_pages add column found jsonb",
   },
+  {
+    // Whether the person gave this file to the conversation themselves: attached it, or let the AI open it. Otherwise a
+    // model on the own network read it by itself, and its text does not go to one outside. Of those kept before nobody
+    // knows, but the assistant of a file reads only what is attached.
+    id: "024_source_given",
+    sql: `alter table research_sources add column given boolean not null default false;
+      update research_sources s set given = true from research r where r.id = s.research_id and r.file_id is not null and s.kind = 'file'`,
+  },
 ];
 
 export let db: Db;

@@ -11,7 +11,7 @@ import { useTasks } from "@/lib/jobs";
 import { answerTo, decideRun, followRun, stopRun, tellRun } from "@/lib/serverRun";
 import { working } from "./chat";
 import { useApp } from "./context";
-import { Changes, HeldSearch, Notices, doing } from "./Exchange";
+import { AskToOpen, Changes, HeldSearch, Notices, doing } from "./Exchange";
 
 const KINDS = { sheet: Table2, slides: Presentation };
 
@@ -42,7 +42,7 @@ export function useFileRun(first: string | null, onEffect?: (effect: RunEffect) 
 
 export function runWords(run: RunState | null): string {
   if (!run) return "Working on it";
-  if (run.held || run.where || run.question) return "Has a question for you";
+  if (run.held || run.opening || run.where || run.question) return "Has a question for you";
   if (working(run)) return run.staged.length && run.ended ? "Making the changes" : doing(run);
   if (run.staged.length) return "Ready for your OK";
   if (run.settled) return run.settled.kind === "applied" ? "Done" : "Discarded";
@@ -155,6 +155,7 @@ export function FileRunBody({ id, run, name, here }: { id: string; run: RunState
         </>
       )}
       {run.held && <HeldSearch key={run.held.query} held={run.held} onPick={(choice) => tell({ say: "search", choice })} />}
+      {run.opening && <AskToOpen key={run.opening.map((f) => f.id).join()} files={run.opening} onPick={(yes) => tell({ say: "open", files: run.opening!.map((f) => f.id), yes })} />}
       {run.where && (
         <div className="app-more px-4 pb-4">
           <button type="button" className="app-chip" onClick={() => tell({ say: "where" })}>

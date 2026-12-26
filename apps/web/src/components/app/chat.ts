@@ -190,7 +190,7 @@ export class Chat {
       folderId: this.folderId, title: research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, instruction: text, answering, turns: [], used: run?.used ?? 0,
       // What was attached before stays part of the conversation, unless it may be why the last request failed.
       refs: [...new Set([...w.refs.map((r) => r.id), ...(run && run.ended !== "failed" ? run.refs : [])])].slice(0, MAX_ATTACHED), alsoScans: [], web: w.web, webChoice: !research && !!status?.webSearch && !status.simple, discover: false, depth: DEFAULT_SEARCH_DEPTH,
-      verdicts: [...this.verdicts], allowed: run?.allowed ?? [], handed: null, autoApply: false, research: this.view.id, keep: true, brought: run?.brought ?? [],
+      verdicts: [...this.verdicts], allowed: run?.allowed ?? [], opens: [...new Set([...(run?.opens ?? []), ...this.lookedAt])], handed: null, autoApply: false, research: this.view.id, keep: true, brought: run?.brought ?? [],
       person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
       ...(answering && run ? { continue: run.job } : {}), ...(previous ? { previous } : {}),
     };
@@ -206,6 +206,12 @@ export class Chat {
       this.set({ sending: { text, answering, problem: err instanceof ApiError ? err.message : "It could not be sent: there is no connection to your GleamSuite." } });
     }
   }
+
+  /** Files the person looked through because the assistant wanted to read them. It is not asked about those again. */
+  mayOpen(ids: string[]) {
+    for (const id of ids) this.lookedAt.add(id);
+  }
+  private readonly lookedAt = new Set<string>();
 
   /** Takes back a request that did not arrive, to be changed. */
   takeBack(): string {
@@ -282,6 +288,12 @@ export class Chat {
 
   /** Whether a search may use details from an attached file. */
   search = (choice: HeldChoice) => this.say({ say: "search", choice });
+
+  /** Whether an AI outside the network may look into the files it asked about. */
+  open = (yes: boolean) => {
+    const files = this.view.run?.opening;
+    if (files) this.say({ say: "open", files: files.map((f) => f.id), yes });
+  };
 
   /** Where the person is, as they answer now or chose before. */
   async where(answer: Whereabouts | null): Promise<void> {

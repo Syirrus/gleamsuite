@@ -116,6 +116,9 @@ const inside = (err: unknown) => err instanceof ZodError || (err instanceof Erro
 const messageOf = (err: unknown) =>
   inside(err) ? "Something in this request did not fit, so it was not finished. That is a mistake in GleamSuite, not yours." : err instanceof Error ? err.message : String(err);
 
+/** What answers something that a run asked on its way. */
+type Answer = Extract<RunWord, { say: "search" | "where" | "open" }>;
+
 /** One run, while this server works on it. */
 class Run {
   readonly id: string;
@@ -148,7 +151,7 @@ class Run {
   private record: RunRecord;
   private readonly enough = { current: false };
   /** What waits for the person to say something: a search and a map may both ask. */
-  private readonly asking = new Set<(word: Extract<RunWord, { say: "search" | "where" }>) => void>();
+  private readonly asking = new Set<(word: Answer) => void>();
   private since = Date.now();
   /** Milliseconds it had worked before this server had it; all of it, once it ended. */
   private before: number;
@@ -244,7 +247,7 @@ class Run {
     if (this.why === "lost" || this.why === "leave") return;
     const s = this.state;
     const live: AIJobLive = {
-      phase: phaseOf(s, !!(s.held || s.where)).slice(0, 80),
+      phase: phaseOf(s, !!(s.held || s.opening || s.where)).slice(0, 80),
       thought: s.live?.thinking ? headline(s.live.thinking).slice(0, 300) : "",
       rate: s.rate === null ? null : Math.round(s.rate * 10) / 10,
       question: s.question ? { text: s.question.text.slice(0, 2000), options: s.question.options.slice(0, 4).map((o) => o.slice(0, 300)) } : null,
@@ -326,7 +329,7 @@ class Run {
   }
 
   /** Waits for the person to say something, for a while; null when they do not, or the run is stopped. */
-  private wait<T>(signal: AbortSignal, take: (word: Extract<RunWord, { say: "search" | "where" }>) => T | undefined): Promise<T | null> {
+  private wait<T>(signal: AbortSignal, take: (word: Answer) => T | undefined): Promise<T | null> {
     return new Promise((resolve) => {
       const end = (v: T | null) => {
         clearTimeout(timer);
@@ -336,7 +339,7 @@ class Run {
         resolve(v);
       };
       const stop = () => end(null);
-      const hear = (word: Extract<RunWord, { say: "search" | "where" }>) => {
+      const hear = (word: Answer) => {
         const v = take(word);
         if (v !== undefined) end(v);
       };
@@ -538,7 +541,7 @@ class Run {
         if (this.keepOff || tries >= 3) return void (this.keepOff || this.set({ problem: "This answer could not be saved." }));
       } else {
         try {
-          await this.api(`/research/${research}/turns/${key}`, { method: "PUT", body: { turn: rest, ...(this.reading.size ? { files: [...this.reading].slice(0, 24) } : {}) } });
+          await this.api(`/research/${research}/turns/${key}`, { method: "PUT", body: { turn: rest, ...(this.reading.size ? { files: [...this.reading].slice(0, 24), given: [...this.state.refs, ...(this.state.opens ?? [])] } : {}) } });
           return this.set({ problem: null });
         } catch (err) {
           if (err instanceof Refused && err.status < 500 && err.status !== 429) return this.set({ problem: err.status === 404 ? "This research was deleted, so new answers are not saved." : err.message });
@@ -588,13 +591,13 @@ class Run {
         const lost = this.state.added.filter((a) => !read.has(a.id));
         this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose };
         this.set({
-          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, waiting: false, held: null, where: null, question: null, nextSteps: [],
+          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, waiting: false, held: null, opening: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),
         });
       } else {
         this.record = { said: "", proposed: [] };
         // After a break before its first step, it starts afresh: only what the person said since then is kept.
-        this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, where: null });
+        this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, opening: null, where: null });
       }
       // On Re:Search the conversation is there from its first moment, so a page that is opened again finds this run by it.
       if (q.page || q.chat) void this.ensure(q.turns[0]?.ask ?? q.instruction);
@@ -625,16 +628,16 @@ class Run {
     const q = this.request;
     return {
       module: (this.state.file && MODULE_OF[this.state.file.kind]) || ("drive" as const), fileId: q.file?.id ?? "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
-      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.allowed, handed: q.handed, ...(q.carried ? { carried: q.carried } : {}),
+      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.said("allowed"), opens: this.said("opens"), handed: q.handed, ...(q.carried ? { carried: q.carried } : {}),
     };
   }
-  private get allowed(): Set<string> {
+  private said(what: "allowed" | "opens"): Set<string> {
     // What is allowed on the way is told to whoever watches, for the next request.
-    const set = new Set(this.state.allowed);
+    const set = new Set(this.state[what] ?? []);
     const add = set.add.bind(set);
     set.add = (v) => {
       add(v);
-      this.set({ allowed: [...set] });
+      this.set({ [what]: [...set] });
       return set;
     };
     return set;
@@ -717,6 +720,15 @@ class Run {
         this.set({ held: null });
         return choice ?? "skip";
       },
+      mayIOpen: async (files, signal) => {
+        this.set({ opening: files });
+        this.tell();
+        // Said twice, or late, an answer may be about files that were asked for before.
+        const same = (ids: string[]) => ids.length === files.length && files.every((f) => ids.includes(f.id));
+        const yes = await this.wait<boolean>(signal, (w) => (w.say === "open" && same(w.files) ? w.yes : undefined));
+        this.set({ opening: null });
+        return yes;
+      },
       start: (ask, signal) => this.whereFrom(ask, signal),
       gate: async ({ reserve, signal }) => {
         await db.query("update ai_jobs set status = 'queued', context = $3, updated_at = now() where id = $1 and holder = $2", [this.jobId, this.runner.holder, Math.max(JOB_MIN_RESERVE, Math.round(reserve))]);
@@ -777,7 +789,7 @@ class Run {
         })
       : null;
     // What a stopped run had proposed until then can still be looked at, and made or discarded.
-    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, held: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
+    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, held: null, opening: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
     const spent = this.seconds;
     await this.keep({ phase: "finish" });
     this.set({ ended: how, seconds: spent });
@@ -1138,13 +1150,16 @@ export class Runner {
       }
       const view: RunState = {
         ...EMPTY_VIEW, id: runId, job: jobId, status: "queued", seconds: 0, next: null, title: q.title, asked: { text: q.instruction, answering: q.answering }, turns: q.turns, turn: null, ended: null, waits: null, tree: null,
-        folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
-        brought: q.brought, held: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
+        folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, opens: q.opens ?? [], page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
+        brought: q.brought, held: null, opening: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
       };
       if (q.research) {
         const [row] = await query<{ title: string }>("select title from research where id = $1 and user_id = $2", [q.research, userId]);
         if (!row) throw new HttpError(404, "That research is gone");
         view.research!.title = row.title;
+        // What was given to the conversation earlier stays given, also when it was opened again in the meantime.
+        const given = await query<{ file_id: string }>("select distinct file_id from research_sources where research_id = $1 and given and file_id is not null and deleted_at is null limit 1000", [q.research]);
+        view.opens = [...new Set([...view.opens, ...given.map((g) => g.file_id)])].slice(0, 1_000);
       }
       const rows = await query<RunRow>(
         `insert into ai_runs (id, job_id, user_id, client_key, turn_key, phase, request, links, view, n, holder) values ($1,$2,$3,$4,$5,'run',$6::jsonb,$7::jsonb,$8::jsonb,$9,$10)
@@ -1214,7 +1229,7 @@ export class Runner {
     const s = active?.state ?? row.view;
     const { continue: _one, previous: _two, carried: _three, ...q } = row.request;
     const { id: next } = await this.ask(row.user_id, row.links, {
-      ...q, key: o.key, instruction: text, answering: s.question?.text ?? null, turns: [...q.turns, ...(s.turn ? [s.turn] : [])], used: s.used, refs: s.refs, allowed: s.allowed, handed: null, research: s.research?.id ?? null,
+      ...q, key: o.key, instruction: text, answering: s.question?.text ?? null, turns: [...q.turns, ...(s.turn ? [s.turn] : [])], used: s.used, refs: s.refs, allowed: s.allowed, opens: s.opens ?? [], handed: null, research: s.research?.id ?? null,
       brought: s.brought, queue: o.queue ?? s.queue, ...(s.question ? { continue: row.job_id } : {}),
     });
     return next;

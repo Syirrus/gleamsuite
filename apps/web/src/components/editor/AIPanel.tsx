@@ -4,8 +4,8 @@ import Link from "next/link";
 import {
   ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, Eye, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
-import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
+import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, openMeans, openQuestion, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type AskedFile, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { glideToEnd } from "@/lib/glide";
 import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
@@ -405,6 +405,52 @@ function HeldSearchCard({ held }: { held: HeldSearch }) {
             <span className="text-xs text-muted">{c.hint}</span>
           </button>
         ))}
+      </div>
+    </section>
+  );
+}
+
+/** Files that an AI outside the network wants to look into, though they are not attached; it may only if the user says so. */
+interface Opening {
+  files: AskedFile[];
+  answer: (yes: boolean) => void;
+}
+
+function AskToOpenCard({ opening: { files, answer } }: { opening: Opening }) {
+  const [picked, setPicked] = React.useState(false);
+  // Still there after a while, the answer did not arrive, and can be given again.
+  React.useEffect(() => {
+    const again = picked ? setTimeout(() => setPicked(false), 5_000) : undefined;
+    return () => clearTimeout(again);
+  }, [picked]);
+  const pick = (yes: boolean) => {
+    setPicked(true);
+    answer(yes);
+  };
+  return (
+    <section aria-label="The AI asks to open a file" className="gs-ask rounded-xl border border-accent/50 bg-accent/5 p-3">
+      <p className="flex items-start gap-1.5 text-sm font-medium text-text">
+        <ShieldAlert size={16} className="mt-0.5 shrink-0 text-accent" /> <span className="min-w-0 break-words">{openQuestion(files)}</span>
+      </p>
+      <ul className="mt-2 max-h-56 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-surface">
+        {files.map((f) => (
+          <li key={f.id} className="flex items-center gap-2.5 px-3 py-2 text-sm text-text">
+            <KindIcon file={{ kind: f.kind as FileKind, mime: PICTURE_FILE.test(f.name) ? "image/" : "" }} size={16} />
+            <span className="min-w-0">
+              <span className="block break-words">{f.name}</span>
+              {f.where && <span className="block truncate text-xs text-muted">{f.where}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs leading-relaxed text-muted">{openMeans(files)}</p>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button size="sm" variant="secondary" disabled={picked} onClick={() => pick(false)}>
+          Don’t allow
+        </Button>
+        <Button size="sm" variant="primary" disabled={picked} onClick={() => pick(true)}>
+          Allow
+        </Button>
       </div>
     </section>
   );
@@ -1115,6 +1161,9 @@ export function AIPanel({
   const box = React.useRef<HTMLTextAreaElement | null>(null);
   /** A search waiting for the user's permission, and the attached files the user allowed in searches this conversation. */
   const [held, setHeld] = React.useState<HeldSearch | null>(null);
+  /** Files that wait for the same, and those that the user let it open in this conversation. */
+  const [opening, setOpening] = React.useState<Opening | null>(null);
+  const opens = React.useRef(new Set<string>());
   /** Places on a map for the answer, and a request about what is near waiting to hear where the person is. */
   const [map, setMap] = React.useState<MapView | null>(null);
   const [where, setWhere] = React.useState<{ what: string; exact: boolean; problem?: string; answer: (a: WhereAnswer) => void } | null>(null);
@@ -1475,13 +1524,22 @@ export function AIPanel({
         setHeld(null);
         return choice;
       },
+      mayIOpen: async (files, signal) => {
+        const yes = await new Promise<boolean>((resolve) => {
+          if (signal.aborted) return resolve(false);
+          signal.addEventListener("abort", () => resolve(false), { once: true });
+          setOpening({ files, answer: resolve });
+        });
+        setOpening(null);
+        return yes;
+      },
       start: findStart,
       ...(job ? { gate: job.gate } : {}),
       save: saveJob,
     };
     const input: RunInput = {
       module: config.module, fileId: collab.fileId, page, quick: quickly, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
-      depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, handed: handedRef.current, carried: carriedRef.current,
+      depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, opens: opens.current, handed: handedRef.current, carried: carriedRef.current,
     };
     await runLoop(host, input, record, signal, from);
   };
@@ -1508,6 +1566,7 @@ export function AIPanel({
     }
     if (changed("waits")) setWaitsWhy(s.waits);
     if (changed("allowed")) for (const id of s.allowed) allowedInSearch.current.add(id);
+    if (changed("opens")) for (const id of s.opens ?? []) opens.current.add(id);
     if (changed("brought") && (prev || !r.mine)) brought.put(s.brought);
     if (!prev && !r.mine) setRefIds(s.refs);
     if (changed("settled")) {
@@ -1519,6 +1578,7 @@ export function AIPanel({
       }
     }
     if (changed("held")) setHeld(s.held && { ...s.held, answer: (choice) => (setHeld(null), answerRun(r, { say: "search", choice })) });
+    if (changed("opening")) setOpening(s.opening && { files: s.opening, answer: (yes) => answerRun(r, { say: "open", files: s.opening!.map((f) => f.id), yes }) });
     if (changed("where")) void sayWhere(r, s.where);
     if (changed("research") || changed("problem") || (changed("status") && !!s.turn)) {
       keeper?.told({ research: s.research, quick: s.quick, problem: s.problem, saved: !!prev && changed("status") && !!s.turn && !!s.research });
@@ -1660,7 +1720,7 @@ export function AIPanel({
         // The same message or answer sent from two places is one request.
         key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
         folderId: server.folderId, ...file, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
-        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
+        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], opens: [...opens.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
         brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
         ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
       });
@@ -1851,7 +1911,7 @@ export function AIPanel({
       let nextTurns = turns;
       if (agentMode && leftSomething(record)) {
         const key = newKey();
-        keeper?.settle(key);
+        keeper?.settle(key, [...refIdsRef.current, ...opens.current]);
         const turn = turnOf(record, {
           key, asked, taken, outcome, turns, sourced: page || (!ofFile && !!keeper?.id), done: endedAs === "done", attached: refIdsRef.current.length > 0, outline: agent?.getInput().context,
         });
@@ -1916,7 +1976,7 @@ export function AIPanel({
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const reading = scanning ? `Reading the scan, page ${Math.min(scanning.done + 1, scanning.total)} of ${scanning.total}` : null;
-  const phase = phaseOf({ scanning, waiting, searching, live, output }, !!(where || held));
+  const phase = phaseOf({ scanning, waiting, searching, live, output }, !!(where || held || opening));
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
   const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching || reading ? phase : null;
   const shortPhase = phase;
@@ -1994,6 +2054,7 @@ export function AIPanel({
     remote.current = null;
     setMaking(false);
     setHeld(null);
+    setOpening(null);
     setWhere(null);
     changeQueue(() => []);
     changeAdded(() => []);
@@ -2028,6 +2089,7 @@ export function AIPanel({
     setClosedHints(new Set());
     setVerdicts(new Map());
     allowedInSearch.current.clear();
+    opens.current.clear();
     setTurns([]);
     setUsed(0);
     searchId.current = null;
@@ -2042,6 +2104,8 @@ export function AIPanel({
     setWorkedFrom(null);
     setClosedHints(new Set());
     setVerdicts(checks);
+    allowedInSearch.current.clear();
+    opens.current.clear();
     setUsed(0);
     setTurns(entry.turns);
     searchId.current = entry.id;
@@ -2132,7 +2196,7 @@ export function AIPanel({
   // The meter follows the run live, then settles on the model's own count.
   const shownUsed = running && liveUsed !== null ? liveUsed : used;
   // The counter stands where the box is while it works. Something typed, or a click on it, brings the box back.
-  const counter = useCounter({ on: running, asks: !!question || staged.length > 0 || !!held || !!where, empty: !instruction.trim() && spoken.state === "off", field: box });
+  const counter = useCounter({ on: running, asks: !!question || staged.length > 0 || !!held || !!opening || !!where, empty: !instruction.trim() && spoken.state === "off", field: box });
   sentNow.current = counter.sent;
   /* One line at rest, on Re:Search as soon as there is a conversation; what stands on its first screen is always open. */
   const boxed = React.useRef<HTMLDivElement>(null);
@@ -2590,7 +2654,7 @@ export function AIPanel({
   const goOn = page ? "Start a new search" : "Start new";
   const startNew = { label: goOn, go: newConversation };
   const hints: { id: string; text: string; actions: { label: string; go: () => void | Promise<void> }[] }[] =
-    mode !== "agent" || running || !asked || question || staged.length || held || queue.length
+    mode !== "agent" || running || !asked || question || staged.length || held || opening || queue.length
       ? []
       : [
           ...(away ? [{ id: "away", text: "Your last request here was a while ago.", actions: [{ label: "Continue", go: () => setAway(false) }, { ...startNew, label: "start new" }] }] : []),
@@ -2739,7 +2803,7 @@ export function AIPanel({
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held || scanning ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
+                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held || opening || scanning ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
                 </div>
               )}
               {mode === "agent" && !reopened && <AddedMessages items={added} running={running} />}
@@ -2752,7 +2816,7 @@ export function AIPanel({
               {map && <PlaceMap key={`map-${runId}-${map.title}-${map.route ? "way" : ""}`} map={map} page={page} />}
               {lead ? <LeadVideo key={`lead-${runId}`} media={media} /> : !map && media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
               {!quickly && found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
-              {mode === "agent" && running && !output && !held && !where && (
+              {mode === "agent" && running && !output && !held && !opening && !where && (
                 <AnswerComing key={`coming-${runId}`} label={reading ? `${reading}${scanning?.left ? `, ${aboutTime(scanning.left)}` : ""}` : searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
               )}
               {scanning && (
@@ -2867,6 +2931,7 @@ export function AIPanel({
               {/* What a change would put into the file is best checked before it is there. */}
               {!page && (staged.length > 0 || settled?.kind === "applied") && checkButton}
               {held && <HeldSearchCard key={`h-${held.query}`} held={held} />}
+              {opening && <AskToOpenCard key={`o-${opening.files.map((f) => f.id).join()}`} opening={opening} />}
               {where && <WhereCard key={`w-${where.problem ?? ""}`} what={where.what} exact={where.exact} problem={where.problem} onAnswer={where.answer} />}
               {mode === "agent" && question && !running && (
                 <QuestionCard
@@ -2917,7 +2982,7 @@ export function AIPanel({
                   {n.kind === "error" && !n.look ? <CircleExclamationPoint size={14} className="mt-px shrink-0" /> : <TriangleExclamationPoint size={14} className="mt-px shrink-0 text-muted" />}
                   <span className="min-w-0 break-words">
                     {n.text}
-                    {n.look && <LookButton files={n.look} again={asked ? () => sendNow(asked.text) : undefined} className="mt-1 flex items-center gap-1.5 font-medium text-accent hover:underline" />}
+                    {n.look && <LookButton files={n.look} again={asked ? (ready) => (ready.forEach((id) => opens.current.add(id)), sendNow(asked.text)) : undefined} className="mt-1 flex items-center gap-1.5 font-medium text-accent hover:underline" />}
                   </span>
                 </p>
               ))}

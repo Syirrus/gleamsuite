@@ -122,7 +122,7 @@ export class Keeper {
   private readonly sent = new Map<string, string>();
   /** Files of the person's own read since the last answer, and those that belong to a turn. */
   private reading = new Set<string>();
-  private readonly files = new Map<string, string[]>();
+  private readonly files = new Map<string, { files: string[]; given: string[] }>();
   private latest: KeyedTurn[] = [];
   private work: Promise<void> | null = null;
   private again: ReturnType<typeof setTimeout> | null = null;
@@ -178,9 +178,9 @@ export class Keeper {
   read(ids: string[]): void {
     for (const id of ids) this.reading.add(id);
   }
-  /** An answer is done: what was read until now was read for it. */
-  settle(key: string): void {
-    if (this.reading.size) this.files.set(key, [...this.reading].slice(0, 24));
+  /** An answer is done: what was read until now was read for it. `given` is what the person attached or let the AI open. */
+  settle(key: string, given: string[]): void {
+    if (this.reading.size) this.files.set(key, { files: [...this.reading].slice(0, 24), given });
     this.reading = new Set();
   }
 
@@ -216,7 +216,7 @@ export class Keeper {
       const key = turn.key!;
       const { key: _key, ...rest } = turn;
       try {
-        await api(`/research/${id}/turns/${key}`, { method: "PUT", body: { turn: rest, ...(this.files.has(key) ? { files: this.files.get(key) } : {}) } });
+        await api(`/research/${id}/turns/${key}`, { method: "PUT", body: { turn: rest, ...this.files.get(key) } });
         this.say(null);
         if (!this.sent.has(key)) {
           window.dispatchEvent(new Event("gs:quota"));

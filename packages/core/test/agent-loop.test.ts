@@ -61,7 +61,7 @@ function stage(script: (AgentStep | Error | ((body: StepBody) => AgentStep | Pro
       view[key] = typeof next === "function" ? (next as (now: RunView[typeof key]) => RunView[typeof key])(view[key]) : next;
     },
     now: (key) => view[key],
-    status: async () => ({ configured: true, webSearch: true, contextTokens: 100_000, model: `m${Math.random()}`, ...o.config }) as AIPublicConfig,
+    status: async () => ({ configured: true, local: true, webSearch: true, contextTokens: 100_000, model: `m${Math.random()}`, ...o.config }) as AIPublicConfig,
     attached: () => ({ ids: o.attached ?? [], info: (o.attached ?? []).map((id) => ({ id, name: `${id}.txt`, readable: true, words: 10 })) as never }),
     enoughScans: { current: false },
     madeFor: { current: "" },
@@ -74,6 +74,9 @@ function stage(script: (AgentStep | Error | ((body: StepBody) => AgentStep | Pro
       held.push(q.query);
       return o.choice ?? "skip";
     },
+    mayIOpen: async () => {
+      throw new Error("a model on the person's own network never asks");
+    },
     start: async () => null,
     save: (s) => void saved.push(structuredClone(s)),
   };
@@ -81,7 +84,7 @@ function stage(script: (AgentStep | Error | ((body: StepBody) => AgentStep | Pro
 }
 const input = (instruction: string, more: Partial<RunInput> = {}): RunInput => ({
   module: "drive", fileId: "", page: false, quick: false, instruction, answering: null, turns: [], used: 0, alsoScans: [], web: false, webChoice: true, discover: false, depth: "standard",
-  verdicts: new Map(), images: false, allowed: new Set(), handed: null, ...more,
+  verdicts: new Map(), images: false, allowed: new Set(), opens: new Set(), handed: null, ...more,
 });
 const run = async (s: ReturnType<typeof stage>, i: RunInput, from?: JobSnapshot, signal = new AbortController().signal) => {
   const record: RunRecord = { said: from?.said ?? "", proposed: from ? [...from.proposed] : [], searched: from?.searched || undefined, found: from?.found, kept: from?.kept };

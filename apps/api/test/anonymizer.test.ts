@@ -153,8 +153,13 @@ describe("what reaches the AI service", () => {
   it("covers the conversation, tool calls, the system message and names of files it was not asked about", async () => {
     answers = [() => ({ calls: [["create_document", { name: "Letter to [Person 1]", content: "Dear [Person 1]" }]] })];
     const r = await step({
-      context: "#1 Lease Maria Keller.pdf\n#2 Divorce Peter Hoffmann.pdf\n#3 Budget",
+      unlisted: true,
+      context: "Folder: Maria Keller",
       messages: [
+        { role: "user", content: "What is there?" },
+        { role: "assistant", content: "", toolCalls: [{ id: "l", name: "list_items", arguments: {} }] },
+        { role: "tool", toolCallId: "l", name: "list_items", content: "#1 Lease Maria Keller.pdf\n#2 Divorce Peter Hoffmann.pdf\n#3 Budget" },
+        { role: "assistant", content: "Three files." },
         { role: "user", content: "Who is Maria Keller?" },
         { role: "assistant", content: "Maria Keller works at Acme Widgets.", toolCalls: [{ id: "a", name: "find_items", arguments: { text: "Maria Keller" } }] },
         { role: "tool", toolCallId: "a", name: "find_items", content: "Items with \"Maria Keller\": #1 Lease Maria Keller.pdf, #2 Divorce Peter Hoffmann.pdf" },
@@ -166,7 +171,7 @@ describe("what reaches the AI service", () => {
     expect(events(r.body).find((e) => e.type === "tool_call")!.call!.arguments).toEqual({ name: "Letter to Maria Keller", content: "Dear Maria Keller" });
   });
   it("covers names that are typed without their capital", async () => {
-    await step({ context: "folder: keller", messages: [{ role: "user", content: "whats the rent of keller" }, { role: "assistant", content: "keller pays 900." }, { role: "user", content: "and maria?" }] });
+    await step({ unlisted: true, context: "folder: keller", messages: [{ role: "user", content: "whats the rent of keller" }, { role: "assistant", content: "keller pays 900." }, { role: "user", content: "and maria?" }] });
     const sent = (JSON.parse(heard[0]!) as { messages: { role: string; content: string }[] }).messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
     expect(sent).not.toMatch(/keller|maria/i);
     expect(sent).toMatch(/rent of \[Person \d+b\.\d+\]/);
@@ -296,6 +301,7 @@ describe("a request the server works on", () => {
     const n = listed.findIndex((i) => i.id === id);
     expect(n).toBeGreaterThanOrEqual(0);
     answers = [
+      () => ({ calls: [["list_items", {}]] }),
       (m) => {
         const line = /#(\d+)[^\n]*Offer/.exec(m.map((x) => x.content).join("\n"));
         return { calls: [["read_items", { items: [Number(line?.[1] ?? 1)] }]] };
@@ -311,7 +317,7 @@ describe("a request the server works on", () => {
     const id = await makeDoc("Study", "Henrik Solberg measured 77 volts.");
     const made = await req("POST", "/research", { ask: "Volts" });
     const research = (made.json.research ?? made.json).id as string;
-    await db.query("insert into research_sources (id, research_id, kind, url, title, text, size, file_id, hash) values ('src1', $1, 'file', null, 'Study', 'Henrik Solberg measured 77 volts.', 40, $2, 'x')", [research, id]);
+    await db.query("insert into research_sources (id, research_id, kind, url, title, text, size, file_id, hash, given) values ('src1', $1, 'file', null, 'Study', 'Henrik Solberg measured 77 volts.', 40, $2, 'x', true)", [research, id]);
     const find = async () => {
       const r = await req("POST", "/research/passages", { own: research, ask: "Who measured volts?", chars: 2_000 });
       expect(r.status, r.body).toBe(200);
@@ -529,7 +535,7 @@ describe("a name that was covered without asking", () => {
   it("is remembered with the answer, and in the next request", async () => {
     // The name stands in the name of a file that nobody was asked about.
     await makeDoc("Letter to Mrs Birgit Halvorsen", "Hello.");
-    answers = [() => ({ text: "One, to Mrs [Person 100001]." })];
+    answers = [() => ({ calls: [["list_items", {}]] }), () => ({ text: "One, to Mrs [Person 100001]." })];
     const one = await run("Which letters are there?", { page: false, title: "My Drive" });
     without("Halvorsen");
     expect(one.turn).toMatchObject({ said: "One, to Mrs Birgit Halvorsen.", loose: [{ text: "Birgit Halvorsen", kind: "person" }], open: false });

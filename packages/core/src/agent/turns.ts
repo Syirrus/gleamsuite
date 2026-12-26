@@ -114,6 +114,7 @@ export function planAsBefore(o: {
   maps: boolean;
   /** Whether it may look in saved sources again, which is one more tool. */
   saved?: boolean;
+  unlisted?: boolean;
   outline: string;
   meta: Record<string, string> | undefined;
   request: string;
@@ -122,7 +123,7 @@ export function planAsBefore(o: {
   pictures: number;
 }) {
   const fixed =
-    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps)) +
+    tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved, false, o.unlisted) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps, o.unlisted)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4);

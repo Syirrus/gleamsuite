@@ -380,8 +380,12 @@ describe("research", () => {
     const brought = async () => (await ann.req("POST", "/research/passages", { with: [id], ask: "Write a report", whole: true, chars: 2_000 })).json;
     expect(await brought()).toEqual({ found: [], others: [], fits: false });
     await data.deleteSetting("ai_refs_local");
+    // A model at home read it by itself, so outside it goes only once the person gave it.
+    expect(await found()).toBe(0);
+    expect(await found({ given: [file] })).toBe(1);
+    await ann.req("PUT", `/research/${id}/turns/turn-two`, { turn: answer("From your notes."), files: [file], given: [file] });
     expect(await found()).toBe(1);
-    expect((await brought()).answers).toHaveLength(1);
+    expect((await brought()).answers).toHaveLength(2);
     // A search from where it was brought in is held just the same.
     expect((await ann.req("POST", "/ai/search", { query: "is 8450 euros from Jansen a fair price", with: [id] })).json).toMatchObject({ results: [], held: { id: file } });
     expect((await bob.req("POST", "/ai/search", { query: "is 8450 euros from Jansen a fair price", with: [id] })).json.held).toBeUndefined();

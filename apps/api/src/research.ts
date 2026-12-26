@@ -98,9 +98,11 @@ export interface SourceRow {
   note: string | null;
   deleted_at: Date | null;
   read_at: Date;
+  /** Of a file: the person attached it, or let the AI open it. */
+  given: boolean;
 }
 /** All but the text, which can be long. */
-export const SOURCE_COLUMNS = "id, research_id, kind, title, url, file_id, date, pages, length(text) as chars, blob_key, mime, size, note, deleted_at, read_at";
+export const SOURCE_COLUMNS = "id, research_id, kind, title, url, file_id, date, pages, length(text) as chars, blob_key, mime, size, note, deleted_at, read_at, given";
 
 export const toSource = (r: SourceRow): ResearchSource => ({
   id: r.id,
@@ -133,6 +135,7 @@ export interface NewSource {
   pages?: number;
   text?: string;
   file?: { body: Buffer; mime: string };
+  given?: boolean;
 }
 
 /**
@@ -145,7 +148,10 @@ export async function saveSource(userId: string, researchId: string, source: New
   let text = all.slice(0, SOURCE_CHARS);
   const hash = sha256(`${source.kind}|${source.url ?? source.fileId ?? ""}|${text || (source.file?.body.length ?? "")}`);
   const same = await db.query<{ id: string }>("select id from research_sources where research_id = $1 and hash = $2 and deleted_at is null limit 1", [researchId, hash]);
-  if (same[0]) return { id: same[0].id, note: null };
+  if (same[0]) {
+    if (source.given) await db.query("update research_sources set given = true where id = $1", [same[0].id]);
+    return { id: same[0].id, note: null };
+  }
   const room = await roomLeft(userId);
   let note: ResearchSource["note"] | null = all.length > SOURCE_CHARS ? "size" : null;
   let bytes = Buffer.byteLength(text);
@@ -163,10 +169,10 @@ export async function saveSource(userId: string, researchId: string, source: New
   const key = file ? `research/${researchId}/${sourceId}` : null;
   if (key) await storage.put(key, file!.body);
   await db.query(
-    `insert into research_sources (id, research_id, kind, title, url, file_id, date, pages, text, hash, blob_key, mime, size, note)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+    `insert into research_sources (id, research_id, kind, title, url, file_id, date, pages, text, hash, blob_key, mime, size, note, given)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
     // Postgres refuses the null character in text.
-    [sourceId, researchId, source.kind, source.title.slice(0, 300) || "Untitled", source.url ?? null, source.fileId ?? null, source.date ?? null, source.pages ?? null, text.replaceAll("\u0000", ""), hash, key, file?.mime ?? null, bytes + (file?.body.length ?? 0), note],
+    [sourceId, researchId, source.kind, source.title.slice(0, 300) || "Untitled", source.url ?? null, source.fileId ?? null, source.date ?? null, source.pages ?? null, text.replaceAll("\u0000", ""), hash, key, file?.mime ?? null, bytes + (file?.body.length ?? 0), note, !!source.given],
   );
   return { id: sourceId, note };
 }

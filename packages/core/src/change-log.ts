@@ -754,6 +754,11 @@ export const asksOwnFiles = (ask: string): boolean =>
   /(?:^|[^\p{L}])(?:i|we|you|my|our|ich|wir|du|mein\p{L}*|je|nous|tu|mes|mon|ma|yo|mis?|io|mio|miei|eu|meus?|ik|wij|mijn)(?=$|[^\p{L}])/iu.test(ask) &&
   /(?:^|[^\p{L}])(?:drive|files?|folders?|documents?|spreadsheets?|sheets?|presentations?|slides?|trash|renam\p{L}*|mov(?:e|ed)|upload\p{L}*|datei\p{L}*|ordner\p{L}*|dokument\p{L}*|tabelle\p{L}*|fichiers?|dossiers?|archivos?|carpetas?|documentos?|cartell\p{L}*|document[oi]|ficheiros?|pastas?|bestand\p{L}*|mapp?en?)(?=$|[^\p{L}])/iu.test(ask);
 
+const I_DID =
+  /(?:^|[^\p{L}])(?:(?:did|have|had) (?:i|we)|what (?:i|we) (?:just |last |recently |already )?\p{L}+|(?:hab|habe|haben) (?:ich|wir)|(?:ich|wir) (?:hab|habe|haben)|ai-je|avons-nous|j['’]ai|nous avons|(?:he|hemos) (?:hecho|escrito|\p{L}+[ai]do)|ho|abbiamo|heb ik|hebben we)(?=$|[^\p{L}])/iu;
+/** Whether a request is about what the person did themselves, such as "What did I change yesterday?" */
+export const asksWhatIDid = (ask: string): boolean => asksChanges(ask) && I_DID.test(ask);
+
 /** Whether a request made in a file is about what that file says: "What does the report say about costs?" */
 export const asksThisFile = (ask: string): boolean =>
   /(?:^|[^\p{L}])(?:(?:this|the|my|our) (?:\p{L}+ )?(?:reports?|documents?|docs?|files?|papers?|texts?|articles?|essays?|drafts?|sheets?|spreadsheets?|tables?|decks?|presentations?|slides?|sections?|chapters?|paragraphs?|pages?)|(?:diese[mnrs]?|der|die|das|dem|den|mein\p{L}*|unser\p{L}*|im) (?:bericht|dokument|datei|text|artikel|aufsatz|entwurf|tabelle|präsentation|folien?|abschnitt|kapitel|absatz|seite)|(?:ce|cet|cette|le|la|mon|ma) (?:rapport|document|fichier|texte|article|tableau|présentation|diapositive|section|page)|(?:este|esta|el|la|mi) (?:informe|documento|archivo|texto|artículo|tabla|hoja|presentación|diapositiva|sección|página)|(?:questo|questa|il|la|mio|mia) (?:rapporto|relazione|documento|file|testo|articolo|tabella|foglio|presentazione|sezione|pagina)|(?:dit|deze|het|de|mijn) (?:rapport|document|bestand|tekst|artikel|tabel|blad|presentatie|dia|sectie|pagina))(?=$|[^\p{L}])/iu.test(ask);

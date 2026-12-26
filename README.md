@@ -236,7 +236,15 @@ Face ID and other passkeys belong to one address. `PUBLIC_WEB_URL` must be exact
 
 Whatever the assistant works with is sent to the AI service set in **Settings > AI**: the file you have open, files you attach, and files and pictures it reads in Drive. That is only private if you run the model yourself (LM Studio, Ollama or another service on your own machines). With any other provider, assume what the assistant reads is in someone else's hands. With no AI service set, nothing is sent anywhere.
 
-With a service outside your network, [the anonymizer](#the-anonymizer) is on by itself: what you hide goes out as a label, and a file goes only after you have looked through it.
+With a service outside your network, three things are different:
+
+- **[The anonymizer](#the-anonymizer) is on by itself.** What you hide goes out as a label, and a file goes only after you have looked through it.
+- **The names in your Drive stay here until they are needed.** The AI gets the list of your files and folders only when it asks for it, for a question about your files. "What time is it in Lima?" goes out as that question alone.
+- **It asks before it opens a file you did not attach.** You see which one, and choose **Allow** or **Don't allow**. No answer counts as no. A yes is for this conversation, and looking through a file the AI asked for counts as one.
+
+What it can still do without asking: search your Drive for words. It then gets the names of the files that have them, and nothing from inside. The conversation itself goes along with each question, so when you change from a model at home to one outside, the earlier answers go there too.
+
+A model you reach over Tailscale counts as outside your network, because GleamSuite cannot tell whose machine is at the other end.
 
 An admin can turn on **Keep other files on this network** in **Settings > AI**. Attaching files, reading files and their comments and versions, and looking at pictures in Drive then only work while the AI service is on this machine or the local network. The file you have open is still sent when you ask its assistant.
 

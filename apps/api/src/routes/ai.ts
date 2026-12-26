@@ -285,7 +285,7 @@ async function readReferences(
 }
 
 /** The text of files as they are now, for keeping with research; those that are gone or cannot be read are left out. */
-export const referenceTexts = async (ctx: Ctx, ids: string[]): Promise<{ id: string; name: string; text: string }[]> => (await readReferences(ctx, ids, { gone: [] })).texts;
+export const referenceTexts = async (ctx: Ctx, ids: string[]): Promise<{ id: string; attached: string; name: string; text: string }[]> => (await readReferences(ctx, ids, { gone: [] })).texts;
 
 const capsKey = (c: ChosenModel) => `${c.provider}|${c.baseUrl ?? ""}|${c.model}`;
 
@@ -651,6 +651,8 @@ const agentStepBody = z
     saved: z.boolean().optional(),
     /** Older answers were left out of the conversation, so it may read one of them again. */
     earlier: z.boolean().optional(),
+    /** The names in Drive are not in the context: it asks for them when a request needs them. */
+    unlisted: z.boolean().optional(),
     /** How far it may research, scaled below to the model's context. */
     depth: z.enum(["quick", "standard", "deep"]).optional(),
     /** For the anonymizer: something in this was written or read while it was off, */
@@ -710,9 +712,13 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const { config } = await stepModel(user, body.model);
   const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
   const maps = web && (await mapsOn());
-  const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
+  const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier, !!body.unlisted);
   if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
   if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
+  // The names in Drive go outside only when they are asked for. A page from before that, or a request that began with a model inside, has them.
+  if (body.module === "drive" && body.context && !body.unlisted && !isLocalEndpoint(config)) {
+    throw new HttpError(409, "The names of your files were about to go along to an AI service outside your network, so this was not sent. Ask again. If that does not help, reload the page.");
+  }
   const shield = await Shield.of(user, config);
   const typed = typedIn(body.messages);
   if (shield) {
@@ -729,7 +735,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   }
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
   const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[]), ...handedIn(body.messages)] : [];
-  let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
+  let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.unlisted);
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
       throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
@@ -1338,6 +1344,8 @@ export async function aiRoutes(app: FastifyInstance) {
     }
     const direct = createProvider(config);
     const provider = shield ? guarded(direct, shield.cover) : direct;
+    // In Drive the context is the list of files. A plain question to a service outside the network goes without it.
+    if (task.module === "drive" && !isLocalEndpoint(config)) delete body.input.context;
     const prompt = buildPrompt(task.id, body.input);
 
     const thinking = await thinkingFor();

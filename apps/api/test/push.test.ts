@@ -2,11 +2,11 @@ import "./own-data";
 import { createECDH, randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { EMPTY_VIEW } from "@gleamsuite/core/agent";
+import { EMPTY_VIEW, type RunState } from "@gleamsuite/core/agent";
 import { buildApp } from "../src/app";
 import { db } from "../src/db";
 import { forgetKeys, isPushService, post, pushKeys, type PushMessage } from "../src/push";
-import { sweepMail, tell } from "../src/tell";
+import { sweepMail, tell, tellAsking } from "../src/tell";
 
 /* Notifications: who is told, when, and what the message gives away. */
 
@@ -215,6 +215,18 @@ describe("a notification", () => {
     for (let i = 0; i < 80 && !sent.length; i++) await new Promise((r) => setTimeout(r, 100));
     expect(sent.map((s) => s.message.url)).toEqual([`/m/c/chat-${run.slice(4)}`]);
   }, 12_000);
+
+  it("comes while a request waits to open a file, and names it only where details are wanted", async () => {
+    const { id, email } = await person();
+    const [plain, full] = [await (await new Device().signIn(email)).notify(), await (await new Device().signIn(email)).notify(true)];
+    const state = { ...EMPTY_VIEW, id: "waits", asked: { text: "When is my appointment?" }, research: { id: "r", title: "Appointment" }, opening: [{ id: "f", name: "Letter from the clinic", kind: "doc" }] } as unknown as RunState;
+    const quiet = tellAsking(app, id, () => state);
+    for (let i = 0; i < 60 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    quiet();
+    const words = (to: string) => JSON.stringify(sent.find((s) => s.to === to)!.message);
+    expect(words(full)).toContain("May the AI open “Letter from the clinic”?");
+    expect(words(plain)).not.toMatch(/clinic|appointment/i);
+  });
 
   it("ends with the device: signed out, removed from afar, or gone for the push service", async () => {
     const { id, email } = await person();

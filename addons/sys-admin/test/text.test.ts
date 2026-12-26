@@ -38,6 +38,11 @@ describe("what is never read", () => {
     for (const p of ["/etc/shadow", "/etc/gshadow-", "/home/a/.ssh/id_rsa", "/home/a/.ssh/config2", "/srv/.env.local", "/srv/env", "/x/private.key", "/run/secrets/db", "/root/.docker/config.json", "/etc/wireguard/wg0.conf"]) expect(neverRead(p), p).toBe(true);
     for (const p of ["/etc/passwd", "/home/a/.ssh/authorized_keys", "/home/a/.ssh/config", "/etc/nginx/nginx.conf", "/var/log/nginx/access.log", "/srv/environment.md", "/etc/docker/daemon.json", "/etc/keyboard"]) expect(neverRead(p), p).toBe(false);
   });
+  it("lets through what tells of the machine, and nothing else of the running system", () => {
+    for (const p of ["/proc/cpuinfo", "/proc/meminfo", "/proc/mdstat", "/proc/spl/kstat/zfs/arcstats"]) expect(neverRead(p), p).toBe(false);
+    for (const p of ["/proc/1/environ", "/proc/self/environ", "/proc/cpuinfo/../1/environ", "/proc/kcore", "/proc/keys", "/proc/cmdline", "/sys/kernel/debug/x", "/dev/sda"]) expect(neverRead(p), p).toBe(true);
+  });
+
   it("reads times", () => {
     expect(sinceOf("24h")).toMatchObject({ journal: "-1440min", docker: "1440m" });
     expect(sinceOf("7 days ago")).toMatchObject({ journal: "-10080min" });

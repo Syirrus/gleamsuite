@@ -12,10 +12,15 @@ export interface Look {
   script: string;
 }
 
-/** Reads what only the administrator may, where the person's account can do that without a password. */
-const ADMIN = `A=''; [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && A='sudo -n'; }`;
+/**
+ * Reads what only the administrator may, where the person's account can do that without a password. An account
+ * without such rights often has no path to programs like zpool and ufw, although it may use them to look.
+ */
+const ADMIN = `PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; A=''; [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && A='sudo -n'; }`;
 /** Whether this user sees the system's log. Without that it looks empty, which must not pass for "nothing happened". */
 const SEES = `{ [ "$(id -u)" = 0 ] || [ -n "$A" ] || id -nG | tr ' ' '\\n' | grep -qxE 'adm|systemd-journal|wheel|admin'; }`;
+/** The name of the processor, as it calls itself. */
+const CPU = `{ awk -F': *' '/^(model name|Model|Hardware)[ \\t]*:/ {print $2; exit}' /proc/cpuinfo 2>/dev/null | grep . || lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -n 1 | grep . || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "unknown model"; }`;
 const has = (name: string) => `command -v ${name} >/dev/null 2>&1`;
 
 export const PARTS = {
@@ -24,10 +29,32 @@ export const PARTS = {
     shown: "cat /etc/os-release; uptime; free -m; df -hP",
     script: `( . /etc/os-release 2>/dev/null && echo "System: $PRETTY_NAME" || sw_vers 2>/dev/null )
 echo "Kernel: $(uname -srm)"; echo "Now: $(date '+%Y-%m-%d %H:%M %Z')"; uptime
-echo "Processors: $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
-free -m 2>/dev/null; echo; df -hP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null || df -hP | grep -vE '^(tmpfs|devtmpfs|shm|none) | /(etc|proc|sys|dev)/'
+echo "Processors: $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN), $(${CPU})"
+free -m 2>/dev/null
+awk '$1 == "size" && $3 > 1048576 {printf "Of the used memory, %d MB are the disk cache of ZFS. It is given back when programs need it, so it does not mean that memory is short.\\n", $3 / 1048576}' /proc/spl/kstat/zfs/arcstats 2>/dev/null
+echo; df -hP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null || df -hP | grep -vE '^(tmpfs|devtmpfs|shm|none) | /(etc|proc|sys|dev)/'
 [ -d /run/systemd/system ] && echo "Services: $(systemctl is-system-running 2>/dev/null)"
 [ -f /var/run/reboot-required ] && echo "A restart is needed to finish updates."; :`,
+  },
+  hardware: {
+    title: "Hardware: processor, memory, disks, graphics, temperature",
+    shown: "lscpu; lsblk; lspci; cat /sys/class/dmi/id/* /sys/class/hwmon/*",
+    script: `M=$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name 2>/dev/null | tr '\\n' ' '); [ -z "$M" ] || echo "Machine: $M"
+echo "Processor: $(${CPU})"; echo "Threads: $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
+lscpu 2>/dev/null | grep -E '^(Architecture|Core\\(s\\) per socket|Thread\\(s\\) per core|Socket\\(s\\)|CPU max MHz|L[23] cache|Hypervisor vendor)'
+awk '/^MemTotal/ {printf "Memory: %.1f GB\\n", $2 / 1048576}' /proc/meminfo 2>/dev/null
+if [ "$(id -u)" = 0 ] || [ -n "$A" ]; then ${has("dmidecode")} && $A dmidecode -t memory 2>/dev/null | grep -E '^[[:space:]]+(Size|Type|Speed|Error Correction Type):' | grep -vE 'No Module|Unknown|None' | sort | uniq -c; fi
+echo "Disks:"; lsblk -dn -e 7,1 -o NAME,SIZE,ROTA,TRAN,MODEL 2>/dev/null | awk '$2 != "0B" {r = $3 == "1" ? "turns" : "flash"; $3 = r; print "  " $0}' | head -n 60
+if ${has("lspci")}; then echo "Graphics and network:"; lspci 2>/dev/null | grep -iE 'vga|3d controller|display|ethernet|network' | sed 's/^[^ ]* /  /' | head -n 12; fi
+for d in /sys/class/hwmon/hwmon*; do for t in "$d"/temp*_input; do [ -r "$t" ] || continue; v=$(cat "$t" 2>/dev/null); [ -n "$v" ] && echo "  $(cat "$d/name" 2>/dev/null) $(cat "\${t%_input}_label" 2>/dev/null): $((v / 1000)) C"; done; done | head -n 40 | sed '1i Temperature:'`,
+  },
+  storage: {
+    title: "Storage: pools and arrays, and whether they are healthy",
+    shown: "zpool list; zpool status; cat /proc/mdstat; btrfs filesystem show",
+    script: `S=''; if ${has("zpool")}; then P=$($A zpool list -o name,size,alloc,free,cap,frag,health 2>/dev/null); if [ -n "$P" ]; then S=1; echo "ZFS pools:"; printf '%s\\n' "$P"; $A zpool status 2>/dev/null | head -n 160; else echo "ZFS is there, but this user sees no pools."; S=1; fi; fi
+if grep -q '^md' /proc/mdstat 2>/dev/null; then S=1; cat /proc/mdstat; fi
+if ${has("btrfs")} && B=$($A btrfs filesystem show 2>/dev/null) && [ -n "$B" ]; then S=1; echo "Btrfs:"; printf '%s\\n' "$B"; fi
+[ -n "$S" ] || echo "No pools or arrays: the disks are used one by one."`,
   },
   services: {
     title: "Services",
@@ -133,6 +160,8 @@ export function pathOf(value: unknown): string {
   return `/${parts.join("/")}`;
 }
 
+/** Files that tell of the machine, among all that is no file on a disk and holds what programs were started with. */
+const TELLS = /^\/proc\/(?:cpuinfo|meminfo|loadavg|uptime|version|swaps|partitions|diskstats|mdstat|spl\/kstat\/zfs\/arcstats)$/;
 /** Files that hold keys and passwords, or are no files at all. They are never read, whoever asks. */
 const NEVER: RegExp[] = [
   /^\/(?:dev|proc|sys)(?:\/|$)/,
@@ -150,8 +179,8 @@ const NEVER: RegExp[] = [
   /_history$|\/\.(?:bash|zsh|python|mysql|psql|lesshst)[^/]*(?:history|hst)$/,
   /\/terraform\.tfstate/,
 ];
-export const neverRead = (path: string): boolean => NEVER.some((n) => n.test(path));
-const refuse = (path: string) => wrong(`${path} may hold keys or passwords, so sys:admin does not read it.`);
+export const neverRead = (path: string): boolean => !TELLS.test(path) && NEVER.some((n) => n.test(path));
+const refuse = (path: string) => wrong(/^\/(?:dev|proc|sys)(?:\/|$)/.test(path) ? `${path} is not a file on a disk, so sys:admin does not read it. For the processor, memory, disks and temperature use look_at_server with the part hardware.` : `${path} may hold keys or passwords, so sys:admin does not read it.`);
 
 /** How far back: "30m", "24h", "7d", a day, or a day and time. In the words of each program that is asked. */
 export function sinceOf(value: unknown): { journal: string; docker: string; from: (now: number) => number } | null {

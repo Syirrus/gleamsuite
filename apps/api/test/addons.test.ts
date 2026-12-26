@@ -1,5 +1,5 @@
 import "./own-data";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -37,6 +37,7 @@ let door: Server;
 let servers: Servers;
 let ssh: FakeServer;
 let web: { id: string; name: string };
+const { version } = JSON.parse(readFileSync(path.join(__dirname, "../../../addons/sys-admin/addon.json"), "utf8")) as { version: string };
 const SECRET = "only-for-these-tests-0123456789";
 
 const send = (res: ServerResponse, delta: object, more: object = {}) => res.write(`data: ${JSON.stringify({ choices: [{ delta, ...more }] })}\n\n`);
@@ -147,7 +148,7 @@ describe("switching an addon on", () => {
     config.sysAdmin = { url: `http://127.0.0.1:${(door.address() as AddressInfo).port}`, secret: "another secret than the addon has" };
     expect((await addon()).admin.state).toBe("refused");
     config.sysAdmin.secret = SECRET;
-    expect((await addon()).admin).toMatchObject({ on: false, state: "ready", version: "0.1.0" });
+    expect((await addon()).admin).toMatchObject({ on: false, state: "ready", version });
   });
 
   it("is for admins to do, and until then nobody gets anywhere", async () => {

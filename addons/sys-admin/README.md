@@ -8,7 +8,7 @@ An optional addon for GleamSuite. Ask about your servers the way you ask about y
 
 | Tool | What it reads |
 | --- | --- |
-| Look at a server | System, services, running programs, what listens on the network, containers, updates, sign-ins, network, firewall, what fills the disk, scheduled jobs |
+| Look at a server | System, hardware, storage pools and arrays, services, running programs, what listens on the network, containers, updates, sign-ins, network, firewall, what fills the disk, scheduled jobs |
 | Read a log | The last lines of a service, a container or a log file, narrowed down by time or words |
 | Count a web server's log | Requests over time, pages, slowest pages, bots, addresses, error codes. A program counts, not the AI. For nginx, Apache, Caddy and Traefik |
 | Read a file | Settings files and other text |

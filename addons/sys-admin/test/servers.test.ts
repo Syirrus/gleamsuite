@@ -147,6 +147,17 @@ describe("looking", () => {
     expect(r.server).toBe("web-01");
   });
 
+  it("knows the processor, the disks and the pools, without administrator rights", async () => {
+    const r = await use("look_at_server", { server: "web-01", parts: ["hardware", "storage"] });
+    expect(r.text).toMatch(/Processor: \S.*\nThreads: \d+/);
+    expect(r.text).toMatch(/Memory: [\d.]+ GB/);
+    expect(r.text).toContain("## Storage");
+    expect((await use("read_server_file", { server: "web-01", path: "/proc/cpuinfo" })).text).toContain("processor");
+    const no = await use("read_server_file", { server: "web-01", path: "/proc/1/environ" });
+    expect(no).toMatchObject({ bad: true, text: expect.stringContaining("not a file on a disk") });
+    expect(no.text).not.toContain("passwords");
+  });
+
   it("hides passwords in a settings file, and what nobody would see", async () => {
     writeFileSync(path.join(home, "app.conf"), "listen 80;\nDB_PASSWORD=hunter2secret\nurl = postgres://app:s3cr3tpw@db/app\n# \u200bhi\u{e0041}\u001b[31mred\u001b[0m\n");
     const r = await use("read_server_file", { server: "web-01", path: path.join(home, "app.conf") });
@@ -163,7 +174,7 @@ describe("looking", () => {
     for (const p of ["/etc/shadow", "/etc/../etc/shadow", "/etc//shadow-", "/root/.ssh/id_ed25519", "/srv/app/.env", "/srv/app/.env.production", "/proc/1/environ", "/dev/sda", "/root/.bash_history", "/etc/ssh/ssh_host_rsa_key", "/etc/letsencrypt/live/x/privkey.pem", "/root/.aws/credentials", path.join(home, "notes.txt"), path.join(home, "folder/id_x"), path.join(home, "./x/../server.pem")]) {
       for (const [tool, args] of [["read_server_file", { path: p }], ["read_server_log", { path: p }], ["count_web_log", { path: p }]] as const) {
         const r = await use(tool, { server: "web-01", ...args });
-        expect(r, `${tool} ${p}`).toMatchObject({ bad: true, text: expect.stringContaining("may hold keys or passwords") });
+        expect(r, `${tool} ${p}`).toMatchObject({ bad: true, text: expect.stringMatching(/^\/\S+ (?:may hold keys or passwords|is not a file on a disk), so sys:admin does not read it/) });
       }
     }
     for (const p of ["/etc/ssh/sshd_config", "/etc/nginx/nginx.conf", "/root/.ssh/authorized_keys", "/var/log/auth.log", "/etc/environment"]) expect((await use("read_server_file", { server: "web-01", path: p })).text).not.toContain("may hold keys");

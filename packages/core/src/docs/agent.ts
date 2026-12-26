@@ -1,12 +1,13 @@
 import { CellSelection, TableMap, mergeCells, splitCell } from "@tiptap/pm/tables";
-import { DOMParser, Slice, type Fragment, type Mark, type Node as PMNode, type Schema } from "@tiptap/pm/model";
+import { DOMParser, Fragment, Slice, type Mark, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { EditorState, type Transaction } from "@tiptap/pm/state";
 import type * as Y from "yjs";
-import { DOC_FONTS, PAPER_MARGINS, PAPER_SIZES, cleanDrawing, cleanPaper, describePaper, fingerprint, markdownToHtml, unwrapSingleParagraph, type AIToolCall } from "../index";
+import { DOC_FONTS, PAPER_MARGINS, PAPER_SIZES, asLink, cleanDrawing, cleanPaper, describePaper, fingerprint, markdownToHtml, unwrapSingleParagraph, type AIToolCall } from "../index";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type AgentTools, type DrawingSource, type DrawingStore } from "../agent";
 import { withoutBreaks, type HtmlNode } from "../doc-state";
 import type { PageSetup } from "./page-setup";
-import { LINE_SPACINGS, MAX_INDENT } from "./schema";
+import { addLine, cellNow, isSuggestion, notText, removeLine, restyled, settleSuggestions, tableAt, writeCell, type BlockStyle } from "./restructure";
+import { LINE_SPACINGS, MAX_INDENT, isVideoHost } from "./schema";
 
 const CONTEXT_LIMIT = 24_000;
 const BLOCK_PREVIEW = 1200;
@@ -85,12 +86,33 @@ function tableText(table: PMNode): string {
   return rows.join("\n");
 }
 
+/** The items of a checklist in reading order, those of lists inside it too. */
+function checklist(list: PMNode): { pos: number; node: PMNode }[] {
+  const out: { pos: number; node: PMNode }[] = [];
+  list.descendants((node, pos) => {
+    if (node.type.name === "taskItem") out.push({ pos, node });
+  });
+  return out;
+}
+
+/** What someone suggested in a block, for the model: its text holds both what would be added and what would go. */
+function suggested(block: PMNode): string {
+  const parts: string[] = [];
+  block.descendants((node) => {
+    const mark = node.marks.find(isSuggestion);
+    if (node.isText && mark) parts.push(`${mark.type.name === "insertion" ? "add" : "delete"} ${quote(node.text!, 60)}`);
+  });
+  return parts.length ? ` {suggested, not decided yet: ${parts.slice(0, 12).join(", ")}${parts.length > 12 ? ", …" : ""}}` : "";
+}
+
 function blocksOf(doc: PMNode): Block[] {
   const out: Block[] = [];
   let pictures = 0;
   doc.forEach((node, offset, index) => {
     let text = node.isTextblock ? node.textContent : node.textBetween(0, node.content.size, "\n", " ");
     if (node.type.name === "table") text = tableText(node);
+    if (node.type.name === "taskList") text = checklist(node).map(({ node: item }) => `[${item.attrs.checked ? "x" : " "}] ${item.firstChild?.textContent ?? ""}`).join("\n");
+    if (node.type.name === "youtube") text = String(node.attrs.src ?? "");
     const mark = (n: PMNode) => {
       if (n.type.name !== "image") return;
       pictures++;
@@ -101,6 +123,7 @@ function blocksOf(doc: PMNode): Block[] {
     const before = pictures;
     mark(node);
     node.descendants(mark);
+    text += suggested(node);
     out.push({ n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text, pictures: pictures - before });
   });
   return out;
@@ -141,22 +164,55 @@ interface Base {
 const hexColor = (value: unknown, what: string): string =>
   typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim()) ? value.trim().toLowerCase() : fail(`${what} must be a hex colour such as #b3261e, or "none".`);
 
-/** Every place an exact piece of text occurs, within single paragraphs. */
-function findText(base: Base, find: string, all: boolean, verb: string): { from: number; to: number }[] {
-  const hits: { from: number; to: number }[] = [];
-  base.doc.descendants((node, pos) => {
-    if (!node.isTextblock) return true;
-    const text = node.textBetween(0, node.content.size, undefined, LEAF);
-    for (let i = text.indexOf(find); i >= 0; i = text.indexOf(find, i + find.length)) {
-      hits.push({ from: pos + 1 + i, to: pos + 1 + i + find.length });
-    }
-    return false;
-  });
-  if (!hits.length) fail(`The text ${quote(find)} was not found. It must match exactly and sit inside one paragraph.`);
-  if (hits.length > 1 && !all) {
-    fail(`The text ${quote(find)} occurs ${hits.length} times. Pass all: true to ${verb} every one, or include more surrounding text.`);
+/** Quotation marks, dashes and spaces as they are typed, one for one, so a place in the text stays the same place. */
+const typed = (s: string) => s.replace(/[\u2018\u2019\u201b]/g, "'").replace(/[\u201c\u201d\u201f]/g, '"').replace(/[\u2010-\u2015]/g, "-").replace(/[\u00a0\u2009\u202f]/g, " ");
+const lowered = (s: string) => {
+  const low = typed(s).toLowerCase();
+  return low.length === s.length ? low : typed(s);
+};
+
+/**
+ * Every place an exact piece of text occurs, within single paragraphs. `a.block` keeps it to one block and
+ * `a.occurrence` to one of the places. Written with other quotation marks, it is still found; with `loose`, also with
+ * other capitals.
+ */
+function findText(base: Base, find: string, a: Record<string, unknown>, verb: string, loose = false): { from: number; to: number }[] {
+  const within = a.block === undefined || a.block === null || Number(a.block) === 0 ? null : blockAt(base, a.block);
+  let hits: { from: number; to: number }[] = [];
+  for (const as of [(s: string) => s, typed, ...(loose ? [lowered] : [])]) {
+    const wanted = as(find);
+    base.doc.nodesBetween(within?.from ?? 0, within?.to ?? base.doc.content.size, (node, pos) => {
+      if (!node.isTextblock) return true;
+      const text = as(node.textBetween(0, node.content.size, undefined, LEAF));
+      for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) hits.push({ from: pos + 1 + i, to: pos + 1 + i + wanted.length });
+      return false;
+    });
+    if (hits.length) break;
+  }
+  const where = within ? ` in block ${within.n}` : "";
+  if (!hits.length) fail(`The text ${quote(find)} was not found${where}. It must match exactly and sit inside one paragraph.`);
+  if (a.occurrence !== undefined && a.occurrence !== null) {
+    const n = Number(a.occurrence);
+    if (!Number.isInteger(n) || n < 1 || n > hits.length) fail(`occurrence must be from 1 to ${hits.length}: that is how often ${quote(find)} occurs${where}.`);
+    hits = [hits[n - 1]!];
+  }
+  if (hits.length > 1 && a.all !== true) {
+    fail(`The text ${quote(find)} occurs ${hits.length} times${where}. ${verb === "use" ? "Say" : `Pass all: true to ${verb} every one, or say`} which one is meant with block (its block number) or occurrence (1 for the first).`);
   }
   return hits;
+}
+
+/** The text of whole blocks, paragraph by paragraph. */
+function textIn(base: Base, from: number, to: number): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = [];
+  base.doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isTextblock) return true;
+    const a = Math.max(from, pos + 1);
+    const b = Math.min(to, pos + 1 + node.content.size);
+    if (b > a) out.push({ from: a, to: b });
+    return false;
+  });
+  return out;
 }
 
 /** What the assistant's tools for a document work with: an editor that is open, or a copy that nobody looks at. */
@@ -318,6 +374,19 @@ function placeFor(base: Base, a: Record<string, unknown>): { at: number; where: 
   return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
 }
 
+/** A table by its block number, and where its cells are: a place inside each one, which is followed through other changes. */
+function tableOf(base: Base, value: unknown) {
+  const block = blockAt(base, value);
+  const table = base.doc.nodeAt(block.from);
+  if (!table || table.type.name !== "table") return fail(`Block ${block.n} is a ${block.label}, not a table.`);
+  const map = TableMap.get(table);
+  return { block, map, inCell: (row: number, col: number) => block.from + 2 + map.map[row * map.width + col]! };
+}
+function wholeIn(value: unknown, name: string, max: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= max ? n : fail(`${name} must be a whole number from 1 to ${max}.`);
+}
+
 function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHost, "page" | "readHtml">, source: DrawingSource = unsaved): Step {
   const a = call.arguments;
   const read = (html: string) => contentOf(base.doc.type.schema, html, readHtml);
@@ -463,7 +532,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const text = typeof a.text === "string" && a.text.trim() ? a.text.trim() : fail("text is empty.");
       checkContent(text);
       const before = String(a.where ?? "after").toLowerCase() === "before";
-      const [hit] = findText(base, anchor, false, "use");
+      const [hit] = findText(base, anchor, { ...a, all: false }, "use", true);
       const at = before ? hit!.from : hit!.to;
       return {
         summary: `Insert ${quote(text)} ${before ? "before" : "after"} ${quote(anchor, 32)}`,
@@ -479,8 +548,21 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       };
     }
     case "format_text": {
-      const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
-      const hits = findText(base, find, a.all === true, "format");
+      const find = typeof a.find === "string" ? a.find : "";
+      let what = quote(find);
+      let hits: { from: number; to: number }[];
+      if (find) hits = findText(base, find, a, "format", true);
+      else if (a.selection === true) {
+        const { from, to } = base.selection;
+        if (from === to) fail("Nothing is selected. Give the text in find, or a block number in block.");
+        hits = textIn(base, from, to);
+        what = "the selected text";
+      } else if (a.block !== undefined && a.block !== null) {
+        const [first, last] = blockRun(base, a.block, a.last_block);
+        hits = textIn(base, first.from, last.to);
+        what = `all text of ${blockName(first, last)} (${quote(first.text, 28)})`;
+      } else return fail("Say which text: its exact words in find, whole blocks with block and last_block, or selection: true for what the user has selected.");
+      if (!hits.length) fail("There is no text there to format.");
       const schema = base.doc.type.schema;
       const toggles: { mark: string; on: boolean }[] = [];
       const parts: string[] = [];
@@ -491,6 +573,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
         ["strikethrough", "strike", "struck through"],
         ["superscript", "superscript", "superscript"],
         ["subscript", "subscript", "subscript"],
+        ["code", "code", "inline code"],
       ] as const) {
         if (typeof a[arg] !== "boolean") continue;
         if (!schema.marks[mark]) fail(`${arg} is not available in this document.`);
@@ -523,14 +606,25 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       // Raising text lowers it no more, and the other way round, as the toolbar does.
       if (a.superscript === true && schema.marks.subscript && typeof a.subscript !== "boolean") toggles.push({ mark: "subscript", on: false });
       if (a.subscript === true && schema.marks.superscript && typeof a.superscript !== "boolean") toggles.push({ mark: "superscript", on: false });
-      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, superscript, subscript, color, highlight, font_size, font.");
+      let link: string | null | undefined;
+      if (a.link !== undefined && a.link !== null) {
+        link = String(a.link).trim().toLowerCase() === "none" ? null : (asLink(String(a.link)) ?? fail("link must be a web address such as https://example.com, an email address, or none."));
+        parts.push(link ? `link to ${quote(link)}` : "no link");
+      }
+      if (a.clear === true) parts.unshift("clear the formatting");
+      if (!parts.length) fail("Nothing to change: pass at least one of bold, italic, underline, strikethrough, superscript, subscript, code, color, highlight, font_size, font, link, clear.");
       return {
-        summary: `Format ${quote(find)}: ${parts.join(", ")}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
+        summary: `Format ${what}: ${parts.join(", ")}${find && hits.length > 1 ? ` (${hits.length} places)` : ""}`,
         run: (tr) => {
           for (const hit of hits) {
             const from = tr.mapping.map(hit.from, 1);
             const to = tr.mapping.map(hit.to, -1);
             if (to <= from) continue;
+            if (a.clear === true) for (const name of ["bold", "italic", "underline", "strike", "code", "textStyle", "highlight", "superscript", "subscript"]) if (schema.marks[name]) tr.removeMark(from, to, schema.marks[name]);
+            if (link !== undefined && schema.marks.link) {
+              tr.removeMark(from, to, schema.marks.link);
+              if (link) tr.addMark(from, to, schema.marks.link.create({ href: link }));
+            }
             for (const t of toggles) {
               const type = schema.marks[t.mark]!;
               if (t.on) tr.addMark(from, to, type.create());
@@ -560,8 +654,11 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const align = a.align === undefined || a.align === null ? null : String(a.align).toLowerCase();
       if (align && !["left", "center", "right", "justify"].includes(align)) fail("align must be left, center, right or justify.");
       const styleName = a.style === undefined || a.style === null ? null : String(a.style).toLowerCase().replace(/[\s_-]/g, "");
-      const level = styleName && styleName !== "normal" ? Number(/^heading([1-4])$/.exec(styleName)?.[1]) : 0;
-      if (styleName && styleName !== "normal" && !level) fail("style must be normal, heading1, heading2, heading3 or heading4.");
+      const STYLES: Record<string, [BlockStyle, string]> = {
+        normal: ["normal", "normal text"], heading1: [1, "heading 1"], heading2: [2, "heading 2"], heading3: [3, "heading 3"], heading4: [4, "heading 4"],
+        bulletlist: ["bulletList", "bullet list"], numberedlist: ["orderedList", "numbered list"], checklist: ["taskList", "checklist"], quote: ["blockquote", "quote"], codeblock: ["codeBlock", "code block"],
+      };
+      const style = styleName ? (STYLES[styleName] ?? fail("style must be normal, heading1, heading2, heading3, heading4, bullet_list, numbered_list, checklist, quote or code_block.")) : null;
       const spacingName = a.line_spacing === undefined || a.line_spacing === null ? null : String(a.line_spacing).toLowerCase().trim();
       const spacing = spacingName ? LINE_SPACINGS.find((l) => l.id === spacingName || (spacingName === "1" && l.id === "single") || (spacingName === "2" && l.id === "double")) : null;
       if (spacingName && !spacing) fail("line_spacing must be single, 1.15, 1.5, double or default.");
@@ -569,11 +666,15 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       if (indent !== null && (!Number.isInteger(indent) || indent < 0 || indent > MAX_INDENT)) fail(`indent must be a whole number from 0 to ${MAX_INDENT}.`);
       if (!align && !styleName && !spacing && indent === null) fail("Nothing to change: pass align, style, line_spacing or indent.");
       const run = base.blocks.slice(first.n - 1, last.n);
-      const wrong = run.find((b) => !["paragraph", "heading"].includes(base.doc.nodeAt(b.from)?.type.name ?? ""));
-      // Line spacing alone reaches the paragraphs inside lists, quotes and tables too; alignment and style do not.
-      if (wrong && (align || styleName || indent !== null)) fail(`Block ${wrong.n} is a ${wrong.label}; align, style and indent work on paragraphs and headings only.`);
+      const kindOf = (b: Block) => base.doc.nodeAt(b.from)!;
+      const odd = style && style[0] !== "blockquote" ? run.find((b) => notText(kindOf(b))) : undefined;
+      if (odd) fail(`Block ${odd.n} is a ${odd.label}, which cannot become ${style![1]}. Leave it out.`);
+      // Alignment and line spacing reach the paragraphs inside lists, quotes and tables too; an indent does not.
+      const listed = style && !["normal", 1, 2, 3, 4].includes(style[0]);
+      const wrong = indent !== null && !style ? run.find((b) => !["paragraph", "heading"].includes(kindOf(b).type.name)) : undefined;
+      if (wrong || (indent !== null && listed)) fail(`${wrong ? `Block ${wrong.n} is a ${wrong.label}` : `A ${style![1]} has no indent`}; indent works on paragraphs and headings only.`);
       const parts = [
-        styleName ? (level ? `heading ${level}` : "normal text") : "",
+        style ? style[1] : "",
         align ? `aligned ${align}` : "",
         spacing ? `${spacing.name.toLowerCase()} line spacing` : "",
         indent === null ? "" : indent ? `indented ${indent / 2} in` : "no indent",
@@ -581,27 +682,179 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       return {
         summary: `Format ${blockName(first, last)} (${quote(first.text, 28)}): ${parts.join(", ")}`,
         run: (tr) => {
-          const schema = tr.doc.type.schema;
-          for (const b of run) {
-            const pos = tr.mapping.map(b.from, 1);
-            const node = tr.doc.nodeAt(pos);
-            if (!node || !["paragraph", "heading"].includes(node.type.name)) continue;
-            const type = styleName ? (level ? schema.nodes.heading! : schema.nodes.paragraph!) : node.type;
-            const attrs: Record<string, unknown> = { ...node.attrs };
-            if (styleName) {
-              if (level) attrs.level = level;
-              else delete attrs.level;
-            }
-            if (align) attrs.textAlign = align === "left" ? null : align;
-            if (indent !== null) attrs.indent = indent;
-            tr.setNodeMarkup(pos, type, attrs);
+          const from = tr.mapping.map(first.from, 1);
+          let to = tr.mapping.map(last.to, -1);
+          if (to <= from) return;
+          if (style) {
+            const nodes = [...tr.doc.slice(from, to).content.content];
+            const made = restyled(nodes, style[0]);
+            // A paragraph that stays one keeps its place, for what others write in it meanwhile.
+            if (made.length === nodes.length && nodes.every((n) => ["paragraph", "heading"].includes(n.type.name)) && made.every((n) => n.isTextblock && n.type.name !== "codeBlock")) {
+              let at = from;
+              made.forEach((node, i) => {
+                tr.setNodeMarkup(at, node.type, { ...nodes[i]!.attrs, ...(node.attrs.level ? { level: node.attrs.level } : {}) });
+                at += node.nodeSize;
+              });
+            } else tr.replaceWith(from, to, made);
+            to = from + made.reduce((sum, n) => sum + n.nodeSize, 0);
           }
-          if (spacing) {
-            const from = tr.mapping.map(first.from, 1);
-            const to = tr.mapping.map(last.to, -1);
-            tr.doc.nodesBetween(from, to, (node, pos) => {
-              if (["paragraph", "heading"].includes(node.type.name)) tr.setNodeMarkup(pos, undefined, { ...node.attrs, lineHeight: spacing.value });
+          if (!align && !spacing && indent === null) return;
+          tr.doc.nodesBetween(from, to, (node, pos) => {
+            if (!["paragraph", "heading"].includes(node.type.name)) return;
+            tr.setNodeMarkup(pos, undefined, {
+              ...node.attrs,
+              ...(align ? { textAlign: align === "left" ? null : align } : {}),
+              ...(spacing ? { lineHeight: spacing.value } : {}),
+              ...(indent !== null ? { indent } : {}),
             });
+          });
+        },
+      };
+    }
+    case "move_blocks": {
+      const [first, last] = blockRun(base, a.first_block, a.last_block);
+      const { at, where } = placeFor(base, a);
+      const copy = a.copy === true;
+      if (!copy && at >= first.from && at <= last.to) fail(at > first.from && at < last.to ? "The place to move to is inside the blocks that move." : "The blocks are already there.");
+      return {
+        summary: `${copy ? "Copy" : "Move"} ${blockName(first, last)} (${quote(first.text, 28)}) ${where.replace(/^at/, "to")}`,
+        run: (tr) => {
+          const from = tr.mapping.map(first.from, 1);
+          const to = tr.mapping.map(last.to, -1);
+          if (to <= from) return;
+          const { content } = tr.doc.slice(from, to);
+          const steps = tr.steps.length;
+          const target = tr.mapping.map(at, at === last.to ? 1 : -1);
+          tr.insert(target, content);
+          if (copy) return;
+          const map = tr.mapping.slice(steps);
+          tr.delete(map.map(from, 1), map.map(to, -1));
+        },
+      };
+    }
+    case "check_items": {
+      const block = blockAt(base, a.block);
+      const list = base.doc.nodeAt(block.from)!;
+      if (list.type.name !== "taskList") fail(`Block ${block.n} is a ${block.label}, not a checklist. Make one of it with format_blocks, style checklist.`);
+      const items = checklist(list);
+      const wanted = Array.isArray(a.items) && a.items.length ? a.items.map(Number) : items.map((_, i) => i + 1);
+      const wrong = wanted.find((n) => !Number.isInteger(n) || n < 1 || n > items.length);
+      if (wrong !== undefined) fail(`items must be numbers from 1 to ${items.length}.`);
+      const checked = a.checked !== false;
+      const names = wanted.slice(0, 3).map((n) => quote(items[n - 1]!.node.firstChild?.textContent ?? "", 32));
+      return {
+        summary: `${checked ? "Tick" : "Untick"} ${names.join(", ")}${wanted.length > 3 ? ` and ${wanted.length - 3} more` : ""}`,
+        run: (tr) => {
+          for (const n of wanted) {
+            const at = cellNow(tr, block.from + 1 + items[n - 1]!.pos + 1);
+            const node = at === null ? null : tr.doc.nodeAt(at - 1);
+            if (node?.type.name === "taskItem") tr.setNodeMarkup(at! - 1, undefined, { ...node.attrs, checked });
+          }
+        },
+      };
+    }
+    case "insert_video": {
+      const src = String(a.url ?? "").trim();
+      if (!isVideoHost(src) || !/youtu\.be\/[\w-]+|[?&]v=[\w-]+|\/(?:embed|shorts|live)\/[\w-]+/.test(src)) fail("url must be the https address of a YouTube video. Other videos cannot be put in a document.");
+      const { at, where } = placeFor(base, a);
+      return {
+        summary: `Put the video ${quote(src)} ${where}`,
+        run: (tr) => void tr.insert(tr.mapping.map(at, 1), (tr.doc.type.schema.nodes.youtube ?? fail("This document cannot hold videos.")).create({ src })),
+      };
+    }
+    case "review_suggestions": {
+      const action = String(a.action ?? "").toLowerCase();
+      if (action !== "accept" && action !== "reject") fail("action must be accept or reject.");
+      const part = a.first_block === undefined || a.first_block === null ? null : blockRun(base, a.first_block, a.last_block);
+      const range = part ? { from: part[0].from, to: part[1].to } : { from: 0, to: base.doc.content.size };
+      let n = 0;
+      const seen = new Set<unknown>();
+      base.doc.nodesBetween(range.from, range.to, (node) => {
+        const mark = node.marks.find(isSuggestion);
+        if (mark && !seen.has(mark.attrs.id)) n++;
+        if (mark) seen.add(mark.attrs.id);
+      });
+      if (!n) fail(`There are no suggestions ${part ? `in ${blockName(...part)}` : "in this document"}.`);
+      return {
+        summary: `${action === "accept" ? "Accept" : "Reject"} ${n === 1 ? "the suggestion" : `${n} suggestions`}${part ? ` in ${blockName(...part)}` : ""}`,
+        run: (tr) => void settleSuggestions(tr, action === "accept", { from: tr.mapping.map(range.from, -1), to: tr.mapping.map(range.to, 1) }),
+      };
+    }
+    case "set_table_cells": {
+      const { block, map, inCell } = tableOf(base, a.block);
+      const row = wholeIn(a.row, "row", map.height);
+      const col = wholeIn(a.column, "column", map.width);
+      const rows = Array.isArray(a.rows) && a.rows.length ? a.rows.map((line) => (Array.isArray(line) ? line.map((v) => String(v ?? "")) : fail("Each row must be a list of texts."))) : fail("rows must be a list of rows, such as [[\"North\", \"12\"]].");
+      const width = Math.max(...rows.map((line) => line.length));
+      if (row + rows.length - 1 > map.height || col + width - 1 > map.width) fail(`That does not fit: the table has ${map.height} rows and ${map.width} columns. Add rows or columns with change_table.`);
+      rows.flat().forEach(checkContent);
+      const text = rows.flat().find(Boolean) ?? "";
+      return {
+        summary: `Table in block ${block.n}: write ${rows.length === 1 && width === 1 ? `${quote(text)} in` : `${rows.length} × ${width} cells from`} row ${row}, column ${col}`,
+        run: (tr) => {
+          rows.forEach((line, r) =>
+            line.forEach((words, c) => {
+              // The part of a merged cell that lies under it has nothing of its own to write.
+              const rel = map.map[(row - 1 + r) * map.width + col - 1 + c]!;
+              const { left, top } = map.findCell(rel);
+              if (left !== col - 1 + c || top !== row - 1 + r) return;
+              const at = cellNow(tr, inCell(row - 1 + r, col - 1 + c));
+              if (at !== null) writeCell(tr, at - 1, words.trim() ? read(markdownToHtml(words)) : Fragment.empty);
+            }),
+          );
+        },
+      };
+    }
+    case "change_table": {
+      const { block, map, inCell } = tableOf(base, a.block);
+      const change = String(a.change ?? "");
+      const axis = /rows$/.test(change) ? "row" : "column";
+      const add = change.startsWith("add_");
+      if (!["add_rows", "add_columns", "delete_rows", "delete_columns"].includes(change)) fail("change must be add_rows, add_columns, delete_rows or delete_columns.");
+      const size = axis === "row" ? map.height : map.width;
+      const cells = Array.isArray(a.cells) ? a.cells.map((line) => (Array.isArray(line) ? line.map((v) => String(v ?? "")) : [String(line ?? "")])) : [];
+      cells.flat().forEach(checkContent);
+      const n = a.count === undefined || a.count === null ? Math.max(1, cells.length) : Number(a.count);
+      if (!Number.isInteger(n) || n < 1 || n > 100) fail("count must be from 1 to 100.");
+      const at = a.at === undefined || a.at === null ? (add ? size + 1 : fail(`at is missing: the first ${axis} to delete, from 1 to ${size}.`)) : wholeIn(a.at, "at", add ? size + 1 : size);
+      if (!add && at + n - 1 > size) fail(`The table has only ${size} ${axis}s.`);
+      if (!add && n >= size) fail("That would leave nothing of the table. To remove it whole, use delete_blocks.");
+      const lines = n === 1 ? `${axis} ${at}` : `${axis}s ${at}-${at + n - 1}`;
+      const cellOf = (line: number) => (axis === "row" ? inCell(line, 0) : inCell(0, line));
+      return {
+        summary: `Table in block ${block.n}: ${add ? `add ${n === 1 ? `a ${axis}` : `${n} ${axis}s`} ${at > size ? "at the end" : `before ${axis} ${at}`}` : `delete ${lines}`}`,
+        run: (tr) => {
+          const pos = tr.mapping.map(block.from, 1);
+          // Where a row or column is by now: earlier steps may have added or deleted some.
+          const now = (line: number): number | null => {
+            const t = tableAt(tr, pos);
+            const cell = t && cellNow(tr, cellOf(line));
+            if (!t || cell === null) return null;
+            const rel = cell - 1 - t.start;
+            const spot = t.map.map.includes(rel) ? t.map.findCell(rel) : null;
+            return spot && (axis === "row" ? spot.top : spot.left);
+          };
+          if (!add) {
+            const gone = Array.from({ length: n }, (_, i) => now(at - 1 + i)).filter((x): x is number => x !== null);
+            for (const line of [...new Set(gone)].sort((x, y) => y - x)) {
+              const t = tableAt(tr, pos);
+              if (t) removeLine(tr, t, axis, line);
+            }
+            return;
+          }
+          const first = at > size ? null : now(at - 1);
+          for (let i = 0; i < n; i++) {
+            let t = tableAt(tr, pos);
+            if (!t) return;
+            const line = first === null ? (axis === "row" ? t.map.height : t.map.width) : first + i;
+            addLine(tr, t, axis, line);
+            const words = cells[i] ?? [];
+            for (let k = 0; k < words.length; k++) {
+              t = tableAt(tr, pos);
+              if (!t || k >= (axis === "row" ? t.map.width : t.map.height) || !words[k]!.trim()) continue;
+              const rel = t.map.map[axis === "row" ? line * t.map.width + k : k * t.map.width + line]!;
+              writeCell(tr, t.start + rel, read(markdownToHtml(words[k]!)));
+            }
           }
         },
       };
@@ -625,7 +878,12 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const header = typeof a.header_row === "boolean" ? a.header_row : null;
       const color = a.cell_color === undefined || a.cell_color === null ? undefined : String(a.cell_color).toLowerCase() === "none" ? null : hexColor(a.cell_color, "cell_color");
       const merge = typeof a.merge === "boolean" ? a.merge : null;
-      if (header === null && color === undefined && merge === null) fail("Nothing to change: pass header_row, cell_color or merge.");
+      const align = a.align === undefined || a.align === null ? null : String(a.align).toLowerCase();
+      if (align && !["left", "center", "right"].includes(align)) fail("align must be left, center or right.");
+      const looks = (["bold", "italic"] as const).filter((key) => typeof a[key] === "boolean");
+      const widths = Array.isArray(a.column_widths) ? a.column_widths.map(Number) : null;
+      if (widths && (widths.length !== map.width || widths.some((w) => !(w > 0)))) fail(`column_widths needs one number above 0 for each of the ${map.width} columns.`);
+      if (header === null && color === undefined && merge === null && !align && !looks.length && !widths) fail("Nothing to change: pass header_row, cell_color, align, bold, italic, column_widths or merge.");
       const cellAt = (m: TableMap, row: number, col: number) => m.map[row * m.width + col]!;
       const selectionIn = (doc: PMNode, start: number, m: TableMap) =>
         CellSelection.create(doc, start + cellAt(m, top, left), start + cellAt(m, bottom - 1, right - 1));
@@ -640,6 +898,9 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const parts = [
         header === null ? "" : header ? "first row as a header" : "first row as a normal row",
         color === undefined ? "" : color ? `${where} shaded ${color}` : `${where} without shading`,
+        align ? `${where} aligned ${align}` : "",
+        ...looks.map((key) => `${where} ${a[key] ? "" : "not "}${key}`),
+        widths ? `columns ${widths.join(" : ")} wide` : "",
         merge === null ? "" : merge ? `${where} merged` : `merged cells in ${where} split`,
       ].filter(Boolean);
       return {
@@ -659,6 +920,32 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
             return cmd(state, (done) => done.steps.forEach((step) => tr.step(step)));
           };
           let t = current();
+          if (t && widths) {
+            // Shares of the width of the page's text.
+            const total = widths.reduce((sum, w) => sum + w, 0);
+            const px = widths.map((w) => Math.max(40, Math.round((w / total) * 624)));
+            for (const rel of new Set(t.map.map)) {
+              const { left: l, right: e } = t.map.findCell(rel);
+              const cell = t.node.nodeAt(rel);
+              if (cell && e <= px.length) tr.setNodeMarkup(t.start + rel, undefined, { ...cell.attrs, colwidth: px.slice(l, e) });
+            }
+          }
+          t = current();
+          if (t && (align || looks.length)) {
+            for (const rel of t.map.cellsInRect(rect)) {
+              const from = t.start + rel;
+              const cell = tr.doc.nodeAt(from);
+              cell?.descendants((node, at) => {
+                if (align && ["paragraph", "heading"].includes(node.type.name)) tr.setNodeMarkup(from + 1 + at, undefined, { ...node.attrs, textAlign: align === "left" ? null : align });
+              });
+              for (const key of looks) {
+                if (!cell) continue;
+                if (a[key]) tr.addMark(from, from + cell.nodeSize, schema.marks[key]!.create());
+                else tr.removeMark(from, from + cell.nodeSize, schema.marks[key]!);
+              }
+            }
+          }
+          t = current();
           if (t && header !== null) {
             const type = header ? schema.nodes.tableHeader : schema.nodes.tableCell;
             for (const rel of t.map.cellsInRect({ left: 0, top: 0, right: t.map.width, bottom: 1 })) {
@@ -739,7 +1026,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const find = typeof a.find === "string" && a.find ? a.find : fail("find is empty.");
       const replace = typeof a.replace === "string" ? a.replace : fail("replace must be text.");
       checkContent(replace);
-      const hits = findText(base, find, a.all === true, "replace");
+      const hits = findText(base, find, a, "replace");
       return {
         summary: `${replace ? `Replace ${quote(find)} with ${quote(replace)}` : `Remove ${quote(find)}`}${hits.length > 1 ? ` (${hits.length} places)` : ""}`,
         run: (tr) => {
@@ -809,6 +1096,8 @@ export function docTools(host: DocAgentHost): DocTools {
       if (selected) meta.selection = selected.slice(0, 400);
       const at = base.blocks.find((b) => base.selection.to >= b.from && base.selection.to <= b.to);
       if (at) meta.cursor = `in block ${at.n}`;
+      const words = base.doc.textBetween(0, base.doc.content.size, " ", " ").split(/\s+/).filter(Boolean).length;
+      if (words) meta.words = String(words);
       return { context: numbered(base.blocks), meta };
     },
     read: (call) => {

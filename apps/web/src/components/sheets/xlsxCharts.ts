@@ -26,7 +26,7 @@ const esc = (s: string) =>
 export interface ChartContent {
   type: ChartDef["type"];
   title: string;
-  /** The tab's name in the file. */
+  /** The name in the file of the tab the numbers are on. */
   sheet: string;
   /** Rows of the data, below the header. */
   from: number;
@@ -176,6 +176,8 @@ export interface FileChart {
   type: ChartDef["type"];
   title: string;
   range: CellRange;
+  /** The name of the tab the range is on. */
+  sheet: string;
   from: Corner;
   /** The other corner, or the size in pixels. */
   to: Corner | { w: number; h: number };
@@ -228,15 +230,18 @@ function readRef(ref: string | undefined): { sheet: string; range: CellRange } |
 }
 
 /** The block of cells a chart covers, when its data is laid out as GleamSuite reads it: columns side by side, names above, labels left. */
-function dataBlock(series: Element[], sheet: string): CellRange | null {
+function dataBlock(series: Element[]): { sheet: string; range: CellRange } | null {
   const ref = (s: Element, part: string) => {
     const node = child(s, part);
     return node ? readRef(all(node, "f")[0]?.textContent ?? "") : undefined;
   };
+  const values = series.map((s) => ref(s, "val"));
+  // All of it on one tab, the chart's own or another.
+  const sheet = values[0]?.sheet;
+  if (sheet === undefined) return null;
   const here = (r: { sheet: string; range: CellRange } | null | undefined): r is { sheet: string; range: CellRange } =>
     !!r && r.sheet.toLowerCase() === sheet.toLowerCase() && r.range.c1 === r.range.c2;
-  const values = series.map((s) => ref(s, "val"));
-  if (!values.length || !values.every(here)) return null;
+  if (!values.every(here)) return null;
   const { r1, r2 } = values[0]!.range;
   const cols = values.map((v) => v!.range.c1).sort((a, b) => a - b);
   if (r1 < 1 || !values.every((v) => v!.range.r1 === r1 && v!.range.r2 === r2) || cols.some((c, i) => c !== cols[0]! + i)) return null;
@@ -246,12 +251,12 @@ function dataBlock(series: Element[], sheet: string): CellRange | null {
     if (name !== undefined && !(here(name) && name.range.r1 === r1 - 1 && name.range.r2 === r1 - 1)) return null;
   }
   const labels = ref(series[0]!, "cat");
-  if (labels === undefined) return cols.length === 1 ? { r1: r1 - 1, c1: cols[0]!, r2, c2: cols[0]! } : null;
+  if (labels === undefined) return cols.length === 1 ? { sheet, range: { r1: r1 - 1, c1: cols[0]!, r2, c2: cols[0]! } } : null;
   if (!here(labels) || labels.range.c1 !== cols[0]! - 1 || labels.range.r1 !== r1) return null;
-  return { r1: r1 - 1, c1: labels.range.c1, r2, c2: cols[cols.length - 1]! };
+  return { sheet, range: { r1: r1 - 1, c1: labels.range.c1, r2, c2: cols[cols.length - 1]! } };
 }
 
-function readChart(xml: Document, sheet: string): { type: ChartDef["type"]; title: string; range: CellRange; plain: boolean } | null {
+function readChart(xml: Document): { type: ChartDef["type"]; title: string; sheet: string; range: CellRange; plain: boolean } | null {
   const chart = all(xml, "chart")[0];
   const plot = child(chart, "plotArea");
   if (!chart || !plot) return null;
@@ -259,12 +264,12 @@ function readChart(xml: Document, sheet: string): { type: ChartDef["type"]; titl
   const kind = drawn.length === 1 ? KINDS[drawn[0]!.localName] : undefined;
   if (!kind) return null;
   const series = (Array.from(drawn[0]!.childNodes) as Element[]).filter((n) => n.nodeType === 1 && n.localName === "ser");
-  const range = dataBlock(kind.type === "pie" ? series.slice(0, 1) : series, sheet);
-  if (!range) return null;
+  const data = dataBlock(kind.type === "pie" ? series.slice(0, 1) : series);
+  if (!data) return null;
   const title = child(chart, "title");
   const words = title ? all(title, "t").map((t) => t.textContent ?? "").join("") || (all(title, "v")[0]?.textContent ?? "") : "";
   const stacked = /stacked/i.test(val(child(drawn[0], "grouping")));
-  return { type: kind.type, title: words.trim().slice(0, 120), range, plain: kind.plain && !stacked };
+  return { type: kind.type, title: words.trim().slice(0, 120), ...data, plain: kind.plain && !stacked };
 }
 
 const corner = (node: Element | undefined): Corner => ({
@@ -315,7 +320,7 @@ export async function readCharts(zip: JSZip): Promise<Map<string, SheetCharts>> 
           const link = all(frame, "chart")[0];
           const path = link && rels.get(link.getAttributeNS(NS_REL, "id") || link.getAttribute("r:id") || "")?.path;
           const xml = path ? await load(path) : null;
-          const read = xml && readChart(xml, name);
+          const read = xml && readChart(xml);
           if (!read || anchor.localName === "absoluteAnchor") {
             found.skipped++;
             continue;
@@ -326,6 +331,7 @@ export async function readCharts(zip: JSZip): Promise<Map<string, SheetCharts>> 
             type: read.type,
             title: read.title,
             range: read.range,
+            sheet: read.sheet,
             from: corner(child(anchor, "from")),
             to: ext ? { w: Number(ext.getAttribute("cx")) / EMU, h: Number(ext.getAttribute("cy")) / EMU } : corner(child(anchor, "to")),
           });

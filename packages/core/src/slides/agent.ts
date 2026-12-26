@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import {
-  LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
+  LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, copyElements, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
   mergeTable, newId, ownLooks, pointsFrom, rewrite, shapeFields, shapeLabel, spansIn, splitTable, styleBox, styleWords, tableOf, tableRange, tableSpans, textOf, toMarkdown, withEnds, withParas,
   type AIToolCall, type LineEnd, type LineJoin, type ListKind, type MasterSlide, type ShapeChoice, type Side, type SlideElement, type SlideLayout, type SlideLine, type SlideTable, type TableRange, type TextPara, type TextStyle, type VAlign,
   fingerprint, DOC_FONTS, fontName,
@@ -28,7 +28,9 @@ import {
   boxById,
   putBoxes,
   putElements,
+  readMaster,
   readSlides,
+  reorderZ,
   removeElements,
   setMaster,
   setSlideField,
@@ -81,7 +83,7 @@ export interface SlideAgentHost {
 
 /** The tools, with what a person is shown of the slides that would change. */
 export interface SlideTools extends AgentTools {
-  preview: (calls: AIToolCall[]) => { text: string; image?: () => Promise<string | null>; changes: SlideChange[]; master: MasterSlide; moved: boolean };
+  preview: (calls: AIToolCall[]) => { text: string; image?: () => Promise<string | null>; changes: SlideChange[]; master: MasterSlide; masterAfter: MasterSlide; moved: boolean };
 }
 
 interface Base {
@@ -1144,14 +1146,15 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const { slide, n } = slideAt(base, a.slide);
       const { el, label } = elementAt(slide, n, a.element);
       const to = String(a.to ?? "").toLowerCase();
-      if (to !== "front" && to !== "back") fail("to must be front or back.");
+      if (!["front", "back", "forward", "backward"].includes(to)) fail("to must be front, back, forward or backward.");
       return {
-        summary: `Slide ${n}: bring ${label} (${kind(el)}) to the ${to}`,
+        summary: `Slide ${n}: bring ${label} (${kind(el)}) ${to === "forward" ? "one step forward" : to === "backward" ? "one step backward" : `to the ${to}`}`,
         needs: [{ slide: slide.id, element: el.id }],
         run: (doc) => {
           const now = liveSlide(doc, slide.id);
           const live = now?.elements.find((e) => e.id === el.id);
           if (!now || !live) return;
+          if (to === "forward" || to === "backward") return reorderZ(doc, now, [el.id], to === "forward" ? 1 : -1);
           const z = to === "front" ? nextZ(now) : now.elements.reduce((min, e) => Math.min(min, e.z ?? 0), 0) - 1;
           putElements(doc, slide.id, [{ ...live, z }]);
         },
@@ -1207,7 +1210,82 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       return {
         summary: `Change the theme of the whole deck to ${theme.name}`,
         needs: [],
-        run: (doc) => setMaster(doc, theme.master, theme.id),
+        run: (doc) => {
+          const { footer, showSlideNumber } = readMaster(doc);
+          setMaster(doc, { ...theme.master, footer, showSlideNumber }, theme.id);
+        },
+      };
+    }
+    case "edit_master": {
+      const patch: Partial<MasterSlide> = {};
+      const parts: string[] = [];
+      for (const [arg, key, word] of [
+        ["background", "background", "background"], ["title_color", "titleColor", "titles"], ["text_color", "bodyColor", "text"], ["accent", "accent", "accent colour"],
+      ] as const) {
+        if (a[arg] === undefined || a[arg] === null) continue;
+        const color = String(a[arg]).trim().toLowerCase();
+        if (!/^#[0-9a-f]{6}$/.test(color)) fail(`${arg} must be a hex colour such as #1f2937.`);
+        patch[key] = color;
+        parts.push(`${word} ${color}`);
+      }
+      for (const [arg, key, word] of [["title_font", "titleFont", "titles"], ["text_font", "bodyFont", "text"]] as const) {
+        if (a[arg] === undefined || a[arg] === null) continue;
+        patch[key] = fontArg(a[arg]) ?? fail(`${arg} must be the name of a font.`);
+        parts.push(`${word} in ${String(a[arg]).trim()}`);
+      }
+      const footer = optionalText(a.footer, "footer");
+      if (footer !== undefined) {
+        patch.footer = footer.trim().slice(0, 200);
+        parts.push(patch.footer ? `footer ${quote(patch.footer)}` : "no footer");
+      }
+      if (typeof a.slide_numbers === "boolean") {
+        patch.showSlideNumber = a.slide_numbers;
+        parts.push(a.slide_numbers ? "slide numbers on" : "slide numbers off");
+      }
+      if (!parts.length) fail("Nothing to change: pass background, title_color, text_color, accent, title_font, text_font, footer or slide_numbers.");
+      return { summary: `Every slide: ${parts.join(", ")}`, needs: [], run: (doc) => setMaster(doc, { ...readMaster(doc), ...patch }) };
+    }
+    case "move_elements": {
+      const { slide, n } = slideAt(base, a.slide);
+      const names = Array.isArray(a.elements) ? a.elements : a.elements == null ? [] : [a.elements];
+      if (!names.length) fail("elements is empty: give the labels of the elements to move, such as [\"e2\"].");
+      const picked = names.map((name) => elementAt(slide, n, name));
+      const to = a.to_slide === undefined || a.to_slide === null ? n : Number(a.to_slide);
+      const fresh = newSlide(base, { slide: to });
+      const target = fresh ? null : slideAt(base, to, "to_slide").slide;
+      const copy = a.copy === true;
+      const { x, y } = stylePatch({ x: a.x, y: a.y });
+      const same = target?.id === slide.id;
+      if (same && !copy && x === undefined && y === undefined) fail("Nothing would move: give to_slide, or x and y.");
+      const ids = new Set(picked.map((p) => p.el.id));
+      // A line between elements that go goes with them.
+      for (const e of slide.elements) if (e.line?.from && e.line.to && ids.has(e.line.from.id) && ids.has(e.line.to.id)) ids.add(e.id);
+      const what = picked.map((p) => `${p.label} (${kind(p.el)}${p.el.text?.trim() ? ` ${quote(p.el.text, 28)}` : ""})`).join(", ");
+      const spot = x === undefined && y === undefined ? "" : ` to ${[x === undefined ? "" : `x=${x}`, y === undefined ? "" : `y=${y}`].filter(Boolean).join(" ")}`;
+      return {
+        summary: same ? `Slide ${n}: ${copy ? "copy" : "move"} ${what}${spot}` : `${copy ? "Copy" : "Move"} ${what} from slide ${n} to slide ${to}${spot && `, ${spot.slice(4)}`}`,
+        needs: [...[...ids].map((element) => ({ slide: slide.id, element })), ...(target && !same ? [{ slide: target.id }] : [])],
+        run: (doc, inserted) => {
+          const live = liveSlide(doc, slide.id)?.elements.filter((e) => ids.has(e.id)) ?? [];
+          const toId = target?.id ?? inserted.get(`new ${fresh}`) ?? "";
+          const there = liveSlide(doc, toId);
+          if (!live.length || !there) return;
+          const box = {
+            x: Math.min(...live.map((e) => e.x)), y: Math.min(...live.map((e) => e.y)),
+            right: Math.max(...live.map((e) => e.x + e.w)), bottom: Math.max(...live.map((e) => e.y + e.h)),
+          };
+          // The group keeps its shape and stays on the slide. A copy on the same slide sits a little beside its original.
+          const beside = same && copy && !spot ? 16 : 0;
+          const dx = clamp((x ?? box.x + beside) - box.x, -box.x, Math.max(-box.x, 960 - box.right));
+          const dy = clamp((y ?? box.y + beside) - box.y, -box.y, Math.max(-box.y, 540 - box.bottom));
+          const shifted = live.map((e) => (e.line?.from || e.line?.to ? e : { ...e, x: e.x + dx, y: e.y + dy }));
+          if (same && !copy) return putElements(doc, toId, shifted);
+          let z = nextZ(there);
+          const made = copyElements(live.map((e) => ({ ...e, x: e.x + dx, y: e.y + dy })), newId).map((e) => ({ ...e, z: z++ }));
+          if (!same) clearCovered(doc, there, { x: box.x + dx, y: box.y + dy, w: box.right - box.x, h: box.bottom - box.y });
+          if (!copy) removeElements(doc, slide.id, live.map((e) => e.id));
+          putElements(doc, toId, made);
+        },
       };
     }
     case "set_notes": {
@@ -1264,8 +1342,12 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
   }
 }
 
-/** Slides are deleted last, so the slides that take the place of a deck's old ones, or go after one of them, are there first. */
-const inOrder = <T extends { name: string }>(calls: T[]): T[] => [...calls.filter((c) => c.name !== "delete_slide"), ...calls.filter((c) => c.name === "delete_slide")];
+/**
+ * Slides are deleted last, so the slides that take the place of a deck's old ones, or go after one of them, are there
+ * first. Elements go to another slide just before that: until then the other steps find them where the deck had them.
+ */
+const lateness = (call: AIToolCall): number => (call.name === "delete_slide" ? 2 : call.name === "move_elements" && call.arguments.copy !== true ? 1 : 0);
+const inOrder = (calls: AIToolCall[]): AIToolCall[] => [...calls].sort((a, b) => lateness(a) - lateness(b));
 
 /** Connects the editing assistant to a deck. */
 export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: SlideAgentHost): SlideTools {
@@ -1275,7 +1357,7 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
   };
   let base = snapshot();
   /** The slides as the edits would leave them. They run on a private copy of the deck; the real one is untouched. */
-  const tryOut = (calls: AIToolCall[]): { before: SlideData[]; after: SlideData[] } => {
+  const tryOut = (calls: AIToolCall[]): { before: SlideData[]; after: SlideData[]; master: MasterSlide } => {
     const copy = new Y.Doc();
     Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
     const before = readSlides(copy);
@@ -1284,8 +1366,9 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       for (const call of inOrder(calls)) plan(base, call).run(copy, inserted);
     });
     const after = readSlides(copy);
+    const master = readMaster(copy);
     copy.destroy();
-    return { before, after };
+    return { before, after, master };
   };
 
   const mark = (b: Base) => fingerprint(b.slides.map((_, i) => slideBlock({ ...b, current: -1 }, i, Infinity)).join("\n\n"));
@@ -1309,6 +1392,8 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       const meta: Record<string, string> = {
         title: s.title,
         "current slide": `${base.current + 1} of ${base.slides.length}`,
+        ...(base.master.footer ? { footer: base.master.footer } : {}),
+        "slide numbers": base.master.showSlideNumber ? "on" : "off",
         theme: `background ${base.master.background}, title colour ${base.master.titleColor}, text colour ${base.master.bodyColor}, accent ${base.master.accent}`,
       };
       const only = base.slides.length === 1 ? base.slides[0]! : null;
@@ -1337,9 +1422,9 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
           fail(`A deck keeps at least one slide. If new slides take its place, add them with add_slide first and then delete slide ${String(last.arguments.slide)}. Otherwise clear its text instead.`);
         }
       }
-      if (last && !["add_slide", "move_slide", "delete_slide"].includes(last.name) && calls.slice(0, -1).some((c) => ["set_layout", "delete_element", "delete_slide"].includes(c.name))) {
+      if (last && !["add_slide", "move_slide", "delete_slide"].includes(last.name) && calls.slice(0, -1).some((c) => ["set_layout", "delete_element", "delete_slide", "move_elements"].includes(c.name))) {
         // An earlier step may take away what this one works on. Applied, it would do nothing and nobody would know.
-        const left = tryOut(calls.slice(0, -1)).after;
+        const left = tryOut(inOrder(calls).slice(0, inOrder(calls).indexOf(last))).after;
         for (const need of plan(base, last).needs) {
           const slide = left.find((s) => s.id === need.slide);
           if (slide && (!need.element || slide.elements.some((e) => e.id === need.element))) continue;
@@ -1347,6 +1432,9 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
           const el = base.slides[at]?.elements.findIndex((e) => e.id === need.element) ?? -1;
           fail(`An earlier step of this request removes ${slide ? `e${el + 1} from slide ${at + 1}` : `slide ${at + 1}`}, so this step would do nothing. ${slide ? "Put its text on the slide with add_element, or in another element." : "Work on another slide, or add a new one."}`);
         }
+      }
+      if (last?.name === "move_elements" && newSlide(base, { slide: last.arguments.to_slide }) > added) {
+        fail(`There is no slide ${String(last.arguments.to_slide)}. The deck has slides 1 to ${base.slides.length}; call add_slide first to move something to a new one.`);
       }
       if (last?.name === "format_text") {
         // The words may be ones an earlier step of this request writes, so the element is looked up as that leaves it.
@@ -1454,22 +1542,25 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
     },
     describe: (call) => plan(base, call).summary,
     preview: (calls) => {
-      const { before, after } = tryOut(calls);
-      const same = (a: SlideData, b: SlideData) => JSON.stringify(a) === JSON.stringify(b);
+      const { before, after, master } = tryOut(calls);
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      // Another look for the whole deck: the slide on screen and those around it show what it does.
+      const relooked = !same(master, base.master);
+      const near = Math.max(0, Math.min(base.current - 1, after.length - 3));
       const changes: SlideChange[] = [];
       after.forEach((slide, i) => {
         const was = before.find((s) => s.id === slide.id) ?? null;
-        if (!was || !same(was, slide)) changes.push({ number: i + 1, before: was, after: slide });
+        if (!was || !same(was, slide) || (relooked && i >= near && i < near + 3)) changes.push({ number: i + 1, before: was, after: slide });
       });
       for (const was of before) if (!after.some((s) => s.id === was.id)) changes.push({ number: null, before: was, after: null });
       const kept = (list: SlideData[], other: SlideData[]) => list.filter((s) => other.some((o) => o.id === s.id)).map((s) => s.id).join();
       const currentId = base.slides[base.current]?.id;
       const shown = after.find((s) => s.id === currentId) ?? changes.find((c) => c.after)?.after ?? after[0];
-      const result: Base = { slides: after, master: base.master, current: Math.max(0, after.findIndex((s) => s.id === shown?.id)) };
+      const result: Base = { slides: after, master, current: Math.max(0, after.findIndex((s) => s.id === shown?.id)) };
       return {
         text: outline(result),
-        changes, master: base.master, moved: kept(before, after) !== kept(after, before),
-        image: easel && shown ? () => slideImage(easel, shown, base.master) : undefined,
+        changes, master: base.master, masterAfter: master, moved: kept(before, after) !== kept(after, before),
+        image: easel && shown ? () => slideImage(easel, shown, master) : undefined,
       };
     },
     apply: async (calls) => {

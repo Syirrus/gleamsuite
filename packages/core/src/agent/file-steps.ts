@@ -108,7 +108,7 @@ export function withFileSteps<T extends AgentTools>(inner: T, host: FileStepsHos
   return {
     ...inner,
     otherSteps,
-    describe: (call) => (isFileStep(call) ? stepOf(host, call).summary : inner.describe(call)),
+    describe: (call, earlier = []) => (isFileStep(call) ? stepOf(host, call).summary : inner.describe(call, own(earlier))),
     mustReview: (calls) => calls.some(isFileStep) || !!inner.mustReview?.(calls),
     validate: (calls) => {
       if (calls.filter(isFileStep).length > 1 && isFileStep(calls.at(-1)!)) fail("Only one new file can be made per request. Propose the rest in a later request, and say so in your reply.");

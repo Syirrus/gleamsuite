@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
 import { Trash2 } from "lucide-react";
-import type { ChartDef } from "@gleamsuite/core";
-import { colToName, rangeToA1 } from "@gleamsuite/core/formula";
+import { chartSource, type ChartDef } from "@gleamsuite/core";
+import { colToName, quoteSheetName, rangeToA1 } from "@gleamsuite/core/formula";
 import { IconButton } from "@gleamsuite/ui";
 import type { Box, SheetStore, Within } from "@gleamsuite/core/sheets";
 import { useFloating, useTopic } from "./store";
@@ -24,10 +24,11 @@ interface ChartData {
 /** First row = series names, first column = category labels, everything else = numbers. */
 function readChartData(store: SheetStore, def: ChartDef): ChartData {
   const { r1, c1 } = def.range;
+  const from = chartSource(def);
   const r2 = Math.min(def.range.r2, r1 + MAX_POINTS);
-  const text = (r: number, c: number) => store.display(r, c, def.sheetId).text;
+  const text = (r: number, c: number) => store.display(r, c, from).text;
   const num = (r: number, c: number) => {
-    const v = store.getValue(r, c, def.sheetId);
+    const v = store.getValue(r, c, from);
     return typeof v === "number" ? v : null;
   };
   const single = def.range.c1 === def.range.c2;
@@ -257,7 +258,7 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
   const box = drag ?? { x: def.x, y: top, w: def.w, h: def.h };
   if (within && (box.x >= within.w || box.y >= within.h)) return null;
   const data = readChartData(store, def);
-  const fallbackTitle = `${def.type[0]!.toUpperCase()}${def.type.slice(1)} chart of ${rangeToA1(def.range)}`;
+  const fallbackTitle = `${def.type[0]!.toUpperCase()}${def.type.slice(1)} chart of ${def.dataSheetId ? `${quoteSheetName(store.sheetName(def.dataSheetId))}!` : ""}${rangeToA1(def.range)}`;
 
   const begin = (e: React.MouseEvent, mode: "move" | "resize") => {
     if (store.readOnly || e.button !== 0) return;

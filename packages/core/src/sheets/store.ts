@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import {
-  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_MERGES, SHEETS_PICTURES, SHEETS_ROWS, SHEETS_SETTINGS, SHEETS_TABS, DEFAULT_COL_W, Merges, OPPOSITE, ROW_H, RowLines, bordersBetween, cellKey, cleanPaper, isInside, isOneCell, mergeParts, rangesTouch, newId, sameRange, parseCellKey, parseCsv, sidesFor, toCsv,
+  SHEETS_CELLS, SHEETS_CF, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_MERGES, SHEETS_PICTURES, SHEETS_ROWS, SHEETS_SETTINGS, SHEETS_TABS, DEFAULT_COL_W, Merges, OPPOSITE, ROW_H, RowLines, bordersBetween, cellKey, chartSource, cleanPaper, isInside, isOneCell, mergeParts, rangesTouch, newId, sameRange, parseCellKey, parseCsv, sidesFor, toCsv,
   type BorderLine, type BorderPlace, type BorderSide, type CellBorder, type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type MergeWay, type Paper, type SheetFilter, type SheetPicture, type SheetTab,
 } from "../index";
 import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "../formula";
@@ -1665,6 +1665,79 @@ export class SheetStore {
 
   /* -------------------------------- clipboard ------------------------------- */
 
+  /** Runs something as if another tab were open, without showing it: what works on the active tab then works on that one. */
+  onTab<T>(id: string, fn: () => T): T {
+    const was = this.activeSheet;
+    this.activeSheet = id;
+    try {
+      return fn();
+    } finally {
+      this.activeSheet = was;
+    }
+  }
+
+  /** Runs something with a range selected, and puts the selection back. */
+  private selecting<T>(range: CellRange, fn: () => T): T {
+    const { anchor, focus, wholeLines } = this;
+    this.anchor = { row: range.r1, col: range.c1 };
+    this.focus = { row: range.r2, col: range.c2 };
+    this.wholeLines = false;
+    try {
+      return fn();
+    } finally {
+      Object.assign(this, { anchor, focus, wholeLines });
+      this.publishCell();
+      this.emit("sel");
+    }
+  }
+
+  /**
+   * Moves or copies cells as cutting or copying and pasting them does: formulas that read moved cells follow them, and
+   * copied formulas shift. A copy is repeated to fill `to`. Moved cells land from its first cell on.
+   */
+  transfer(from: { sheetId: string; range: CellRange }, to: { sheetId: string; range: CellRange }, how: "move" | "copy" | "values" = "copy"): void {
+    if (this.readOnly) return;
+    const held = new Map<string, string>();
+    const board: Clipboard = { setData: (type, text) => void held.set(type, text), getData: (type) => held.get(type) ?? "" };
+    const waiting = this.cutSource;
+    const { range } = from;
+    const h = range.r2 - range.r1 + 1;
+    const w = range.c2 - range.c1 + 1;
+    this.transact(() => {
+      this.onTab(from.sheetId, () => this.selecting(range, () => this.copyTo(board, how === "move")));
+      if (how === "move") for (const { row, col } of this.existing(range, from.sheetId)) this.put(from.sheetId, row, col, null);
+      this.onTab(to.sheetId, () => {
+        const paste = (target: CellRange) => this.selecting(target, () => this.pasteFrom(board, how === "values"));
+        const { r1, c1, r2, c2 } = to.range;
+        if (how === "move") paste({ r1, c1, r2: r1, c2: c1 });
+        else if (h === 1 && w === 1 && how === "copy") paste(to.range);
+        else for (let row = r1; row <= r2; row += h) for (let col = c1; col <= c2; col += w) paste({ r1: row, c1: col, r2: row, c2: col });
+      });
+    });
+    this.cutSource = waiting;
+  }
+
+  /** Continues a range of the active tab over a larger one, as dragging the fill handle does. */
+  fillFrom(range: CellRange, target: CellRange): void {
+    this.selecting(range, () => this.fill(target));
+  }
+
+  /** Gives cells of the active tab the look of a range, repeated to fill them; their values stay. */
+  paintFrom(from: { sheetId: string; range: CellRange }, target: CellRange): void {
+    const sheetId = this.activeSheet;
+    const { r1, c1, r2, c2 } = from.range;
+    const looks = new Map<string, CellStyle | undefined>();
+    for (let row = r1; row <= r2; row++) for (let col = c1; col <= c2; col++) looks.set(`${row - r1},${col - c1}`, this.getCell(row, col, from.sheetId)?.s);
+    this.transact(() => {
+      for (let row = target.r1; row <= target.r2; row++) {
+        for (let col = target.c1; col <= target.c2; col++) {
+          const s = looks.get(`${(row - target.r1) % (r2 - r1 + 1)},${(col - target.c1) % (c2 - c1 + 1)}`);
+          this.put(sheetId, row, col, { ...this.getCell(row, col, sheetId), s });
+        }
+      }
+    });
+  }
+
   /** The selection clipped to the part of the sheet that has content. */
   dataSelection(): CellRange {
     const range = this.range;
@@ -1860,16 +1933,18 @@ export class SheetStore {
     }
   }
 
+  /** What a new tab without a name is called, when tabs named `more` come before it. */
+  nextTabName(more: string[] = []): string {
+    const names = new Set([...this.sheets.map((t) => t.name), ...more].map((n) => n.toLowerCase()));
+    let n = this.tabs.length + more.length + 1;
+    while (names.has(`sheet${n}`)) n++;
+    return `Sheet${n}`;
+  }
+
   addSheet(name?: string, activate = true): string | null {
     if (this.readOnly) return null;
     const id = newId();
-    let label = name?.trim();
-    if (!label) {
-      const names = new Set(this.sheets.map((t) => t.name.toLowerCase()));
-      let n = this.tabs.length + 1;
-      while (names.has(`sheet${n}`)) n++;
-      label = `Sheet${n}`;
-    }
+    const label = name?.trim() || this.nextTabName();
     const tab = { id, name: this.uniqueName(label.slice(0, 60)) };
     this.doc.transact(() => this.tabs.push([tab]));
     if (activate) this.setActiveSheet(id);
@@ -1915,6 +1990,13 @@ export class SheetStore {
   private followMove(fromSheet: string, from: CellRange, toSheet: string, dRow: number, dCol: number): void {
     if (fromSheet === toSheet && dRow === 0 && dCol === 0) return;
     const toName = this.sheetName(toSheet);
+    // A chart of cells that moved goes on showing them.
+    for (let i = this.charts.length - 1; i >= 0; i--) {
+      const { dataSheetId, ...chart } = this.charts.get(i);
+      if ((dataSheetId ?? chart.sheetId) !== fromSheet || !isInside(chart.range, from)) continue;
+      this.charts.delete(i, 1);
+      this.charts.insert(i, [{ ...chart, range: shiftRange(chart.range, dRow, dCol), ...(toSheet === chart.sheetId ? {} : { dataSheetId: toSheet }) }]);
+    }
     for (const [key, data] of [...this.cells]) {
       if (!data?.v || !isFormula(data.v)) continue;
       const pos = parseCellKey(key);
@@ -1973,7 +2055,8 @@ export class SheetStore {
       this.replaceTab(id, null);
       for (const key of [...this.cells.keys()]) if (key.startsWith(prefix)) this.cells.delete(key);
       for (const sizes of [this.cols, this.rows]) for (const key of [...sizes.keys()]) if (key.startsWith(prefix)) sizes.delete(key);
-      for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id) this.charts.delete(i, 1);
+      // A chart elsewhere that showed this tab's cells has nothing left to show.
+      for (let i = this.charts.length - 1; i >= 0; i--) if (this.charts.get(i).sheetId === id || chartSource(this.charts.get(i)) === id) this.charts.delete(i, 1);
       for (let i = this.pictures.length - 1; i >= 0; i--) if (this.pictures.get(i).sheetId === id) this.pictures.delete(i, 1);
       for (let i = this.cf.length - 1; i >= 0; i--) if (this.cf.get(i).sheetId === id) this.cf.delete(i, 1);
       for (let i = this.dv.length - 1; i >= 0; i--) if (this.dv.get(i).sheetId === id) this.dv.delete(i, 1);
@@ -1988,7 +2071,7 @@ export class SheetStore {
   /* ------------------------- charts and format rules ------------------------- */
 
   get sheetCharts(): ChartDef[] {
-    return this.charts.toArray().filter((c) => c.sheetId === this.activeSheet);
+    return this.chartsOn();
   }
 
   addChart(type: ChartDef["type"]): void {
@@ -2008,23 +2091,67 @@ export class SheetStore {
     this.transact(() => this.charts.push([chart]));
   }
 
-  /** Adds a chart over a given range, placed just right of the data. */
-  addChartFor(type: ChartDef["type"], range: CellRange, title = ""): void {
+  /** The charts on a tab, in the order the assistant numbers them. */
+  chartsOn(sheetId = this.activeSheet): ChartDef[] {
+    return this.charts.toArray().filter((c) => c.sheetId === sheetId);
+  }
+
+  /** The charts on other tabs that show cells of this one. */
+  chartsReading(sheetId: string): ChartDef[] {
+    return this.charts.toArray().filter((c) => c.sheetId !== sheetId && chartSource(c) === sheetId);
+  }
+
+  /** A free place for a chart: just right of the data it shows when that is on the tab, else right of what is there. */
+  private chartSpot(sheetId: string, source: string, range: CellRange): { x: number; y: number } {
+    const n = this.chartsOn(sheetId).length;
+    const beside = source === sheetId ? range : this.usedRange(sheetId);
+    const at = beside ? this.cornerOf(beside.r1, beside.c2 + 1, sheetId) : { x: 0, y: 0 };
+    return { x: Math.round(at.x + 24 + n * 24), y: Math.round(at.y + 12 + n * 24) };
+  }
+
+  /** Adds a chart over a given range. It can stand on another tab than its data: `on` is the chart's, `from` the data's. */
+  addChartFor(
+    type: ChartDef["type"],
+    range: CellRange,
+    title = "",
+    { on = this.activeSheet, from = on, at, size }: { on?: string; from?: string; at?: Pos; size?: Partial<Pick<ChartDef, "w" | "h">> } = {},
+  ): void {
     if (this.readOnly) return;
-    const n = this.sheetCharts.length;
-    const left = this.leftOf(range.c2 + 1);
     const chart: ChartDef = {
       id: newId(),
-      sheetId: this.activeSheet,
+      sheetId: on,
       type,
       title: title.slice(0, 120),
       range,
-      x: Math.round(left + 24 + n * 24),
-      y: Math.round(range.r1 * ROW_H + 12 + n * 24),
+      ...(from === on ? {} : { dataSheetId: from }),
+      ...(at ? this.cornerOf(at.row, at.col, on) : this.chartSpot(on, from, range)),
       w: 460,
       h: 300,
+      ...size,
     };
     this.transact(() => this.charts.push([chart]));
+  }
+
+  /** Puts a chart, or a copy of it, on another tab or cell, with `patch` changed. Without `from` it goes on showing cells of the same tab. */
+  moveChart(id: string, to: { sheetId?: string; at?: Pos; copy?: boolean; from?: string; patch?: Partial<Pick<ChartDef, "type" | "title" | "range" | "w" | "h">> }): void {
+    const index = this.charts.toArray().findIndex((c) => c.id === id);
+    if (this.readOnly || index < 0) return;
+    const { dataSheetId: _, ...chart } = this.charts.get(index);
+    const from = to.from ?? chartSource(this.charts.get(index));
+    const range = to.patch?.range ?? chart.range;
+    const on = to.sheetId ?? chart.sheetId;
+    const next: ChartDef = {
+      ...chart,
+      ...to.patch,
+      ...(to.copy ? { id: newId() } : {}),
+      sheetId: on,
+      ...(from === on ? {} : { dataSheetId: from }),
+      ...(to.at ? this.cornerOf(to.at.row, to.at.col, on) : on === chart.sheetId && !to.copy ? {} : this.chartSpot(on, from, range)),
+    };
+    this.transact(() => {
+      if (!to.copy) this.charts.delete(index, 1);
+      this.charts.push([next]);
+    });
   }
 
   updateChart(id: string, patch: Partial<ChartDef>): void {
@@ -2050,11 +2177,18 @@ export class SheetStore {
     return this.pictures.toArray().filter((p) => p.sheetId === sheetId);
   }
 
-  /** Where a chart or picture is stored to sit on a cell of the active tab (see RowLines for how rows count). */
-  cornerOf(row: number, col: number): { x: number; y: number } {
+  /** Where a chart or picture is stored to sit on a cell (see RowLines for how rows count). */
+  cornerOf(row: number, col: number, sheetId = this.activeSheet): { x: number; y: number } {
+    const active = sheetId === this.activeSheet;
+    const tab = this.tab(sheetId);
     let hidden = 0;
-    for (const r of this.hiddenRows) if (r < row) hidden++;
-    return { x: this.leftOf(col), y: (row - hidden) * ROW_H };
+    // What a filter hides is only worked out for the active tab.
+    for (const r of active ? this.hiddenRows : (tab?.hiddenRows ?? NO_ROWS)) if (r < row) hidden++;
+    const y = (row - hidden) * ROW_H;
+    if (active) return { x: this.leftOf(col), y };
+    let x = 0;
+    for (let c = 0; c < col; c++) if (!tab?.hiddenCols?.includes(c)) x += this.cols.get(`${sheetId}!${c}`) ?? DEFAULT_COL_W;
+    return { x, y };
   }
 
   /** The cell of the active tab a stored chart or picture sits on, for saying where it is. */
@@ -2219,8 +2353,9 @@ export class SheetStore {
       for (const [n, size] of moved) sizes.set(`${prefix}${n}`, size);
       for (let i = this.charts.length - 1; i >= 0; i--) {
         const chart = this.charts.get(i);
-        if (chart.sheetId !== sheetId) continue;
+        if (chartSource(chart) !== sheetId) continue;
         const range = moveRange(chart.range);
+        if (range && sameRange(range, chart.range)) continue;
         this.charts.delete(i, 1);
         if (range) this.charts.insert(i, [{ ...chart, range }]);
       }

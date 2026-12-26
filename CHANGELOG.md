@@ -4,6 +4,13 @@ What changed in each version, newest first. The version an install runs is shown
 
 ## Not released yet
 
+- The assistant can do nearly everything you can do by hand in a document, spreadsheet or presentation. Say what should change and where, and it proposes it as before.
+  - **Spreadsheets:** it can work on any tab, not only the open one, and on a tab it adds in the same request: "make a chart of these prices on a new tab". It moves, copies, resizes and changes charts, moves and copies cells between tabs, fills formulas down, clears cells and makes pivot tables.
+  - **Documents:** it moves and copies sections, tables and pictures; turns paragraphs into lists, checklists, quotes or code and back; adds and deletes table rows and columns and writes in single cells; sets and removes links; clears formatting; ticks checklist items; puts in YouTube videos; and accepts or rejects suggestions when you ask.
+  - **Presentations:** it moves and copies text boxes, pictures, tables and shapes to other slides, moves things one step forward or back, and changes the colours, fonts, footer and slide numbers of all slides at once.
+- It finds the words you mean more easily: "make the rent line bold" works when they are written with other capitals or quotation marks, and it can be told which of several places is meant.
+- A chart can show data from another tab, also after a download to Excel and back.
+- When the assistant changes the theme of a presentation, the footer and slide numbers stay as they were, and the preview shows the new look.
 - In the app, the message box now moves together with the phone's keyboard, up and down, and the text behind it goes along. Before, both jumped to their new place at once.
 - On an iPhone, the empty strip between the message box and the keyboard is gone.
 - Tapping the counter no longer shows it again for a moment after the message box has come back.

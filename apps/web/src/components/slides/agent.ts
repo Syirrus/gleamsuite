@@ -28,8 +28,8 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
     },
     imagesLabel: "Show the model a picture of this slide",
     preview: (calls) => {
-      const { text, image, changes, master, moved } = tools.preview(calls);
-      return { text, image, view: React.createElement(SlideAgentPreview, { changes, master, moved }) };
+      const { text, image, changes, master, masterAfter, moved } = tools.preview(calls);
+      return { text, image, view: React.createElement(SlideAgentPreview, { changes, master, masterAfter, moved }) };
     },
   };
 }

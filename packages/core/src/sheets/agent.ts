@@ -1,7 +1,8 @@
-import { BORDER_PLACES, BORDER_STYLES, MERGE_WAYS, cleanDrawing, parseCellKey, type AIToolCall, type BorderLine, type BorderPlace, type CellRange, type CellStyle, type MergeWay, type SheetPicture } from "../index";
-import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat } from "../formula";
+import { BORDER_PLACES, BORDER_STYLES, DOC_FONTS, MERGE_WAYS, SHEET_TAB_TOOLS, chartSource, cleanDrawing, parseCellKey, type AIToolCall, type BorderLine, type BorderPlace, type CellRange, type CellStyle, type ChartDef, type MergeWay, type SheetPicture } from "../index";
+import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat, type SheetInfo } from "../formula";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type AgentTools, type DrawingSource, type DrawingStore } from "../agent";
 import { valueText } from "./format";
+import { AGG_LABELS, computePivot, pivotSource, writePivot, type Aggregation } from "./pivot";
 import { MAX_ROW_H, MIN_ROW_H } from "./rowFit";
 import { MAX_FROZEN, describeRule, type SheetPage, type SheetStore } from "./store";
 import { PAPER_MARGINS, PAPER_SIZES, cleanPaper, describePaper } from "../index";
@@ -31,18 +32,28 @@ function splitTab(value: unknown): { tab?: string; cells: unknown } {
   return hit ? { tab: (hit[1]?.replace(/''/g, "'") ?? hit[2]!).trim(), cells: hit[3] } : { cells: value };
 }
 
-/** The tab a tool call is about: the one it names, in `sheet` or in front of the cells, else the tab the user is on. */
-function tabId(store: SheetStore, active: string, ...names: unknown[]): string {
-  const name = names.find((n) => typeof n === "string" && n.trim());
+const namedTab = (tabs: readonly SheetInfo[], name: string) => tabs.find((t) => t.name.toLowerCase() === name.trim().toLowerCase());
+
+/**
+ * The tab a tool call is about: the one it names, in `sheet` or in front of the cells, else the tab the user is on.
+ * `coming` are the tabs that earlier steps of the same request add or rename.
+ */
+function tabId(store: SheetStore, active: string, coming: readonly SheetInfo[], ...names: unknown[]): string {
+  const name = names.find((n): n is string => typeof n === "string" && !!n.trim());
   if (name === undefined) return active;
-  const wanted = String(name).trim().toLowerCase();
-  const tab = store.sheets.find((t) => t.name.toLowerCase() === wanted);
-  return tab?.id ?? fail(`There is no tab named "${String(name).trim()}". The tabs are: ${store.sheets.map((t) => t.name).join(", ")}.`);
+  const tab = namedTab(coming, name) ?? namedTab(store.sheets, name);
+  const all = [...store.sheets, ...coming.filter((t) => isNew(t.id))].map((t) => t.name).join(", ");
+  return tab?.id ?? fail(`There is no tab named "${name.trim()}". The tabs are: ${all}. To work on a new tab, call add_sheet first and then use its name.`);
 }
 
+/** The id a tab goes by while it is only proposed. */
+const NEW_TAB = "new:";
+const isNew = (sheetId: string) => sheetId.startsWith(NEW_TAB);
+
 /** A cell or range as the user and the model read it: with the tab name unless it is the tab the user is on. */
-const label = (store: SheetStore, active: string, sheetId: string, a1: string) =>
-  sheetId === active ? a1 : `${quoteSheetName(store.sheetName(sheetId))}!${a1}`;
+const label = (store: SheetStore, active: string, sheetId: string, a1: string, coming: readonly SheetInfo[] = []) =>
+  sheetId === active ? a1 : `${quoteSheetName(tabName(store, coming, sheetId))}!${a1}`;
+const tabName = (store: SheetStore, coming: readonly SheetInfo[], sheetId: string) => (isNew(sheetId) ? coming.find((t) => t.id === sheetId)?.name : undefined) ?? store.sheetName(sheetId);
 
 function count(value: unknown): number {
   if (value === undefined || value === null) return 1;
@@ -80,11 +91,106 @@ const lines = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** A proposed edit, checked and ready to run. */
 interface Step {
   summary: string;
-  run: (store: SheetStore) => void;
+  /** `real` gives the id of a tab that an earlier step added, for the one it was planned with. */
+  run: (store: SheetStore, real: (sheetId: string) => string) => void;
+  /** The tab the step adds or renames, for the steps after it. */
+  tab?: SheetInfo;
+  /** Set on a step that adds that tab. */
+  adds?: (store: SheetStore) => string | null;
   /** Raw values the step writes, when it is a plain write; lets the result be shown before it is applied. */
   writes?: { sheetId: string; row: number; col: number; value: string }[];
   /** A drawing the step adds, to show before it is applied. */
   drawing?: { src: string; alt: string };
+}
+
+/** What the steps before one bring about, as far as it can build on it. */
+interface Before {
+  tabs: SheetInfo[];
+  writes: NonNullable<Step["writes"]>;
+  /** Cells change place, so where data will be is not known. */
+  moves: boolean;
+}
+
+/** The steps of a request, each planned knowing the ones before it. */
+function planAll(calls: AIToolCall[], store: SheetStore, active: string, source: DrawingSource = unsaved, skipErrors = false): { steps: Step[]; before: Before } {
+  const before: Before = { tabs: [], writes: [], moves: false };
+  const steps: Step[] = [];
+  for (const call of calls) {
+    let step: Step;
+    try {
+      step = plan(call, store, active, before, source);
+    } catch (err) {
+      if (skipErrors) continue;
+      throw err;
+    }
+    steps.push(step);
+    if (step.tab) before.tabs.push(step.tab);
+    if (step.writes) before.writes.push(...step.writes);
+    before.moves ||= /^(insert|delete)_(rows|columns)$|^(sort_range|clean_data|move_cells|copy_cells|fill_cells|clear_cells)$/.test(call.name);
+  }
+  return { steps, before };
+}
+
+/** Whether a chart of this range would have anything to draw: something in its number columns, there now or written by an earlier step. */
+function hasData(store: SheetStore, sheetId: string, range: CellRange, before: Before): boolean {
+  if (before.moves) return true;
+  if (before.writes.some((w) => w.sheetId === sheetId && w.value && w.row > range.r1 && w.row <= range.r2 && w.col > range.c1 && w.col <= range.c2)) return true;
+  const used = isNew(sheetId) ? null : store.usedRange(sheetId);
+  if (!used) return false;
+  for (let row = Math.max(range.r1 + 1, used.r1); row <= Math.min(range.r2, used.r2); row++) {
+    for (let col = Math.max(range.c1 + 1, used.c1); col <= Math.min(range.c2, used.c2); col++) if (store.getRaw(row, col, sheetId)) return true;
+  }
+  return false;
+}
+
+const CHART_TYPES = ["bar", "line", "pie"];
+const chartType = (value: unknown): ChartDef["type"] => {
+  const type = String(value ?? "").toLowerCase();
+  return CHART_TYPES.includes(type) ? (type as ChartDef["type"]) : fail("type must be bar, line or pie.");
+};
+
+/** The cells a chart shows, checked: `sheetId` is their tab. */
+function chartRange(store: SheetStore, before: Before | null, value: unknown, sheetId: string): CellRange {
+  const target = range(value);
+  if (target.c2 === target.c1) fail("A chart needs at least two columns: labels in the first, numbers in the others.");
+  if (target.r2 === target.r1) fail("A chart needs a header row and at least one row of data.");
+  if (before && !hasData(store, sheetId, target, before))
+    fail(`There is nothing to plot in ${rangeToA1(target)} on the tab ${tabName(store, before.tabs, sheetId)}. If the data is on another tab, put its name in front of the range, such as Sales!A1:B6.`);
+  return target;
+}
+
+function chartSize(a: Record<string, unknown>): { w?: number; h?: number } {
+  const side = (value: unknown, name: string, least: number) => {
+    if (value === undefined || value === null) return undefined;
+    const n = Math.round(Number(value));
+    return n >= least && n <= 2000 ? n : fail(`${name} must be a number of pixels from ${least} to 2000.`);
+  };
+  const w = side(a.width, "width", 240);
+  const h = side(a.height, "height", 180);
+  return { ...(w ? { w } : {}), ...(h ? { h } : {}) };
+}
+
+/** A chart on a tab, by the number it is listed under. */
+function chartAt(store: SheetStore, sheetId: string, value: unknown): { chart: ChartDef; n: number } {
+  const list = isNew(sheetId) ? [] : store.chartsOn(sheetId);
+  if (!list.length) {
+    const where = store.sheets.filter((t) => store.chartsOn(t.id).length).map((t) => t.name);
+    fail(where.length ? `That tab has no charts. The charts are on: ${where.join(", ")}. Give the tab the chart is on now in sheet.` : "This file has no charts yet. Make one with add_chart.");
+  }
+  const n = value === undefined || value === null ? (list.length === 1 ? 1 : 0) : Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > list.length) fail(`chart must be a number from 1 to ${list.length}.`);
+  return { chart: list[n - 1]!, n };
+}
+
+/** A tab a step adds, as the steps after it know it. A name that is taken is an error when `strict`; else the tab gets a number behind it. */
+function newTab(store: SheetStore, tabs: readonly SheetInfo[], wanted: unknown, strict: boolean): SheetInfo {
+  const asked = typeof wanted === "string" ? wanted.trim().slice(0, 60) : "";
+  if (strict && asked) {
+    if (tabs.some((t) => isNew(t.id) && namedTab([t], asked))) fail(`This request already adds a tab named "${asked}". Use that name in the other steps.`);
+    if (namedTab(store.sheets, asked)) fail(`There is already a tab named "${asked}". Use it by that name, or give the new tab another name.`);
+  }
+  const name = asked || store.nextTabName(tabs.filter((t) => isNew(t.id)).map((t) => t.name));
+  return { id: NEW_TAB + name.toLowerCase(), name };
 }
 
 /** A picture on the tab the user is on, by the number it is listed under. */
@@ -107,8 +213,34 @@ const splits = (store: SheetStore, sheetId: string, range: CellRange) => merged(
 const covers = (store: SheetStore, writes: { sheetId: string; row: number; col: number; value: string }[]) =>
   merged([...new Set(writes.flatMap((w) => (w.value && store.mergesOf(w.sheetId).covered(w.row, w.col) ? [store.mergesOf(w.sheetId).at(w.row, w.col)!] : [])))]);
 
-function plan(call: AIToolCall, store: SheetStore, active: string, source: DrawingSource = unsaved): Step {
+/** `strict` is for a step as it is proposed: the model hears of a mistake then. A step that was approved is carried out as well as it can be. */
+function plan(call: AIToolCall, store: SheetStore, active: string, before: Before, source: DrawingSource = unsaved, strict = false): Step {
+  if (!SHEET_TAB_TOOLS.has(call.name)) return planOn(call, store, active, before, source, strict);
+  // Work on one tab: the one named in `sheet` or in front of the cells, else the one the user is on.
+  const args = { ...call.arguments };
+  let named: unknown = args.sheet;
+  for (const key of ["range", "cell"]) {
+    const at = splitTab(args[key]);
+    if (at.tab === undefined) continue;
+    named = at.tab;
+    args[key] = at.cells;
+  }
+  const on = tabId(store, active, before.tabs, named);
+  const step = store.onTab(on, () => planOn({ ...call, arguments: args }, store, on, before, source, strict));
+  if (on === active) return step;
+  const name = `the tab ${quote(tabName(store, before.tabs, on))}`;
+  return {
+    ...step,
+    summary: /\bthis tab\b/.test(step.summary) ? step.summary.replace(/\bthis tab\b/, name) : `${step.summary}, on ${name}`,
+    run: (store, real) => store.onTab(real(on), () => step.run(store, real)),
+  };
+}
+
+const HOW_FILLED = "to must be one cell, or a range that the copied cells fit into a whole number of times.";
+
+function planOn(call: AIToolCall, store: SheetStore, active: string, before: Before, source: DrawingSource, strict: boolean): Step {
   const a = call.arguments;
+  const { tabs } = before;
   switch (call.name) {
     case "set_cells": {
       const list = Array.isArray(a.cells) ? a.cells : fail("cells must be a list of { cell, value }.");
@@ -117,10 +249,10 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       const writes = list.map((item) => {
         const entry = (item ?? {}) as Record<string, unknown>;
         const at = splitTab(entry.cell);
-        return { sheetId: tabId(store, active, at.tab, a.sheet), ...cell(at.cells), value: text(entry.value) };
+        return { sheetId: tabId(store, active, tabs, at.tab, a.sheet), ...cell(at.cells), value: text(entry.value) };
       });
       const first = writes[0]!;
-      const name = (w: (typeof writes)[number]) => label(store, active, w.sheetId, refToA1(w.row, w.col));
+      const name = (w: (typeof writes)[number]) => label(store, active, w.sheetId, refToA1(w.row, w.col), tabs);
       return {
         summary:
           (writes.length === 1
@@ -128,13 +260,13 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
               ? `Set ${name(first)} to ${quote(first.value)}`
               : `Clear ${name(first)}`
             : `Set ${writes.length} cells: ${writes.slice(0, 4).map(name).join(", ")}${writes.length > 4 ? ", …" : ""}`) + covers(store, writes),
-        run: (store) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, w.sheetId, true)),
+        run: (store, real) => writes.forEach((w) => store.setRaw(w.row, w.col, w.value, real(w.sheetId), true)),
         writes,
       };
     }
     case "set_range": {
       const at = splitTab(a.start);
-      const sheetId = tabId(store, active, at.tab, a.sheet);
+      const sheetId = tabId(store, active, tabs, at.tab, a.sheet);
       const start = cell(at.cells, "start cell");
       const rows = Array.isArray(a.rows) ? a.rows : fail("rows must be a list of rows.");
       if (!rows.length) fail("rows is empty.");
@@ -145,8 +277,8 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       const target = { r1: start.row, c1: start.col, r2: start.row + block.length - 1, c2: start.col + width - 1 };
       const writes = block.flatMap((row, r) => row.map((value, c) => ({ sheetId, row: start.row + r, col: start.col + c, value })));
       return {
-        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target))}${covers(store, writes)}`,
-        run: (store) => store.writeBlock(block, start, sheetId, true),
+        summary: `Write ${lines(block.length, "row")} × ${lines(width, "column")} into ${label(store, active, sheetId, rangeToA1(target), tabs)}${covers(store, writes)}`,
+        run: (store, real) => store.writeBlock(block, start, real(sheetId), true),
         writes,
       };
     }
@@ -188,10 +320,29 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
         patch.italic = a.italic;
         parts.push(a.italic ? "italic" : "not italic");
       }
+      for (const [key, prop, word] of [["underline", "underline", "underlined"], ["strikethrough", "strike", "struck through"]] as const) {
+        if (typeof a[key] !== "boolean") continue;
+        patch[prop] = a[key];
+        parts.push(a[key] ? word : `not ${word}`);
+      }
+      if (a.font !== undefined && a.font !== null) {
+        const wanted = String(a.font).trim().toLowerCase();
+        const font = DOC_FONTS.find((f) => f.name.toLowerCase() === wanted);
+        if (!font && wanted !== "default") fail(`font must be one of: ${DOC_FONTS.map((f) => f.name).join(", ")}, or "default".`);
+        patch.font = font?.family;
+        parts.push(font ? `font ${font.name}` : "the default font");
+      }
+      if (a.font_size !== undefined && a.font_size !== null) {
+        const size = Number(a.font_size);
+        if (!Number.isFinite(size) || size < 6 || size > 96) fail("font_size must be a number of points from 6 to 96. The usual size is 10.");
+        patch.size = Math.round(size);
+        parts.push(`text size ${patch.size}`);
+      }
       if (a.number_format !== undefined) {
         const f = String(a.number_format);
         if (!["auto", "number", "percent", "currency", "text", "date", "datetime"].includes(f)) fail(`Unknown number_format "${f}".`);
         patch.format = f as CellStyle["format"];
+        patch.decimals = undefined;
         parts.push(`${f} format`);
       }
       if (a.currency !== undefined && a.currency !== null) {
@@ -208,13 +359,20 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
         if (patch.format !== "datetime") patch.format = "date";
         parts.push(`dates as ${DATE_FORMATS.find((f) => f.id === id)!.label}`);
       }
-      if (a.text_color !== undefined) {
-        patch.color = hex(a.text_color, "text_color");
-        parts.push(`text ${patch.color}`);
+      if (a.decimals !== undefined && a.decimals !== null) {
+        const n = Number(a.decimals);
+        if (!Number.isInteger(n) || n < 0 || n > 10) fail("decimals must be a whole number from 0 to 10.");
+        patch.decimals = n;
+        parts.push(lines(n, "decimal"));
       }
-      if (a.fill_color !== undefined) {
-        patch.bg = hex(a.fill_color, "fill_color");
-        parts.push(`fill ${patch.bg}`);
+      const colour = (value: unknown, what: string) => (String(value).trim().toLowerCase() === "none" ? undefined : hex(value, what));
+      if (a.text_color !== undefined && a.text_color !== null) {
+        patch.color = colour(a.text_color, "text_color");
+        parts.push(patch.color ? `text ${patch.color}` : "the usual text colour");
+      }
+      if (a.fill_color !== undefined && a.fill_color !== null) {
+        patch.bg = colour(a.fill_color, "fill_color");
+        parts.push(patch.bg ? `fill ${patch.bg}` : "no fill");
       }
       if (a.align !== undefined) {
         const al = String(a.align);
@@ -234,6 +392,85 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       }
       if (!parts.length) fail("No formatting properties were given.");
       return { summary: `Format ${rangeToA1(target)}: ${parts.join(", ")}`, run: (store) => void store.applyStyle(patch, false, target) };
+    }
+    case "clear_cells": {
+      const target = range(a.range);
+      const where = rangeToA1(target);
+      const what = String(a.what ?? "values").toLowerCase();
+      if (what === "values") return { summary: `Clear the values in ${where}`, run: (store) => store.clearRange(target) };
+      if (what === "formatting") return { summary: `Clear the formatting of ${where}`, run: (store) => void store.applyStyle(null, false, target) };
+      if (what !== "all") fail("what must be values, formatting or all.");
+      return {
+        summary: `Clear the values and the formatting of ${where}`,
+        run: (store) => {
+          store.clearRange(target);
+          store.applyStyle(null, false, target);
+        },
+      };
+    }
+    case "move_cells":
+    case "copy_cells": {
+      const move = call.name === "move_cells";
+      const at = splitTab(a.range);
+      const from = tabId(store, active, tabs, at.tab, a.sheet);
+      const src = range(at.cells);
+      const goal = splitTab(a.to);
+      const to = goal.tab || a.to_sheet ? tabId(store, active, tabs, goal.tab, a.to_sheet) : from;
+      const first = range(goal.cells);
+      const h = src.r2 - src.r1 + 1;
+      const w = src.c2 - src.c1 + 1;
+      const single = first.r1 === first.r2 && first.c1 === first.c2;
+      const target = single || move ? { r1: first.r1, c1: first.c1, r2: first.r1 + h - 1, c2: first.c1 + w - 1 } : first;
+      if ((target.r2 - target.r1 + 1) % h || (target.c2 - target.c1 + 1) % w) fail(HOW_FILLED);
+      if (Math.max(h * w, (target.r2 - target.r1 + 1) * (target.c2 - target.c1 + 1)) > 50_000) fail("Too many cells in one call (limit 50000).");
+      if (strict && !before.moves && !before.writes.length && !isNew(from) && !store.usedRange(from)) fail(`The tab ${tabName(store, tabs, from)} is empty. Name the tab the cells are on in front of the range, such as Sales!A1:B6.`);
+      const what = String(a.what ?? "all").toLowerCase();
+      if (!["all", "values", "formatting"].includes(what)) fail("what must be all, values or formatting.");
+      const where = label(store, active, from, rangeToA1(src), tabs);
+      const there = label(store, active, to, rangeToA1(target), tabs);
+      if (move) return { summary: `Move ${where} to ${there}`, run: (store, real) => store.transfer({ sheetId: real(from), range: src }, { sheetId: real(to), range: target }, "move") };
+      return {
+        summary: `Copy ${what === "all" ? "" : `the ${what} of `}${where} to ${there}`,
+        run: (store, real) =>
+          what === "formatting"
+            ? store.onTab(real(to), () => store.paintFrom({ sheetId: real(from), range: src }, target))
+            : store.transfer({ sheetId: real(from), range: src }, { sheetId: real(to), range: target }, what === "values" ? "values" : "copy"),
+      };
+    }
+    case "fill_cells": {
+      const src = range(a.range);
+      const target = range(splitTab(a.to).cells);
+      const down = target.c1 === src.c1 && target.c2 === src.c2 && target.r2 > src.r2;
+      const right = target.r1 === src.r1 && target.r2 === src.r2 && target.c2 > src.c2;
+      if (target.r1 !== src.r1 || target.c1 !== src.c1 || !(down || right)) fail("to must be the range with more rows below it or more columns to its right, such as C2:C40 for C2.");
+      if ((target.r2 - target.r1 + 1) * (target.c2 - target.c1 + 1) > 50_000) fail("Too many cells in one call (limit 50000).");
+      return { summary: `Continue ${rangeToA1(src)} over ${rangeToA1(target)}`, run: (store) => store.fillFrom(src, target) };
+    }
+    case "add_pivot_table": {
+      const at = splitTab(a.range);
+      const from = tabId(store, active, tabs, at.tab, a.sheet);
+      const src = range(at.cells);
+      if (src.c1 === src.c2 || src.r1 === src.r2) fail("The range needs a header row, at least two columns and one row of data.");
+      const headers = Array.from({ length: src.c2 - src.c1 + 1 }, (_, i) => store.display(src.r1, src.c1 + i, from).text);
+      const field = (value: unknown, name: string) => {
+        const wanted = String(value ?? "").trim();
+        const byName = headers.findIndex((t) => t.toLowerCase() === wanted.toLowerCase());
+        if (wanted && byName >= 0) return byName;
+        const col = /^[A-Za-z]{1,3}$/.test(wanted) ? nameToCol(wanted.toUpperCase()) - src.c1 : -1;
+        return col >= 0 && col < headers.length ? col : fail(`${name} must be one of the columns: ${headers.map((t, i) => t || colToName(src.c1 + i)).join(", ")}.`);
+      };
+      const rows = field(a.rows, "rows");
+      const columns = a.columns === undefined || a.columns === null || a.columns === "" ? -1 : field(a.columns, "columns");
+      const values = field(a.values, "values");
+      const by = String(a.summarize ?? "sum").toLowerCase() as Aggregation;
+      if (!(by in AGG_LABELS)) fail(`summarize must be one of: ${Object.keys(AGG_LABELS).join(", ")}.`);
+      const tab = newTab(store, tabs, a.name ?? "Pivot table", strict && !!a.name);
+      return {
+        summary: `Add a pivot table on a new tab named ${quote(tab.name)}: ${AGG_LABELS[by].toLowerCase()} of ${headers[values] || "the values"} by ${headers[rows] || "row"}${columns < 0 ? "" : ` and ${headers[columns]}`}, from ${label(store, active, from, rangeToA1(src), tabs)}`,
+        tab,
+        adds: (store) => store.addSheet(tab.name, false),
+        run: (store, real) => writePivot(store, computePivot(store.onTab(real(from), () => pivotSource(store, src)), rows, columns, values, by), real(tab.id)),
+      };
     }
     case "set_borders": {
       const target = range(a.range);
@@ -270,15 +507,56 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       };
     }
     case "add_chart": {
-      const type = String(a.type ?? "").toLowerCase();
-      if (!["bar", "line", "pie"].includes(type)) fail("type must be bar, line or pie.");
-      const target = range(a.range);
-      if (target.c2 === target.c1) fail("A chart needs at least two columns: labels in the first, numbers in the others.");
-      if (target.r2 === target.r1) fail("A chart needs a header row and at least one row of data.");
+      const type = chartType(a.type);
+      const at = splitTab(a.range);
+      const spot = splitTab(a.cell);
+      // Other tools call the tab they work on "sheet". Here it can only be meant for the data when there is some on it.
+      const said = a.sheet ? tabId(store, active, tabs, a.sheet) : null;
+      const forChart = said !== null && !a.to_sheet && !spot.tab && (!!at.tab || !!a.data_sheet || !hasData(store, said, range(at.cells), before));
+      const from = tabId(store, active, tabs, at.tab, a.data_sheet, forChart ? null : a.sheet);
+      const target = chartRange(store, strict ? before : null, at.cells, from);
+      const on = tabId(store, active, tabs, a.to_sheet, spot.tab, forChart ? a.sheet : null);
+      const where = spot.cells === undefined || spot.cells === null || spot.cells === "" ? undefined : cell(spot.cells);
+      const size = chartSize(a);
       const title = typeof a.title === "string" ? a.title.trim() : "";
       return {
-        summary: `Add a ${type} chart of ${rangeToA1(target)}${title ? ` titled ${quote(title)}` : ""}`,
-        run: (store) => store.addChartFor(type as "bar" | "line" | "pie", target, title),
+        summary:
+          `Add a ${type} chart of ${label(store, active, from, rangeToA1(target), tabs)}${title ? ` titled ${quote(title)}` : ""}` +
+          (on === active ? "" : ` on the tab ${quote(tabName(store, tabs, on))}`),
+        run: (store, real) => store.addChartFor(type, target, title, { on: real(on), from: real(from), at: where, size }),
+      };
+    }
+    case "change_chart": {
+      const now = tabId(store, active, tabs, a.sheet);
+      const { chart, n } = chartAt(store, now, a.chart);
+      const name = `chart ${n}${chart.title ? ` (${quote(chart.title)})` : ""}${now === active ? "" : ` on the tab ${quote(tabName(store, tabs, now))}`}`;
+      const Name = `${name[0]!.toUpperCase()}${name.slice(1)}`;
+      if (a.remove === true) return { summary: `Remove ${name}`, run: (store) => store.removeChart(chart.id) };
+      const spot = splitTab(a.cell);
+      const to = a.to_sheet || spot.tab ? tabId(store, active, tabs, a.to_sheet, spot.tab) : now;
+      const at = spot.cells === undefined || spot.cells === null || spot.cells === "" ? undefined : cell(spot.cells);
+      const copy = a.copy === true;
+      const data = a.range === undefined || a.range === null || a.range === "" ? null : splitTab(a.range);
+      const from = data?.tab ? tabId(store, active, tabs, data.tab) : chartSource(chart);
+      const target = data && chartRange(store, strict ? before : null, data.cells, from);
+      const patch: Partial<ChartDef> = {
+        ...(a.type === undefined || a.type === null ? {} : { type: chartType(a.type) }),
+        ...(typeof a.title === "string" ? { title: a.title.trim().slice(0, 120) } : {}),
+        ...(target ? { range: target } : {}),
+        ...chartSize(a),
+      };
+      const parts = [
+        to !== now || copy ? `${copy ? "copy" : "move"} to the tab ${quote(tabName(store, tabs, to))}` : "",
+        at && `place at ${refToA1(at.row, at.col)}`,
+        patch.type && `make it a ${patch.type} chart`,
+        patch.title !== undefined && (patch.title ? `title ${quote(patch.title)}` : "remove the title"),
+        target && `show ${label(store, active, from, rangeToA1(target), tabs)}`,
+        (patch.w || patch.h) && `make it ${patch.w ?? chart.w} × ${patch.h ?? chart.h} pixels`,
+      ].filter(Boolean);
+      if (!parts.length) fail(a.to_sheet ? "The chart is already on that tab." : "Nothing to change: give to_sheet, cell, type, title, range, width, height or remove.");
+      return {
+        summary: `${Name}: ${parts.join(", ")}`,
+        run: (store, real) => store.moveChart(chart.id, { sheetId: real(to), at, copy, from: real(from), patch }),
       };
     }
     case "add_drawing": {
@@ -312,12 +590,15 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       const w = a.width === undefined || a.width === null ? null : pictureWidth(a.width);
       const alt = typeof a.description === "string" && a.description.trim() ? drawingWords(a.description) : null;
       const parts = [at && `move to ${refToA1(at.row, at.col)}`, w && `make ${w} pixels wide`, alt && `describe as "${quote(alt)}"`].filter(Boolean);
-      if (!parts.length) fail("Nothing to change: give cell, width, description or remove.");
+      const to = a.to_sheet ? tabId(store, active, tabs, a.to_sheet) : active;
+      if (to !== active) parts.push(`move to the tab ${quote(tabName(store, tabs, to))}`);
+      if (!parts.length) fail("Nothing to change: give cell, to_sheet, width, description or remove.");
       return {
         summary: `${name[0]!.toUpperCase()}${name.slice(1)}: ${parts.join(", ")}`,
-        run: (store) =>
+        run: (store, real) =>
           store.updatePicture(picture.id, {
-            ...(at ? store.cornerOf(at.row, at.col) : {}),
+            sheetId: real(to),
+            ...(at ? store.cornerOf(at.row, at.col, real(to)) : {}),
             ...(w ? { w, h: Math.max(1, Math.round((w * picture.h) / picture.w)) } : {}),
             ...(alt ? { alt } : {}),
           }),
@@ -518,17 +799,20 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       };
     }
     case "delete_sheet": {
-      const id = tabId(store, active, a.name ?? fail("name is missing."));
+      const id = tabId(store, active, tabs, a.name ?? fail("name is missing."));
       if (store.sheets.length < 2) fail("The only tab of a workbook cannot be deleted.");
+      if (isNew(id)) fail("That tab is only proposed in this request, so there is nothing to delete.");
       const used = store.usedRange(id);
+      const charts = store.chartsReading(id).length;
       return {
-        summary: `Delete the tab ${quote(store.sheetName(id))}${used ? ` and everything on it (${rangeToA1(used)})` : ""}`,
+        summary: `Delete the tab ${quote(store.sheetName(id))}${used ? ` and everything on it (${rangeToA1(used)})` : ""}${charts ? `, and ${lines(charts, "chart")} on other tabs that ${charts === 1 ? "shows" : "show"} its cells` : ""}`,
         run: (store) => store.deleteSheet(id),
       };
     }
     case "rename_sheet": {
       const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : fail("name is empty.");
-      return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name) };
+      if (strict && [...store.sheets, ...tabs].some((t) => t.id !== active && t.name.toLowerCase() === name.toLowerCase())) fail(`There is already a tab named "${name}". Give this one another name.`);
+      return { summary: `Rename this tab to ${quote(name)}`, run: (store) => store.renameSheet(store.activeSheet, name), ...(namedTab(store.sheets, name) ? {} : { tab: { id: active, name } }) };
     }
     case "hide_rows": {
       const at = rowIndex(a.first_row);
@@ -572,11 +856,13 @@ function plan(call: AIToolCall, store: SheetStore, active: string, source: Drawi
       return { summary: color ? `Colour this tab ${color}` : "Remove this tab's colour", run: (store) => store.setSheetColor(store.activeSheet, color) };
     }
     case "add_sheet": {
-      const name = typeof a.name === "string" ? a.name.trim().slice(0, 60) : "";
+      const tab = newTab(store, tabs, a.name, strict);
       return {
-        summary: `Add a new empty tab${name ? ` named ${quote(name)}` : ""}`,
+        summary: `Add a new empty tab named ${quote(tab.name)}`,
+        tab,
         // The user stays on the tab they were working in.
-        run: (store) => void store.addSheet(name || undefined, false),
+        adds: (store) => store.addSheet(tab.name, false),
+        run: () => {},
       };
     }
     default:
@@ -617,7 +903,7 @@ function cellLine(store: SheetStore, active: string, sheetId: string, row: numbe
 
 function readRange(store: SheetStore, active: string, call: AIToolCall): string {
   const at = splitTab(call.arguments.range);
-  const sheetId = tabId(store, active, at.tab, call.arguments.sheet);
+  const sheetId = tabId(store, active, [], at.tab, call.arguments.sheet);
   const r = range(at.cells);
   const used = store.usedRange(sheetId);
   const where = sheetId === active ? "The sheet" : `The tab ${store.sheetName(sheetId)}`;
@@ -665,8 +951,12 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
       const at = t.id === store.activeSheet ? store.cellAt(p.x, p.y) : null;
       return `picture ${i + 1}${p.alt ? ` ${quote(p.alt)}` : ""}${at ? ` at ${refToA1(at.row, at.col)}` : ""}, ${p.w}×${p.h} pixels`;
     });
-    const shown = pictures.length ? `. Pictures: ${pictures.join("; ")}` : "";
-    if (!used) return `- ${t.name}${mark}: ${pictures.length ? "no cells filled" : "empty"}${shown}`;
+    const charts = store.chartsOn(t.id).map((c, i) => {
+      const at = t.id === store.activeSheet ? store.cellAt(c.x, c.y) : null;
+      return `chart ${i + 1}, ${c.type}${c.title ? ` ${quote(c.title)}` : ""}, of ${label(store, t.id, chartSource(c), rangeToA1(c.range))}${at ? ` at ${refToA1(at.row, at.col)}` : ""}, ${c.w}×${c.h} pixels`;
+    });
+    const shown = `${charts.length ? `. Charts: ${charts.join("; ")}` : ""}${pictures.length ? `. Pictures: ${pictures.join("; ")}` : ""}`;
+    if (!used) return `- ${t.name}${mark}: ${shown ? "no cells filled" : "empty"}${shown}`;
     const headers: string[] = [];
     for (let c = used.c1; c <= Math.min(used.c2, used.c1 + 14); c++) {
       const h = store.display(used.r1, c, t.id).text;
@@ -706,7 +996,7 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
 /** The cell a trace_cell or test_formula call is about. */
 function target(store: SheetStore, active: string, call: AIToolCall) {
   const at = splitTab(call.arguments.cell);
-  const sheetId = tabId(store, active, at.tab, call.arguments.sheet);
+  const sheetId = tabId(store, active, [], at.tab, call.arguments.sheet);
   return { sheetId, ...cell(at.cells) };
 }
 
@@ -814,36 +1104,32 @@ export function sheetTools({ fileId, store, getInput, drawings }: SheetAgentHost
           return readRange(store, sheetId, call);
       }
     },
-    describe: (call) => {
-      const step = plan(call, store, sheetId);
+    describe: (call, earlier = []) => {
+      const { before } = planAll(earlier, store, sheetId, unsaved, true);
+      const step = plan(call, store, sheetId, before, unsaved, true);
       // Work out what proposed formulas would show, ready for the preview.
       for (const w of step.writes ?? []) {
         const key = `${w.sheetId}!${w.row},${w.col}=${w.value}`;
         if (!isFormula(w.value) || trials.has(key) || trials.size > 2000) continue;
         trials.set(key, "");
-        void store.ask({ kind: "try", sheetId: w.sheetId, row: w.row, col: w.col, raw: w.value }).then((r) => trials.set(key, valueText(r.value)), () => {});
+        void store.ask({ kind: "try", sheetId: w.sheetId, row: w.row, col: w.col, raw: w.value, extra: before.tabs }).then((r) => trials.set(key, valueText(r.value)), () => {});
       }
       return step.summary;
     },
     check: async (calls) => {
       // Every proposed write at once, the last one to a cell winning: a total over new cells then shows what it will.
       const last = new Map<string, { sheetId: string; row: number; col: number; raw: string }>();
-      for (const call of calls) {
-        let step: ReturnType<typeof plan>;
-        try {
-          step = plan(call, store, sheetId);
-        } catch {
-          continue;
-        }
+      const { steps, before } = planAll(calls, store, sheetId, unsaved, true);
+      for (const step of steps) {
         for (const w of step.writes ?? []) last.set(`${w.sheetId}!${w.row},${w.col}`, { sheetId: w.sheetId, row: w.row, col: w.col, raw: w.value });
       }
       const cells = [...last.values()];
       const formulas = cells.map((c, i) => ({ c, i })).filter(({ c }) => isFormula(c.raw));
       if (!formulas.length) return null;
-      const { values } = await store.ask({ kind: "tryCells", cells });
+      const { values } = await store.ask({ kind: "tryCells", cells, extra: before.tabs });
       const lines = formulas.slice(0, 200).map(({ c, i }) => {
         const shows = valueText(values[i] ?? null) || "(empty)";
-        return `${label(store, sheetId, c.sheetId, refToA1(c.row, c.col))}: ${c.raw} shows ${shows}${isError(values[i] ?? null) ? "  <- error" : ""}`;
+        return `${label(store, sheetId, c.sheetId, refToA1(c.row, c.col), before.tabs)}: ${c.raw} shows ${shows}${isError(values[i] ?? null) ? "  <- error" : ""}`;
       });
       const errors = formulas.filter(({ i }) => isError(values[i] ?? null)).length;
       return [
@@ -856,7 +1142,7 @@ export function sheetTools({ fileId, store, getInput, drawings }: SheetAgentHost
         .join("\n");
     },
     preview: (calls) => {
-      const steps = calls.map((call) => plan(call, store, sheetId));
+      const { steps, before: first } = planAll(calls, store, sheetId);
       // Later writes to a cell win. Rows or columns being inserted or deleted are not simulated: they are listed.
       const cells = new Map<string, CellChange>();
       const other: string[] = [];
@@ -866,7 +1152,7 @@ export function sheetTools({ fileId, store, getInput, drawings }: SheetAgentHost
           continue;
         }
         for (const w of step.writes) {
-          const ref = label(store, sheetId, w.sheetId, refToA1(w.row, w.col));
+          const ref = label(store, sheetId, w.sheetId, refToA1(w.row, w.col), first.tabs);
           const before = cells.get(ref)?.before ?? store.getRaw(w.row, w.col, w.sheetId);
           const formula = isFormula(before);
           cells.set(ref, {
@@ -897,8 +1183,15 @@ export function sheetTools({ fileId, store, getInput, drawings }: SheetAgentHost
       const source = hasDrawing(calls) ? await saveDrawings(drawings, calls) : unsaved;
       // Back to the tab the request was made on first: some steps read that tab's rules and filter as they are planned.
       if (store.activeSheet !== sheetId) store.setActiveSheet(sheetId);
-      const steps = calls.map((call) => plan(call, store, sheetId, source));
-      store.batch(() => steps.forEach((step) => step.run(store)));
+      const { steps } = planAll(calls, store, sheetId, source);
+      const added = new Map<string, string>();
+      store.batch(() => {
+        for (const step of steps) {
+          const id = step.adds?.(store);
+          if (id) added.set(step.tab!.id, id);
+          step.run(store, (sheetId) => added.get(sheetId) ?? sheetId);
+        }
+      });
       store.focusGrid();
     },
   };

@@ -1,7 +1,7 @@
 import type { Cell, ConditionalFormattingRule, Workbook, Worksheet } from "exceljs";
 import type JSZip from "jszip";
 import {
-  Merges, PAPER_MARGINS, parseCellKey, parseCsv, toCsv,
+  Merges, PAPER_MARGINS, chartSource, parseCellKey, parseCsv, toCsv,
   type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type Paper, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
 import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, parseRangeA1, renameSheetInFormula } from "@gleamsuite/core/formula";
@@ -379,17 +379,21 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
   const charts: { media: string; name: string; content: ChartContent }[] = [];
   for (const def of store.charts ?? []) {
     const sheet = sheets.get(def.sheetId);
+    // The numbers can be on another tab.
+    const source = chartSource(def);
+    const data = sheets.get(source);
     const content =
       sheet &&
+      data &&
       chartContent(
         def,
-        sheet.name,
-        (r, c) => store.textAt?.(r, c, def.sheetId) ?? valueText((store.getValue(r, c, def.sheetId) ?? null) as Parameters<typeof valueText>[0]),
+        data.name,
+        (r, c) => store.textAt?.(r, c, source) ?? valueText((store.getValue(r, c, source) ?? null) as Parameters<typeof valueText>[0]),
         (r, c) => {
-          const value = store.getValue(r, c, def.sheetId);
+          const value = store.getValue(r, c, source);
           if (typeof value === "number") return value;
           // The result of a formula in a file that is not open.
-          return value === undefined && isFormula(raws.get(`${def.sheetId}!${r},${c}`) ?? "") ? undefined : null;
+          return value === undefined && isFormula(raws.get(`${source}!${r},${c}`) ?? "") ? undefined : null;
         },
       );
     // A chart without numbers draws nothing here either.
@@ -678,6 +682,9 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
   let budget = MAX_IMPORT_CELLS;
   let looks = MAX_IMPORT_LOOKS;
   let first: string | null = null;
+  /** The new tabs by their name in the file, and the charts, which can show cells of a tab that comes later. */
+  const tabs = new Map<string, string>();
+  const drawnOn: { id: string; grid: FileGrid; charts: FileChart[] }[] = [];
   let sheets = 0;
   for (const sheet of workbook.worksheets) {
     if (budget <= 0) break;
@@ -716,6 +723,7 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     const id = store.addSheet(sheet.name, false);
     if (!id) break;
     first ??= id;
+    tabs.set(sheet.name.toLowerCase(), id);
     sheets++;
     store.writeCells(entries, id);
     const merges = readMerges(sheet);
@@ -771,7 +779,16 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
     };
     const placed = await readPictures(store.collab.fileId, workbook, sheet, grid);
     if (placed.left) left.add("some pictures");
-    store.addToSheet(id, { rules: rules.rules, charts: (drawn?.charts ?? []).map((c) => placeChart(c, grid)), pictures: placed.pictures });
+    store.addToSheet(id, { rules: rules.rules, charts: [], pictures: placed.pictures });
+    if (drawn?.charts.length) drawnOn.push({ id, grid, charts: drawn.charts });
+  }
+  for (const { id, grid, charts } of drawnOn) {
+    const placed = charts.flatMap((chart) => {
+      const from = tabs.get(chart.sheet.toLowerCase());
+      return from ? [{ ...placeChart(chart, grid), ...(from === id ? {} : { dataSheetId: from }) }] : [];
+    });
+    if (placed.length < charts.length) left.add(charts.length - placed.length === 1 ? "a chart" : `${charts.length - placed.length} charts`);
+    store.addToSheet(id, { rules: [], charts: placed, pictures: [] });
   }
   if (missing.size) {
     const names = [...missing];

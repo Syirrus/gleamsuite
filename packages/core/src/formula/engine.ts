@@ -278,9 +278,11 @@ export class WorkbookEngine {
    * What a cell would show if it held `raw`, and how many other cells would change, without keeping the change.
    * The trial runs through the real graph, so a formula that would loop back on itself is reported as such.
    */
-  tryFormula(sheetId: string, row: number, col: number, raw: string): { value: Scalar; changed: number; errors: number } {
+  tryFormula(sheetId: string, row: number, col: number, raw: string, extra: SheetInfo[] = []): { value: Scalar; changed: number; errors: number } {
     const old = this.getRaw(sheetId, row, col);
+    const names = this.withNames(extra);
     const updates = this.setCell(sheetId, row, col, raw);
+    this.names = names;
     const value = this.getValue(sheetId, row, col);
     const others = updates.filter((u) => !(u.sheetId === sheetId && u.row === row && u.col === col));
     const result = { value, changed: others.length, errors: others.filter((u) => isError(u.value)).length };
@@ -288,10 +290,19 @@ export class WorkbookEngine {
     return result;
   }
 
-  /** What several cells would show if they were all written at once; nothing is kept. */
-  tryCells(cells: { sheetId: string; row: number; col: number; raw: string }[]): Scalar[] {
+  /** Has formulas know tabs that are not there yet, for a trial. Returns the names to put back. */
+  private withNames(extra: SheetInfo[]): Map<string, number> {
+    const names = this.names;
+    if (extra.length) this.names = new Map([...names, ...extra.map((s) => [s.name.toLowerCase(), this.sheet(s.id)] as const)]);
+    return names;
+  }
+
+  /** What several cells would show if they were all written at once, with `extra` tabs added; nothing is kept. */
+  tryCells(cells: { sheetId: string; row: number; col: number; raw: string }[], extra: SheetInfo[] = []): Scalar[] {
     const old = cells.map((c) => this.getRaw(c.sheetId, c.row, c.col));
+    const names = this.withNames(extra);
     for (const c of cells) this.setCell(c.sheetId, c.row, c.col, c.raw);
+    this.names = names;
     const values = cells.map((c) => this.getValue(c.sheetId, c.row, c.col));
     for (let i = cells.length - 1; i >= 0; i--) this.setCell(cells[i]!.sheetId, cells[i]!.row, cells[i]!.col, old[i]);
     return values;

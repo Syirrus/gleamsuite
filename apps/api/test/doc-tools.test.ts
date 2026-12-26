@@ -128,6 +128,119 @@ describe("the assistant's tools for a document, without an editor", () => {
     expect(opened(doc, { selection: ["%%", "AAAA"] }).tools.getInput().meta).not.toHaveProperty("selection");
   });
 
+  /** The blocks as the assistant reads them after these steps, which all go by the document as it was before. */
+  const after = async (markdown: string, ...steps: [string, Record<string, unknown>][]) => {
+    const it = made(markdown);
+    const calls = steps.map(([name, args]) => call(name, args));
+    for (const c of calls) expect(it.tools.describe(c)).toBeTruthy();
+    const shown = it.tools.preview(calls).after;
+    await it.tools.apply(calls);
+    it.text.state.doc.check();
+    expect(it.text.state.doc.eq(shown)).toBe(true);
+    expect(again(it.doc).toJSON()).toEqual(it.text.state.doc.toJSON());
+    return { ...it, lines: it.tools.getInput().context.split(/\n(?=\[\d)/), now: it.text.state.doc };
+  };
+  const refused = (markdown: string, name: string, args: Record<string, unknown>) => () => made(markdown).tools.describe(call(name, args));
+
+  it("moves and copies parts of the document as they are", async () => {
+    const letter = "# A\n\nOne **bold**\n\n# B\n\nTwo\n\n- x\n- y";
+    expect((await after(letter, ["move_blocks", { first_block: 3, last_block: 5, position: "start" }])).lines).toEqual(["[1] (heading 1) B", "[2] (paragraph) Two", "[3] (bullet list) x\ny", "[4] (heading 1) A", "[5] (paragraph) One bold"]);
+    expect((await after(letter, ["move_blocks", { first_block: 1, position: "after_block", block: 4 }], ["replace_text", { find: "Two", replace: "2" }], ["format_text", { find: "B", italic: true }])).lines.map((l) => l.slice(4))).toEqual(["(paragraph) One bold", "(heading 1) B", "(paragraph) 2", "(heading 1) A", "(bullet list) x\ny"]);
+    expect((await after(letter, ["move_blocks", { first_block: 2, position: "end", copy: true }])).now.lastChild!.toString()).toBe('paragraph("One ", bold("bold"))');
+    // Changed first and moved after, it is the changed one that moves.
+    expect((await after(letter, ["replace_text", { find: "Two", replace: "Three" }], ["move_blocks", { first_block: 4, position: "start" }])).lines[0]).toBe("[1] (paragraph) Three");
+    expect(refused(letter, "move_blocks", { first_block: 1, last_block: 3, position: "after_block", block: 2 })).toThrow(/inside the blocks/);
+    expect(refused(letter, "move_blocks", { first_block: 2, position: "after_block", block: 1 })).toThrow(/already there/);
+  });
+
+  it("finds the text that is meant, and formats, links and clears it", async () => {
+    const text = "Pay the rent.\n\nThe rent is \u201cdue\u201d on Friday.\n\nRent, rent.";
+    const { now } = await after(text, ["format_text", { find: 'is "due"', bold: true }], ["format_text", { find: "rent", block: 2, italic: true }], ["format_text", { find: "PAY THE", link: "example.com" }], ["format_text", { block: 3, underline: true, code: false }]);
+    expect(now.child(0).firstChild!.marks[0]!.attrs.href).toBe("https://example.com");
+    expect(now.child(1).toString()).toBe('paragraph("The ", italic("rent"), " ", bold("is \u201cdue\u201d"), " on Friday.")');
+    expect(now.child(2).toString()).toBe('paragraph(underline("Rent, rent."))');
+    expect(refused(text, "format_text", { find: "rent", bold: true })).toThrow(/occurs 3 times/);
+    expect(refused(text, "format_text", { find: "rent", bold: true, occurrence: 4 })).toThrow(/from 1 to 3/);
+    expect(refused(text, "format_text", { bold: true })).toThrow(/which text/);
+    expect(refused(text, "format_text", { find: "Pay", link: "javascript:alert(1)" })).toThrow(/web address/);
+    const plain = await after("A **b** *c* [d](https://d.example) `e`", ["format_text", { block: 1, clear: true }], ["format_text", { find: "d", link: "none" }]);
+    expect(plain.now.firstChild!.toString()).toBe('paragraph("A b c d e")');
+  });
+
+  it("turns paragraphs into lists, quotes and code, and back", async () => {
+    const text = "One **1**\n\nTwo\n\nThree\n\n- x\n  - y\n\n| a |\n| --- |\n| b |";
+    const list = await after(text, ["format_blocks", { first_block: 1, last_block: 2, style: "bullet_list" }], ["replace_text", { find: "Three", replace: "3" }]);
+    expect(list.lines.slice(0, 2)).toEqual(["[1] (bullet list) One 1\nTwo", "[2] (paragraph) 3"]);
+    expect(list.now.firstChild!.firstChild!.toString()).toBe('listItem(paragraph("One ", bold("1")))');
+    const ticks = await after(text, ["format_blocks", { first_block: 4, style: "checklist" }]);
+    expect(ticks.lines[3]).toBe("[4] (checklist) [ ] x\n[ ] y");
+    expect((await after(text, ["format_blocks", { first_block: 4, style: "numbered list" }])).now.child(3).toString()).toBe('orderedList(listItem(paragraph("x"), orderedList(listItem(paragraph("y")))))');
+    expect((await after(text, ["format_blocks", { first_block: 4, style: "normal" }])).lines.slice(3, 5)).toEqual(["[4] (paragraph) x", "[5] (paragraph) y"]);
+    expect((await after(text, ["format_blocks", { first_block: 4, style: "heading2", align: "center" }])).now.child(4).attrs).toMatchObject({ level: 2, textAlign: "center" });
+    expect((await after(text, ["format_blocks", { first_block: 1, last_block: 3, style: "code_block" }])).lines[0]).toBe("[1] (code block) One 1\nTwo\nThree");
+    expect((await after(text, ["format_blocks", { first_block: 2, last_block: 4, style: "quote" }])).now.child(1).childCount).toBe(3);
+    // The text in a list or a table can be aligned as by hand.
+    expect((await after(text, ["format_blocks", { first_block: 5, align: "right" }])).now.child(4).firstChild!.firstChild!.firstChild!.attrs.textAlign).toBe("right");
+    expect(refused(text, "format_blocks", { first_block: 5, style: "bullet_list" })).toThrow(/cannot become/);
+    expect(refused(text, "format_blocks", { first_block: 4, indent: 2 })).toThrow(/indent works/);
+  });
+
+  it("ticks items of a checklist", async () => {
+    const text = "- [ ] Tent\n- [ ] Boots\n- [x] Food";
+    expect((await after(text, ["check_items", { block: 1, items: [2] }], ["check_items", { block: 1, items: [3], checked: false }])).lines).toEqual(["[1] (checklist) [ ] Tent\n[x] Boots\n[ ] Food"]);
+    expect((await after(text, ["check_items", { block: 1 }])).lines[0]).not.toContain("[ ]");
+    expect(refused("Hi", "check_items", { block: 1 })).toThrow(/not a checklist/);
+  });
+
+  it("writes in tables, and adds and deletes their rows and columns", async () => {
+    const table = "Costs\n\n| What | Cost |\n| --- | --- |\n| **Food** | 40 |\n| Fuel | 60 |";
+    const rows = (r: { lines: string[] }) => r.lines[1]!.split("\n").slice(1);
+    const written = await after(table, ["set_table_cells", { block: 2, row: 2, column: 1, rows: [["Meals", "45"], ["", "61"]] }]);
+    expect(rows(written)).toEqual(["row 1: What | Cost", "row 2: Meals | 45", "row 3:  | 61"]);
+    // Rows are those of the table as it was given, also when others were added or deleted before.
+    const both = await after(
+      table,
+      ["change_table", { block: 2, change: "add_rows", at: 2, cells: [["Tolls", "5"], ["Ferry", "9"]] }],
+      ["change_table", { block: 2, change: "delete_rows", at: 3 }],
+      ["change_table", { block: 2, change: "add_columns", cells: [["Paid", "yes"]] }],
+      ["set_table_cells", { block: 2, row: 2, column: 2, rows: [["41"]] }],
+      ["change_table", { block: 2, change: "add_rows", cells: [["Total", "**55**"]] }],
+      ["format_table", { block: 2, first_row: 1, align: "center", italic: true, column_widths: [2, 1] }],
+    );
+    expect(rows(both)).toEqual(["row 1: What | Cost | Paid", "row 2: Tolls | 5 | yes", "row 3: Ferry | 9 | ", "row 4: Food | 41 | ", "row 5: Total | 55 | "]);
+    expect(both.now.child(1).child(3).firstChild!.textContent).toBe("Food");
+    expect(refused(table, "set_table_cells", { block: 2, row: 3, column: 2, rows: [["1", "2"]] })).toThrow(/does not fit/);
+    expect(refused(table, "change_table", { block: 2, change: "delete_rows", at: 1, count: 3 })).toThrow(/nothing of the table/);
+    expect(refused(table, "change_table", { block: 1, change: "add_rows" })).toThrow(/not a table/);
+  });
+
+  it("puts a video in, from YouTube only", async () => {
+    const { now } = await after("Hi", ["insert_video", { url: "https://youtu.be/nEakveJyGzA", position: "end" }]);
+    expect(now.child(1).type.name).toBe("youtube");
+    expect(refused("Hi", "insert_video", { url: "https://youtube.com.evil.example/watch?v=1", position: "end" })).toThrow(/YouTube/);
+  });
+
+  it("accepts and rejects what others suggested", async () => {
+    const suggestions = () => {
+      const it = made("One two.\n\nThree four.");
+      const { marks } = it.text.state.schema;
+      const tr = it.text.state.tr;
+      tr.addMark(1, 4, marks.deletion!.create({ id: "a" })).addMark(5, 8, marks.insertion!.create({ id: "b" })).addMark(11, 16, marks.deletion!.create({ id: "c" }));
+      it.text.dispatch(tr);
+      return it;
+    };
+    const all = suggestions();
+    expect(all.tools.getInput().context).toContain('{suggested, not decided yet: delete "One", add "two"}');
+    await all.tools.apply([call("review_suggestions", { action: "accept" })]);
+    expect(docBlockTexts(all.doc)).toEqual(["two.", "four."]);
+    const some = suggestions();
+    some.tools.getInput();
+    await some.tools.apply([call("review_suggestions", { action: "reject", first_block: 1 })]);
+    expect(docBlockTexts(some.doc)).toEqual(["One .", "Three four."]);
+    expect(some.tools.getInput().context).toContain("suggested");
+    expect(() => made("Hi").tools.describe(call("review_suggestions", { action: "accept" }))).toThrow(/no suggestions/);
+  });
+
   it("turns away what would take minutes to read", () => {
     const { tools } = made("Hi");
     const add = (markdown: string) => () => tools.describe(call("insert_content", { position: "end", markdown }));

@@ -150,6 +150,7 @@ export function SheetTabs({ store }: { store: SheetStore }) {
         <p className="text-sm text-muted">
           The cells, charts and formatting rules on this sheet are removed for everyone. Undo does not bring a deleted sheet back, but
           version history does.
+          {deleting && store.chartsReading(deleting).length > 0 && " Charts on other sheets that show its cells go with it."}
         </p>
       </Dialog>
     </div>

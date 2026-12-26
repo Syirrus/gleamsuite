@@ -4,7 +4,7 @@ import type { Mark as PMMark, MarkType, Node as PMNode, Schema } from "@tiptap/p
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { newId } from "@gleamsuite/core";
-import { TableOfContents as TocNode } from "@gleamsuite/core/docs";
+import { TableOfContents as TocNode, isSuggestion, settleSuggestions } from "@gleamsuite/core/docs";
 
 /* ----------------------------- Helpers ----------------------------- */
 
@@ -259,8 +259,6 @@ export function createSuggestions(mode: { current: SuggestionMode }) {
   });
 }
 
-const isSuggestion = (m: PMMark) => m.type.name === "insertion" || m.type.name === "deletion";
-
 /** Id of the suggestion under the cursor or inside the selection. */
 export function suggestionAt(state: EditorState): string | null {
   const { selection, doc } = state;
@@ -293,24 +291,9 @@ export function hasSuggestions(doc: PMNode): boolean {
  * Accepting an insertion keeps the text; accepting a deletion removes it. Rejecting is the inverse.
  */
 export function resolveSuggestions(editor: Editor, accept: boolean, id?: string): boolean {
-  const { state, view } = editor;
-  const ranges: (MarkRange & { insertion: boolean })[] = [];
-  state.doc.descendants((node, pos) => {
-    if (!node.isInline) return true;
-    for (const mark of node.marks) {
-      if (isSuggestion(mark) && (id === undefined || mark.attrs.id === id)) {
-        ranges.push({ from: pos, to: pos + node.nodeSize, mark, insertion: mark.type.name === "insertion" });
-      }
-    }
-    return false;
-  });
-  if (!ranges.length) return false;
-  const tr = state.tr;
-  for (const r of ranges.reverse()) {
-    if (r.insertion === accept) tr.removeMark(r.from, r.to, r.mark);
-    else tr.delete(r.from, r.to);
-  }
-  view.dispatch(tr);
+  const { tr } = editor.state;
+  if (!settleSuggestions(tr, accept, { id })) return false;
+  editor.view.dispatch(tr);
   return true;
 }
 

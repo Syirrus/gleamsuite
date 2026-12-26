@@ -24,8 +24,8 @@ export interface AgentTools {
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
   /** Files whose text the tools have read, by id. */
   opened?: () => string[];
-  /** Checks a proposed edit and describes it for the approval list. Throws when the arguments are wrong. */
-  describe: (call: AIToolCall) => string;
+  /** Checks a proposed edit, which comes after the `earlier` ones, and describes it for the approval list. Throws when the arguments are wrong. */
+  describe: (call: AIToolCall, earlier?: AIToolCall[]) => string;
   /** Applies approved edits in order, as one undo step. */
   apply: (calls: AIToolCall[]) => void | Promise<void>;
   /** Changes are never applied without the user's review, whatever their own setting says. */

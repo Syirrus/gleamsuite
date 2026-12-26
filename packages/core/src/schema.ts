@@ -166,12 +166,17 @@ export interface ChartDef {
   title: string;
   /** First column = labels, remaining columns = series; first row = headers. */
   range: CellRange;
+  /** The tab the range is on, when that is another one than the chart's own. */
+  dataSheetId?: string;
   x: number;
   /** Counted in rows of the usual height (24), so it stays by the same row when rows above it grow. */
   y: number;
   w: number;
   h: number;
 }
+
+/** The tab a chart reads its numbers from. */
+export const chartSource = (chart: Pick<ChartDef, "sheetId" | "dataSheetId">): string => chart.dataSheetId ?? chart.sheetId;
 
 /** A picture or drawing floating over the cells of a tab. */
 export interface SheetPicture {

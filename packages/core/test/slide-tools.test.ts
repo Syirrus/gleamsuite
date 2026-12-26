@@ -53,6 +53,58 @@ describe("the assistant's tools for a deck, without a browser", () => {
     expect(tools.getInput().context).toContain('["Rent","900"]');
   });
 
+  it("moves and copies elements to other slides, with the lines between them", async () => {
+    const { doc, tools } = deck();
+    tools.getInput();
+    await tools.apply([
+      call("add_diagram", { slide: 1, boxes: [{ name: "a", text: "Order" }, { name: "b", text: "Ship" }], lines: [{ from: "a", to: "b" }] }),
+      call("add_slide", { layout: "title-content", title: "Next" }),
+    ]);
+    tools.getInput();
+    const label = (text: string) => `e${readSlides(doc)[0]!.elements.findIndex((e) => e.text === text) + 1}`;
+    const boxes = [label("Order"), label("Ship")];
+    const calls = [
+      call("move_elements", { slide: 1, elements: boxes, to_slide: 2, y: 300 }),
+      // Said after the move, it still finds the box by the label it was given with.
+      call("update_element", { slide: 1, element: boxes[0], fill: "#ff0000" }),
+      call("add_slide", { layout: "blank" }),
+      call("move_elements", { slide: 1, elements: ["e1"], to_slide: 3, copy: true }),
+    ];
+    calls.forEach((_, i) => tools.validate!(calls.slice(0, i + 1)));
+    expect(tools.describe(calls[0]!)).toMatch(/^Move e\d .*"Order".* from slide 1 to slide 2, y=300$/);
+    await tools.apply(calls);
+    const [one, two, three] = readSlides(doc);
+    expect(one!.elements.every((e) => e.role)).toBe(true);
+    const [order, ship] = ["Order", "Ship"].map((t) => two!.elements.find((e) => e.text === t)!);
+    expect(order).toMatchObject({ fill: "#ff0000", y: 300 });
+    expect(two!.elements.find((e) => e.type === "line")!.line).toMatchObject({ from: { id: order!.id }, to: { id: ship!.id } });
+    // The empty text box of that slide gave way.
+    expect(two!.elements.some((e) => e.role === "body")).toBe(false);
+    expect(three!.elements.map((e) => e.role)).toEqual(["title"]);
+    expect(() => tools.validate!([call("move_elements", { slide: 1, elements: ["e1"], to_slide: 9 })])).toThrow(/no slide 9/);
+    tools.getInput();
+    expect(() => tools.describe(call("move_elements", { slide: 1, elements: ["e1"] }))).toThrow(/Nothing would move/);
+    // An element that leaves does not take a step after it along unnoticed.
+    const gone = [call("delete_element", { slide: 1, element: "e1" }), call("move_elements", { slide: 1, elements: ["e1"], to_slide: 2 })];
+    expect(() => tools.validate!(gone)).toThrow(/would do nothing/);
+  });
+
+  it("changes the look of every slide, and keeps the footer with another theme", async () => {
+    const { doc, tools } = deck();
+    tools.getInput();
+    const calls = [call("edit_master", { title_color: "#0000ff", title_font: "Montserrat", footer: "Team day", slide_numbers: false }), call("set_theme", { theme: "midnight" })];
+    const seen = tools.preview(calls.slice(0, 1));
+    expect(seen.changes).toHaveLength(1);
+    expect([seen.master.titleColor, seen.masterAfter.titleColor]).toEqual([DEFAULT_MASTER.titleColor, "#0000ff"]);
+    await tools.apply(calls.slice(0, 1));
+    expect(readMaster(doc)).toMatchObject({ titleColor: "#0000ff", footer: "Team day", showSlideNumber: false, bodyColor: DEFAULT_MASTER.bodyColor });
+    expect(readMaster(doc).titleFont).toContain("Montserrat");
+    expect(tools.getInput().meta).toMatchObject({ footer: "Team day", "slide numbers": "off" });
+    await tools.apply(calls.slice(1));
+    expect(readMaster(doc)).toMatchObject({ footer: "Team day", showSlideNumber: false, titleColor: "#f5f1e8" });
+    expect(() => tools.describe(call("edit_master", { accent: "red" }))).toThrow(/hex/);
+  });
+
   it("knows whether the deck is still the one its changes were made for", () => {
     const { doc, tools } = deck();
     tools.getInput();

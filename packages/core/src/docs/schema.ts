@@ -281,7 +281,7 @@ export const cellColorAttribute = {
 };
 
 const VIDEO_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"]);
-const isVideoHost = (src: unknown): boolean => {
+export const isVideoHost = (src: unknown): boolean => {
   try {
     const url = new URL(String(src));
     return url.protocol === "https:" && VIDEO_HOSTS.has(url.hostname);

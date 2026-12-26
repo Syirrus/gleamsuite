@@ -24,7 +24,7 @@ export function createSheetAgent(fileId: string, store: SheetStore, getInput: Ag
         await copy.settled();
         then.getInput();
         // Describing a formula has it worked out, for what the preview shows under it.
-        for (const call of calls) then.describe(call);
+        calls.forEach((call, i) => then.describe(call, calls.slice(0, i)));
         await copy.settled();
         return then.preview!(calls).view;
       } finally {

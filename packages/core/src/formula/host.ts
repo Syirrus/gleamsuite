@@ -5,10 +5,10 @@ import type { Scalar } from "./values";
 export type RawCell = [row: number, col: number, raw: string | null];
 export type ValueCell = [row: number, col: number, value: Scalar];
 
-/** Questions about the workbook that only the engine can answer. They change nothing. */
+/** Questions about the workbook that only the engine can answer. They change nothing. `extra` are tabs still to be added. */
 export type EngineQuery =
-  | { kind: "try"; sheetId: string; row: number; col: number; raw: string }
-  | { kind: "tryCells"; cells: { sheetId: string; row: number; col: number; raw: string }[] }
+  | { kind: "try"; sheetId: string; row: number; col: number; raw: string; extra?: SheetInfo[] }
+  | { kind: "tryCells"; cells: { sheetId: string; row: number; col: number; raw: string }[]; extra?: SheetInfo[] }
   | { kind: "precedents"; sheetId: string; row: number; col: number }
   | { kind: "dependents"; sheetId: string; row: number; col: number };
 
@@ -39,9 +39,9 @@ export function createEngineHost(post: (msg: EngineResponse) => void, zone = "")
       const q = msg.query;
       const answer: EngineAnswer =
         q.kind === "try"
-          ? { kind: "try", ...engine.tryFormula(q.sheetId, q.row, q.col, q.raw) }
+          ? { kind: "try", ...engine.tryFormula(q.sheetId, q.row, q.col, q.raw, q.extra) }
           : q.kind === "tryCells"
-            ? { kind: "tryCells", values: engine.tryCells(q.cells) }
+            ? { kind: "tryCells", values: engine.tryCells(q.cells, q.extra) }
             : q.kind === "precedents"
             ? { kind: "precedents", ranges: engine.precedents(q.sheetId, q.row, q.col) }
             : { kind: "dependents", cells: engine.dependents(q.sheetId, q.row, q.col) };

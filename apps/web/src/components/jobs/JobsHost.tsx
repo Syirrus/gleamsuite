@@ -293,7 +293,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       const proxy: AgentConfig = {
         getInput: () => target().getInput(),
         read: (...asked) => target().read(...asked),
-        describe: (call) => target().describe(call),
+        describe: (call, earlier) => target().describe(call, earlier),
         apply: (calls) => target().apply(calls),
         get alwaysReview() {
           return maybe()?.alwaysReview;

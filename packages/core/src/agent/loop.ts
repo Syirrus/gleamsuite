@@ -967,7 +967,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
           // Saving the previous answer: the app puts in the answer as it was written, with its sources.
           const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(turns) : undefined;
           const filled = call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
-          const summary = agent.describe(filled.call);
+          const summary = agent.describe(filled.call, proposed.map((p) => p.call));
           // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.
           agent.validate?.([...proposed.map((p) => p.call), filled.call]);
           let instead = -1;

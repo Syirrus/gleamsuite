@@ -179,6 +179,18 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 - **Give a local model room.** Load it with a context of 32,000 tokens or more; with 8,000 it may run out before the drawing is finished.
 - **Drawings are made safe.** Only shapes, colors and text are kept. Scripts, links and anything loaded from elsewhere are removed before a drawing is shown or saved.
 
+## What the assistant can do in a file
+
+What you do by hand in a document, spreadsheet or presentation, you can also ask for. Name the text, cell or slide, or select it and say "this". Every change is shown first, and **Undo** takes it back.
+
+| In | For example |
+| --- | --- |
+| **Docs** | "make *due on Friday* bold", "turn the steps into a checklist", "move the Costs section above Planning", "add a row for Kim to the table", "link *our site* to example.com" |
+| **Sheets** | "add the average of column B to B26", "make a chart of the prices on a new tab", "move the chart to the Summary tab", "copy A1 to C10 to a tab called Backup", "fill the formula in D2 down to D40" |
+| **Slides** | "move the picture to slide 4", "make all titles dark green", "put *Confidential* at the bottom of every slide", "swap the text and the drawing" |
+
+It cannot fetch photos, video or sound from elsewhere (YouTube videos in a document work from their address), write comments, download or print a file, or change the order of a spreadsheet's tabs. A small model may pick the wrong step more often; undo it and say it in other words.
+
 ## The assistant in Drive
 
 **Assistant** in Drive opens the assistant for the folder you are looking at. Say what you need ("open the budget sheet", "put the spreadsheets in a folder called Finance", "which of these photos have cats? Move them into a folder called Cats").
@@ -187,7 +199,8 @@ Ask the assistant in Docs, Sheets or Slides for a picture and it draws one: "cre
 - **It reads scans.** A scanned PDF is pictures of pages. The AI model looks at each page and writes out what is on it, tables included, so it has to be a model that can see images. Reading starts when you attach the file or ask about it, takes some 15 to 60 seconds a page with a model on your own computer, and goes on when you close the tab. Its label shows how far it is, and you can have an answer from the pages read so far. Every page is read once and its text is kept with the file, up to 150 pages a file. A letter or digit can be wrong, rare names most of all, so check what matters against the page.
 - **It sees photos you attach.** Attach a photo in Re:Search or in any assistant and ask what it shows, what something is, or for the text in it. Up to four photos go with one request, fewer when the model has little room, and they are sent again with each follow-up while they stay attached. The model has to be able to see images; if it cannot, you are told and the photo is not sent. How well it recognises things and reads small print depends on the model, so check part numbers and names yourself.
 - **Changing is shown first.** Making folders, moving, copying, renaming, moving to the trash, writing a new document and adding to the end of a document, spreadsheet or presentation are proposed, previewed, and made only when you approve. A version of the file is saved before anything is added to it, named after what was added, such as *Before the assistant added “GPU options” (214 words)*. **Undo** takes a batch back, from the assistant right after or later from the task in the Tasks list. If a file was edited since, it says so and asks first.
-- It cannot delete anything for good, change sharing, or change what is already inside a file. To edit a file, open it and ask its own assistant.
+- **It works inside files too.** "In the budget sheet, put a chart of the prices on a new tab" is handed to that file's own assistant, which shows its changes before it makes them.
+- It cannot delete anything for good or change sharing.
 
 Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it, unless an admin has switched on **Let the server do the assistant's work** in **Settings > AI**: then it goes on, in Drive, Re:Search, documents, spreadsheets and presentations, and the answer or the proposed changes are there when you come back.
 

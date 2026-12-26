@@ -2317,7 +2317,7 @@ export function AIPanel({
       <Button
         key="stop"
         type="button"
-        className="rounded-full"
+        className="rounded-full!"
         onClick={(e) => {
           e.preventDefault();
           halt();
@@ -2602,7 +2602,7 @@ export function AIPanel({
             // run can land on it as the buttons swap, and start the request again.
             stopButton
           ) : page ? (
-            <Button key="ask" type="submit" variant="primary" className="gs-aside rounded-full" disabled={!instruction.trim() || writing} title="Send (Enter)">
+            <Button key="ask" type="submit" variant="primary" className="gs-aside rounded-full!" disabled={!instruction.trim() || writing} title="Send (Enter)">
               {hero ? <Search size={14} /> : <ArrowUp size={14} />} {hero ? "Search" : "Ask"}
             </Button>
           ) : (

@@ -45,8 +45,9 @@
 .gs-count[data-look="strip"] .gs-count-figures { font-size: 0.75rem; }
 .gs-count[data-look="strip"] .gs-flap { font-size: 16px; }
 .gs-count[data-look="strip"] .gs-count-full { right: 54px; left: 16px; }
-.gs-count[data-look="line"]:has(> .gs-count-row > button.rounded-full) { padding-right: 10px; }
-.gs-count[data-look="line"]:has(> .gs-count-row > button.rounded-full) .gs-count-full { right: 104px; }
+/* Beside a Stop with its word, as on Re:Search. In the app on the phone the button is a circle that has its place already. */
+.gs-count[data-look="line"]:not(.app-box) { padding-right: 10px; }
+.gs-count[data-look="line"]:not(.app-box) .gs-count-full { right: 104px; }
 /* The place on the web keeps the height of one line; what is higher stands over it. See useSlim.ts. */
 .gs-place[data-slimmable] { grid-template-rows: var(--slim); }
 .gs-place[data-slimmable] > * { align-self: end; }

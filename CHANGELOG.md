@@ -7,6 +7,7 @@ What changed in each version, newest first. The version an install runs is shown
 - **Addons.** An addon gives the assistant something more to work with. An admin switches it on in Settings › Addons and chooses who may use it. Each runs in a container of its own and is off until you install it.
 - **sys:admin, the first addon.** Ask about your Linux servers: "Why is the shop slow since Monday?" The assistant looks at logs, services, disks and containers over SSH, explains what it finds and makes a spreadsheet with charts. It cannot change anything on a server yet. See [its README](addons/sys-admin/README.md).
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
+- On Re:Search, the Stop button ran over the edge of the message box.
 
 ## 0.9.12
 

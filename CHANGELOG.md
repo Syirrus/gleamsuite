@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.10
 
 - **The options slide up over the message box and down again.** The box stays where it is. Before, it faded out while they faded in, and they flashed up once more at the end. On the web they are as wide as the box now, and only as high as what is in them.
 - The message box is two lines high when it is open, on the phone and on the web, not three.

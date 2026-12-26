@@ -24,6 +24,8 @@ import { RESEARCH_CHANGED } from "@/lib/research";
 import { TranslationMark } from "./TranslationMark";
 import { MoveDialog } from "./MoveDialog";
 import { KIND_LABEL, KindIcon } from "./KindIcon";
+import { FileShield } from "@/components/editor/Shielded";
+import { useLooked } from "@/lib/review";
 import { FileDetailsList } from "@/components/editor/fileActions";
 import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
 import { mac, mod } from "@/components/editor/Shortcuts";
@@ -578,8 +580,10 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       {file.starred && <Star size={14} className="shrink-0 fill-current text-amber-500" aria-label="Starred" />}
       {file.shared && <Users size={14} className="shrink-0 text-muted" aria-label="Shared" />}
       <TranslationMark file={file} />
+      {looked?.[file.id] && <FileShield id={file.id} looked={looked} size={14} />}
     </>
   );
+  const looked = useLooked(React.useMemo(() => files.filter((f) => f.kind !== "folder").map((f) => f.id), [files]));
   const itemClass = (file: FileMeta) =>
     cn(
       (selected === file.id || checked.has(file.id)) && "bg-accent/10 hover:bg-accent/10",

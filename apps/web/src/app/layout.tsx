@@ -11,6 +11,7 @@ import { AccountPrefs } from "@/lib/accountPrefs";
 import { LockHost } from "@/lib/lock";
 import { Presence } from "@/lib/presence";
 import { SmoothFields } from "@/lib/fieldCaret";
+import { ReviewHost } from "@/components/editor/ReviewHost";
 import { JobsHost } from "@/components/jobs/JobsHost";
 import { TasksPill } from "@/components/jobs/TaskList";
 import "./globals.css";
@@ -63,6 +64,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <JobsHost signedIn={!!user}>
             <AssistantHost>{children}</AssistantHost>
             {user && <TasksPill />}
+            {user && <ReviewHost />}
           </JobsHost>
         </ToastProvider>
       </body>

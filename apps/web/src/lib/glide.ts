@@ -63,12 +63,13 @@ export const heightOf = (box: HTMLElement) => box.clientHeight - (spares.get(box
 const farthest = (box: HTMLElement) => Math.max(0, box.scrollHeight - box.clientHeight - (spares.get(box)?.end ?? 0));
 
 const glides = new WeakMap<HTMLElement, Glide>();
-/** What is read goes to where it belongs in the new height, as fast as the keyboard. */
-export function rideAlong(box: HTMLElement) {
+/** What is read goes to where it belongs in the new height, as fast as the keyboard. `rests`: nothing has set off before it. */
+export function rideAlong(box: HTMLElement, rests = false) {
   const glide = glides.get(box);
-  if (glide?.ride() || box.scrollTop <= farthest(box)) return;
+  if (glide?.ride(rests) || box.scrollTop <= farthest(box)) return;
   const walk = new Walk();
-  walk.ride(box.scrollTop, farthest(box));
+  if (rests) walk.start(box.scrollTop);
+  else walk.ride(box.scrollTop, farthest(box));
   box.scrollTop = walk.pos;
   const step = (at: number) => {
     // Taken by a finger, or by a glide that has begun meanwhile.
@@ -211,7 +212,7 @@ export class Glide {
   }
 
   /** The keyboard comes or goes. Someone at the end stays there, also when nothing arrives. False when it stays where it is. */
-  ride(): boolean {
+  ride(rests = false): boolean {
     this.o.onRide?.();
     if (this.held || (!this.on && this.away)) return false;
     clearTimeout(this.settle);
@@ -219,7 +220,8 @@ export class Glide {
     this.pause();
     const goal = this.goal();
     if (lessMotion()) this.box.scrollTop = goal;
-    this.walk.ride(this.box.scrollTop, goal);
+    if (rests) this.walk.start(this.box.scrollTop);
+    else this.walk.ride(this.box.scrollTop, goal);
     this.box.scrollTop = this.walk.pos;
     this.raf = requestAnimationFrame(this.step);
     return true;

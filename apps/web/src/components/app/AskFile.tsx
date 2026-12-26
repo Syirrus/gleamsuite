@@ -9,7 +9,7 @@ import { answerTo, askServer, openRunIn, stopRun, tellRun } from "@/lib/serverRu
 import { pageLanguage, usesMiles } from "@/lib/whereabouts";
 import { working } from "./chat";
 import { Composer, countOf } from "./Composer";
-import { useApp, webKept } from "./context";
+import { useApp, useWebSwitch, webKept } from "./context";
 import { FileRunBody, runWords, useAttempt, useFileRun } from "./FileJob";
 import { UndoTask } from "@/components/jobs/UndoTask";
 import type { LiveUndo } from "./liveUndo";
@@ -23,6 +23,7 @@ const key = () => `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`.sli
  */
 export function AskFile({ collab, place, undo }: { collab: Collab; place: React.RefObject<(() => FilePlace) | null>; undo: LiveUndo }) {
   const app = useApp();
+  const web = useWebSwitch(app.status);
   const attempt = useAttempt();
   const { fileId } = collab;
   const [first, setFirst] = React.useState<string | null>(null);
@@ -158,7 +159,9 @@ export function AskFile({ collab, place, undo }: { collab: Collab; place: React.
         draft={{ get: () => drafts.get(fileId) ?? "", set: (t) => void drafts.set(fileId, t) }}
         busy={busy}
         fill={fill}
-        count={{ ...countOf(sending ? null : run, app.status?.contextTokens), line: true, texts: () => [run?.asked.text] }}
+        count={{ ...countOf(sending ? null : run, app.status?.contextTokens), texts: () => [run?.asked.text] }}
+        options={{ web }}
+        file={{ id: fileId, name: collab.file.name, open: true }}
         disabled={!app.online}
         onSend={(text) => void ask(text)}
         onStop={() => id && void attempt(stopRun(id))}
@@ -176,6 +179,7 @@ export function AskAbout({ file }: { file: { id: string; name: string; mime: str
       <Composer
         placeholder="Ask about this file"
         draft={{ get: () => drafts.get(file.id) ?? "", set: (t) => void drafts.set(file.id, t) }}
+        file={file}
         onSend={(text) => app.begin(text, { refs: [{ id: file.id, name: file.name, mime: file.mime, kind: file.kind }] })}
       />
     </footer>

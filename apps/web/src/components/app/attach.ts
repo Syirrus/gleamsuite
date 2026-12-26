@@ -16,7 +16,7 @@ const phoneFolder = () =>
     .finally(() => (folder = null)));
 
 /** Two photos taken after each other have the same name on an iPhone. */
-const named = (file: File, i: number) => {
+export const named = (file: File, i: number) => {
   if (!/^image\.\w+$/i.test(file.name)) return file;
   const at = new Date();
   const two = (n: number) => String(n).padStart(2, "0");

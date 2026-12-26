@@ -4,6 +4,7 @@ import { PencilLine } from "lucide-react";
 import { way } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 import { calm, play, playing } from "@/lib/motion";
+import { reshape } from "@/lib/reshape";
 import { useSquish } from "@/lib/textEffect";
 import { Compacting, wordsOf } from "./Compacting";
 import { FlipNumber } from "./FlipNumber";
@@ -133,26 +134,35 @@ export interface Figures {
   texts?: () => (string | undefined)[];
 }
 
-/** The one place for both. `children` is the box to write in, which keeps its height for the counter too. */
-export function CounterPlace({ counter, figures, look, hint, stop, className, children }: {
+/** The one place for the box, the counter and the options. `children` is the box to write in. */
+export function CounterPlace({ counter, figures, look, tall, hint, stop, className, pane, children }: {
   counter: CounterState;
   figures: Figures;
   /** The app on the phone, or one line of it below a file; the page or a side panel on the web. */
-  look: "app" | "line" | "page" | "panel";
+  look: "app" | "line" | "strip" | "page" | "panel";
+  /** One line opens to this for the moment a long chat is compacted, over what is above it. */
+  tall?: "app" | "page" | "panel";
   /** What a tap does. None where no message can wait. */
   hint: string | null;
   /** The button that stops the work, where the one that sends was. */
   stop: React.ReactNode;
   /** The frame of the box, for the counter to have too. */
   className: string;
+  /** Takes the place of the box while it is open, in the same movement. */
+  pane?: { open: boolean; label: string; close: () => void; children: React.ReactNode };
   children: React.ReactNode;
 }) {
-  const { shown, mode, close, open } = counter;
+  const { mode, close, open } = counter;
+  const paned = !!pane?.open;
+  const shown = counter.shown && !paned;
   const place = React.useRef<HTMLDivElement>(null);
   const box = React.useRef<HTMLDivElement>(null);
   const card = React.useRef<HTMLDivElement>(null);
+  const sheet = React.useRef<HTMLDivElement>(null);
   const there = useLinger(shown, GONE_MS + 40);
-  const was = React.useRef(false);
+  const pages = useLinger(paned, GONE_MS + 40);
+  const now = paned ? "pane" : shown ? "count" : "box";
+  const was = React.useRef<typeof now>("box");
   const { pushed } = counter;
   const keyboard = React.useRef(pushed);
   React.useLayoutEffect(() => {
@@ -160,13 +170,43 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
   });
   const since = React.useRef(0);
   React.useLayoutEffect(() => {
-    if (shown === was.current) return;
-    was.current = shown;
-    if (shown) since.current = performance.now();
-    const still = !shown && keyboard.current();
-    slide(box.current!, !shown, still);
-    if (card.current) slide(card.current, shown, still);
-  }, [shown]);
+    const old = was.current;
+    if (now === old) return;
+    was.current = now;
+    if (now === "count") since.current = performance.now();
+    const still = now === "box" && keyboard.current();
+    const parts = { box, count: card, pane: sheet };
+    for (const part of [old, now] as const) if (parts[part].current) slide(parts[part].current, part === now, still);
+  }, [now]);
+
+  /* The options: a press elsewhere or Escape puts the box back, and the focus goes where it came from. */
+  const shut = React.useRef(pane?.close);
+  React.useLayoutEffect(() => {
+    shut.current = pane?.close;
+  });
+  React.useEffect(() => {
+    if (!paned) return;
+    const from = document.activeElement as HTMLElement | null;
+    const press = (e: PointerEvent) => {
+      const at = e.target as Element;
+      if (!place.current?.contains(at) && !at.closest?.("dialog, [role=dialog], [role=status], [role=alert]")) shut.current?.();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      e.stopPropagation();
+      shut.current?.();
+    };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", key, true);
+    sheet.current?.focus({ preventScroll: true });
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", key, true);
+      // Not on glass, where it would bring up the keyboard or leave a ring.
+      if (window.matchMedia("(hover: hover) and (pointer: fine)").matches && (place.current?.contains(document.activeElement) || document.activeElement === document.body)) (from?.isConnected && from !== document.body ? from : counter.field.current)?.focus({ preventScroll: true });
+    };
+  }, [paned, counter.field]);
 
   // Re:Search moves the box to another place with the first question. The cursor goes along, where there is a keyboard.
   const start = React.useRef(counter);
@@ -222,20 +262,38 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
     if (!compacted) return void (played.current = null);
     if (!shown || (played.current?.n === compacted.n && played.current.from === compacted.from)) return;
     played.current = compacted;
-    setSquish({ ...compacted, lines: wordsOf(read.current?.() ?? [], look === "line" ? 1 : 3), wait: Math.max(0, READY_MS - (performance.now() - since.current)), at: "soon" });
-  }, [compacted, shown, look]);
+    setSquish({ ...compacted, lines: wordsOf(read.current?.() ?? [], (look === "line" || look === "strip") && !tall ? 1 : 3), wait: Math.max(tall ? READY_MS / 2 : 0, READY_MS - (performance.now() - since.current)), at: "soon" });
+  }, [compacted, shown, look, tall]);
   if (squish && !shown && !there) setSquish(null);
   const step = (at: "words" | "bar") => setSquish((s) => s && { ...s, at });
+  /* It opens for that, and closes again. */
+  const wide = !!tall && !!squish && shown;
+  React.useLayoutEffect(() => {
+    const el = card.current;
+    if (!el || "grown" in el.dataset === wide) return;
+    reshape(el, () => {
+      el.dataset.look = wide ? tall : look;
+      if (wide) el.dataset.grown = "";
+      else delete el.dataset.grown;
+    });
+  }, [wide, tall, look]);
   const used = squish && squish.at !== "bar" ? squish.from : figures.used;
   return (
     <div
-      ref={place} className="gs-place" data-counting={shown || undefined} onInput={counter.typed}
+      ref={place} className="gs-place" data-counting={shown || undefined} data-pane={paned || undefined} onInput={counter.typed}
       // The box keeps the cursor while the counter shows, so that typing goes on at once. Come to by Tab, it is seen.
       onKeyUp={(e) => e.key === "Tab" && shown && e.target === counter.field.current && open()}
     >
-      <div ref={box} className="gs-place-box">
+      <div ref={box} className="gs-place-box" inert={paned}>
         {children}
       </div>
+      {pages && (
+        <div className="gs-pane-room">
+          <div ref={sheet} className={cn("gs-pane", className)} data-look={look} role="group" aria-label={pane?.label} tabIndex={-1} inert={!paned}>
+            {pane?.children}
+          </div>
+        </div>
+      )}
       {there && (
         <div ref={card} className={cn("gs-count", className)} data-look={look} data-squish={squish && squish.at !== "soon" ? squish.at : undefined} role="group" aria-label="The assistant is working" inert={!shown} onMouseDown={(e) => e.preventDefault()} onClick={() => hint && open()} style={hint ? { cursor: "pointer" } : undefined}>
           {squish && <Compacting key={`${squish.n} ${squish.from}`} lines={squish.lines} kind={kind} wait={squish.wait} onWords={() => step("words")} onBar={() => step("bar")} onDone={() => setSquish(null)} />}
@@ -245,11 +303,11 @@ export function CounterPlace({ counter, figures, look, hint, stop, className, ch
               <span aria-hidden>tok/s</span>
               {going && <span className="sr-only">{Math.round(rate)} tokens per second</span>}
             </span>
-            <span className="gs-count-used">
+            <span className="gs-count-used" data-flip>
               <CountUp value={used} /> <span>{holds ? `of ${short(holds)}` : "tokens"}</span>
             </span>
           </div>
-          <div className="gs-count-full" style={holds ? undefined : { visibility: "hidden" }} aria-hidden>
+          <div className="gs-count-full" data-flip style={holds ? undefined : { visibility: "hidden" }} aria-hidden>
             <i style={{ transform: `scaleX(${holds ? Math.min(1, Math.max(0.02, used / holds)) : 0})` }} />
           </div>
           <div className="gs-count-row">

@@ -1,12 +1,13 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Camera, Check, Folder, Globe, Image as ImageIcon, Paperclip } from "lucide-react";
+import { Camera, Check, Folder, FolderPlus, Image as ImageIcon, Paperclip } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { api } from "@/lib/api";
 import { FindBox } from "./FindBox";
 import { PHONE_FOLDER, type Attach } from "./attach";
 import { Sheet } from "./Sheet";
+import { newFolder, uploadTo } from "./uploads";
 
 /** Named one by one, an iPhone hands photos over in one of these and not in its own format. */
 const PICTURES = "image/jpeg,image/png,image/webp,image/gif";
@@ -70,56 +71,86 @@ function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
   );
 }
 
-export function PlusSheet({ attach, files, web, research, onClose }: {
-  attach: Attach;
-  /** Whether files may go along here at all. */
-  files: boolean;
-  web: { on: boolean; set: (on: boolean) => void } | null;
-  research: { on: boolean; set: (on: boolean) => void } | null;
-  onClose: () => void;
-}) {
+/** Takes a photo, or picks photos and files that are on this phone. */
+function FromPhone({ onPick, children }: { onPick: (files: File[]) => void; children?: React.ReactNode }) {
+  const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const list = [...(e.target.files ?? [])];
+    e.target.value = "";
+    if (list.length) onPick(list);
+  };
+  return (
+    <div className="app-tiles">
+      <label>
+        <Camera size={24} strokeWidth={1.75} /> Camera
+        <input type="file" accept={PICTURES} capture="environment" className="sr-only" onChange={pick} />
+      </label>
+      <label>
+        <ImageIcon size={24} strokeWidth={1.75} /> Photos
+        <input type="file" accept={PICTURES} multiple className="sr-only" onChange={pick} />
+      </label>
+      <label>
+        <Paperclip size={24} strokeWidth={1.75} /> Files
+        <input type="file" multiple className="sr-only" onChange={pick} />
+      </label>
+      {children}
+    </div>
+  );
+}
+
+/** What goes along with a message. */
+export function PlusSheet({ attach, onClose }: { attach: Attach; onClose: () => void }) {
   const [drive, setDrive] = React.useState(false);
   return (
     <Sheet label="Add to your message" onClose={onClose}>
-      {(close) => {
-        if (drive) return <FromDrive attach={attach} close={close} />;
-        const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
-          const list = [...(e.target.files ?? [])];
-          e.target.value = "";
-          if (!list.length) return;
-          void attach.add(list);
-          close();
-        };
-        return (
+      {(close) =>
+        drive ? (
+          <FromDrive attach={attach} close={close} />
+        ) : (
           <>
-            {files && (
-              <>
-                <div className="app-tiles">
-                  <label>
-                    <Camera size={24} strokeWidth={1.75} /> Camera
-                    <input type="file" accept={PICTURES} capture="environment" className="sr-only" onChange={pick} />
-                  </label>
-                  <label>
-                    <ImageIcon size={24} strokeWidth={1.75} /> Photos
-                    <input type="file" accept={PICTURES} multiple className="sr-only" onChange={pick} />
-                  </label>
-                  <label>
-                    <Paperclip size={24} strokeWidth={1.75} /> Files
-                    <input type="file" multiple className="sr-only" onChange={pick} />
-                  </label>
-                  <button type="button" onClick={() => setDrive(true)}>
-                    <Folder size={24} strokeWidth={1.75} /> Drive
-                  </button>
-                </div>
-                <p className="app-hint px-2 pb-3">Photos and files from this phone go into “{PHONE_FOLDER}” in your Drive.</p>
-              </>
-            )}
-            {web && <Switch on={web.on} onChange={web.set} icon={<Globe size={23} strokeWidth={1.75} className="shrink-0" />} label="Search the web" about="Looks things up and shows its sources" />}
-            {research && <Switch on={research.on} onChange={research.set} icon={<BookOpen size={23} strokeWidth={1.75} className="shrink-0" />} label="Research" about="Reads more pages, takes longer, and keeps the chat as a topic" />}
-            {!files && !web && !research && <p className="app-hint px-2 pb-6">There is nothing to add here: files as reference and web search are switched off in this workspace.</p>}
+            <FromPhone onPick={(list) => (void attach.add(list), close())}>
+              <button type="button" onClick={() => setDrive(true)}>
+                <Folder size={24} strokeWidth={1.75} /> Drive
+              </button>
+            </FromPhone>
+            <p className="app-hint px-2 pb-3">Photos and files from this phone go into “{PHONE_FOLDER}” in your Drive.</p>
           </>
-        );
-      }}
+        )
+      }
+    </Sheet>
+  );
+}
+
+/** What goes into the folder of Drive that is open. */
+export function DriveSheet({ folder, name, onProblem, onClose }: { folder: string | null; name: string; onProblem: (err: unknown) => void; onClose: () => void }) {
+  const [naming, setNaming] = React.useState(false);
+  const [called, setCalled] = React.useState("");
+  return (
+    <Sheet label={`Add to ${name}`} onClose={onClose}>
+      {(close) =>
+        naming ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (called.trim()) newFolder(folder, called.trim()).then(close, onProblem);
+            }}
+          >
+            <h2>New folder</h2>
+            <input className="app-field" value={called} maxLength={255} aria-label="Name" placeholder="Name" autoFocus onChange={(e) => setCalled(e.target.value)} enterKeyHint="done" />
+            <button type="submit" className="app-btn mt-4" data-go data-wide disabled={!called.trim()}>
+              Create
+            </button>
+          </form>
+        ) : (
+          <>
+            <FromPhone onPick={(list) => (void uploadTo(folder, list), close())}>
+              <button type="button" onClick={() => setNaming(true)}>
+                <FolderPlus size={24} strokeWidth={1.75} /> New folder
+              </button>
+            </FromPhone>
+            <p className="app-hint px-2 pb-3">Goes into {folder ? `“${name}”` : "My files"}.</p>
+          </>
+        )
+      }
     </Sheet>
   );
 }

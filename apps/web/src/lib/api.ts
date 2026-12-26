@@ -1,4 +1,5 @@
 /** Browser-side API client. Requests go to `/api/*`, which Next proxies to the API service. */
+import type { HeldFile } from "@gleamsuite/core";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -24,7 +25,21 @@ export interface ApiOptions {
 const TRIES_MS = [5_000, 8_000, 20_000];
 const REST_MS = 90_000;
 /** A request that the lock holds back waits for the person, however long that takes. The lock says so here. */
-export const patience = { held: (_line: AbortSignal) => false };
+export const patience = {
+  held: (_line: AbortSignal) => false,
+  /** Files that have to be looked through before the assistant may have them. True once the person did that. See lib/review.ts. */
+  look: (_files: HeldFile[]): Promise<boolean> => Promise.resolve(false),
+};
+
+/** Sends a request, and once more each time the person has looked through a file that it needs. */
+export async function sent(ask: () => Promise<Response>): Promise<Response> {
+  for (;;) {
+    const res = await ask();
+    if (res.status !== 409) return res;
+    const look = ((await res.clone().json().catch(() => null)) as { look?: HeldFile[] } | null)?.look;
+    if (!look?.length || !(await patience.look(look))) return res;
+  }
+}
 
 /** Asks again when no answer comes. Only for reading, which can be asked for twice. */
 async function promptly(url: string, init: RequestInit & { signal?: AbortSignal }): Promise<Response> {
@@ -64,7 +79,7 @@ async function promptly(url: string, init: RequestInit & { signal?: AbortSignal 
 
 export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Promise<T> {
   const raw = opts.body instanceof Blob || opts.body instanceof ArrayBuffer || opts.body instanceof Uint8Array;
-  const res = await (opts.prompt ? promptly : fetch)(`/api${path}`, {
+  const init: RequestInit & { signal?: AbortSignal } = {
     method: opts.method ?? (opts.body === undefined ? "GET" : "POST"),
     credentials: "same-origin",
     signal: opts.signal,
@@ -74,7 +89,8 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
       ...opts.headers,
     },
     body: opts.body === undefined ? undefined : raw ? (opts.body as BodyInit) : JSON.stringify(opts.body),
-  });
+  };
+  const res = await sent(() => (opts.prompt ? promptly : fetch)(`/api${path}`, init));
   if (!res.ok) {
     let message = res.statusText;
     try {

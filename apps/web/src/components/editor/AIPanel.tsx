@@ -1,15 +1,16 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Copy,
-  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, Clock, Compass, SlidersHorizontal, ChevronDown, CircleCheck, CircleExclamationPoint, Globe, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw,
-  Library, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
-  ScanText,
+import {
+  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, Eye, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
 import { EMPTY_VIEW, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { glideToEnd } from "@/lib/glide";
+import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
+import { hideWords, useTyped } from "@/lib/anonymizer";
+import { mayGo, useLookAtNew } from "@/lib/review";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { askServer, decideRun, fileOfRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
@@ -40,6 +41,9 @@ import { inOrder, useBrought } from "./useBrought";
 import { AttachedFiles } from "./AttachedFiles";
 import { DrawingThumb, LiveDrawing } from "./DrawingView";
 import { CounterPlace, useCounter } from "./Counter";
+import { OptionSwitch, Options, OptionsButton } from "./Options";
+import { LookButton, useCovered, useUnderlined } from "./Shielded";
+import { useSlim, useWriting } from "./useSlim";
 import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
@@ -1283,7 +1287,7 @@ export function AIPanel({
     if (localStorage.getItem(AUTO_KEY) === "on") setAutoApply(true);
     if (localStorage.getItem(WEB_KEY) === "on") setWebOn(true);
   }, []);
-  const [status, setStatus] = React.useState<AIPublicConfig | null>(null);
+  const status = useAIStatus();
   // Each finished request, and what came of the last one, is saved in Research.
   React.useEffect(() => {
     // What the server works on, it also saves.
@@ -1366,7 +1370,7 @@ export function AIPanel({
   }, [feedThere]);
 
   React.useEffect(() => {
-    api<AIPublicConfig>("/ai/config").then(setStatus).catch(() => setStatus(null));
+    void askAIStatus();
     return () => {
       abort.current?.abort();
       // The server goes on without anyone watching.
@@ -1376,9 +1380,7 @@ export function AIPanel({
   }, []);
   /** The settings as they are now: a model may have been loaded again with another context since the panel opened. */
   const freshStatus = async (): Promise<AIPublicConfig | null> => {
-    const now = await api<AIPublicConfig>("/ai/config", { signal: AbortSignal.timeout(4_000) }).catch(() => null);
-    if (now) setStatus(now);
-    return now ?? status;
+    return (await askAIStatus({ signal: AbortSignal.timeout(4_000) })) ?? status;
   };
 
   /** The timeline and the hand-off as of the last render, for what a task saves mid-run. */
@@ -2115,11 +2117,42 @@ export function AIPanel({
   // The counter stands where the box is while it works. Something typed, or a click on it, brings the box back.
   const counter = useCounter({ on: running, asks: !!question || staged.length > 0 || !!held || !!where, empty: !instruction.trim() && spoken.state === "off", field: box });
   sentNow.current = counter.sent;
+  /* One line at rest, on Re:Search as soon as there is a conversation; what stands on its first screen is always open. */
+  const boxed = React.useRef<HTMLDivElement>(null);
+  const atWriting = useWriting(box, boxed);
+  const starts = page && !asked && !output && !running && turns.length === 0;
+  const slim = starts ? null : counter.shown || (!atWriting && !instruction && spoken.state === "off" && !picking);
+  useSlim(boxed, feed, slim);
+  const [choosing, setChoosing] = React.useState(false);
+  const typed = useTyped(instruction);
+  const safe = !!status?.anonymizer?.on;
+  /** What was attached by itself, not with a folder: looked through at once, and otherwise before a request goes. */
+  const single = refInfos.files.filter((f) => !refInfos.folders.some((folder) => folder.id === f.folderId));
+  useLookAtNew(single, !picking);
+  const passed = React.useRef(false);
+  const submit = (e: React.FormEvent) => {
+    const going = [...(collab.fileId && ["docs", "sheets", "slides"].includes(config.module) ? [{ id: collab.fileId, name: "", open: true }] : []), ...single];
+    if (!safe || running || passed.current || !going.length || !instruction.trim() || spoken.state === "on") {
+      passed.current = false;
+      return run(e);
+    }
+    e.preventDefault();
+    void mayGo(going).then((may) => {
+      passed.current = may;
+      if (may) form.current?.requestSubmit();
+    });
+  };
+  const covered = useCovered([asked?.text, output], mode === "agent" && !running);
+  const [peeks, setPeeks] = React.useState(false);
+  const answerBox = React.useRef<HTMLDivElement>(null);
+  useUnderlined(answerBox, !running && !peeks && !!covered, output);
   const full = status?.contextTokens ? Math.min(100, Math.round((shownUsed / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
 
-  const placeholder = (hero: boolean) => running && mode === "agent"
+  const placeholder = (hero: boolean) => slim
+    ? asked || turns.length ? "Ask a follow-up" : mode !== "agent" ? task.label : config.module === "drive" ? "Ask for anything" : "Ask for a change"
+    : running && mode === "agent"
     ? `Add a message: Enter queues it, ${mod("Enter")} sends it now`
     : hero
     ? "Ask anything, for example: what is the current state of cancer vaccines?"
@@ -2188,7 +2221,6 @@ export function AIPanel({
         ]
       : []),
   ];
-  const choices: MenuItem[] = page ? [] : [...modes, ...toggles.map((t, i) => ({ ...t, separator: i === 0 && modes.length > 0 }))];
   const chip = (on: boolean) =>
     cn(
       "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
@@ -2233,7 +2265,7 @@ export function AIPanel({
     );
   const composer = (hero: boolean) => (
     // Above what follows it, so the @ list can open over it.
-    <form ref={form} onSubmit={run} className="relative z-20 w-full">
+    <form ref={form} onSubmit={submit} className="relative z-20 w-full">
       <QueueTray
         items={queue}
         running={running}
@@ -2259,14 +2291,26 @@ export function AIPanel({
         onContinue={() => setPaused(false)}
       />
       <CounterPlace
-        counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null, compacted, texts: () => [...turns.flatMap((t) => [t.ask, t.said]), asked?.text] }} look={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
-        className={cn("gs-glass border border-border shadow-sm", page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg")} stop={stopButton}
+        counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null, compacted, texts: () => [...turns.flatMap((t) => [t.ask, t.said]), asked?.text] }} look={page ? "line" : "strip"} tall={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
+        className={cn("gs-glass border border-border shadow-sm", page ? "gs-face-page rounded-3xl bg-surface" : "gs-face-panel rounded-2xl bg-bg")} stop={stopButton}
+        pane={{
+          open: choosing, label: "Options", close: () => setChoosing(false),
+          children: (
+            <Options
+              status={status} onDone={() => setChoosing(false)}
+              web={webChoice ? { on: webOn, set: (on) => (localStorage.setItem(WEB_KEY, on ? "on" : "off"), setWebOn(on)) } : null}
+              jobs={page || running || modes.length < 2 ? undefined : { now: mode === "task" ? task.label : (modes.find((m) => m.checked)?.label ?? ""), items: modes }}
+              more={!page && toggles.map((t, i) => <OptionSwitch key={t.label} on={!!t.checked} set={() => t.onSelect?.()} disabled={running} icon={i < toggles.length - 1 ? <ImageIcon size={18} strokeWidth={1.75} /> : <CheckCheck size={18} strokeWidth={1.75} />} label={t.label} />)}
+            />
+          ),
+        }}
       >
       <div
+        ref={boxed}
         {...spoken.boxProps}
         className={cn(
           "gs-searchbox gs-glass border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
-          page ? "rounded-3xl bg-surface" : "rounded-2xl bg-bg",
+          page ? "gs-face-page rounded-3xl bg-surface" : "gs-face-panel rounded-2xl bg-bg",
         )}
       >
         {pills && (
@@ -2354,6 +2398,16 @@ export function AIPanel({
           )}
         />
         <SpokenMark spoken={spoken} />
+        {typed.ask && !mentionOpen && spoken.state === "off" && (
+          <span key={typed.ask.text} role="status" className="gs-hide-ask" onPointerDown={(e) => e.preventDefault()}>
+            <button type="button" title="The AI gets a label instead" onClick={() => void hideWords([typed.ask!]).catch((err) => toast(errorMessage(err), "error"))}>
+              <EyeOff size={14} aria-hidden /> <span>Hide {typed.ask.text}</span>
+            </button>
+            <button type="button" aria-label={`Leave ${typed.ask.text} as it is`} onClick={typed.leave}>
+              <X size={13} />
+            </button>
+          </span>
+        )}
         {mentionOpen && mentionFiles && (
           <div
             className={cn(
@@ -2399,31 +2453,27 @@ export function AIPanel({
           </div>
         )}
         {/* The row sizes itself: where it is narrow, the chips keep only their icons, so the send button stays inside. */}
-        <div data-speaking={(spoken.state !== "off" && spoken.state !== "starting") || undefined} className={cn("@container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
+        <div data-speaking={(spoken.state !== "off" && spoken.state !== "starting") || undefined} className={cn("gs-box-row @container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
-            <IconButton label="Attach reference files (or type @)" onClick={() => setPicking(true)} className="text-muted hover:text-text">
+            <IconButton data-first label="Attach reference files (or type @)" onClick={() => setPicking(true)} className="text-muted hover:text-text">
               <Paperclip size={15} />
             </IconButton>
           )}
-          {choices.length > 0 && (
+          <OptionsButton on={safe} hidden={typed.hidden} size={15} className="gs-web-options" onClick={() => setChoosing(true)} />
+          {!page && mode === "task" && modes.length > 0 && (
             <Menu
-              items={choices}
+              items={modes}
               trigger={
-                mode === "task" ? (
-                  <button type="button" disabled={running} className={cn(chip(true), "max-w-32")} title="What the assistant does, and how">
-                    <span className="truncate">{task.label}</span> <ChevronDown size={12} className="shrink-0" />
-                  </button>
-                ) : (
-                  <IconButton label="Assistant options" disabled={running} className="text-muted hover:text-text">
-                    <SlidersHorizontal size={15} />
-                  </IconButton>
-                )
+                <button type="button" data-chip disabled={running} className={cn(chip(true), "max-w-32")} title="What the assistant does">
+                  <span className="truncate">{task.label}</span> <ChevronDown size={12} className="shrink-0" />
+                </button>
               }
             />
           )}
           {webChoice && (
             <button
               type="button"
+              data-chip
               aria-pressed={webOn}
               onClick={() => {
                 localStorage.setItem(WEB_KEY, webOn ? "off" : "on");
@@ -2435,6 +2485,7 @@ export function AIPanel({
               <Globe size={13} className="shrink-0" /> <span className="@max-[18rem]:sr-only">Web</span>
             </button>
           )}
+          <span data-chip className="contents">
           {hero && kind && <SearchModeSwitch quick={kind.quick} disabled={running} onChange={(quick) => void kind.choose(quick)} />}
           {status?.discover && (studying || (webChoice && webOn)) && (
             <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={cn(chip(discoverOn), "gs-aside")}>
@@ -2447,6 +2498,7 @@ export function AIPanel({
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
           <span className="ml-auto" />
+          </span>
           {status?.voice && (!running || spoken.state !== "off") && (
             <SpeakButton spoken={spoken} label="Speak your request" />
           )}
@@ -2644,7 +2696,7 @@ export function AIPanel({
             }}
             className="gs-edges-scroll min-h-0 flex-1 overflow-y-auto"
           >
-            <div ref={feedInner} className={inner}>
+            <div ref={feedInner} className={cn("gs-feed-inner", inner)}>
               <span className="sr-only" role="status">
                 {running ? phase : ""}
               </span>
@@ -2661,7 +2713,7 @@ export function AIPanel({
                   onBranch={!running && keeper?.id ? onBranch : undefined}
                 />
               )}
-              {mode === "agent" && asked && <RequestHeading key={`ask-${runId}`} text={asked.text} answering={asked.answering} small={!page} />}
+              {mode === "agent" && asked && <RequestHeading key={`ask-${runId}`} text={(peeks && covered?.[0]) || asked.text} answering={asked.answering} small={!page} />}
               {mode === "agent" && asked && (running || ended) && !reopened && (
                 <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
@@ -2693,9 +2745,14 @@ export function AIPanel({
                 </div>
               )}
               {output && (
-                <div className="gs-rise">
-                  <StreamedMarkdown lively text={output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
+                <div ref={answerBox} className="gs-rise">
+                  <StreamedMarkdown lively text={(peeks && covered?.[1]) || output} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
                 </div>
+              )}
+              {covered && (
+                <button type="button" aria-pressed={peeks} onClick={() => setPeeks(!peeks)} className="gs-rise inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text aria-pressed:text-accent">
+                  <Eye size={13} /> {peeks ? "Labels, as the AI sees it" : "What the AI sees"}
+                </button>
               )}
               {mode === "agent" && !running && output && bare && (
                 <BareNote
@@ -2832,11 +2889,14 @@ export function AIPanel({
                   role={n.kind === "error" ? "alert" : undefined}
                   className={cn(
                     "gs-rise flex gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed",
-                    n.kind === "error" ? "border-danger/40 bg-danger/5 text-danger" : "border-border bg-surface-2 text-text",
+                    n.kind === "error" && !n.look ? "border-danger/40 bg-danger/5 text-danger" : "border-border bg-surface-2 text-text",
                   )}
                 >
-                  {n.kind === "error" ? <CircleExclamationPoint size={14} className="mt-px shrink-0" /> : <TriangleExclamationPoint size={14} className="mt-px shrink-0 text-muted" />}
-                  <span className="min-w-0 break-words">{n.text}</span>
+                  {n.kind === "error" && !n.look ? <CircleExclamationPoint size={14} className="mt-px shrink-0" /> : <TriangleExclamationPoint size={14} className="mt-px shrink-0 text-muted" />}
+                  <span className="min-w-0 break-words">
+                    {n.text}
+                    {n.look && <LookButton files={n.look} again={asked ? () => sendNow(asked.text) : undefined} className="mt-1 flex items-center gap-1.5 font-medium text-accent hover:underline" />}
+                  </span>
                 </p>
               ))}
               {!page && !running && !output && !asked && (
@@ -2942,10 +3002,11 @@ export function AIPanel({
           </div>
         ) : (
           <div className="@container flex min-h-0 flex-1">
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div data-lift className="flex min-w-0 flex-1 flex-col">
             {feedBox("@container mx-auto w-full max-w-3xl space-y-5 px-5 pb-10 pt-8")}
-            <div className="gs-glass relative border-t border-border bg-bg">
-              <div className="mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
+            <div className="relative">
+              <span aria-hidden className="gs-dock-back gs-glass border-t border-border bg-bg" />
+              <div data-dock className="relative mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
                 {mode === "agent" && staged.length > 0 && !running && agent && (
                   <div className="gs-rise flex flex-wrap items-center gap-2">
                     <Button variant="primary" disabled={making} onClick={applyStaged}>
@@ -3075,9 +3136,10 @@ export function AIPanel({
           </p>
         </div>
       ) : (
-        <>
+        <div data-lift className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {feedBox("@container space-y-4 px-4 pb-6 pt-4")}
-          <div className="space-y-2 border-t border-border p-3">
+          <div data-dock className="relative space-y-2 p-3">
+            <span aria-hidden className="gs-dock-back border-t border-border bg-surface" />
             {mode === "agent" && staged.length > 0 && !running && agent && (
               <div className="gs-rise flex flex-wrap items-center gap-2">
                 <Button variant="primary" disabled={making} onClick={applyStaged}>
@@ -3138,7 +3200,7 @@ export function AIPanel({
           <Dialog open={preview !== null} onClose={() => setPreview(null)} title="Preview of the proposed changes" width="max-w-3xl">
             <div className="max-h-[70vh] overflow-y-auto">{preview}</div>
           </Dialog>
-        </>
+        </div>
       )}
     </aside>
   );

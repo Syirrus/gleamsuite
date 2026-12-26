@@ -3,7 +3,9 @@ import * as React from "react";
 import { BookOpenText, Folder, Paperclip, X } from "lucide-react";
 import { fileHref, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type FileMeta, type PdfTrouble, type ScanProblem } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
+import { lookThrough, useLooked } from "@/lib/review";
 import { shortTime } from "@/lib/scans";
+import { FileShield } from "./Shielded";
 
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
@@ -44,7 +46,7 @@ function filesIn(f: AIReferenceFolder): string {
   return f.used < f.total ? `${f.used} of ${plural(f.total, "file")}` : plural(f.total, "file");
 }
 
-function Chip({ icon, name, href, note, more, label, title, onRemove }: { more?: React.ReactNode; icon: React.ReactNode; name: string; href: string; note: string; label: string; title: string; onRemove: () => void }) {
+function Chip({ icon, name, href, note, more, shield, label, title, onRemove }: { more?: React.ReactNode; shield?: React.ReactNode; icon: React.ReactNode; name: string; href: string; note: string; label: string; title: string; onRemove: () => void }) {
   return (
     <span className="flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-surface py-0.5 pl-2 pr-1">
       {icon}
@@ -52,6 +54,7 @@ function Chip({ icon, name, href, note, more, label, title, onRemove }: { more?:
         {name}
       </a>
       <span className="min-w-0 shrink-0 max-w-[70%] truncate" title={note}>{note}</span>
+      {shield}
       {more}
       <button type="button" aria-label={label} title={title} onClick={onRemove} className="flex size-5 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-surface-2 hover:text-text">
         <X size={11} />
@@ -83,6 +86,7 @@ export function AttachedFiles({
   onRemoveFolder: (id: string) => void;
   onClear: () => void;
 }) {
+  const looked = useLooked(refs.files.map((f) => f.id));
   if (!refs.files.length && !refs.folders.length && !research.length) return null;
   const chips = (files: AIReferenceInfo[], inside?: boolean) =>
     files.length > 0 && (
@@ -94,6 +98,13 @@ export function AttachedFiles({
               name={f.name}
               href={f.kind === "blob" ? `/api/files/${f.id}/download?inline=1` : fileHref({ id: f.id, kind: f.kind } as FileMeta)}
               note={amount(f, reading.includes(f.id), blind)}
+              shield={
+                looked && (
+                  <button type="button" disabled={!!f.picture} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])} className="shrink-0">
+                    <FileShield id={f.id} looked={looked} picture={!!f.picture} size={13} />
+                  </button>
+                )
+              }
               more={
                 f.scan && f.scan.state !== "done" && !reading.includes(f.id) && (!f.scan.whole || f.scan.problem) ? (
                   <button type="button" onClick={() => onRead(f)} title={f.scan.whole ? "Read the pages again" : "These pages are pictures or empty. The AI model can read what is on them."} className="shrink-0 rounded-full px-1.5 text-text underline underline-offset-2 hover:text-accent">

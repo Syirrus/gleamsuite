@@ -8,6 +8,14 @@
 /* Gone from sight as soon as it has faded, although it stays for another moment. */
 .gs-place:not([data-counting]) > .gs-count { opacity: 0; }
 
+/* The frame of a box while it changes its height, in three pieces. See lib/reshape.ts. */
+[data-morph] { border-color: transparent !important; background: none !important; box-shadow: none !important; }
+.gs-frame { position: absolute; inset: -1px; z-index: -1; border-radius: inherit; pointer-events: none; }
+.gs-frame > i { position: absolute; right: 0; left: 0; border: 1px solid var(--edge, var(--border)); background: var(--face, var(--surface)); will-change: transform; }
+.gs-frame > i:first-child { top: 0; height: var(--round, 28px); border-bottom: 0; border-radius: var(--round, 28px) var(--round, 28px) 0 0; }
+.gs-frame > i:nth-child(2) { bottom: calc(var(--round, 28px) - 1px); border-width: 0 1px; transform-origin: 50% 100%; }
+.gs-frame > i:last-child { bottom: 0; height: var(--round, 28px); border-top: 0; border-radius: 0 0 var(--round, 28px) var(--round, 28px); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); }
+
 .gs-count { position: relative; z-index: 1; display: flex; flex-direction: column; justify-content: space-between; -webkit-user-select: none; user-select: none; }
 .gs-place:has(> .gs-place-box textarea:focus) > .gs-count { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .gs-count-figures { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
@@ -31,13 +39,26 @@
 .gs-count[data-look="app"] .gs-count-full { height: 5px; margin: 0 14px; }
 .gs-count[data-look="app"] .gs-count-more { min-height: 44px; padding: 0 14px; font-size: 0.9375rem; }
 
-/* below a file: one line */
-.gs-count[data-look="line"] { flex-direction: row; align-items: center; align-self: end; gap: 12px; padding-left: 16px; }
-.gs-count[data-look="line"] .gs-count-figures { flex: 1; min-width: 0; align-items: center; font-size: 0.9375rem; }
-.gs-count[data-look="line"] .gs-count-speed { align-items: center; }
-.gs-count[data-look="line"] .gs-flap { font-size: 18px; }
-.gs-count[data-look="line"] .gs-count-full { position: absolute; inset: auto 66px 3px 24px; height: 3px; }
-.gs-count[data-look="line"] .gs-count-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* one line, as the box at rest; opened up it lies over what is above it */
+.gs-count:is([data-look="line"], [data-look="strip"]) { height: var(--slim, 56px); }
+.gs-count[data-look="strip"] { padding: 0 8px 0 14px; }
+.gs-count[data-look="strip"] .gs-count-figures { font-size: 0.75rem; }
+.gs-count[data-look="strip"] .gs-flap { font-size: 16px; }
+.gs-count[data-look="strip"] .gs-count-full { right: 54px; left: 16px; }
+.gs-count[data-look="line"]:has(> .gs-count-row > button.rounded-full) { padding-right: 10px; }
+.gs-count[data-look="line"]:has(> .gs-count-row > button.rounded-full) .gs-count-full { right: 104px; }
+/* The place on the web keeps the height of one line; what is higher stands over it. See useSlim.ts. */
+.gs-place[data-slimmable] { grid-template-rows: var(--slim); }
+.gs-place[data-slimmable] > * { align-self: end; }
+.gs-count[data-look="panel"][data-grown] { height: 118px; }
+.gs-count[data-look="page"][data-grown] { height: 138px; }
+.gs-count[data-look="app"][data-grown] { align-self: end; height: 142px; margin-top: -86px; }
+.gs-count:is([data-look="line"], [data-look="strip"]) { flex-direction: row; align-items: center; align-self: end; gap: 12px; padding-left: 16px; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-figures { flex: 1; min-width: 0; align-items: center; font-size: 0.9375rem; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-speed { align-items: center; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-flap { font-size: 18px; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-full { position: absolute; inset: auto 66px 3px 24px; height: 3px; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-more { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* the web version: a side panel, and Re:Search with more room */
 .gs-count[data-look="panel"] { padding: 12px 8px 8px 14px; font-size: 0.75rem; }
@@ -59,9 +80,9 @@
 .gs-count[data-squish] .gs-saying { opacity: 1; transition-duration: 0.2s; }
 .gs-count[data-look="app"] .gs-press { top: 15px; left: 20px; font-size: 0.8125rem; line-height: 17px; }
 .gs-count[data-look="app"] .gs-saying { bottom: 6px; left: 20px; height: 44px; font-size: 0.9375rem; }
-.gs-count[data-look="line"] .gs-press { top: calc(50% - 10px); left: 16px; width: 48%; min-height: 0; font-size: 0.875rem; line-height: 18px; }
-.gs-count[data-look="line"] .gs-saying { inset: 0 auto 0 16px; font-size: 0.9375rem; }
-.gs-count[data-look="line"][data-squish="words"] .gs-saying { opacity: 0; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-press { top: calc(50% - 10px); left: 16px; width: 48%; min-height: 0; font-size: 0.875rem; line-height: 18px; }
+.gs-count:is([data-look="line"], [data-look="strip"]) .gs-saying { inset: 0 auto 0 16px; font-size: 0.9375rem; }
+.gs-count:is([data-look="line"], [data-look="strip"])[data-squish="words"] .gs-saying { opacity: 0; }
 .gs-count[data-look="panel"] .gs-press { top: 9px; left: 14px; font-size: 0.6875rem; line-height: 13px; }
 .gs-count[data-look="panel"] .gs-saying { bottom: 8px; left: 14px; height: 32px; font-size: 0.75rem; }
 .gs-count[data-look="page"] .gs-press { top: 12px; left: 20px; font-size: 0.8125rem; line-height: 16px; }

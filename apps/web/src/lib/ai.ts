@@ -1,7 +1,7 @@
 "use client";
 import { PICTURE_SIDE, TEXT_SIDE, type AIAgentMessage, type AIModule, type AIStreamEvent, type AITaskId, type AITaskInput } from "@gleamsuite/core";
 import { stepReader, type AgentStep, type StepWatch } from "@gleamsuite/core/agent";
-import { api } from "./api";
+import { api, sent } from "./api";
 
 /**
  * Runs an AI task and streams the answer. Resolves with the full text.
@@ -12,13 +12,8 @@ export async function runAI(
   input: AITaskInput,
   opts: { fileId?: string; onDelta?: (text: string) => void; signal?: AbortSignal } = {},
 ): Promise<string> {
-  const res = await fetch("/api/ai/complete", {
-    method: "POST",
-    credentials: "same-origin",
-    signal: opts.signal,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ task, input, fileId: opts.fileId }),
-  });
+  const body = JSON.stringify({ task, input, fileId: opts.fileId });
+  const res = await sent(() => fetch("/api/ai/complete", { method: "POST", credentials: "same-origin", signal: opts.signal, headers: { "content-type": "application/json" }, body }));
   if (!res.ok || !res.body) {
     let message = `AI request failed (${res.status})`;
     try {
@@ -59,13 +54,7 @@ export async function runAgentStep(
   body: { module: AIModule; fileId: string; context?: string; meta?: Record<string, string>; references?: string[]; web?: boolean; saved?: boolean; earlier?: boolean; messages: AIAgentMessage[] },
   opts: StepWatch & { signal?: AbortSignal } = {},
 ): Promise<AgentStep> {
-  const res = await fetch("/api/ai/agent", {
-    method: "POST",
-    credentials: "same-origin",
-    signal: opts.signal,
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const res = await sent(() => fetch("/api/ai/agent", { method: "POST", credentials: "same-origin", signal: opts.signal, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
   if (!res.ok || !res.body) {
     let message = `AI request failed (${res.status})`;
     try {

@@ -38,6 +38,12 @@ export const webKept = () => {
     return false;
   }
 };
+/** The switch for it, where the options are; null where nothing can be looked up. */
+export function useWebSwitch(status: AIPublicConfig | null): { on: boolean; set: (on: boolean) => void } | null {
+  const [on, set] = React.useState(false);
+  React.useEffect(() => set(webKept()), []);
+  return status?.webSearch && !status.simple ? { on, set: (next) => (keepWeb(next), set(next)) } : null;
+}
 export const keepWeb = (on: boolean) => {
   try {
     localStorage.setItem(WEB_KEY, on ? "on" : "off");

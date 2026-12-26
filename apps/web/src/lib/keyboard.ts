@@ -2,6 +2,7 @@
 import { KEYBOARD, heightAbove, way } from "@gleamsuite/core";
 import { rideAlong, spare } from "./glide";
 import { calm, comeFrom } from "./motion";
+import { OPENS } from "./reshape";
 
 /*
  * On an iPhone the keyboard lies over the page, and the page hears once how high it will be, just after it set off.
@@ -21,6 +22,40 @@ const writes = (el: Element | null) => el instanceof HTMLElement && (el.isConten
 /** The phone's own bar above an app on an iPhone's home screen. Elsewhere, and in a browser, 0. */
 const barAbove = (full: number) => ((navigator as { standalone?: boolean }).standalone && window.screen.width < 500 ? window.screen.height - full : 0);
 
+/* What holds for the time of a movement. There is one app on the page, and so one movement of its box at a time. */
+let ends: ReturnType<typeof setTimeout> | undefined;
+let undo: (() => void)[] = [];
+const rest = () => {
+  clearTimeout(ends);
+  for (const fn of undo) fn();
+  undo = [];
+};
+/** The box is opening: by so much, until then. */
+let opening = { by: 0, until: 0 };
+
+/**
+ * The box to write in opens or closes by `set`, and the text over it makes room. Its own keyboard may come a moment
+ * later and take over from here.
+ */
+export function makeRoom(dock: HTMLElement, opens: boolean, set: () => void): void {
+  const root = dock.closest<HTMLElement>(".app");
+  const lists = [...(dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? [])];
+  if (!root || root.hasAttribute("data-rides") || calm()) return set();
+  rest();
+  if (!opens) for (const list of lists) undo.push(spare(list, { end: KEYBOARD_PX }));
+  const before = dock.offsetHeight;
+  set();
+  const by = dock.offsetHeight - before;
+  if (by > 0) {
+    opening = { by, until: performance.now() + OPENS.near };
+    for (const list of lists) undo.push(spare(list, { out: by }));
+  }
+  root.toggleAttribute("data-opens", true);
+  undo.push(() => root.removeAttribute("data-opens"));
+  for (const list of lists) rideAlong(list, true);
+  ends = setTimeout(rest, OPENS.duration + 30);
+}
+
 /** Keeps the app as high as what can be seen of it. */
 export function followKeyboard(root: HTMLElement): () => void {
   const seen = window.visualViewport;
@@ -28,15 +63,6 @@ export function followKeyboard(root: HTMLElement): () => void {
   /** Without a keyboard, for this width. */
   let full = { width: seen.width, height: seen.height };
   let trusted = 0;
-  let ends: ReturnType<typeof setTimeout> | undefined;
-  let undo: (() => void)[] = [];
-  const rest = () => {
-    clearTimeout(ends);
-    for (const fn of undo) fn();
-    undo = [];
-    root.removeAttribute("data-rides");
-  };
-
   const take = (height: number, y: number) => {
     const before = parseFloat(root.style.getPropertyValue("--app-h")) || height;
     const by = height - before;
@@ -47,22 +73,24 @@ export function followKeyboard(root: HTMLElement): () => void {
     };
     if (Math.abs(by) < KEYBOARD_PX) return set();
     // Where they are seen now, also in the middle of a movement.
+    const more = performance.now() < opening.until ? opening.by : 0;
     const docks = [...root.querySelectorAll<HTMLElement>(".app-dock")].filter((d) => d.offsetHeight).map((dock) => ({ dock, top: dock.getBoundingClientRect().top }));
     rest();
     const lists = docks.flatMap(({ dock }) => [...(dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? [])]);
     if (calm()) {
       set();
-      return lists.forEach(rideAlong);
+      return lists.forEach((list) => rideAlong(list));
     }
     // More room below its text, or the browser would move a list at once that ends sooner now.
     if (by > 0) for (const list of lists) undo.push(spare(list, { end: by + KEYBOARD_PX }));
     set();
     root.setAttribute("data-rides", by > 0 ? "down" : "up");
+    undo.push(() => root.removeAttribute("data-rides"));
     const ways = docks.map(({ dock, top }) => ({ dock, by: top - (dock.getBoundingClientRect().top - shiftOf(dock)) }));
     // The box is still further down: until it is there, the text behind it goes on to where it was.
-    if (by < 0) for (const { dock, by } of ways) for (const list of dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? []) if (by > 0) undo.push(spare(list, { out: by }));
+    if (by < 0) for (const { dock, by } of ways) for (const list of dock.parentElement?.querySelectorAll<HTMLElement>(".app-scroll") ?? []) if (by > 0) undo.push(spare(list, { out: by + more }));
     for (const { dock, by } of ways) comeFrom(dock, by, false, by > 0 ? UP : DOWN);
-    lists.forEach(rideAlong);
+    lists.forEach((list) => rideAlong(list));
     ends = setTimeout(rest, Math.max(UP.duration, DOWN.duration) + 30);
   };
 

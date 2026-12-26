@@ -2,7 +2,7 @@
 import * as React from "react";
 import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, researchTitle, splitRequest, type AIPublicConfig, type Research } from "@gleamsuite/core";
 import { MAX_QUEUED, newMessage, verdictsOf, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
-import { ApiError, api, errorMessage } from "@/lib/api";
+import { ApiError, errorMessage } from "@/lib/api";
 import { RESEARCH_CHANGED, fetchResearch, saveVerdict, type KeyedTurn } from "@/lib/research";
 import { askServer, decideRun, followRun, openRunsOf, stopRun, tellRun } from "@/lib/serverRun";
 import { keepWhereabouts, locate, pageLanguage, usesMiles, whereabouts, type Whereabouts } from "@/lib/whereabouts";
@@ -426,36 +426,3 @@ export const marked = (id: string, trashed: boolean) => {
 };
 
 export const useChat = (chat: Chat): ChatView => React.useSyncExternalStore(chat.subscribe, chat.get, chat.get);
-
-/* ---------------- what the assistant here can do ---------------- */
-
-let status: AIPublicConfig | null = null;
-let asked = 0;
-const waiting = new Set<() => void>();
-const refresh = () => {
-  if (Date.now() - asked < 60_000) return;
-  asked = Date.now();
-  api<AIPublicConfig>("/ai/config", { prompt: true }).then(
-    (s) => {
-      status = s;
-      waiting.forEach((fn) => fn());
-    },
-    () => (asked = 0),
-  );
-};
-export function useAssistant(): AIPublicConfig | null {
-  return React.useSyncExternalStore(
-    (fn) => {
-      const seen = () => !document.hidden && refresh();
-      waiting.add(fn);
-      refresh();
-      document.addEventListener("visibilitychange", seen);
-      return () => {
-        waiting.delete(fn);
-        document.removeEventListener("visibilitychange", seen);
-      };
-    },
-    () => status,
-    () => null,
-  );
-}

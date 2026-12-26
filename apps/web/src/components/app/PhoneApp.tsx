@@ -6,7 +6,8 @@ import { FileScreenGhost } from "@/components/editor/FileCover";
 import { itemHref } from "@/lib/itemHref";
 import { listResearch } from "@/lib/research";
 import { appIsBack, openedFile, setInApp, type Covered } from "@/lib/inApp";
-import { chatOf, freshChat, keepOpen, startFresh, useAssistant } from "./chat";
+import { chatOf, freshChat, keepOpen, startFresh } from "./chat";
+import { useAIStatus } from "@/lib/aiStatus";
 import { ChatScreen } from "./ChatScreen";
 import { AppContext, type App } from "./context";
 import { DevicesScreen } from "./DevicesScreen";
@@ -84,7 +85,7 @@ const onLine = (fn: () => void) => {
 export function PhoneApp({ user, branding }: { user: User; branding: Branding }) {
   const router = useRouter();
   const stack = useStack();
-  const status = useAssistant();
+  const status = useAIStatus();
   const online = React.useSyncExternalStore(onLine, () => navigator.onLine, () => true);
   const [menu, setMenu] = React.useState(false);
   const [, again] = React.useReducer((n: number) => n + 1, 0);

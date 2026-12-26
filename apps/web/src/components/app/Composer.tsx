@@ -1,12 +1,19 @@
 "use client";
 import * as React from "react";
-import { ArrowUp, FileText, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, EyeOff, FileText, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
 import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
+import { Options, OptionsButton } from "@/components/editor/Options";
+import { FileShield } from "@/components/editor/Shielded";
 import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
 import type { RunState } from "@gleamsuite/core/agent";
+import { hideWords, useTyped } from "@/lib/anonymizer";
 import { useVoice } from "@/lib/dictation";
+import { makeRoom } from "@/lib/keyboard";
+import { lookThrough, mayGo, useLookAtNew, useLooked, type ToLook } from "@/lib/review";
+import { reshape } from "@/lib/reshape";
 import type { Attach } from "./attach";
+import { useApp } from "./context";
 
 /** With a real keyboard Enter sends; on glass it starts a new line, and the button sends. */
 const hasKeyboard = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -29,14 +36,28 @@ export interface ComposerProps {
   onStop?: () => void;
   onPlus?: () => void;
   attach?: Attach;
+  /** The file that is asked about, where the assistant reads it with every request. */
+  file?: ToLook;
+  /** Something is being chosen to go along. */
+  adding?: boolean;
   tags?: { label: string; off: () => void }[];
   /** Puts text into the box from outside. */
   fill?: React.RefObject<((text: string) => void) | null>;
-  /** The figures that take the box's place while it is at work. `line`: the box is one line high. */
-  count?: Figures & { asks: boolean; line?: boolean };
+  /** The figures that take the box's place while it is at work. */
+  count?: Figures & { asks: boolean };
+  /** What the options here have beside the model and the anonymizer. */
+  options?: { web?: { on: boolean; set: (on: boolean) => void } | null; more?: React.ReactNode };
 }
+const NO_FILES: Attach["list"] = [];
+const isPicture = (f: { mime?: string | null }) => !!f.mime?.startsWith("image/");
+const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
 
-export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, tags = [], fill, count }: ComposerProps) {
+/**
+ * The box to write in: one slim line at rest, which opens when it is tapped and as long as there is something in it.
+ * While the assistant works the counter takes its place, and so do the options when they are asked for.
+ */
+export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], fill, count = NO_COUNT, options }: ComposerProps) {
+  const app = useApp();
   const [text, setText] = React.useState(draft.get);
   const box = React.useRef<HTMLTextAreaElement>(null);
   const change = (next: string) => {
@@ -71,10 +92,37 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     change(now.trim() ? `${more}\n\n${now}` : more);
     box.current?.focus();
   });
-  const counter = useCounter({ on: !!busy && !!count, asks: !!count?.asks, empty: !text.trim() && !speaking && !attach?.list.length, field: box });
-  const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking;
-  const send = () => {
+  const counter = useCounter({ on: !!busy && count !== NO_COUNT, asks: count.asks, empty: !text.trim() && !speaking && !attach?.list.length, field: box });
+  const [choosing, setChoosing] = React.useState(false);
+  const typed = useTyped(text);
+  const safe = !!app.status?.anonymizer?.on;
+
+  /* One line, or open. The first is drawn as it is; after that it moves there. */
+  const [focused, setFocused] = React.useState(false);
+  const slim = counter.shown || (!focused && !text && !speaking && !attach?.list.length);
+  const [first] = React.useState(slim);
+  const form = React.useRef<HTMLFormElement>(null);
+  React.useLayoutEffect(() => {
+    const el = form.current!;
+    if ("slim" in el.dataset === slim) return;
+    const dock = el.closest<HTMLElement>(".app-dock")!;
+    makeRoom(dock, !slim, () =>
+      reshape(el, () => void (slim ? (el.dataset.slim = "") : delete el.dataset.slim), [...dock.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.contains(el) && !c.matches("dialog"))),
+    );
+  }, [slim]);
+  /* With the anonymizer on, what is attached is looked through first: at once, and otherwise before it goes. */
+  const files = attach?.list ?? NO_FILES;
+  const looked = useLooked(files.map((f) => f.id));
+  useLookAtNew(files, !adding && !attach?.uploading);
+  const [checking, setChecking] = React.useState(false);
+  const ready = !!text.trim() && !disabled && !attach?.uploading && !speaking && !checking;
+  const send = async () => {
     if (!ready) return;
+    if (safe && (files.length || file)) {
+      setChecking(true);
+      const may = await mayGo([...(file ? [file] : []), ...files]).finally(() => setChecking(false));
+      if (!may) return;
+    }
     counter.sent();
     onSend(text.trim());
     change("");
@@ -88,15 +136,15 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
   // An empty box has nothing to send, so the button takes speech.
   const kind = listens ? "listening" : stops ? "stop" : voice && !text.trim() && !disabled ? "mic" : "send";
   const NAMES = { listening: "Stop recording", stop: "Stop", mic: spoken.state === "starting" ? "Waiting for the microphone" : "Speak", send: busy ? "Send after this" : "Send" };
-  const form = (
+  const field = (
     <form
-      className="app-box"
+      ref={form} className="app-box" data-slim={first ? "" : undefined}
       {...spoken.boxProps}
       onSubmit={(e) => {
         e.preventDefault();
         if (kind === "listening") void spoken.finish();
         else if (kind === "mic") void spoken.start();
-        else if (!stops) send();
+        else if (!stops) void send();
         // A second tap that belongs to the first does not stop what was just sent.
         else if (performance.now() - sentAt.current > DOUBLE_TAP_MS) onStop?.();
       }}
@@ -107,6 +155,11 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
             <span key={f.id} className="app-file">
               {f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
               <span>{f.name}</span>
+              {looked && f.progress === undefined && (
+                <button type="button" className="app-file-shield" disabled={isPicture(f)} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])}>
+                  <FileShield id={f.id} looked={looked} picture={isPicture(f)} />
+                </button>
+              )}
               <button type="button" aria-label={`Take ${f.name} off`} onClick={() => attach.remove(f.id)}>
                 <X size={16} />
               </button>
@@ -122,21 +175,34 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         placeholder={placeholder}
         aria-label={placeholder}
         enterKeyHint={onPlus ? "enter" : "send"}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         onChange={(e) => change(e.target.value)}
         onScroll={(e) => e.currentTarget.toggleAttribute("data-more", e.currentTarget.scrollTop > 1)}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || (onPlus && !hasKeyboard())) return;
           e.preventDefault();
-          send();
+          void send();
         }}
       />
       <SpokenMark spoken={spoken} />
+      {typed.ask && !speaking && (
+        <span key={typed.ask.text} className="app-hide" role="status" onPointerDown={(e) => e.preventDefault()}>
+          <button type="button" onClick={() => void hideWords([typed.ask!]).catch(() => {})}>
+            <EyeOff size={17} strokeWidth={1.9} aria-hidden /> <span>Hide {typed.ask.text}</span>
+          </button>
+          <button type="button" aria-label={`Leave ${typed.ask.text} as it is`} onClick={typed.leave}>
+            <X size={17} />
+          </button>
+        </span>
+      )}
       <div className="app-box-row">
         {onPlus && (
-          <button type="button" className="app-ic" style={{ width: 44, height: 44 }} aria-label="Add files and options" onClick={onPlus}>
+          <button type="button" className="app-ic" aria-label="Add files" onClick={onPlus}>
             <Plus size={24} strokeWidth={1.75} />
           </button>
         )}
+        <OptionsButton on={safe} hidden={typed.hidden} className="app-opts" onClick={() => setChoosing(true)} />
         <span className="app-tags">
           {other && (
             <button type="button" className="app-tag" onPointerDown={(e) => e.preventDefault()} onClick={() => change(other.text)}>
@@ -174,10 +240,13 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       </div>
     </form>
   );
-  if (!count) return form;
   return (
     <CounterPlace
-      counter={counter} figures={count} look={count.line ? "line" : "app"} hint="Tap to add something" className="app-box"
+      counter={counter} figures={count} look="line" tall="app" hint="Tap to add something" className="app-box"
+      pane={{
+        open: choosing, label: "Options", close: () => setChoosing(false),
+        children: <Options status={app.status} web={options?.web} more={options?.more} onDone={() => setChoosing(false)} />,
+      }}
       stop={
         <button type="button" className="app-send" data-kind="stop" aria-label="Stop" onClick={onStop}>
           <ArrowUp size={21} strokeWidth={2.2} />
@@ -185,7 +254,7 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         </button>
       }
     >
-      {form}
+      {field}
     </CounterPlace>
   );
 }

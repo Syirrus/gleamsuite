@@ -1,8 +1,9 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, Eye, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
 import { approveLabel, splitRequest, type AIToolCall } from "@gleamsuite/core";
 import { headline, phaseOf, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
+import { LookButton, useCovered, useUnderlined } from "@/components/editor/Shielded";
 import { useToast } from "@gleamsuite/ui";
 import { UndoTask } from "@/components/jobs/UndoTask";
 import { useTasks } from "@/lib/jobs";
@@ -294,10 +295,15 @@ export function HeldSearch({ held, onPick }: { held: NonNullable<RunState["held"
   );
 }
 
-export function Notices({ run }: { run: RunState }) {
+/** `again`: asks the same once a file that was left out has been looked through. */
+export function Notices({ run, again }: { run: RunState; again?: () => void }) {
   return run.notices.map((n, i) => (
-    <p key={i} role={n.kind === "error" ? "alert" : undefined} className="app-note" data-bad={n.kind === "error" || undefined}>
-      <CircleAlert size={19} strokeWidth={1.75} className="mt-0.5 shrink-0" /> <span className="min-w-0 break-words">{n.text}</span>
+    <p key={i} role={n.kind === "error" ? "alert" : undefined} className="app-note" data-bad={(n.kind === "error" && !n.look) || undefined}>
+      <CircleAlert size={19} strokeWidth={1.75} className="mt-0.5 shrink-0" /> {" "}
+      <span className="min-w-0 break-words">
+        {n.text}
+        {n.look && <LookButton files={n.look} again={again} className="app-look" />}
+      </span>
     </p>
   ));
 }
@@ -314,7 +320,7 @@ export interface ExchangeProps {
   handed: FileRun[];
   /** The last one there is: only it offers what to do next. */
   last: boolean;
-  onAsk: (text: string) => void;
+  onAsk: (text: string, files?: Attached[]) => void;
   /** Asks the same again with the web; null where that cannot be done. */
   onLookUp: (() => void) | null;
   onMake: () => void;
@@ -344,6 +350,11 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const asks = run?.question ?? (turn?.question ? { text: turn.question, options: [] } : null);
   const looked = run ? run.searched || run.found.length > 0 : !!steps?.searched || sources.length > 0;
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
+  const asked = run?.asked.text ?? turn?.ask ?? "";
+  const covered = useCovered([asked, said], !busy);
+  const [peeks, setPeeks] = React.useState(false);
+  const answer = React.useRef<HTMLDivElement>(null);
+  useUnderlined(answer, !busy && !peeks && !!covered, said);
   const shows = (media.length > 0 || map) && (
     <>
       {map && <PlaceMap map={map} page={false} />}
@@ -357,7 +368,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   );
   return (
     <>
-      <Question text={run?.asked.text ?? turn?.ask ?? ""} added={(run ? run.added.map((a) => a.text) : turn?.added) ?? []} files={files} />
+      <Question text={(peeks && covered?.[0]) || asked} added={(run ? run.added.map((a) => a.text) : turn?.added) ?? []} files={files} />
       <div ref={end} className="app-ai">
         {/* The line stays once there are steps, and gives its place to the text when there are none: nothing moves. */}
         {(did || (busy && !said)) && (
@@ -381,7 +392,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
           </Fold>
         )}
         {above.current && shows}
-        {said.trim() && <StreamedMarkdown lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} streaming={busy} className="gs-answer app-said text-text" />}
+        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown lively={!!run} atOnce={!!run && view.atOnce} number={number} text={(peeks && covered?.[1]) || said} streaming={busy} className="gs-answer app-said text-text" /></div>}
         {!above.current && shows}
         {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (
           <p className="app-work">
@@ -431,7 +442,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         {handed.map((h) => (
           <FileJob key={h.file.id} given={h} />
         ))}
-        {run && !busy && <Notices run={run} />}
+        {run && !busy && <Notices run={run} again={last ? () => onAsk(run.asked.text, files) : undefined} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
         {sources.length > 0 && <Sources said={said} sources={sources} />}
         {!busy && last && done?.bare && onLookUp && (
@@ -475,6 +486,11 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 }}
               >
                 <Copy size={19} strokeWidth={1.75} />
+              </button>
+            )}
+            {covered && (
+              <button type="button" className="app-ic" aria-label="What the AI sees" aria-pressed={peeks} onClick={() => setPeeks(!peeks)}>
+                <Eye size={20} strokeWidth={1.75} />
               </button>
             )}
             {last && (

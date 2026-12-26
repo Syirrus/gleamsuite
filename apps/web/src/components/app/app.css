@@ -23,7 +23,7 @@
 }
 /* While the box moves with the keyboard: Safari draws the cursor apart from it, already at the end of the way. */
 .app[data-rides] textarea { caret-color: transparent; }
-.app[data-rides="up"] .app-feedbox::after { visibility: hidden; }
+.app:is([data-rides="up"], [data-opens]) .app-feedbox::after { visibility: hidden; }
 /* The keyboard covers the phone's own bar at the bottom. */
 .app[data-keyboard] { --bot: 0px; }
 .app button, .app a, .app-sheet button, .app-sheet a { touch-action: manipulation; }
@@ -160,6 +160,8 @@
 .app-steps { display: grid; gap: 7px; margin-top: -8px; padding-left: 16px; border-left: 1px solid var(--border); color: var(--muted); font-size: 0.9375rem; line-height: 1.4; animation: app-rise 0.3s var(--ease); }
 .app-acts { display: flex; margin: -10px 0 0 -12px; color: var(--muted); }
 .app-acts .app-ic { width: 44px; height: 44px; }
+.app-ic[aria-pressed="true"] { color: var(--accent); }
+.app-look { display: flex; align-items: center; gap: 7px; min-height: 40px; margin-top: 6px; color: var(--accent); font-weight: 600; }
 .app-note { display: flex; gap: 10px; padding: 12px 16px; border-radius: 18px; background: var(--surface-2); font-size: 0.9375rem; line-height: 1.45; }
 .app-note[data-bad] { background: color-mix(in srgb, var(--danger) 11%, var(--bg)); }
 .app-more { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -192,6 +194,8 @@
 .app-list { padding: 0 6px; }
 .app-list > .app-row, .app-list > li > .app-row, .app-list .app-slip-in > .app-row { border-radius: 20px; }
 .app-list + .app-list { margin-top: 8px; }
+.app-coming { position: relative; overflow: hidden; border-radius: 20px; }
+.app-coming-bar { position: absolute; inset: auto 16px 2px 72px; height: 3px; border-radius: 2px; background: var(--accent); transform-origin: 0 50%; transition: transform 0.3s ease-out; }
 .app-kind { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--surface-2); color: var(--accent); }
 .app-sources { padding: 0 18px 12px; }
 .app-sources a { display: flex; gap: 12px; align-items: baseline; padding: 9px 0; font-size: 0.9375rem; line-height: 1.35; }
@@ -205,21 +209,45 @@
 .app-chips::-webkit-scrollbar { display: none; }
 .app-chips { transition: opacity 0.2s; }
 /* Someone who writes needs no suggestions. Their place stays, so that nothing moves under the fingers. */
-.app-dock[data-typing] > .app-chips { opacity: 0; pointer-events: none; }
-.app-box { position: relative; padding: 6px; border: 1px solid var(--border); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); transition: border-color 0.2s; }
-.app-box:focus-within { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-/* Always three lines high, so that nothing around it moves. More text scrolls inside. */
+.app-dock:is([data-typing], :has(.gs-place[data-pane])) > .app-chips { opacity: 0; pointer-events: none; }
+.app-box { --face: var(--surface); --edge: var(--border); position: relative; isolation: isolate; padding: 5px; border: 1px solid var(--edge); border-radius: 28px; background: var(--face); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); }
+.app-box:focus-within { --edge: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+/* Open, it is always three lines high, so that nothing around it moves while someone writes. More text scrolls inside. */
 .app-box textarea { display: block; width: 100%; height: calc(3lh + 14px); padding: 10px 14px 4px; overflow-y: auto; scrollbar-width: none; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
 /* The frame around it shows the focus. */
 .app-box textarea:focus-visible, .app-find input:focus-visible, .app-field:focus-visible { outline: none; }
 .app-box textarea::placeholder { color: var(--muted); opacity: 1; }
-.app-box-row { display: flex; align-items: center; gap: 6px; }
-.app-tags { display: flex; flex: 1; min-width: 0; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.app-box-row { display: flex; align-items: center; gap: 2px; }
+.app-box-row .app-ic { width: 44px; height: 44px; }
+/* At rest it is one line: the words between the buttons. See Composer.tsx and reshape.ts for the way there. */
+.app-box[data-slim] { display: flex; align-items: center; gap: 2px; }
+.app-box[data-slim] > .app-box-row { display: contents; }
+.app-box[data-slim] .app-ic:first-child { order: 1; }
+.app-box[data-slim] .app-opts { order: 2; }
+.app-box[data-slim] > textarea { flex: 1; order: 3; min-width: 0; height: 44px; padding: 10px 6px; overflow: hidden; white-space: nowrap; }
+.app-box[data-slim] > .gs-ring { order: 9; }
+.app-box[data-slim] .gs-speak { order: 4; }
+.app-box[data-slim] :is(.app-tags, .gs-opts-count) { display: none; }
+.app-opts { min-width: 44px; height: 44px; padding: 0 11px; border-radius: 22px; gap: 9px; font-size: 0.875rem; }
+.app-box:not([data-slim]) [data-late] { animation: app-in 0.24s 0.1s both; }
+/* A likely name in what is being written: it waits over the box, and takes no room in it. */
+.app-hide { position: absolute; right: 6px; bottom: calc(100% + 8px); display: flex; align-items: center; max-width: calc(100% - 12px); border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: 0 6px 20px -10px rgb(0 0 0 / 0.3); font-size: 0.9375rem; animation: app-rise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes app-rise { from { opacity: 0; transform: translateY(14px); } }
+.app-hide > button { display: flex; align-items: center; gap: 8px; min-width: 0; height: 42px; color: var(--accent); font-weight: 600; }
+.app-hide > button:first-child { padding-left: 14px; }
+.app-hide > button:last-child { flex: none; justify-content: center; width: 40px; color: var(--muted); }
+.app-hide span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The options lie where the box was, and reach up as far as they need. */
+.gs-pane.app-box { padding: 6px; box-shadow: 0 14px 44px -14px rgb(0 0 0 / 0.34); outline: none; }
+.gs-pane.app-box .gs-opts-views { max-height: min(26rem, calc(var(--app-h, 100dvh) - var(--bar) - 5rem)); border-radius: 21px; }
+.gs-pane.app-box .gs-opts-views:has(> [inert].gs-opts-sub) { overflow-y: auto; scrollbar-width: none; }
+.app-tags { display: flex; flex: 1; min-width: 0; gap: 6px; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
 .app-tags::-webkit-scrollbar { display: none; }
 .app-tag { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: 18px; background: var(--wash); color: var(--accent); font-size: 0.875rem; font-weight: 570; white-space: nowrap; }
 .app-files { display: flex; gap: 8px; padding: 6px 6px 2px; overflow-x: auto; scrollbar-width: none; }
 .app-file { position: relative; display: flex; flex: none; align-items: center; gap: 8px; max-width: 220px; min-height: 44px; padding: 0 4px 0 12px; overflow: hidden; border-radius: 16px; background: var(--surface-2); font-size: 0.875rem; }
 .app-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-file > .app-file-shield { margin-right: -10px; margin-left: -8px; }
 .app-file > i { position: absolute; inset: auto auto 0 0; height: 3px; background: var(--accent); transition: width 0.2s; }
 .app-file button { display: grid; flex: none; place-items: center; width: 36px; height: 44px; color: var(--muted); }
 .app-send { position: relative; flex: none; min-width: 44px; height: 44px; border-radius: 22px; background: var(--accent); color: var(--accent-fg); transition: transform 0.3s var(--ease), background 0.2s, color 0.2s; }
@@ -285,6 +313,7 @@
 .app-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.7rem, 1fr)); gap: 10px; margin-bottom: 12px; }
 .app-tiles > * { display: grid; align-content: center; place-items: center; gap: 9px; min-height: 92px; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); font-size: 0.9375rem; font-weight: 550; cursor: pointer; }
 .app-tiles > :active { background: var(--surface-2); }
+.app-tiles:has(> :nth-child(4)) > * { padding: 0 4px; font-size: 0.8125rem; }
 .app-switch { position: relative; flex: none; width: 50px; height: 30px; border-radius: 15px; background: color-mix(in srgb, var(--text) 24%, var(--bg)); transition: background 0.25s; }
 .app-switch::after { position: absolute; inset: 3px auto 3px 3px; width: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); content: ""; transition: transform 0.3s var(--ease); }
 [aria-checked="true"] > .app-switch { background: var(--accent); }

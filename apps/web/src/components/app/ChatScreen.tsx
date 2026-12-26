@@ -10,6 +10,7 @@ import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChe
 import { useJobs } from "@/components/jobs/JobsHost";
 import { Glide, heightOf } from "@/lib/glide";
 import { comeFrom } from "@/lib/motion";
+import { OptionSwitch } from "@/components/editor/Options";
 import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
 import { BellOffer } from "./Bell";
@@ -167,7 +168,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   };
   const ask = React.useRef(send);
   ask.current = send;
-  const onAsk = React.useCallback((text: string) => ask.current(text, []), []);
+  const onAsk = React.useCallback((text: string, files: Attached[] = []) => ask.current(text, files), []);
 
   // Undo and other chats go by the list of tasks, so it is read again when this one gets anywhere.
   const stage = run && `${run.id} ${run.status} ${!!run.settled}`;
@@ -434,14 +435,16 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           disabled={unset || view.load === "gone" || view.load === "trashed"}
           onSend={send}
           onStop={() => void chat.stop()}
-          onPlus={() => setSheet("plus")}
+          onPlus={status?.refsAllowed === false ? undefined : () => setSheet("plus")}
+          options={{
+            web: canWeb && !view.research && !study ? { on: web, set: (on) => (keepWeb(on), setWeb(on)) } : null,
+            more: canWeb && !view.research && <OptionSwitch on={study} set={setStudy} icon={<BookOpen size={22} strokeWidth={1.75} />} label="Research" about="Reads more, kept as a topic" />,
+          }}
           attach={attach}
+          adding={sheet === "plus"}
           fill={fill}
           count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null, compacted: null } : {}), texts: () => [...view.turns.flatMap((t) => [t.ask, t.said]), run?.asked.text] }}
-          tags={[
-            ...(study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []),
-            ...(web && canWeb && !study && !view.research ? [{ label: "Web", off: () => (keepWeb(false), setWeb(false)) }] : []),
-          ]}
+          tags={study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []}
         />
         {view.load === "trashed" && (
           <p className="app-line">
@@ -453,13 +456,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         )}
       </footer>
       {sheet === "plus" && (
-        <PlusSheet
-          attach={attach}
-          files={status?.refsAllowed !== false}
-          web={canWeb && !view.research && !study ? { on: web, set: (on) => (keepWeb(on), setWeb(on)) } : null}
-          research={canWeb && !view.research ? { on: study, set: setStudy } : null}
-          onClose={() => setSheet(null)}
-        />
+        <PlusSheet attach={attach} onClose={() => setSheet(null)} />
       )}
       {sheet === "about" && view.id && <ChatOptions chat={chat} onClose={() => setSheet(null)} onGone={app.newChat} />}
       {making && view.id && <MakeDialog research={{ id: view.id, title: view.title }} kind="doc" onClose={() => setMaking(false)} />}

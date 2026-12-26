@@ -52,7 +52,7 @@ const looked = async (id: string, kept: string[] = []) => {
 };
 const hide = (...words: [string, string][]) => req("POST", "/anonymizer/words", { words: words.map(([text, kind]) => ({ text, kind })) });
 /** One step of the Drive assistant, as text of the stream it answers with. */
-const step = (body: object) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", messages: [{ role: "user", content: "Hello" }], ...body });
+const step = (body: object) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", open: false, messages: [{ role: "user", content: "Hello" }], ...body });
 const events = (body: string) => body.split("\n\n").flatMap((l) => (l.startsWith("data: {") ? [JSON.parse(l.slice(6)) as { type: string; text?: string; call?: { name: string; arguments: Record<string, unknown> } }] : []));
 const textOf = (body: string) => events(body).flatMap((e) => (e.type === "delta" ? [e.text] : [])).join("");
 const all = () => heard.join("\n");
@@ -165,6 +165,13 @@ describe("what reaches the AI service", () => {
     expect(all()).toContain("Budget");
     expect(events(r.body).find((e) => e.type === "tool_call")!.call!.arguments).toEqual({ name: "Letter to Maria Keller", content: "Dear Maria Keller" });
   });
+  it("covers names that are typed without their capital", async () => {
+    await step({ context: "folder: keller", messages: [{ role: "user", content: "whats the rent of keller" }, { role: "assistant", content: "keller pays 900." }, { role: "user", content: "and maria?" }] });
+    const sent = (JSON.parse(heard[0]!) as { messages: { role: string; content: string }[] }).messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
+    expect(sent).not.toMatch(/keller|maria/i);
+    expect(sent).toMatch(/rent of \[Person \d+b\.\d+\]/);
+  });
+
   it("does not put hidden words into a search of the web", async () => {
     await req("PUT", "/settings/ai/web", { url: `http://127.0.0.1:${port}`, enabled: true });
     answers = [() => ({ calls: [["search_web", { query: "[Person 1] lease law" }]] })];
@@ -413,8 +420,15 @@ describe("the text of a file as its assistant gets it", () => {
 describe("a conversation in which the anonymizer was off", () => {
   let home = "";
   let salaries = "";
+  // Each person may ask only so often in a minute.
+  let ann = "";
+  afterAll(() => {
+    cookie = ann;
+  });
   beforeAll(async () => {
     home = (await req("POST", "/settings/ai/models", { name: "Home", provider: "custom", model: "home", baseUrl: `http://127.0.0.1:${port}/v1` })).json.id;
+    ann = cookie;
+    cookie = await signIn("dora");
     salaries = await makeDoc("Salaries", "Henrik Solberg earns 77,000 euros and is on sick leave.");
   });
 
@@ -444,7 +458,16 @@ describe("a conversation in which the anonymizer was off", () => {
     const r = await step({ open: true, messages: [{ role: "user", content: "What does it say?" }, { role: "assistant", content: "", toolCalls: [{ id: "a", name: "read_items", arguments: { items: [1] } }] }, { role: "tool", toolCallId: "a", name: "read_items", content: "Henrik Solberg earns 77,000 euros." }] });
     expect(r.status).toBe(409);
     expect(r.json.error).toMatch(/switched on while the assistant worked/);
-    expect(heard).toEqual([]);
+    expect(all()).not.toMatch(/Henrik|Solberg|77,000/);
+  });
+
+  it("takes no earlier answers from a page that does not say how they were written", async () => {
+    const messages = [{ role: "user", content: "What does he earn?" }, { role: "assistant", content: "Henrik Solberg earns 77,000 euros." }, { role: "user", content: "Shorter" }];
+    const r = await step({ open: undefined, messages });
+    expect([r.status, r.json.error]).toEqual([409, expect.stringContaining("Reload the page")]);
+    expect(all()).not.toMatch(/Henrik|Solberg|77,000/);
+    // With nothing said before, there is nothing to ask about.
+    expect((await step({ open: undefined, messages: messages.slice(2) })).status).toBe(200);
   });
 
   it("does not know how older answers were made, so those from files stay here as well", async () => {
@@ -458,7 +481,6 @@ describe("a conversation in which the anonymizer was off", () => {
 });
 
 describe("a name that was covered without asking", () => {
-  // Each person may ask only so often in a minute.
   let ann = "";
   beforeAll(async () => {
     ann = cookie;

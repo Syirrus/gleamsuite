@@ -148,7 +148,7 @@ export function Options({ status, web, jobs, more, onDone }: OptionsProps) {
           <OptionSwitch
             on={on} set={(next) => attempt(setAnonymizer(next === outside ? "auto" : next ? "on" : "off"))} disabled={!state} label="Anonymizer"
             icon={on ? <ShieldCheck size={22} strokeWidth={1.9} className="gs-opt-ok" /> : <ShieldOff size={22} strokeWidth={1.75} />}
-            about={on ? "The AI gets labels instead" : outside ? "Off: the AI sees everything" : "Not needed on your network"}
+            about={on ? (status?.voice && !status.voiceLive ? "Covers text, not your voice" : "The AI gets labels instead") : outside ? "Off: the AI sees everything" : "Not needed on your network"}
           />
           {on && <Row className="gs-opt-under" label="Hidden so far" onClick={() => go("words")} end={<><small>{state?.words.length ?? 0}</small> <ChevronRight size={18} className="gs-opt-more" /></>} />}
           {web && <OptionSwitch on={web.on} set={web.set} icon={<Globe size={22} strokeWidth={1.75} />} label="Web search" />}

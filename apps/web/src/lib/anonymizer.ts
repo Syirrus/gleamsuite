@@ -82,7 +82,7 @@ export function useTyped(text: string): { hidden: number; ask: { text: string; k
   const own = now?.own ?? "";
   const found = React.useMemo(() => {
     if (!on || !rested || !words) return null;
-    const hits = cover?.hits(rested) ?? [];
+    const hits = cover?.hits(rested, true) ?? [];
     const free = findPrivate(rested.slice(0, 20_000), { own }).filter((f) => !hits.some((h) => h.at < f.end && f.at < h.end));
     // What is surely private, such as a phone number, is hidden without asking when it is sent.
     return { hidden: hits.length + free.filter((f) => f.sure).length, names: free.filter((f) => !f.sure) };

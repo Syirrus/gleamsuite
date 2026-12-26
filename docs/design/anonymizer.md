@@ -27,6 +27,12 @@ Not everyone can run a model of their own. With an AI service on the internet, t
 
 It hides the words you hid and the patterns it knows. It does not understand who can be recognised from the rest of the text: "the only dentist in the village" says it without a name. That is why you look at each file, and why the screen asks for what only you can know. For the most sensitive files, use a model on your own network.
 
+A few things it does not cover:
+
+- **Your voice.** Dictation sends the recording to the speech service. The one that comes with GleamSuite runs on your own machine. With a service outside your network, the recording goes there as it was spoken, and the options panel says so.
+- **Other ways to say it.** It knows a hidden name in capitals, without accents, with "ae" for "ä", in a file name, partly in bold, over two lines or cut short. It does not know a nickname, a translation of the name or a misspelling. Hide those as well.
+- **Results of formulas nobody can foresee.** You see what a formula gives when you look through the spreadsheet. What it gives later, after other cells changed, is only searched for hidden words and for what looks private.
+
 ## How it works
 
 | Part | Where |
@@ -40,11 +46,21 @@ It hides the words you hid and the patterns it knows. It does not understand who
 | Shields, "What the AI sees", the way back to a file that was left out | `components/editor/Shielded.tsx` |
 | Tables | `hidden_words` (your list) and `file_checks` (which files you looked at) |
 
+**What counts as the same word.** `Cover` in `anonymizer.ts` searches a text three times: as it is, without what may stand inside a word (Markdown and HTML marks, line breaks as JSON writes them, invisible characters), and with joined words taken apart. It also takes the beginning of a hidden word before "…". Numbers match without their spaces, zeros in front and country code; dates and amounts in the other ways of writing them; a street without its town. In what you type, a name also counts without its capital ("whats the rent of keller"), unless it is an everyday word such as "baker" or "may" (`everyday-words.ts`). In a file it needs the capital, as the screen shows.
+
 **Labels.** `[Person 1]` is a whole name, `[Person 1a]` and `[Person 1b]` its parts. A different way of writing it, such as in capitals or over two lines, gets a number of its own, `[Person 1.1]`, so that it comes back the same. An address of a page that holds a hidden name becomes `[Link 1]` as a whole. Numbers are never given to another word.
 
 **The gate** wraps the provider in `routes/ai.ts`. On the way out it goes through the instructions, the messages, the results of tools and the earlier answers. On the way in it goes through the text as it streams, the thinking, and what the model hands to its tools. It holds back a `[` until it is clear whether a label follows, so half a label never shows. Pictures are taken out: they cannot be covered yet.
 
-**Which files count as looked at.** `file_checks` holds a fingerprint (SHA-256) of the text you looked at, never the text itself. If the text no longer matches, the file has to be looked at again. The one exception is the file you have open in an editor. It changes with every key you press, so there you are asked again only when a new likely name turns up. New phone numbers and the like are hidden without asking.
+**Which files count as looked at.** `file_checks` holds a fingerprint (SHA-256) of the text you looked at, not the text itself, and the marked words you let stand, so that you are not asked about them again. It never leaves your server. If the text no longer matches, the file has to be looked at again. The one exception is the file you have open in an editor. It changes with every key you press, so there you are asked again only when a new likely name turns up. New phone numbers and the like are hidden without asking.
+
+**Spreadsheets are shown as the assistant gets them.** A phone number typed into a cell as `0301234567` is a number there, and the assistant gets `301234567`. So the screen shows that too, and beside a formula what it gives now. The titles of charts, the lists cells are picked from and the descriptions of pictures are there as well.
+
+**Earlier answers.** An answer that was written from files while the anonymizer was off may hold anything. Each answer remembers that (`open`), and so does every answer built on it. Once the anonymizer is on, those stay here and the assistant gets a note in their place; the activity says "Held back 2 earlier answers". In chats from before this existed, all answers that used files are held back. If the anonymizer comes on while the assistant is working, the request stops and asks to be sent again. A page that was open during an update and does not say how its earlier answers were written is asked to reload.
+
+**Covered without asking.** Names in the results of tools, such as the owner of a file or a name in a file's name, are not on your list, but they are covered too. When one comes back in an answer, the answer remembers it (`loose`), so it is covered in the next request as well. The same goes for work that is handed from one file's assistant to another's.
+
+**A file behind a request.** Bringing a translation up to date sends the changed paragraphs of the original. So the original has to be looked through too (`uses`).
 
 **Held back while it is on:** files that were not looked at, photos and scans, earlier versions of a file, and what a picture shows. The assistant is told that something was held back, so it says so instead of guessing.
 

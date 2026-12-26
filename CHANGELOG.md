@@ -8,8 +8,10 @@ What changed in each version, newest first. The version an install runs is shown
   - Attach a document, spreadsheet, presentation, text file or PDF with text, and it opens for you to look through. Phone numbers, email addresses, account numbers and the like are hidden already. Likely names are asked about one by one. Anything else you hide with a tap, a swipe of the finger or the mouse. "AI sees" shows what is left.
   - What you hid once is hidden in every file, chat and request from then on. The list is in the options of every message box.
   - While it is on, the text of a file goes to the AI only after you have looked through it. The server checks this, not the app. When something was left out, the assistant says so and there is a button to look through it.
+  - A spreadsheet is shown as the AI gets it: the values as the cells show them, and beside a formula what it gives.
+  - Answers that were written from your files while the anonymizer was off are not sent along later. GleamSuite says so when it is the answer you go on from.
   - A shield shows which files you have looked through, in Drive and beside what you attach. It is empty again when the file has changed.
-  - It is on by itself when the AI service is outside your network, and off with a model of your own. Photos and scans are held back while it is on; hiding things in them comes later.
+  - It is on by itself when the AI service is outside your network, and off with a model of your own. Photos and scans are held back while it is on; hiding things in them comes later. It covers text, not your voice: with a speech service outside your network, dictation is sent there as you spoke it, and the options say so.
 - **Options in every message box**, on the phone and on the web: the model in use, the anonymizer, web search and what else the box can do. They come up in the place of the box, like the counter.
 - **Choose among models.** An admin can add more models in Settings › AI, and each person picks one in the options.
 - **The message box is one slim line until you use it.** It opens when you tap or click it, and closes when you leave it empty. While the assistant works, the counter is one line too.

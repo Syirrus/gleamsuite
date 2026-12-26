@@ -308,7 +308,7 @@ describe("the anonymizer and what was said before", () => {
     const sent = words(s.asked[0]!);
     for (const gone of ["Henrik", "77,000", "Astrid"]) expect(sent).not.toContain(gone);
     for (const there of ["Salaries?", "A contract.", "Old one", "Tea is hot."]) expect(sent).toContain(there);
-    expect(s.asked[0]!.open).toBeUndefined();
+    expect(s.asked[0]!.open).toBe(false);
     expect(s.view.activity[0]!.text).toBe("Held back 2 earlier answers");
     // What is kept is the conversation as it was.
     expect(s.saved[0]!.turns).toEqual(turns);
@@ -317,6 +317,9 @@ describe("the anonymizer and what was said before", () => {
     const panel = stage([say("Done.")], { config: ON });
     await run(panel, input("And now?", { turns, module: "docs", fileId: "f" }));
     expect(words(panel.asked[0]!)).not.toContain("Tea is hot.");
+    // It is said beside the answer only when the one just before is missing: "make that shorter" would make no sense.
+    expect(s.view.notices).toEqual([]);
+    expect(panel.view.notices.map((n) => n.text)).toEqual([expect.stringContaining("last answer was not sent")]);
   });
 
   it("remembers which answers were written without it from files, and what was built on them", async () => {

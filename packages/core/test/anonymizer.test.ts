@@ -31,6 +31,16 @@ describe("hidden words become labels, and come back exactly", () => {
     expect(both([w("Mark", "person", 3)], "Mark will mark it")).toBe("[Person 3] will mark it");
     expect(both([w("Will Rose", "person", 4)], "It will do. The rose of Will Rose.")).toBe("It will do. The rose of [Person 4].");
   });
+  it("takes a name without its capital in what people type, unless it is a word", () => {
+    const c = new Cover([w("Maria Keller", "person", 1), w("Will Baker", "person", 2), w("Hugo", "person", 3), w("Li Wu", "person", 4)]);
+    const typed = "whats the rent of keller, will the baker ask hugo? li and wu";
+    expect(c.cover(typed, true)).toBe("whats the rent of [Person 1b.1], will the baker ask [Person 3.1]? li and wu");
+    expect(c.uncover(c.cover(typed, true))).toBe(typed);
+    // A file is covered as its screen shows it.
+    expect(c.cover("der keller, hugo")).toBe("der keller, hugo");
+    expect(c.hits("keller", true)).toHaveLength(1);
+    expect(c.strip("rent keller berlin")).toBe("rent berlin");
+  });
   it("finds companies without their ending", () => {
     expect(both([ACME], "Acme GmbH, ACME and Acme's plant")).toBe("[Company 1], [Company 1a.1] and [Company 1a]'s plant");
   });

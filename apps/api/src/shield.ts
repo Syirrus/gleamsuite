@@ -232,23 +232,24 @@ const NO_PICTURES = "[Pictures came with this message. They are held back while 
 /** The AI service behind the gate: what goes to it is covered, and what comes back has the real words again. */
 export function guarded(provider: AIProvider, cover: Cover): AIProvider {
   const deepCover = (value: unknown): unknown =>
-    typeof value === "string" ? cover.cover(value)
+    typeof value === "string" ? cover.cover(value, true)
     : Array.isArray(value) ? value.map(deepCover)
     : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [cover.cover(k), deepCover(v)]))
     : value;
+  // What people type, and what repeats it, is covered without its capitals too. A file is covered as its screen showed it.
   const message = <M extends AIMessage | AIAgentMessage>(m: M): M => {
     if (m.role === "user") {
       const { images, ...rest } = m as Extract<AIAgentMessage, { role: "user" }>;
-      return { ...rest, content: `${cover.cover(rest.content.replace(CHANGE_LOG, NO_LOG))}${images?.length ? `\n\n${NO_PICTURES}` : ""}` } as M;
+      return { ...rest, content: `${cover.cover(rest.content.replace(CHANGE_LOG, NO_LOG), true)}${images?.length ? `\n\n${NO_PICTURES}` : ""}` } as M;
     }
     if (m.role === "assistant") {
       const { providerData, ...rest } = m as Extract<AIAgentMessage, { role: "assistant" }>;
       const own = providerData === undefined ? undefined : JSON.stringify(providerData);
       return {
-        ...rest, content: cover.cover(rest.content),
+        ...rest, content: cover.cover(rest.content, true),
         ...("toolCalls" in rest && rest.toolCalls ? { toolCalls: rest.toolCalls.map((c) => ({ ...c, arguments: deepCover(c.arguments) as Record<string, unknown> })) } : {}),
         // What the service said itself goes back as it was, unless a word in it was hidden since.
-        ...(own !== undefined && cover.cover(own) === own ? { providerData } : {}),
+        ...(own !== undefined && cover.cover(own, true) === own ? { providerData } : {}),
       } as M;
     }
     return { ...m, content: cover.cover(m.content) };

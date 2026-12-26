@@ -50,7 +50,7 @@ export function useCovered(texts: (string | undefined)[], there: boolean): strin
     const cover = coverNow();
     if (!there || !words?.length || !cover) return null;
     const all = key.split("\u0000");
-    const covered = all.map((t) => cover.cover(t));
+    const covered = all.map((t) => cover.cover(t, true));
     return covered.some((t, i) => t !== all[i]) ? covered : null;
   }, [key, words, there]);
 }
@@ -80,7 +80,7 @@ export function useUnderlined(box: React.RefObject<HTMLElement | null>, on: bool
         nodes.push({ node: walk.currentNode as Text, at: all.length });
         all += walk.currentNode.textContent;
       }
-      const found = cover.hits(all).map(({ at, end }) => {
+      const found = cover.hits(all, true).map(({ at, end }) => {
         const range = document.createRange();
         const a = nodes.findLast((n) => n.at <= at)!;
         const b = nodes.findLast((n) => n.at < end)!;

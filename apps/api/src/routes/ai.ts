@@ -617,6 +617,8 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const shield = await Shield.of(user, config);
   const typed = typedIn(body.messages);
   if (shield) {
+    // A page from before an update does not say how the answers it sends along were written.
+    if (body.open === undefined && body.messages.some((m) => m.role === "assistant" && m.content)) throw new HttpError(409, "GleamSuite was updated while this page was open. Reload the page, then ask again.");
     if (body.open) throw new HttpError(409, "The anonymizer was switched on while the assistant worked, so the rest was not sent: what it read until then was not checked for private words. Ask again.");
     await shield.learn(typed);
     if (target) await mayGoOpen(shield, target.file);

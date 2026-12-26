@@ -212,7 +212,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   const guard = () => {
     if (refs.length) ofFiles = true;
     if (bare && ofFiles) record.open = true;
-    return { ...(record.open ? { open: true } : {}), ...(loose.size ? { loose: [...loose.values()].slice(-MAX_LOOSE) } : {}), ...(carried?.uses?.length ? { uses: carried.uses } : {}) };
+    return { open: !!record.open, ...(loose.size ? { loose: [...loose.values()].slice(-MAX_LOOSE) } : {}), ...(carried?.uses?.length ? { uses: carried.uses } : {}) };
   };
   const onGuard: StepWatch["onGuard"] = (g) => {
     if (g.on === false) {
@@ -223,6 +223,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   };
   const stay = all.length - (guarded ? all.filter(again).length : all.length);
   if (stay && !from) show("activity", (a) => [...a, { kind: "note", text: stay === 1 ? "Held back an earlier answer" : `Held back ${stay} earlier answers`, detail: "Written while the anonymizer was off, so they may hold something private. Ask again to go on from one of them" }]);
+  // The person most likely means the answer just before: "make that shorter".
+  if (stay && !from && !again(all.at(-1)!)) show("notices", (n) => [...n, { kind: "warn", text: "Your last answer was not sent along: it was written while the anonymizer was off. To go on from it, ask that question again." }]);
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
   // A task that moved to a background copy of the file waits for that copy to open.

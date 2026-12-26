@@ -4,6 +4,7 @@
  * screens use the same code to show what is hidden. `findPrivate` finds what may have to be hidden in a text.
  * See docs/design/anonymizer.md.
  */
+import { EVERYDAY_WORDS } from "./everyday-words";
 import { FIRST_NAMES, WORDY_NAMES } from "./first-names";
 
 export const HIDDEN_KINDS = ["person", "company", "address", "phone", "email", "account", "code", "detail"] as const;
@@ -74,6 +75,11 @@ const numberOf = (s: string) => digitsOf(s).replace(/^0+(?=\d{5})/, "");
 const nameKey = (s: string) => s.normalize("NFC").toLowerCase().replace(/['’ʼ`´]/g, "'").replace(/[\s._\-\u2010-\u2015,]+/g, " ").trim();
 /** With a capital somewhere, as in "van Dyke", or in letters that have none. */
 const isCapital = (s: string) => /[\p{Lu}\p{Lo}]/u.test(s);
+/** Without its capital a name still counts in what people type, unless it is a word that means something else: "keller", but not "mark". */
+const isTypedName = (s: string) => {
+  const key = nameKey(s);
+  return key.length > 2 && !EVERYDAY_WORDS.has(key) && !WORDY_NAMES.has(key) && !NOT_NAMES.has(key);
+};
 const RUN = /[\p{L}\p{N}\p{M}]+/gu;
 const runKey = (s: string) => s.normalize("NFC").toLowerCase();
 
@@ -399,14 +405,14 @@ export class Cover {
   }
 
   /** Where the hidden words stand, from left to right, also with something in between, joined, or cut off. */
-  private find(text: string): Hit[] {
+  private find(text: string, typed: boolean): Hit[] {
     if (!this.terms.size || !text) return [];
-    const all = this.scan(text);
+    const all = this.scan(text, typed);
     const plain = unmarked(text);
-    if (plain) for (const h of this.scan(plain.text)) all.push({ ...h, ...between(withMarks(text, ...plain.range(h.at, h.end))) });
+    if (plain) for (const h of this.scan(plain.text, typed)) all.push({ ...h, ...between(withMarks(text, ...plain.range(h.at, h.end))) });
     const apart = unjoined(plain?.text ?? text);
     if (apart) {
-      for (const h of this.scan(apart.text)) {
+      for (const h of this.scan(apart.text, typed)) {
         const [at, end] = apart.range(h.at, h.end);
         all.push({ ...h, ...between(plain ? withMarks(text, ...plain.range(at, end)) : [at, end]) });
       }
@@ -459,7 +465,7 @@ export class Cover {
   }
 
   /** Where they stand just as they are written, the longest first where several begin at one place. */
-  private scan(text: string): Hit[] {
+  private scan(text: string, typed: boolean): Hit[] {
     const out: Hit[] = [];
     let end = 0;
     const from = (key: string, start: number): boolean => {
@@ -471,7 +477,7 @@ export class Cover {
         let at = start;
         const digits = key[0] === "#";
         if (digits) while (at > end && /[+(]/.test(text[at - 1]!)) at--;
-        const term = this.termOf(m[0], digits);
+        const term = this.termOf(m[0], digits, typed);
         if (!term) continue;
         // Only what belongs to the number as it is on the list: "(" may as well open a remark.
         while (at < start && !term.text.startsWith(text.slice(at, start))) at++;
@@ -501,9 +507,9 @@ export class Cover {
     return out;
   }
 
-  private termOf(text: string, digits = false): Term | undefined {
+  private termOf(text: string, digits = false, typed = false): Term | undefined {
     const term = this.terms.get(digits ? `#${numberOf(text)}` : nameKey(text));
-    return term && (!term.capital || isCapital(text)) ? term : undefined;
+    return term && (!term.capital || isCapital(text) || (typed && isTypedName(text))) ? term : undefined;
   }
 
   /** The label for exactly this way of writing. */
@@ -525,8 +531,8 @@ export class Cover {
   }
 
   /** The hidden words in a text, in their order. Addresses of pages are left out: they are covered as a whole. */
-  hits(text: string): HiddenHit[] {
-    return this.find(text).map(({ at, end, term }) => ({ at, end, word: term.word, label: this.labelFor(term, text.slice(at, end)) }));
+  hits(text: string, typed = false): HiddenHit[] {
+    return this.find(text, typed).map(({ at, end, term }) => ({ at, end, word: term.word, label: this.labelFor(term, text.slice(at, end)) }));
   }
 
   /** Whether an address of a page or for mail gives a hidden word away, however it is joined. */
@@ -551,7 +557,7 @@ export class Cover {
   }
 
   /** The text as the AI service gets it. */
-  cover(text: string): string {
+  cover(text: string, typed = false): string {
     if (!this.terms.size || !text) return text;
     // What already looks like a label in the text would come back as somebody's name.
     let out = text.includes("[") ? text.replace(LABEL, (m) => this.another(`Word\u0000${m}`, "Word", m)) : text;
@@ -566,7 +572,7 @@ export class Cover {
     }
     let covered = "";
     let done = 0;
-    for (const { at, end, term } of this.find(out)) {
+    for (const { at, end, term } of this.find(out, typed)) {
       covered += out.slice(done, at) + this.labelFor(term, out.slice(at, end));
       done = end;
     }
@@ -619,7 +625,7 @@ export class Cover {
 
   /** For what goes out to the web: without the hidden words, and without labels, which would mean nothing there. */
   strip(text: string): string {
-    const out = this.cover(text).replace(LABEL, "\ue000");
+    const out = this.cover(text, true).replace(LABEL, "\ue000");
     return out.includes("\ue000") ? out.replace(/["“”'‘’(]*\ue000(?:['’]s?\b)?["“”'‘’)]*/g, " ").replace(/\s+([,.;:?!])/g, "$1").replace(/\s+/g, " ").replace(/^[\s,.;:&-]+|[\s,;:&-]+$/g, "").trim() : text;
   }
   /** The same for everything the model hands to a tool that goes out to the web. A link of the text it may open as it is. */

@@ -3,6 +3,12 @@ import * as React from "react";
 import { Slide, type Part } from "@/lib/motion";
 import { carriesOn, useSwipe } from "./gestures";
 
+/** Whether what the finger is on has a list that can still go down itself. */
+function scrolled(target: EventTarget | null, box: HTMLElement): boolean {
+  for (let el = target instanceof Element ? target : null; el && el !== box.parentElement; el = el.parentElement) if (el.scrollTop > 0) return true;
+  return false;
+}
+
 /**
  * A sheet from the bottom. It is a real dialog, so the rest is out of reach meanwhile, and Escape or Android's back
  * button closes it. It can also be pulled down.
@@ -51,9 +57,9 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
       el.close();
     };
   }, [slide]);
-  useSwipe(box, "y", (direction) => {
+  useSwipe(box, "y", (direction, target) => {
     const el = box.current!;
-    if (closing.current || direction < 0 || el.scrollTop > 0) return null;
+    if (closing.current || direction < 0 || scrolled(target, el)) return null;
     const size = el.offsetHeight;
     const start = slide.hold(parts());
     return {

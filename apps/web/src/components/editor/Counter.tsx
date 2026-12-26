@@ -16,7 +16,8 @@ import "./counter.css";
  * what it can hold is used. The box slides down and fades, the counter comes up in the same place, and the other way
  * round when the work is done. A click or a tap on the counter brings the box back for another message.
  *
- * The options are simpler: they slide up over the box, which stays as it is, and down again.
+ * The options are simpler: they slide up over the box, which stays as it is, and down again. In the app they are a
+ * sheet instead.
  */
 
 /** So long the last figures can still be read once it is done. */
@@ -108,7 +109,7 @@ const DOWN_MS = 220;
  */
 function rise(el: HTMLElement, up: boolean, gone: () => void) {
   const old = playing(el);
-  const far = el.offsetHeight + parseFloat(getComputedStyle(el.parentElement!).paddingBottom);
+  const far = el.offsetHeight;
   const from = old ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : up ? far : 0;
   el.style.setProperty("--far", `${far}px`);
   if (calm()) {

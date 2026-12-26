@@ -125,11 +125,6 @@
 }
 @keyframes app-mark-glow { 0% { opacity: 0; transform: scale(0.5); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
 .app-empty h2 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.18; text-wrap: balance; }
-/* On a low screen the options come up as high as the greeting: it makes room instead of being cut in half. */
-@media (max-height: 760px) {
-  .app-empty > * { transition: opacity 0.24s; }
-  body:has(.gs-place[data-pane]) .app-empty > * { opacity: 0; transition-duration: 0.12s; }
-}
 .app-ghost { border-radius: 10px; background: var(--surface-2); animation: app-ghost 1.6s ease-in-out infinite; }
 @keyframes app-ghost { 50% { opacity: 0.45; } }
 
@@ -214,7 +209,7 @@
 .app-chips::-webkit-scrollbar { display: none; }
 .app-chips { transition: opacity 0.2s; }
 /* Someone who writes needs no suggestions. Their place stays, so that nothing moves under the fingers. */
-.app-dock:is([data-typing], :has(.gs-place[data-pane])) > .app-chips { opacity: 0; pointer-events: none; }
+.app-dock[data-typing] > .app-chips { opacity: 0; pointer-events: none; }
 .app-box { --face: var(--surface); --edge: var(--border); position: relative; isolation: isolate; padding: 5px; border: 1px solid var(--edge); border-radius: 28px; background: var(--face); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); }
 .app-box:focus-within { --edge: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 /* Open, it is always two lines high, so that nothing around it moves while someone writes. More text scrolls inside. */
@@ -252,11 +247,6 @@
 .app-hide > button:first-child { padding-left: 14px; }
 .app-hide > button:last-child { flex: none; justify-content: center; width: 40px; color: var(--muted); }
 .app-hide span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The options lie over the box, and reach up as far as they need. They come from below the screen. */
-.app-dock .gs-pane-room { --under: 64px; }
-.gs-pane.app-box { padding: 6px; box-shadow: 0 14px 44px -14px rgb(0 0 0 / 0.34); outline: none; }
-.gs-pane.app-box .gs-opts-views { max-height: min(26rem, calc(var(--app-h, 100dvh) - var(--bar) - 5rem)); border-radius: 21px; }
-.gs-pane.app-box .gs-opts-views:has(> [inert].gs-opts-sub) { overflow-y: auto; scrollbar-width: none; }
 .app-tags { display: flex; flex: 1; min-width: 0; gap: 6px; padding-left: 4px; overflow-x: auto; scrollbar-width: none; }
 .app-tags::-webkit-scrollbar { display: none; }
 .app-tag { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border-radius: 18px; background: var(--wash); color: var(--accent); font-size: 0.875rem; font-weight: 570; white-space: nowrap; }

@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { ArrowUp, EyeOff, FileText, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
 import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
@@ -14,6 +15,7 @@ import { lookThrough, mayGo, useLookAtNew, useLooked, type ToLook } from "@/lib/
 import { reshape } from "@/lib/reshape";
 import type { Attach } from "./attach";
 import { useApp } from "./context";
+import { Sheet } from "./Sheet";
 
 /** With a real keyboard Enter sends; on glass it starts a new line, and the button sends. */
 const hasKeyboard = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
@@ -54,7 +56,7 @@ const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
 
 /**
  * The box to write in: one slim line at rest, which opens when it is tapped and as long as there is something in it.
- * While the assistant works the counter takes its place; the options slide up over it when they are asked for.
+ * While the assistant works the counter takes its place; the options are a sheet.
  */
 export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], fill, count = NO_COUNT, options }: ComposerProps) {
   const app = useApp();
@@ -244,20 +246,25 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     </form>
   );
   return (
-    <CounterPlace
-      counter={counter} figures={count} look="line" tall="app" hint="Tap to add something" className="app-box"
-      pane={{
-        open: choosing, label: "Options", close: () => setChoosing(false),
-        children: <Options status={app.status} web={options?.web} more={options?.more} onDone={() => setChoosing(false)} />,
-      }}
-      stop={
-        <button type="button" className="app-send" data-kind="stop" aria-label="Stop" onClick={onStop}>
-          <ArrowUp size={21} strokeWidth={2.2} />
-          <Square size={16} fill="currentColor" />
-        </button>
-      }
-    >
-      {field}
-    </CounterPlace>
+    <>
+      <CounterPlace
+        counter={counter} figures={count} look="line" tall="app" hint="Tap to add something" className="app-box"
+        stop={
+          <button type="button" className="app-send" data-kind="stop" aria-label="Stop" onClick={onStop}>
+            <ArrowUp size={21} strokeWidth={2.2} />
+            <Square size={16} fill="currentColor" />
+          </button>
+        }
+      >
+        {field}
+      </CounterPlace>
+      {/* Not inside the dock, which moves with the keyboard and would take it along. */}
+      {choosing && createPortal(
+        <Sheet label="Options" onClose={() => setChoosing(false)}>
+          <Options sheet status={app.status} web={options?.web} more={options?.more} />
+        </Sheet>,
+        document.querySelector(".app")!,
+      )}
+    </>
   );
 }

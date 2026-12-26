@@ -219,10 +219,22 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     setToasts((t) => [...t.filter((x) => !action?.group || x.action?.group !== action.group), { id, message, tone, action }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 9000 : Math.max(tone === "error" ? 6000 : 3500, Math.min(12_000, message.length * 60)));
   }, []);
+  /* A dialog lies over everything else on the page, so with one open they have to go up there too. */
+  const place = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const el = place.current!;
+    if (!el.showPopover) return;
+    const raised = el.hasAttribute("popover");
+    if (toasts.length && document.querySelector("dialog:modal")) {
+      if (raised) el.hidePopover();
+      el.setAttribute("popover", "manual");
+      el.showPopover();
+    } else if (raised && !toasts.length) el.removeAttribute("popover");
+  }, [toasts]);
   return (
     <ToastContext.Provider value={push}>
       {children}
-      <div aria-live="polite" className="gs-toasts no-print pointer-events-none fixed bottom-4 left-1/2 z-[200] flex -translate-x-1/2 flex-col items-center gap-2 max-md:bottom-20">
+      <div ref={place} aria-live="polite" className="gs-toasts no-print pointer-events-none fixed right-auto top-auto bottom-4 left-1/2 z-[200] flex overflow-visible bg-transparent -translate-x-1/2 flex-col items-center gap-2 max-md:bottom-20">
         {toasts.map((t) => (
           <div
             key={t.id}

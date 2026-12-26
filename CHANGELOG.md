@@ -2,6 +2,13 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- **In the phone app, the options look and work like "add files":** a sheet with a handle that you pull down to close, or tap beside. The check mark in the corner is gone.
+- On the web, the options have their name and a small × at the top, in line with the switches, in place of the check mark.
+- In the phone app, a swipe to the side on a sheet no longer opens the menu behind it, and a list inside a sheet can be scrolled back up without pulling the sheet down.
+- When something goes wrong while a dialog or a sheet is open, the message is shown over it. Before, it was behind it.
+
 ## 0.9.10
 
 - **The options slide up over the message box and down again.** The box stays where it is. Before, it faded out while they faded in, and they flashed up once more at the end. On the web they are as wide as the box now, and only as high as what is in them.

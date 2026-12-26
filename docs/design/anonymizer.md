@@ -6,7 +6,7 @@ Not everyone can run a model of their own. With an AI service on the internet, t
 
 ## What people see
 
-- **Options**, a button in every message box, on the phone and on the web. The panel slides up over the box, which stays as it is, and down again. It shows the model in use (and lets you choose another), the anonymizer, and the other choices for a message.
+- **Options**, a button in every message box, on the phone and on the web. On the phone it is a sheet that is pulled down to close it, on the web a panel that slides up over the box. It shows the model in use (and lets you choose another), the anonymizer, and the other choices for a message.
 - **A shield** in the box while the anonymizer is on, with how many words are hidden.
 - **Look at a file once.** Attach a file and its text opens. What is surely private (phone numbers, email addresses, account numbers) is already hidden. Likely names are marked, and you decide on each. So is a number you once took off the list, in every file that is new. Anything else you mark with a finger or the mouse, because only you know that "the harbour project" gives someone away.
 - **Remembered everywhere.** What you hid once is hidden in every file, chat and request from then on. Take it off the list in the options panel.
@@ -41,7 +41,7 @@ A few things it does not cover:
 | The gate, what was looked at, the list | `apps/api/src/shield.ts` |
 | Addresses for the app | `apps/api/src/routes/anonymizer.ts` |
 | Choosing among models | `apps/api/src/aiConfig.ts`; the admin's list is in `components/settings/OtherModels.tsx` |
-| Options in a message box | `components/editor/Options.tsx`, over the box |
+| Options in a message box | `components/editor/Options.tsx`, a sheet on the phone and a panel over the box on the web |
 | The screen to look through a file | `components/editor/Review.tsx`; `lib/review.ts` opens it before a request goes |
 | Shields, "What the AI sees", the way back to a file that was left out | `components/editor/Shielded.tsx` |
 | Tables | `hidden_words` (your list) and `file_checks` (which files you looked at) |

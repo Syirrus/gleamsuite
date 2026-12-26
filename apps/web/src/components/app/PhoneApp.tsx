@@ -289,7 +289,8 @@ export function PhoneApp({ user, branding }: { user: User; branding: Branding })
 
   useSwipe(root, "x", (direction, target) => {
     const width = root.current!.clientWidth;
-    if (gone.current || opening || rowTakes(direction, target)) return null;
+    // A sheet lies over the screens and the menu: what is done on it is for it alone.
+    if (gone.current || opening || (target instanceof Element && target.closest("dialog")) || rowTakes(direction, target)) return null;
     if (menu || (direction > 0 && !top.length)) {
       if (menu && direction > 0) return null;
       const size = menuBox.current!.offsetWidth;

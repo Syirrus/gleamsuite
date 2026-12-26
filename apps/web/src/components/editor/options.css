@@ -1,6 +1,6 @@
-/* The options over the box, and the button that brings them. See Options.tsx, and rise in Counter.tsx.
-   They come out from behind the lower edge of the box; on the phone from below the screen, which is --under further down. */
-.gs-pane-room { --under: 0px; position: absolute; right: 0; bottom: calc(-1 * var(--under)); left: 0; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end; height: 48rem; padding-bottom: var(--under); overflow-x: visible; overflow-y: clip; pointer-events: none; }
+/* The options, and the button that brings them. See Options.tsx.
+   On the web they come out from behind the lower edge of the box, and lie over it: see rise in Counter.tsx. */
+.gs-pane-room { position: absolute; right: 0; bottom: 0; left: 0; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end; height: 48rem; overflow-x: visible; overflow-y: clip; pointer-events: none; }
 .gs-pane { position: relative; display: flex; flex: none; flex-direction: column; will-change: transform; }
 .gs-place[data-pane] > .gs-pane-room > .gs-pane { pointer-events: auto; }
 .gs-place:not([data-pane]) > .gs-pane-room > .gs-pane { transform: translateY(var(--far, 100%)); }
@@ -10,10 +10,19 @@
 :has(.gs-place[data-pane]) > .gs-pane-over { opacity: 0; transition-duration: 0.12s; }
 
 /* As high as what can be chosen. With few rows it grows for a page behind one of them, which needs the room. */
-.gs-opts-views { position: relative; overflow: hidden; min-height: 0; transition: min-height 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
-.gs-opts-views[data-sub] { min-height: 13.5rem; }
+.gs-opts-views { --page: 15.5rem; position: relative; overflow: hidden; min-height: 0; transition: min-height 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
+.gs-opts-views[data-sub] { min-height: var(--page); }
+.gs-opts-root, .gs-opts-sub { display: flex; flex-direction: column; }
+.gs-opts-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.gs-opts-head { display: flex; flex: none; align-items: center; min-height: 2.5em; padding: 0 0.75em; }
+.gs-opts-head > b { flex: 1; font-weight: 600; }
+.gs-opts-head > button { display: grid; flex: none; place-items: center; width: 2.3em; height: 2.3em; border-radius: 50%; color: var(--muted); transition: background 0.2s; }
+.gs-opts-head > button:active { background: var(--surface-2); }
+/* The signs in them, and not their edges, stand in line with those of the rows. */
+.gs-opts-head > button:first-child { margin-left: -0.75em; }
+.gs-opts-head > .gs-opts-done { margin-right: -0.55em; }
 .gs-opts-root, .gs-opts-sub { transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s, visibility 0s; }
-.gs-opts-sub { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; opacity: 0; transform: translateX(40px); visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
+.gs-opts-sub { position: absolute; inset: 0; opacity: 0; transform: translateX(40px); visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
 .gs-opts-views[data-sub] > .gs-opts-root { opacity: 0; transform: translateX(-40px); visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
 .gs-opts-views[data-sub] > .gs-opts-sub { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
 .gs-opts-sub h3 { margin: 0; padding: 0.7em 0.86em 0.2em; color: var(--muted); font-size: 0.875em; font-weight: 500; }
@@ -47,12 +56,26 @@
 /* A label as the AI gets it. */
 .gs-label { flex: none; padding: 0.16em 0.5em; border-radius: 0.4em; background: var(--text); color: var(--bg); font-size: 0.8em; font-style: normal; font-weight: 600; line-height: 1.4; white-space: nowrap; }
 
-.gs-opts-row { display: flex; flex: none; align-items: center; gap: 0.25em; }
-.gs-opts-row > b { flex: 1; padding-left: 0.75em; font-weight: 600; }
-.gs-opts-back + b { padding-left: 0; }
-.gs-opts-row > button { display: grid; flex: none; place-items: center; width: 2.6em; height: 2.6em; border-radius: 50%; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
-.gs-opts-row > button:active { transform: scale(0.88); }
-.gs-opts-done { background: var(--accent); color: var(--accent-fg); }
+/* In a sheet of the app: cards like the tiles that add files. */
+.gs-opts-views[data-sheet] { --page: 24rem; --end: calc(20px + env(safe-area-inset-bottom, 0px)); margin: 0 -18px calc(-1 * var(--end)); padding: 0 18px var(--end); }
+.gs-opts-views[data-sheet] > .gs-opts-sub { inset: 0 18px; }
+.gs-opts-views[data-sheet] > .gs-opts-sub > .gs-opts-list { padding-bottom: var(--end); }
+.gs-opts-views[data-sheet] .gs-opts-group { overflow: hidden; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
+.gs-opts-views[data-sheet] .gs-opts-group + .gs-opts-group { margin-top: 10px; }
+.gs-opts-views[data-sheet] .gs-opt { min-height: 60px; padding: 8px 16px; border-radius: 0; }
+.gs-opts-views[data-sheet] .gs-opt.gs-opt-under { min-height: 50px; padding-left: calc(16px + 22px + 0.8em); }
+.gs-opts-views[data-sheet] :is(.gs-opt + .gs-opt, li + li) { border-top: 1px solid var(--border); }
+.gs-opts-views[data-sheet] .gs-opt:not(:disabled):active { background: var(--surface-2); }
+.gs-opts-views[data-sheet] .gs-opts-head { min-height: 44px; padding: 0 6px; font-size: 1.1875rem; }
+.gs-opts-views[data-sheet] .gs-opts-head > button { width: 44px; height: 44px; margin-left: -12px; color: var(--text); }
+.gs-opts-views[data-sheet] .gs-opt-add { padding: 4px 0 12px; }
+.gs-opts-views[data-sheet] .gs-opt-add > :is(input, select, button) { height: 46px; }
+.gs-opts-views[data-sheet] .gs-opt-add > button { width: 46px; }
+.gs-opts-views[data-sheet] .gs-opt-add > :is(input, select) { border-radius: 23px; border: 1px solid var(--border); background: var(--surface); }
+.gs-opts-views[data-sheet] .gs-opt-words li { min-height: 52px; padding-left: 16px; }
+.gs-opts-views[data-sheet] h3 { padding: 0.5em 0.4em 0.45em; }
+.gs-opts-views[data-sheet] section + section > h3 { padding-top: 1.1em; }
+.gs-opts-views[data-sheet] .gs-opt-note { padding: 0.8em 0.4em; }
 
 /* the button */
 .gs-opts-button { display: inline-flex; flex: none; align-items: center; color: inherit; }
@@ -97,15 +120,14 @@
 
 /* The options in the side panel and on Re:Search. Solid also over a wallpaper: the box is still there behind them, and
    frosted glass that moves has to be worked out anew for every picture. */
-.gs-pane:is([data-look="strip"], [data-look="line"]:not(.app-box)) { box-shadow: 0 -10px 34px -16px rgb(0 0 0 / 0.34); outline: none; }
+.gs-pane { box-shadow: 0 -10px 34px -16px rgb(0 0 0 / 0.34); outline: none; }
 .gs-wall .gs-place .gs-pane { border-color: var(--border); background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .gs-pane[data-look="strip"] { padding: 6px; font-size: 0.8125rem; }
-.gs-pane[data-look="line"]:not(.app-box) { padding: 8px; font-size: 0.875rem; }
-.gs-pane:not(.app-box) .gs-opts-views { max-height: min(24rem, calc(100dvh - 12rem)); border-radius: 12px; }
-.gs-pane:not(.app-box) .gs-opts-views:has(> [inert].gs-opts-sub) { overflow-y: auto; scrollbar-width: none; }
-.gs-pane:not(.app-box) .gs-opt > svg:first-child { width: 18px; height: 18px; }
-.gs-pane:not(.app-box) .gs-opt.gs-opt-under { padding-left: calc(0.75em + 18px + 0.8em); }
-.gs-pane:not(.app-box) .gs-opt:not(:disabled):hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.gs-pane[data-look="line"] { padding: 8px; font-size: 0.875rem; }
+.gs-pane .gs-opts-root { max-height: min(26rem, calc(100dvh - 10rem)); }
+.gs-pane .gs-opt > svg:first-child { width: 18px; height: 18px; }
+.gs-pane .gs-opt.gs-opt-under { padding-left: calc(0.75em + 18px + 0.8em); }
+.gs-pane :is(.gs-opt:not(:disabled), .gs-opts-head > button):hover { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
 
 /* A likely name in what is being written: it waits over the box, and takes no room in it. */
 .gs-hide-ask { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 2; display: flex; align-items: center; max-width: 100%; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 6px 20px -10px rgb(0 0 0 / 0.3); font-size: 0.75rem; animation: gs-hide-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }

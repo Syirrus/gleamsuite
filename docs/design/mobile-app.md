@@ -313,7 +313,9 @@ The same on the web and on the phone, in every place with a microphone.
 - **The drawing is never part of the text.** Nothing of it is saved, and others in the same document see only the words.
 - **Waves or bars** is a choice in Appearance, kept with the account.
 - **Compacting is shown, not announced.** When a conversation outgrows its room, some of its words are squished into the bar of the counter. It plays while the model reads, the first time a chat is made shorter and when room is made in the middle of a request, not with every request after that. Two effects to choose from, kept with the account.
-- **Boxes do not grow.** They are three lines high, and longer text scrolls inside with a soft upper edge.
+- **One slim line at rest, three lines in use.** A tap opens the message box together with the keyboard, and leaving it empty closes it (`components/editor/useSlim.ts`, `lib/reshape.ts`). It never grows with the text: longer text scrolls inside with a soft upper edge. The counter is one line as well.
+- **Options take the box's place too** (`components/editor/Options.tsx`): the model, [the anonymizer](anonymizer.md), web search and the rest. Only `transform` and `opacity` move.
+- **Files are added to Drive from Drive's own box.** The plus puts photos, camera shots and files into the open folder, with their progress in the list.
 - **While the assistant works, a counter takes the box's place**, with tokens a second and the context used (`components/editor/Counter.tsx`, for the app and the web version). Both have the same height, and Stop is where Send was. A tap brings the box back for another message; left empty, it makes room again. A question or a change to approve brings it back at once. On the web the hidden box keeps the cursor, so typing goes straight on.
 - With reduced motion, words appear at once and the wave stands still.
 

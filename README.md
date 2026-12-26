@@ -204,6 +204,17 @@ It cannot fetch photos, video or sound from elsewhere (YouTube videos in a docum
 
 Close the panel and a small pill in the corner shows what the assistant is doing while you move between screens. Reloading the page or closing the tab stops it, unless an admin has switched on **Let the server do the assistant's work** in **Settings > AI**: then it goes on, in Drive, Re:Search, documents, spreadsheets and presentations, and the answer or the proposed changes are there when you come back.
 
+## The anonymizer
+
+If the AI service you use is on the internet, the anonymizer keeps names and numbers out of what it gets. It is on by itself then, and off with a model on your own network.
+
+- **You look, then it goes.** Attach a file and its text opens. Phone numbers, email addresses and account numbers are hidden already, likely names are asked about, and you highlight the rest with your finger or the mouse. Until you have looked through a file, your server does not send its text.
+- **Labels instead of black bars.** The AI reads "[Person 1] rents from [Company 1]", so it can still work with the text. You see the real names, in answers and in your files.
+- **Hidden once, hidden everywhere.** Your list counts for every file, chat and request. It belongs to you alone.
+- **Photos and scans stay on your server** while it is on. Hiding parts of a picture comes later.
+
+It hides what you hid and the patterns it knows. It cannot tell who may be recognised from the rest, such as "the only dentist in the village". For your most sensitive files, use a model on your own network. How it works is in [docs/design/anonymizer.md](docs/design/anonymizer.md).
+
 ## On your phone (preview)
 
 GleamSuite can be an app on an iPhone or Android phone: chats with the assistant, Re:Search, Drive and your files, with room to read. An admin switches it on in **Settings > Phone app**. Scan the code there with the phone, sign in, and add it to the home screen; the page says how.
@@ -224,6 +235,8 @@ Face ID and other passkeys belong to one address. `PUBLIC_WEB_URL` must be exact
 ## The assistant and your privacy
 
 Whatever the assistant works with is sent to the AI service set in **Settings > AI**: the file you have open, files you attach, and files and pictures it reads in Drive. That is only private if you run the model yourself (LM Studio, Ollama or another service on your own machines). With any other provider, assume what the assistant reads is in someone else's hands. With no AI service set, nothing is sent anywhere.
+
+With a service outside your network, [the anonymizer](#the-anonymizer) is on by itself: what you hide goes out as a label, and a file goes only after you have looked through it.
 
 An admin can turn on **Keep other files on this network** in **Settings > AI**. Attaching files, reading files and their comments and versions, and looking at pictures in Drive then only work while the AI service is on this machine or the local network. The file you have open is still sent when you ask its assistant.
 
@@ -332,7 +345,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 
 ### AI providers
 
-Set a provider in **Settings > AI** (admins) or through the environment. Settings saved in the UI take precedence.
+Set a provider in **Settings > AI** (admins) or through the environment. Settings saved in the UI take precedence. Under **More models to choose from**, an admin can offer up to 20 others beside it, such as a hosted model and one at home. Each person picks one in the options of a message box.
 
 | `AI_PROVIDER` | Notes |
 | --- | --- |

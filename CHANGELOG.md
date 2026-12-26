@@ -4,6 +4,16 @@ What changed in each version, newest first. The version an install runs is shown
 
 ## Not released yet
 
+- **The anonymizer.** With an AI service on the internet, the names and numbers you hide stay on your server. The AI gets labels such as [Person 1] in their place, and you see the real names, in the answer too.
+  - Attach a document, spreadsheet, presentation, text file or PDF with text, and it opens for you to look through. Phone numbers, email addresses, account numbers and the like are hidden already. Likely names are asked about one by one. Anything else you hide with a tap, a swipe of the finger or the mouse. "AI sees" shows what is left.
+  - What you hid once is hidden in every file, chat and request from then on. The list is in the options of every message box.
+  - While it is on, the text of a file goes to the AI only after you have looked through it. The server checks this, not the app. When something was left out, the assistant says so and there is a button to look through it.
+  - A shield shows which files you have looked through, in Drive and beside what you attach. It is empty again when the file has changed.
+  - It is on by itself when the AI service is outside your network, and off with a model of your own. Photos and scans are held back while it is on; hiding things in them comes later.
+- **Options in every message box**, on the phone and on the web: the model in use, the anonymizer, web search and what else the box can do. They come up in the place of the box, like the counter.
+- **Choose among models.** An admin can add more models in Settings › AI, and each person picks one in the options.
+- **The message box is one slim line until you use it.** It opens when you tap or click it, and closes when you leave it empty. While the assistant works, the counter is one line too.
+- **Add photos and files to Drive from the phone.** The plus in Drive puts them into the folder that is open, and makes new folders.
 - The assistant can do nearly everything you can do by hand in a document, spreadsheet or presentation. Say what should change and where, and it proposes it as before.
   - **Spreadsheets:** it can work on any tab, not only the open one, and on a tab it adds in the same request: "make a chart of these prices on a new tab". It moves, copies, resizes and changes charts, moves and copies cells between tabs, fills formulas down, clears cells and makes pivot tables.
   - **Documents:** it moves and copies sections, tables and pictures; turns paragraphs into lists, checklists, quotes or code and back; adds and deletes table rows and columns and writes in single cells; sets and removes links; clears formatting; ticks checklist items; puts in YouTube videos; and accepts or rejects suggestions when you ask.

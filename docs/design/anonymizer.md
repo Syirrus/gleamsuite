@@ -1,6 +1,6 @@
 # The anonymizer
 
-**Status: the first part is being built (documents, PDFs with text, typed messages). Photos, scans and folders follow.**
+**Status: the first part is built (documents, spreadsheets, presentations, PDFs with text, plain text, typed messages). Photos, scans, Office files and folders follow.**
 
 Not everyone can run a model of their own. With an AI service on the internet, the anonymizer keeps the names and numbers that must not leave GleamSuite out of what is sent. The service gets labels instead, such as `[Person 1]`. You see the real names, in the answer as well.
 
@@ -8,7 +8,7 @@ Not everyone can run a model of their own. With an AI service on the internet, t
 
 - **Options**, a button in every message box, on the phone and on the web. The panel comes up in the place of the box, with the same motion as the counter. It shows the model in use (and lets you choose another), the anonymizer, and the other choices for a message.
 - **A shield** in the box while the anonymizer is on, with how many words are hidden.
-- **Look at a file once.** Attach a file and its text opens. What is surely private (phone numbers, email addresses, account numbers) is already hidden. Likely names are marked, and you decide on each. Anything else you mark with a finger or the mouse, because only you know that "the harbour project" gives someone away.
+- **Look at a file once.** Attach a file and its text opens. What is surely private (phone numbers, email addresses, account numbers) is already hidden. Likely names are marked, and you decide on each. So is a number you once took off the list, in every file that is new. Anything else you mark with a finger or the mouse, because only you know that "the harbour project" gives someone away.
 - **Remembered everywhere.** What you hid once is hidden in every file, chat and request from then on. Take it off the list in the options panel.
 - **A file you looked at has a shield.** When it changes, the shield is empty again and you see what is new.
 - **What the AI sees**, a button on an answer, shows the labels instead of the names.
@@ -34,6 +34,10 @@ It hides the words you hid and the patterns it knows. It does not understand who
 | Finding, labels, replacing and putting back | `packages/core/src/anonymizer.ts`, used by the server and by the screens |
 | The gate, what was looked at, the list | `apps/api/src/shield.ts` |
 | Addresses for the app | `apps/api/src/routes/anonymizer.ts` |
+| Choosing among models | `apps/api/src/aiConfig.ts`; the admin's list is in `components/settings/OtherModels.tsx` |
+| Options in a message box | `components/editor/Options.tsx`, in the place of the box like the counter |
+| The screen to look through a file | `components/editor/Review.tsx`; `lib/review.ts` opens it before a request goes |
+| Shields, "What the AI sees", the way back to a file that was left out | `components/editor/Shielded.tsx` |
 | Tables | `hidden_words` (your list) and `file_checks` (which files you looked at) |
 
 **Labels.** `[Person 1]` is a whole name, `[Person 1a]` and `[Person 1b]` its parts. A different way of writing it, such as in capitals or over two lines, gets a number of its own, `[Person 1.1]`, so that it comes back the same. An address of a page that holds a hidden name becomes `[Link 1]` as a whole. Numbers are never given to another word.
@@ -46,6 +50,6 @@ It hides the words you hid and the patterns it knows. It does not understand who
 
 ## Order of work
 
-1. **Documents, spreadsheets, presentations, PDFs with text, plain text, typed messages.** The options panel, choosing among models, and the screen to look through a file.
+1. **Built.** **Documents, spreadsheets, presentations, PDFs with text, plain text, typed messages.** The options panel, choosing among models, and the screen to look through a file.
 2. **Photos and scans** (read on this server or by a model on your network, then covered on the picture), Office files, and folders: "2 of 6 files are ready".
 3. **Files open in the editors** in full: marking words to hide in the editor itself.

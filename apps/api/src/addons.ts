@@ -15,13 +15,12 @@ import { HttpError, id, rateLimiter, sha256 } from "./util";
 interface Place {
   url: string;
   key: string;
-  about: Pick<AddonInfo, "name" | "about">;
 }
 /** The key is made from the secret, which itself is never sent. The addon makes the same one. */
 const doorKey = (secret: string) => Buffer.from(hkdfSync("sha256", secret, "gleamsuite/sys-admin", "door", 32)).toString("hex");
 const placeOf = (addon: AddonId): Place | null =>
   addon === SYS_ADMIN && config.sysAdmin
-    ? { url: config.sysAdmin.url, key: doorKey(config.sysAdmin.secret), about: { name: "sys:admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } }
+    ? { url: config.sysAdmin.url, key: doorKey(config.sysAdmin.secret) }
     : null;
 const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]: { name: "sys:admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } };
 

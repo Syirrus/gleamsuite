@@ -402,6 +402,15 @@
 .app[data-desk] .app-row { min-height: 58px; }
 /* The box to write in is at the bottom. */
 html:has(.app[data-desk]) .gs-toasts { top: 68px; bottom: auto; }
+/* Without a phone's status bar above it the bar is thin, and a line of text would show behind the title. */
+.app[data-desk] .app-bar::before { background: linear-gradient(var(--bg) 62%, color-mix(in srgb, var(--bg) 82%, transparent) 84%, transparent); }
+/* In a narrow window the tasks' pill stands above the message box, small, and goes while something is typed. */
+@media (max-width: 767.98px) {
+  html:has(.app[data-desk]) .gs-tasks-pill:not([data-needs]), html:has(.app[data-desk] .app-box:focus-within) .gs-tasks-pill { display: none; }
+  html:has(.app[data-desk]) .gs-pill-spot { bottom: calc(8.75rem + env(safe-area-inset-bottom)); }
+  html:has(.app[data-desk]) .gs-pill-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html:has(.app[data-desk]) .gs-pill-count { display: inline; }
+}
 .app[data-desk] .app-big { padding-top: 18px; font-size: 1.6rem; }
 .app[data-desk] .app-scroll { scrollbar-width: thin; }
 .app[data-desk] .app-chips { justify-content: center; flex-wrap: wrap; }

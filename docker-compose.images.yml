@@ -75,11 +75,16 @@ services:
       STT_BASE_URL: ""
       STT_MODEL: ""
       STT_API_KEY: ""
+      # Optional addon: sys:admin, which looks at your servers. Remove the # from the sysadmin service at the bottom
+      # of this file, set this to http://sysadmin:8080, and give both the same long random secret (40 letters and
+      # digits or more). Then switch it on in Settings > Addons.
+      SYSADMIN_URL: ""
+      SYSADMIN_SECRET: ""
     volumes:
       # Uploaded files and pictures. To keep them in a dataset of your own, replace "filedata" with a path,
       # for example /mnt/tank/gleamsuite/files (it must be writable by user 1000).
       - filedata:/data
-    networks: [default, convert, speech]
+    networks: [default, convert, speech, sysadmin]
     ports:
       - "4000:4000"
     healthcheck:
@@ -118,6 +123,21 @@ services:
   #   mem_limit: 1g
   #   networks: [speech]
 
+  # Optional addon: looks at the servers you add in sys:admin, over SSH. It keeps their keys, encrypted with this
+  # secret: keep it the same, or the keys do not open any more. It reaches your servers, but not the database.
+  # sysadmin:
+  #   image: ghcr.io/syirrus/gleamsuite-sys-admin:latest
+  #   restart: unless-stopped
+  #   mem_limit: 512m
+  #   read_only: true
+  #   cap_drop: [ALL]
+  #   security_opt: ["no-new-privileges:true"]
+  #   environment:
+  #     SYSADMIN_SECRET: "the same as above"
+  #   volumes:
+  #     - sysadmin:/data
+  #   networks: [sysadmin]
+
 networks:
   # The converter opens files from anyone, so it sits alone: no database, no internet.
   convert:
@@ -125,7 +145,9 @@ networks:
   # The speech service hears what people say, so it sits alone as well.
   speech:
     internal: true
+  sysadmin:
 
 volumes:
   pgdata:
   filedata:
+  sysadmin:

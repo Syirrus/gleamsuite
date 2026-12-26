@@ -14,6 +14,8 @@ export interface Look {
 
 /** Reads what only the administrator may, where the person's account can do that without a password. */
 const ADMIN = `A=''; [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && A='sudo -n'; }`;
+/** Whether this user sees the system's log. Without that it looks empty, which must not pass for "nothing happened". */
+const SEES = `{ [ "$(id -u)" = 0 ] || [ -n "$A" ] || id -nG | tr ' ' '\\n' | grep -qxE 'adm|systemd-journal|wheel|admin'; }`;
 const has = (name: string) => `command -v ${name} >/dev/null 2>&1`;
 
 export const PARTS = {
@@ -61,9 +63,10 @@ elif ${has("dnf")}; then dnf -q -C check-update 2>/dev/null | head -n 120; elif 
     title: "Who signed in",
     shown: "last -n 15; who; journalctl -t sshd --since -24h",
     script: `echo "Now:"; who; echo "Lately:"; last -n 15 -w 2>/dev/null || last -n 15 2>/dev/null
+if ! ${SEES}; then echo "Tries that were refused: this user may not read the log they are in."; else
 T=$(if ${has("journalctl")}; then $A journalctl -q --no-pager -t sshd -t sshd-session --since -24h 2>/dev/null; fi); [ -n "$T" ] || T=$($A tail -n 20000 /var/log/auth.log 2>/dev/null || $A tail -n 20000 /var/log/secure 2>/dev/null)
 echo "Refused over SSH lately: $(printf '%s\\n' "$T" | grep -cE 'Failed |Invalid user|Connection closed by (authenticating|invalid) user')"
-echo "Most often from:"; printf '%s\\n' "$T" | grep -E 'Failed |Invalid user' | grep -oE 'from [0-9a-fA-F.:]+' | sort | uniq -c | sort -rn | head -n 8`,
+echo "Most often from:"; printf '%s\\n' "$T" | grep -E 'Failed |Invalid user' | grep -oE 'from [0-9a-fA-F.:]+' | sort | uniq -c | sort -rn | head -n 8; fi`,
   },
   network: {
     title: "Network",
@@ -73,7 +76,7 @@ echo "Most often from:"; printf '%s\\n' "$T" | grep -E 'Failed |Invalid user' | 
   firewall: {
     title: "Firewall",
     shown: "ufw status verbose (or firewall-cmd, nft, iptables)",
-    script: `if ${has("ufw")} && $A ufw status verbose 2>/dev/null; then :; elif ${has("firewall-cmd")} && $A firewall-cmd --list-all 2>/dev/null; then :; elif ${has("nft")} && $A nft list ruleset 2>/dev/null | head -n 120 | grep .; then :; elif ${has("iptables")} && $A iptables -S 2>/dev/null | head -n 120; then :; else echo "It cannot be read by this user, or there is none."; fi`,
+    script: `if ${has("ufw")} && $A ufw status verbose 2>/dev/null; then :; elif ${has("firewall-cmd")} && $A firewall-cmd --list-all 2>/dev/null; then :; elif ${has("nft")} && $A nft list ruleset 2>/dev/null | head -n 120 | grep .; then :; elif ${has("iptables")} && $A iptables -S 2>/dev/null | head -n 120 | grep .; then :; else echo "It cannot be read by this user, or there is none."; fi`,
   },
   disk_use: {
     title: "What fills the disk",
@@ -223,7 +226,7 @@ export function logLook(o: LogAsk, real?: string): Look {
   const more = `${which}${since ? ` --since ${quote(since.journal)}` : ""}${errors ? " -p err" : ""}`;
   return {
     title: service || (named === "kernel" ? "Kernel" : "System log"), shown: `journalctl${more.replaceAll("'", "")} -n ${n}${grepShown(words)}`,
-    script: `if ${has("journalctl")} && $A journalctl -q -n 1 >/dev/null 2>&1; then $A journalctl -q --no-pager -o short-iso${more}${words ? "" : ` -n ${n}`} 2>&1${grep(words)}${tail}
+    script: `if ${has("journalctl")} && $A journalctl -q -n 1 >/dev/null 2>&1; then $A journalctl -q --no-pager -o short-iso${more}${words ? "" : ` -n ${n}`} 2>&1${grep(words)}${tail}; ${SEES} || echo "This user sees only their own lines of the system's log, so what is missing here may still be in it."
 else for f in /var/log/syslog /var/log/messages; do [ -r "$f" ] || [ -n "$A" ] || continue; $A cat "$f" 2>/dev/null${service ? ` | grep -iF -e ${quote(service.replace(/\.service$/, ""))}` : ""}${grep(words)}${tail}; exit 0; done; echo "This user may not read the system's log, or it is kept elsewhere."; fi`,
   };
 }

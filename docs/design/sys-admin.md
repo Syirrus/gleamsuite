@@ -1,6 +1,6 @@
 # sys:admin
 
-**Status: design, not built yet.** The first [addon](addons.md).
+**Status: step 1, looking, is built. It cannot change anything yet.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
 
 Ask about your servers the way you ask about your files. The assistant looks, explains, and proposes what to do. You say yes, and it does exactly that.
 
@@ -19,12 +19,12 @@ A name, an address, a user, and one of these:
 | Way | What happens |
 | --- | --- |
 | **Make a key for me** (recommended) | sys:admin makes a key pair. You copy the public half to the hosting company or the server. The private half never leaves sys:admin. |
-| **Use my key** | Paste or upload it, with its passphrase if it has one. |
+| **Use my own key** | Paste or upload it, with its passphrase if it has one. |
 | **User and password** | Used once, to put a key on the server. Then it is forgotten. |
 
 - The first time, you see the server's fingerprint and confirm it. If it ever changes, nothing runs until you have looked at it.
 - It works for servers on the internet, on your own network and over Tailscale. All it needs is SSH.
-- Each server is set to **Look only** or **Ask before every change**. The second is the default.
+- From step 2 on, each server is set to **Look only** or **Ask before every change**.
 
 ## Asking before a change
 
@@ -50,12 +50,12 @@ It is the preview you know from documents, for commands:
 
 | Part | Taken from |
 | --- | --- |
-| SSH, sorting commands into reading and changing, commands that are never allowed, fingerprints, a log of what ran | [ssh-mcp](https://github.com/tufantunc/ssh-mcp) (MIT) |
+| SSH | [ssh2](https://github.com/mscdex/ssh2) (MIT), with its version fixed |
 | The assistant, approvals, background work, notifications, passkeys, documents, charts | GleamSuite, as it is |
 
-What we add is the container around ssh-mcp, the list of servers, the plan with its steps, and a few tools that count. **Numbers are worked out by a program, never by the model:** a web server's log can have millions of lines, and a chart has to be right.
+What we add is the container, the list of servers, a fixed list of commands that read, the plan with its steps, and tools that count. **Numbers are worked out by a program, never by the model:** a web server's log can have millions of lines, and a chart has to be right.
 
-ssh-mcp is kept up mainly by one person. So its version is fixed, we go through its code before the first release, and it stays behind our own approval: by itself it lets ordinary changes through without asking.
+The first plan was to take over [ssh-mcp](https://github.com/tufantunc/ssh-mcp), which lets the AI write any command and then sorts it into reading or changing. For looking, that is not needed: a short list of commands written by us covers it, and a command that the AI cannot write is one that nobody can talk it into. Whether step 2 uses parts of it is decided then.
 
 ## Order of work
 

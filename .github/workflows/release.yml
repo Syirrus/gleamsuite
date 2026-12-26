@@ -1,7 +1,7 @@
 name: Release images
 
 # Builds the images people install from and puts them in GitHub's registry (ghcr.io):
-#   ghcr.io/<owner>/gleamsuite-api, -web, -converter and -speech, for Intel/AMD (amd64) and ARM (arm64).
+#   ghcr.io/<owner>/gleamsuite-api, -web, -converter, -speech and -sys-admin, for Intel/AMD (amd64) and ARM (arm64).
 # Runs when a version tag (v0.1.0) is pushed, or by hand from the Actions tab.
 on:
   push:
@@ -16,6 +16,14 @@ on:
         description: "Also build the optional speech service (large)"
         type: boolean
         default: false
+      sysadmin:
+        description: "Also build the optional sys:admin addon"
+        type: boolean
+        default: false
+      test:
+        description: "Name for test images, such as test-addons. Leaves the version people install alone. Needed on any branch but main"
+        type: string
+        default: ""
       publish:
         description: "Publish the images (untick to only test that they build)"
         type: boolean
@@ -27,6 +35,8 @@ permissions:
 
 env:
   PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+  # "latest" is what people install. Only a version tag or main may move it.
+  TEST: ${{ inputs.test }}
 
 jobs:
   # Each processor type is built on a machine of its own kind. Building ARM on an Intel machine works
@@ -39,9 +49,13 @@ jobs:
       fail-fast: false
       matrix:
         # A version tag builds everything; a run by hand builds the converter and the speech service only when ticked.
-        app: ${{ fromJSON(format('["api","web"{0}{1}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '')) }}
+        app: ${{ fromJSON(format('["api","web"{0}{1}{2}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '')) }}
         arch: [amd64, arm64]
     steps:
+      - if: github.event_name != 'push' && inputs.publish
+        run: |
+          if [ -z "$TEST" ]; then [ "$GITHUB_REF" = refs/heads/main ] || { echo "Give the test images a name: only main may move latest."; exit 1; }
+          elif ! printf '%s' "$TEST" | grep -qE '^test-[a-z0-9-]{1,40}$'; then echo "The name of test images begins with test- and has only small letters, digits and dashes."; exit 1; fi
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - if: env.PUBLISH == 'true'
@@ -56,7 +70,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/gleamsuite-${{ matrix.app }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=raw,value=${{ inputs.test || 'latest' }}
       # Registry names are lower case only.
       - id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/gleamsuite-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
@@ -65,7 +79,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ contains(fromJSON('["converter","speech"]'), matrix.app) && format('infra/{0}', matrix.app) || '.' }}
-          file: ${{ format(contains(fromJSON('["converter","speech"]'), matrix.app) && 'infra/{0}/Dockerfile' || 'apps/{0}/Dockerfile', matrix.app) }}
+          file: ${{ format(contains(fromJSON('["converter","speech"]'), matrix.app) && 'infra/{0}/Dockerfile' || matrix.app == 'sys-admin' && 'addons/{0}/Dockerfile' || 'apps/{0}/Dockerfile', matrix.app) }}
           platforms: linux/${{ matrix.arch }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.image.outputs.name) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -94,7 +108,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(format('["api","web"{0}{1}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '')) }}
+        app: ${{ fromJSON(format('["api","web"{0}{1}{2}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '')) }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -113,7 +127,7 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/gleamsuite-${{ matrix.app }}
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest
+            type=raw,value=${{ inputs.test || 'latest' }}
       - env:
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
@@ -122,4 +136,4 @@ jobs:
           while read -r tag; do args+=(-t "$tag"); done <<< "$TAGS"
           for arch in amd64 arm64; do args+=("$image@$(cat "$RUNNER_TEMP/digests/$arch")"); done
           docker buildx imagetools create "${args[@]}"
-          docker buildx imagetools inspect "$image:latest"
+          docker buildx imagetools inspect "$image:${TEST:-latest}"

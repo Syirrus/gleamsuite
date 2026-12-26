@@ -39,6 +39,13 @@ gzip -dc "$src/database.sql.gz" | docker compose exec -T postgres psql -q -v ON_
 echo "Restoring uploaded files..."
 docker compose run --rm -T --no-deps --entrypoint sh api -c "find /data -mindepth 1 -delete && tar -C /data -xzf -" < "$src/files.tar.gz"
 
+if [ -f "$src/sysadmin.tar.gz" ]; then
+  echo "Restoring the servers of sys:admin..."
+  docker compose --profile sysadmin stop sysadmin
+  docker compose --profile sysadmin run --rm -T --no-deps --entrypoint sh sysadmin -c "find /data -mindepth 1 -delete && tar -C /data -xzf -" < "$src/sysadmin.tar.gz"
+  docker compose --profile sysadmin up -d sysadmin
+fi
+
 echo "Starting the app..."
 docker compose up -d
 echo "Done. Sign in and check a few documents."

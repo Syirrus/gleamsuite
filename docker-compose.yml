@@ -67,11 +67,13 @@ services:
       STT_MODEL: ${STT_MODEL:-}
       STT_API_KEY: ${STT_API_KEY:-}
       CONVERT_URL: ${CONVERT_URL:-}
+      SYSADMIN_URL: ${SYSADMIN_URL:-}
+      SYSADMIN_SECRET: ${SYSADMIN_SECRET:-}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - filedata:/data
-    networks: [default, convert, speech]
+    networks: [default, convert, speech, sysadmin]
     ports:
       - "${API_PUBLISH_PORT:-4000}:4000"
     healthcheck:
@@ -121,12 +123,35 @@ services:
     # It hears what people say, so it sits alone too: nothing can leave it but the answer to GleamSuite.
     networks: [speech]
 
+  # Optional addon: sys:admin, which looks at the servers you add, over SSH. Set SYSADMIN_SECRET and
+  # SYSADMIN_URL=http://sysadmin:8080 in .env, then start it with
+  #   docker compose --profile sysadmin up -d --build
+  # and switch it on in Settings > Addons.
+  sysadmin:
+    build:
+      context: .
+      dockerfile: addons/sys-admin/Dockerfile
+    profiles: ["sysadmin"]
+    restart: unless-stopped
+    mem_limit: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      SYSADMIN_SECRET: ${SYSADMIN_SECRET:-}
+    volumes:
+      - sysadmin:/data
+    # It reaches your servers and GleamSuite's API, but not the database. No port of it is open to anyone.
+    networks: [sysadmin]
+
 networks:
   convert:
     internal: true
   speech:
     internal: true
+  sysadmin:
 
 volumes:
   pgdata:
   filedata:
+  sysadmin:

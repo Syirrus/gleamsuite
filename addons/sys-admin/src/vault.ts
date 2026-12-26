@@ -35,6 +35,8 @@ export interface Server {
   /** The server's own key, as it was when the person confirmed it. */
   hostKey: string | null;
   about: About | null;
+  /** When that was. */
+  aboutAt?: number;
   /** Nothing is looked at before it was connected once. */
   ready: boolean;
   createdAt: string;

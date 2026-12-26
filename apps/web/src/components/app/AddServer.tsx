@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Check, Copy, FileKey2, ShieldAlert } from "lucide-react";
-import type { AddonServer } from "@gleamsuite/core";
+import { guideFor, type AddonServer } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { addServer, confirmServer, connectServer, disk, machine } from "@/lib/addons";
 import { errorMessage } from "@/lib/api";
@@ -296,10 +296,17 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
 export function About({ server }: { server: AddonServer }) {
   const { about } = server;
   if (!about) return null;
+  const guide = guideFor(about.os);
   return (
     <dl className="app-about">
       <dt>System</dt>
       <dd>{about.os}</dd>
+      {guide && (
+        <>
+          <dt>Guide</dt>
+          <dd>{guide.newer ? `${guide.name}, checked for ${guide.versions}` : `${guide.name} ${guide.versions}`}</dd>
+        </>
+      )}
       <dt>Machine</dt>
       <dd>{machine(about)}</dd>
       <dt>Disk</dt>

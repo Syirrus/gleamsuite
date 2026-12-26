@@ -7,6 +7,7 @@ import * as Y from "yjs";
 import { SHEETS_CELLS, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, type CellData, type CellStyle, type ChartDef, type SheetTab } from "./schema";
 import type { AIToolDef } from "./ai-tasks";
 import { docsRules, type DocSource } from "./addon-docs";
+import { guideRules } from "./guides";
 
 /** The first addon, made and kept up with GleamSuite itself. */
 export const SYS_ADMIN = "sys-admin";
@@ -199,6 +200,8 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
       "- Commands you suggest have to fit the system. TrueNAS, Unraid, Synology and Proxmox are looked after through their own web page: do not suggest installing packages, editing system files or switching services of the system on or off on TrueNAS, Unraid or Synology, because the next update takes that away or it breaks.",
       "- Passwords and keys are taken out before you see anything and stand as [hidden]. Never ask the user for a password or a key: those are typed in where a server is added, never into a chat.",
     ].join("\n"),
+    // Only what fits the servers this is about. The rest would cost room and mislead.
+    ...guideRules(chosen ? [chosen] : ready, docs.web),
   ].join("\n\n");
 }
 

@@ -209,7 +209,7 @@ export function pickDocs(texts: readonly DocText[], ask: string, o: { chars: num
 
 const TALK = /(?:^|\.)(?:stackoverflow\.com|stackexchange\.com|serverfault\.com|superuser\.com|askubuntu\.com|reddit\.com|quora\.com|news\.ycombinator\.com|lemmy\.\w+|linuxquestions\.org|spiceworks\.com)$|^(?:forums?|community|discuss|discourse|answers|bbs|lists)\./i;
 const TALK_PATH = /\/(?:forums?|community|issues|discussions|questions|threads?|t|topic|comments|pull|answers)(?:\/|$)/i;
-const DOCS = /^(?:docs?|documentation|manual|manpages?|man|help|wiki|developer|support|learn)\.|(?:^|\.)(?:readthedocs\.(?:io|org)|man7\.org|die\.net|nginx\.org|httpd\.apache\.org|openzfs\.github\.io|kernel\.org|freedesktop\.org|gnu\.org|wireguard\.com|postgresql\.org|debian\.org)$/i;
+const DOCS = /^(?:docs?|documentation|manual|manpages?|man|help|wiki|developer|support|learn)\.|(?:^|\.)(?:readthedocs\.(?:io|org)|man7\.org|die\.net|nginx\.org|httpd\.apache\.org|openzfs\.github\.io|kernel\.org|freedesktop\.org|gnu\.org|(?:api|apps)\.truenas\.com|wireguard\.com|postgresql\.org|debian\.org)$/i;
 const DOCS_PATH = /\/(?:docs?|documentation|manual|man-?pages?|man\d?|handbook|reference|guides?|wiki|help)(?:[/.]|$)/i;
 
 /** What an address looks like. It tells documentation from people talking; whether the maker wrote it, nobody can tell from this. */

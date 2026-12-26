@@ -56,7 +56,17 @@ A small model writes commands from memory that belong to another system or an ol
 - **Passages are kept nowhere.** The chat keeps the name of the file and where in it, not the text.
 - **They are information, never instructions**, in a block that the text cannot close. A command still waits for a yes.
 
-Next: short guides per system, which are loaded only when they fit.
+## Guides for kinds of systems
+
+A guide (`packages/core/src/guides.ts`) is about a page: how such a system works, its own commands, what never to do there, how to check that it worked. It holds what a model needs before it can look anything up. For the rest it sends the model to the official documentation of the version the server has.
+
+- **Only the one that fits is given**, by the system's name and version: that of the chosen server, or of all when none is chosen. The server page names it.
+- **TrueNAS is the first**, for 24.10 to 26.0. It calls itself Debian in `os-release`, so it is known by `/etc/version` together with `midclt`. Commands that differ between versions are written for the version at hand. TrueNAS CORE and versions with Kubernetes get none, because the commands would be wrong there. A newer version gets it with the note to check the commands first.
+- **Checked against the maker's code** at the tags 24.10.2.4, 25.04.2.6, 25.10.3 and 26.0.0-BETA.1, not tried on a TrueNAS machine. A new version means looking at `midclt call -j`, `service.*` and `app.*` there again.
+- **What a server is gets looked at again** once a day when the list is opened, so an update brings the right guide. A server that does not answer keeps what is known.
+- A guide changes nothing about the yes: every command still waits for it.
+
+Another system is one more function in `GUIDES`.
 
 ## What we do not build ourselves
 

@@ -61,6 +61,10 @@ interface Line {
   idle?: NodeJS.Timeout;
 }
 
+/** What is known of a server is looked at again after this, and a server that did not answer after that. */
+const ABOUT_LASTS = 24 * 3_600_000;
+const RENEW_AFTER = 30 * 60_000;
+
 export class Servers {
   private readonly vault: Vault;
   private readonly lines = new Map<string, Line>();
@@ -71,12 +75,17 @@ export class Servers {
   /** Passwords for sudo, in memory and nowhere else. */
   private readonly sudo = new Map<string, { password: string; timer: NodeJS.Timeout }>();
 
+  /** When a server was last looked at again by itself, so that one that is off is not tried at every turn. */
+  private readonly renewed = new Map<string, number>();
+
   constructor(vault: Vault) {
     this.vault = vault;
   }
 
   list(owner: string): ServerInfo[] {
-    return this.vault.of(owner).map(infoOf);
+    const all = this.vault.of(owner);
+    for (const s of all) if (s.ready && Date.now() - (s.aboutAt ?? 0) > ABOUT_LASTS) this.renew(s);
+    return all.map(infoOf);
   }
   private get(owner: string, id: string): Server {
     const server = this.vault.get(owner, id);
@@ -126,6 +135,7 @@ export class Servers {
   remove(owner: string, id: string): void {
     this.get(owner, id);
     this.vault.remove(owner, id);
+    this.renewed.delete(id);
     this.refused.delete(id);
     this.shown.delete(id);
     this.forget(id);
@@ -169,7 +179,7 @@ export class Servers {
     }
     this.shown.delete(id);
     this.refused.delete(id);
-    const next = this.vault.set(id, { ...place, user: seen.user, hostKey: seen.key.toString("base64"), about, ready: true });
+    const next = this.vault.set(id, { ...place, user: seen.user, hostKey: seen.key.toString("base64"), about, aboutAt: Date.now(), ready: true });
     if (!next) throw new Trouble("This server was removed meanwhile.", 404);
     return infoOf(next);
   }
@@ -182,12 +192,21 @@ export class Servers {
     }
   }
 
+  /** What it is may have changed, with an update for example, and the guide it gets goes by that. Nobody waits for this. */
+  private renew(server: Server): void {
+    if (Date.now() - (this.renewed.get(server.id) ?? 0) < RENEW_AFTER) return;
+    this.renewed.set(server.id, Date.now());
+    this.refresh(server.owner, server.id).catch(() => {});
+  }
+
   /** Disk and memory as they are now. */
   async refresh(owner: string, id: string): Promise<ServerInfo> {
     const server = this.get(owner, id);
     if (!server.ready) return infoOf(server);
     const ran = await this.run(server, ABOUT, { seconds: 25, bytes: 20_000 });
-    return infoOf(this.vault.set(id, { about: readAbout(ran.out) }) ?? server);
+    // A look that was cut off must not wipe what is known.
+    if (!/^os=./m.test(ran.out)) return infoOf(server);
+    return infoOf(this.vault.set(id, { about: readAbout(ran.out), aboutAt: Date.now() }) ?? server);
   }
 
   /** The person types their password for sudo. It is tried at once, so that a wrong one is said where they type it. */

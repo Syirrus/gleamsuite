@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Server as HttpServer } from "node:http";
@@ -5,7 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { doorKey, openDoor } from "../src/door.ts";
-import { placeOf, Servers } from "../src/servers.ts";
+import { ABOUT, PARTS } from "../src/look.ts";
+import { placeOf, readAbout, Servers } from "../src/servers.ts";
 import { makeKey, readKey } from "../src/ssh.ts";
 import { Vault } from "../src/vault.ts";
 import { type FakeServer, fakeServer } from "./fake-server.ts";
@@ -270,5 +272,55 @@ describe("another server in its place", () => {
     const right = new Vault(file, SECRET);
     expect(right.open(server)).toContain("PRIVATE KEY");
     expect(() => right.open({ ...server, id: "someone-elses" })).toThrow();
+  });
+});
+
+describe("what a server is", () => {
+  /** Runs what is run on servers here, with another /etc/version and a midclt that does nothing. */
+  const said = (script: string, version: string | null, midclt = true) => {
+    const at = mkdtempSync(path.join(dir, "nas-"));
+    if (version !== null) writeFileSync(path.join(at, "version"), version);
+    if (midclt) writeFileSync(path.join(at, "midclt"), "#!/bin/sh\n", { mode: 0o755 });
+    return execFileSync("sh", ["-c", script.replaceAll("/etc/version", path.join(at, "version"))], { env: { PATH: `${at}:${process.env.PATH}` }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  };
+  it("knows TrueNAS by its own version, not by the Debian it is built on", () => {
+    expect(readAbout(said(ABOUT, "25.10.3")).os).toBe("TrueNAS 25.10.3");
+    expect(readAbout(said(ABOUT, "TrueNAS-SCALE-24.10.2.4\n")).os).toBe("TrueNAS 24.10.2.4");
+    expect(readAbout(said(ABOUT, "25.10.3$(touch x); rm\n")).os).toBe("TrueNAS 25.10.3touchxrm");
+    expect(said(PARTS.overview.script, "25.10.3")).toMatch(/^System: TrueNAS 25\.10\.3/);
+  });
+  it("takes no other system for it", () => {
+    const own = readAbout(said(ABOUT, null, false)).os;
+    expect(own).not.toContain("TrueNAS");
+    expect(readAbout(said(ABOUT, "7.2", false)).os).toBe(own);
+    expect(readAbout(said(ABOUT, "")).os).toBe(own);
+    expect(said(PARTS.overview.script, null, false)).not.toContain("TrueNAS");
+  });
+});
+
+describe("a server that was added before", () => {
+  it("is looked at again by itself, and one that does not answer keeps what is known", async () => {
+    const at = path.join(dir, "older", "servers.json");
+    const vault = new Vault(at, SECRET);
+    const older = new Servers(vault);
+    try {
+      const s = older.add("ada", { name: "old" });
+      const known = { os: "Debian GNU/Linux 12", cpus: 1, memoryMb: 1, diskGb: 1, diskUsedGb: 1, admin: false };
+      // Nothing listens there.
+      vault.set(s.id, { host: "127.0.0.1", port: 1, user: "x", hostKey: "AAAA", about: known, ready: true });
+      let looks = 0;
+      const refresh = older.refresh.bind(older);
+      older.refresh = (...a) => (looks++, refresh(...a));
+      expect(older.list("ada")[0]!.about).toEqual(known);
+      older.list("ada");
+      await new Promise((go) => setTimeout(go, 300));
+      expect(looks).toBe(1);
+      expect(older.list("ada")[0]!.about).toEqual(known);
+      vault.set(s.id, { aboutAt: Date.now() });
+      older.list("ada");
+      expect(looks).toBe(1);
+    } finally {
+      older.close();
+    }
   });
 });

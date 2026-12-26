@@ -53,7 +53,7 @@ No source code and no build: [`docker-compose.images.yml`](docker-compose.images
 
 Documents and uploads are kept in two Docker volumes. To keep them in datasets of your own instead, replace `pgdata` and `filedata` in the file with paths, as the comments there show; the uploads folder must be writable by user 1000.
 
-To update, back up, then pull the new images and restart (on TrueNAS: the app's **Update** or **Edit > Save**).
+To update, back up, then pull the new images and restart (on TrueNAS: the app's **Update** or **Edit > Save**). After the first save TrueNAS writes the shared settings at the top of the file out into each service, so change addresses such as `PUBLIC_WEB_URL` under `api:` > `environment:` from then on.
 
 ### Updating
 

@@ -43,6 +43,10 @@ On the start page of Sys:Admin, **What it goes by** says where commands come fro
 - **An AI service outside your network** reads the folder only if you chose it while using such a service, or allow it again. With the anonymizer on, only files that you looked through go along.
 - **A web search is checked against the files it was given.** If it would carry a name, a number or a folder of yours such as `/mnt/tank/backup` out of them, you are asked first.
 
+### Guides
+
+For some systems Sys:Admin brings a short guide of its own: how the system works, its commands, and what never to do there. It is used by itself when a server is such a system, and the server's page names it. TrueNAS 24.10 and newer is the first. For all that is not in the guide, switch on **The web**, and it reads the official documentation for the version your server has.
+
 ## Installing it
 
 It runs in a container of its own.

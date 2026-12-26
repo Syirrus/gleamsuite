@@ -38,13 +38,19 @@ export const BLIND = {
 const blind = (what: keyof typeof BLIND) => `echo "${BLIND[what]}"`;
 /** The name of the processor, as it calls itself. */
 const CPU = `{ awk -F': *' '/^(model name|Model|Hardware)[ \\t]*:/ {print $2; exit}' /proc/cpuinfo 2>/dev/null | grep . || lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -n 1 | grep . || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "unknown model"; }`;
+/**
+ * TrueNAS is built on Debian and says so in os-release. Its own version stands in /etc/version, and midclt is only
+ * there. V is that version, or empty on every other system.
+ */
+export const TRUENAS = `V=''; if [ -r /etc/version ] && command -v midclt >/dev/null 2>&1; then V=$(head -n 1 /etc/version | sed -E 's/^TrueNAS[- ]*//; s/^(SCALE|CORE)[- ]*//' | tr -cd 'A-Za-z0-9.-'); [ -z "$V" ] || [ "$(uname -s)" != FreeBSD ] || V="CORE $V"; fi`;
 const has = (name: string) => `command -v ${name} >/dev/null 2>&1`;
 
 export const PARTS = {
   overview: {
     title: "Overview",
     shown: "cat /etc/os-release; uptime; free -m; df -hP",
-    script: `( . /etc/os-release 2>/dev/null && echo "System: $PRETTY_NAME" || sw_vers 2>/dev/null )
+    script: `${TRUENAS}; [ -z "$V" ] || echo "System: TrueNAS $V, built on:"
+( . /etc/os-release 2>/dev/null && echo "System: $PRETTY_NAME" || sw_vers 2>/dev/null )
 echo "Kernel: $(uname -srm)"; echo "Now: $(date '+%Y-%m-%d %H:%M %Z')"; uptime
 echo "Processors: $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN), $(${CPU})"
 free -m 2>/dev/null
@@ -344,7 +350,7 @@ $R sh -c 'ls -1tr -- "$1" "$1".[0-9]* "$1"-[0-9]* 2>/dev/null' sh "$F" | tail -n
 
 /** What is noted of a server when it is connected, as lines of name=value. */
 export const ABOUT = `${ADMIN}
-( . /etc/os-release 2>/dev/null && echo "os=${"$"}{NAME} ${"$"}{VERSION_ID}" ) || echo "os=$(uname -s) $(uname -r)"
+${TRUENAS}; if [ -n "$V" ]; then echo "os=TrueNAS $V"; else ( . /etc/os-release 2>/dev/null && echo "os=${"$"}{NAME} ${"$"}{VERSION_ID}" ) || echo "os=$(uname -s) $(uname -r)"; fi
 echo "cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)"
 echo "memory=$(awk '/^MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null)"
 df -kP / | awk 'NR==2 {print "disk=" int($2/1048576); print "used=" $3/1048576}'

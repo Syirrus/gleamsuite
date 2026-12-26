@@ -1,4 +1,4 @@
-import type { AIStreamEvent, AIToolCall, LooseWord } from "../index";
+import type { AIStreamEvent, AIToolCall, LabelledWord, LooseWord } from "../index";
 
 export interface AgentStep {
   text: string;
@@ -24,7 +24,7 @@ export interface StepWatch {
   /** Roughly how many tokens the model has written so far in this step, for a live count. */
   onTokens?: (tokens: number) => void;
   /** Whether the anonymizer is on for this step, and words it covered without asking that came back in the answer. */
-  onGuard?: (g: { on?: boolean; loose?: LooseWord[] }) => void;
+  onGuard?: (g: { on?: boolean; loose?: LooseWord[]; hid?: LabelledWord[] }) => void;
 }
 
 /** Puts one model turn together from its events, wherever they come from: over the network, or from the model itself. */

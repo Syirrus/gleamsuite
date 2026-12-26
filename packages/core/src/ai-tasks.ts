@@ -1,4 +1,4 @@
-import type { AnonymizerSetting, LooseWord } from "./anonymizer";
+import type { AnonymizerSetting, LabelledWord, LooseWord } from "./anonymizer";
 import { BORDER_PLACES, BORDER_STYLES } from "./borders";
 import { MERGE_WAYS } from "./merges";
 import { CURRENCY_CODES, DATE_FORMATS, FUNCTION_NAMES } from "./formula";
@@ -299,11 +299,10 @@ const SIMPLE_TOOLS: Record<string, string[]> = {
 
 /**
  * The assistant's tools for a module; in simple mode only the basic ones. Web search is added only when the person
- * switched it on, and never in simple mode: a tool the model is not told about costs nothing. `unlisted`: the names in
- * Drive did not go along, so there is a tool to ask for them.
+ * switched it on, and never in simple mode: a tool the model is not told about costs nothing.
  */
-export function agentTools(module: AIModule, simple = false, web = false, allowance: SearchAllowance = searchAllowance("standard"), maps = false, saved = false, earlier = false, unlisted = false): AIToolDef[] | undefined {
-  const tools = unlisted && module === "drive" ? [LIST_ITEMS, ...AGENT_TOOLS.drive!] : AGENT_TOOLS[module];
+export function agentTools(module: AIModule, simple = false, web = false, allowance: SearchAllowance = searchAllowance("standard"), maps = false, saved = false, earlier = false): AIToolDef[] | undefined {
+  const tools = AGENT_TOOLS[module];
   const keep = SIMPLE_TOOLS[module];
   const base = simple && tools && keep ? tools.filter((t) => keep.includes(t.name)) : tools;
   if (!base || simple) return base;
@@ -500,8 +499,8 @@ export const MY_SEARCH_PAGE =
 export const CHAT_PAGE =
   "A chat, often read on a phone. Answer in the chat itself, from what you know, this conversation, the user's files and, when it is switched on, the web. Most messages are questions or thoughts, not orders: change or make files only when the user asks for it. Start with the answer. Keep to short paragraphs, few headings and narrow tables, unless the user wants it long. When you look something up on the web, link where it comes from.";
 
-/** The same for a model that has not seen the names of the files, so that it does not ask for them at every question. */
-export const UNLISTED_CHAT_PAGE = CHAT_PAGE.replace("the user's files", "the user's files when the question is about them");
+/** The same for a model that is told only of the files the person added. */
+export const ADDED_CHAT_PAGE = CHAT_PAGE.replace("the user's files", "the files the user added");
 
 /** Goes along with a quick question on Re:Search: what the person wants is the answer, not a study. */
 export const QUICK_ANSWER =
@@ -818,16 +817,8 @@ function historyTools(byItem: boolean): AIToolDef[] {
   ];
 }
 
-/** Gives the names in Drive to a model outside the person's network, which does not get them before it asks. */
-export const LIST_ITEMS_TOOL = "list_items";
-const LIST_ITEMS: AIToolDef = {
-  name: LIST_ITEMS_TOOL,
-  description:
-    "Get the list of the user's files and folders, each with its number, kind and path. Call it first whenever the request is about the user's files or folders, before any tool that takes an item number. Never call it for anything else, such as a question about the world, a text to write or a sum: the names of the user's files are private.",
-  parameters: { type: "object", properties: {} },
-};
-/** Stands where the listing would. */
-export const UNLISTED_FOLDER = `Not listed. Call ${LIST_ITEMS_TOOL} to see it when the request is about the user's files.`;
+/** Stands where the list of items would be when the AI is outside the person's network and they added nothing. */
+export const NOTHING_ADDED = "No items: the user has not added any of their files or folders.";
 
 const ITEM_NUMBERS = { type: "array", items: { type: "integer" }, description: "Item numbers from the listing" } as const;
 
@@ -2373,13 +2364,16 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
 
 /** Tools that only look: they run at once and change nothing. */
 export const isReadTool = (name: string) =>
-  name.startsWith("read_") || name === "list_versions" || name === "look_at_images" || name === "trace_cell" || name === "test_formula" || name === "open_item" || name === "find_items" || name === LIST_ITEMS_TOOL || name === "set_wallpaper";
+  name.startsWith("read_") || name === "list_versions" || name === "look_at_images" || name === "trace_cell" || name === "test_formula" || name === "open_item" || name === "find_items" || name === "set_wallpaper";
 // (set_wallpaper changes only the person's own wallpaper, which they see at once and can change back, so it is not proposed.)
 // (read_items starts with read_, so it is covered too.)
 
-/** System prompt for an agent run in a module, with the document context appended. `unlisted`: see `agentTools`. */
-export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, simple = false, web = false, maps = false, unlisted = false): string {
-  const all = agentSystem(module, input, unlisted);
+/**
+ * System prompt for an agent run in a module, with the document context appended. `onlyAdded`: the model is outside the
+ * person's network, so of Drive it is told only of what they added.
+ */
+export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, simple = false, web = false, maps = false, onlyAdded = false): string {
+  const all = agentSystem(module, input, onlyAdded);
   // The rule sits just before the rules every module shares, so the file content stays last.
   if (!simple) return all.replace(AGENT_RULES, `${web ? `${WEB_RULE}\n\n${maps ? `${MAP_RULE}\n\n` : ""}` : ""}${recencyRule(web)}\n\n${NEXT_RULE}\n\n${AGENT_RULES}`);
   // Simple mode has no tools for other files, so the paragraph about them goes.
@@ -2389,7 +2383,7 @@ export function buildAgentSystem(module: AIModule, input: Pick<AITaskInput, "con
   return `${full.slice(0, cut)}\n\n${SIMPLE_RULES}\n\n${recencyRule(false)}${full.slice(cut)}`;
 }
 
-function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, unlisted: boolean): string {
+function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "meta">, onlyAdded: boolean): string {
   if (module === "docs") {
     return [
       "You are an assistant inside a word processor. You help by reading the document and by proposing edits through the tools.",
@@ -2433,9 +2427,10 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     return [
       "You are an assistant inside a file manager, the user's Drive. You carry out what the user asks with their files: opening them, finding them, reading them, making folders, moving, copying and renaming items, moving them to the trash, and writing new documents.",
       "How it works: looking is immediate, changing is proposed. open_item, find_items, read_items, read_details and look_at_images happen at once. Every other tool only proposes a change: the user sees the list and a preview of the resulting folder, and the changes are made only after the user approves them. So do not ask for confirmation, also not before moving something to the trash; propose the changes, then end with one or two sentences saying what you proposed. Speak of it as ready to look at, never as saved, created or done: nothing is until the user approves it.",
-      ...(unlisted
+      ...(onlyAdded
         ? [
-            `The user's files are private, and you run outside their own network. So their names are not given to you: call ${LIST_ITEMS_TOOL} first when a request is about the user's files or folders, and it returns the folder as a list of items, each with a number, its kind and its path. Any other request you answer without it, and without a word about this. Always refer to items by their number from that list or from find_items, never by a guess; the numbers do not shift because of your own proposed changes. The list is not kept for later requests, so call ${LIST_ITEMS_TOOL} again when one needs it. Folder paths are relative to the listed folder.`,
+            "The user's files are private, and you run outside their own network. So of their Drive you know only what they added to this conversation: those files and folders are given below as a list of items, each with a number, its kind and its name. You cannot see, search or count anything else, and no tool will tell you of it. Always refer to items by their number from the list, never by a guess; the numbers have gaps, and they do not shift because of your own proposed changes.",
+            "When a request needs a file or folder of theirs that is not in the list, do not guess and do not try a tool. Say in one short sentence that you cannot see it, and that they can add it by typing @ and its name in the box; a folder can be added the same way. Never say that a file does not exist: you cannot know. New files and folders you can make without seeing anything, also in a folder that the user names. Any request that has nothing to do with their files you answer as usual, without a word about this.",
             "Before anything from inside a file that the user did not attach reaches you (read_items, look_at_images, read_details, read_comments, list_versions, read_version), the app shows the user which file it is and asks them. So never ask for that yourself: call the tool, with all the files you need in one call and none that you do not need. When they do not allow it, go on without that file.",
           ]
         : [
@@ -2481,7 +2476,7 @@ export type AIStreamEvent =
   | { type: "done"; usage: { inputTokens: number; outputTokens: number }; model: string; providerData?: unknown }
   | { type: "error"; message: string }
   /** Whether the anonymizer is on, said first; then the words it covered without asking, as they come back in the answer. */
-  | { type: "guard"; on?: boolean; loose?: LooseWord[] }
+  | { type: "guard"; on?: boolean; loose?: LooseWord[]; hid?: LabelledWord[] }
   /** The model only repeated itself, so it was stopped: this many characters of its answer are worth keeping. */
   | { type: "looping"; keep: number };
 

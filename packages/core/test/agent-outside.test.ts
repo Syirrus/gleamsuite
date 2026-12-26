@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { LIST_ITEMS_TOOL, UNLISTED_FOLDER, agentTools, asksWhatIDid, buildAgentSystem, isReadTool, type AIPublicConfig, type AIToolCall } from "../src";
+import { NOTHING_ADDED, agentTools, buildAgentSystem, type AIPublicConfig, type AIToolCall } from "../src";
 import {
-  EMPTY_VIEW, driveTools, openQuestion, runLoop, tellDriveChanges,
+  EMPTY_VIEW, driveTools, madeHere, openQuestion, runLoop,
   type AgentHost, type AgentStep, type AskedFile, type CallApi, type JobSnapshot, type RunInput, type RunRecord, type RunView, type StepBody, type TreeItem, type Turn,
 } from "../src/agent";
 
@@ -10,7 +10,6 @@ import {
 let n = 0;
 const call = (name: string, args: Record<string, unknown> = {}): AIToolCall => ({ id: `c${++n}`, name, arguments: args });
 const say = (text: string, ...toolCalls: AIToolCall[]): AgentStep => ({ text, toolCalls, usage: { inputTokens: 1000, outputTokens: 50 } });
-const list = () => say("", call(LIST_ITEMS_TOOL));
 
 const ITEMS: TreeItem[] = [
   { id: "budget", name: "Budget", kind: "doc", parentId: "money" },
@@ -95,40 +94,97 @@ const results = (b: StepBody) => b.messages.flatMap((m) => (m.role === "tool" ? 
 const everything = (s: ReturnType<typeof stage>) => JSON.stringify(s.bodies);
 
 describe("the names in Drive and an AI outside the network", () => {
-  it("does not get them with a question that has nothing to do with files", async () => {
+  const SECRET = /Divorce|Budget|Money|Photo\.jpg/;
+  it("do not go along with a request, whatever it is about", async () => {
     for (const more of [{}, { chat: true }, { page: true, quick: true }]) {
-      const s = stage([say("It is noon in Lima."), say("")]);
-      await run(s, input("What time is it in Lima?", more));
-      expect(s.bodies[0]!.unlisted).toBe(true);
-      expect(s.bodies[0]!.context).toBe(UNLISTED_FOLDER);
-      expect(everything(s)).not.toMatch(/Divorce|Budget|Money|Photo\.jpg/);
-      expect(s.asked).toEqual([]);
+      for (const ask of ["What time is it in Lima?", "Which files do I have?", "What did I change in my files yesterday?"]) {
+        const s = stage([say("I cannot see your files."), say("")]);
+        await run(s, input(ask, more));
+        expect(s.bodies[0]!.onlyAdded).toBe(true);
+        expect(s.bodies[0]!.context).toBe(NOTHING_ADDED);
+        expect(everything(s)).not.toMatch(SECRET);
+        // What was changed lately names files too.
+        expect(s.told).toEqual([]);
+        expect(s.asked).toEqual([]);
+      }
     }
   });
 
-  it("gets them once it asks, with the numbers its other tools take", async () => {
-    const s = stage([list(), say("", call("move_items", { items: [4], to: "Pictures" })), say("I propose to move it.")]);
-    const record = await run(s, input("Put my photo into Pictures"));
-    expect(results(s.bodies[1]!)[0]).toContain("#3 document: Money/Budget");
-    expect(record.proposed.map((p) => p.summary)).toEqual(['Move "Photo.jpg" to Pictures/']);
-    expect(s.view.activity.map((a) => a.text)).toContain("Looked at the names in your Drive");
-    // Names alone are no reading: nobody was asked, and the answer is not one from the person's files.
-    expect(s.asked).toEqual([]);
-    expect(record.read).toBeUndefined();
+  it("stay here whatever the model calls", async () => {
+    const tries = [
+      call("list_items"), call("find_items", { text: "rent" }), call("open_item", { item: 1 }), call("read_items", { items: [1, 3] }), call("read_details", { items: [2] }), call("look_at_images", { items: [4] }),
+      call("list_versions", { item: 3 }), call("read_comments", { item: 3 }), call("set_wallpaper", { picture: 4 }), call("move_items", { items: [4], to: "Pictures" }), call("copy_items", { items: [3] }), call("trash_items", { items: ["#1"] }),
+      call("rename_item", { item: 1, name: "x" }), call("rename_items", { renames: [{ item: 2, name: "x" }] }), call("star_items", { items: [1] }), call("continue_in_file", { item: 3, request: "Add a line" }), call("add_to_file", { item: 3, content: "x" }),
+      call("create_folder", { path: "#2" }), call("create_document", { name: "Note", content: "x", folder: 2 }),
+    ];
+    const s = stage([say("", ...tries), say("I cannot see them.")]);
+    const record = await run(s, input("Tidy up"));
+    expect(everything(s)).not.toMatch(SECRET);
+    expect(record.proposed).toEqual([]);
+    expect([s.looked, s.paths, s.asked]).toEqual([[], [], []]);
   });
 
-  it("cannot go by numbers that it only guessed", async () => {
+  it("stay out of the preview of a plan, and out of what is said of a name that is taken", async () => {
+    const s = stage([say("", call("create_document", { name: "Note", content: "x", folder: "Money" }), call("read_result")), say("", call("create_document", { name: "Budget", content: "x", folder: "Money" })), say("Ready to look at.")]);
+    const record = await run(s, input("Write a note for my money folder"));
+    expect(results(s.bodies[1]!)[1]).toMatch(/^Note\b/);
+    expect(everything(s)).not.toMatch(/Divorce|Photo\.jpg|Money\/|item 3/);
+    expect(results(s.bodies[2]!)[2]).toContain("already there. It is not in your list");
+    // The folder that the person named is the one that is there, not a second one.
+    expect(record.proposed.map((p) => p.summary)).toEqual(['Create document "Note" in Money/ (1 word)']);
+  });
+
+  it("go along for what was added: a file by its name alone, a folder with what is in it", async () => {
+    const one = stage([say("900.")], { attached: [{ id: "budget" }] });
+    await run(one, input("What is my rent?"));
+    expect(one.bodies[0]!.context).toBe("1 item that the user added.\n#3 document: Budget");
+    expect(everything(one)).not.toMatch(/Divorce|Money|Photo\.jpg/);
+
+    const s = stage([say("", call("move_items", { items: [3], to: "#2" }), call("find_items", { text: "rent" }), call("trash_items", { items: [1] })), say("I propose to move it.")], { attached: [{ id: "budget", folderId: "money" }] });
+    await run(s, input("Tidy up my money"));
+    expect(s.bodies[0]!.context).toBe("2 items that the user added.\n#2 folder: Money/\n#3 document: Money/Budget");
+    expect(results(s.bodies[1]!)[1]).toContain("#3 Money/Budget");
+    expect(results(s.bodies[1]!)[2]).toMatch(/^Error: item must be a number/);
+    expect(everything(s)).not.toMatch(/Divorce|Photo\.jpg/);
+  });
+
+  it("keep their numbers, so what is approved is what was meant", async () => {
+    const s = stage([say("", call("trash_items", { items: [4] })), say("Ready.")], { attached: [{ id: "photo" }] });
+    const record = await run(s, input("Throw this photo away"));
+    expect(record.proposed.map((p) => p.summary)).toEqual(['Move to trash: "Photo.jpg"']);
+    const { plan } = driveTools({ api: s.host.api, rootId: null, rootName: "My Drive", items: ITEMS, truncated: false, onOpen: () => {}, readText: async () => ({ files: [] }), search: async () => [], look: async () => ({ text: "" }), setWallpaper: async () => "" });
+    expect(plan(record.proposed.map((p) => p.call)).ops).toEqual([{ op: "trash", id: "photo" }]);
+  });
+
+  it("join when something is added on the way", async () => {
+    const attached: { id: string; folderId?: string }[] = [];
     const s = stage([
-      say("", call("read_items", { items: [1] })), say("", call(LIST_ITEMS_TOOL), call("trash_items", { items: ["#1"] })), say("", call("move_items", { items: [2], to: "#2" })), say("Done."),
-    ]);
-    const record = await run(s, input("Tidy up"));
-    expect(results(s.bodies[1]!)[0]).toMatch(/^Error: Item numbers come from the list/);
-    // Called beside the list, they were guessed as well.
-    expect(results(s.bodies[2]!)[2]).toMatch(/^Error: Item numbers come from the list/);
-    expect(results(s.bodies[3]!)[3]).toMatch(/cannot be moved into itself/);
-    expect(record.proposed).toEqual([]);
-    expect(s.looked).toEqual([]);
-    expect(s.asked).toEqual([]);
+      () => (attached.push({ id: "budget", folderId: "money" }), (s.view.queue = [{ id: "m", text: "Look in here", now: true }]), say("", call("find_items", { text: "rent" }))),
+      say("It is 900."),
+    ], { attached });
+    await run(s, input("What is my rent?"));
+    expect(JSON.stringify(s.bodies[0])).not.toMatch(SECRET);
+    const last = s.bodies[1]!.messages.at(-1)!.content;
+    expect(last).toContain("Look in here");
+    expect(last).toContain("now in your list:\n#2 folder: Money/\n#3 document: Money/Budget]");
+    expect(everything(s)).not.toMatch(/Divorce|Photo\.jpg/);
+  });
+
+  it("go along for what the assistant made in this conversation", async () => {
+    const items: TreeItem[] = [...ITEMS, { id: "trip", name: "Trip", kind: "sheet", parentId: "money" }, { id: "other", name: "Trip", kind: "sheet", parentId: null }];
+    const made: Turn = { ask: "Plan my trip", said: "I made it.", proposed: ['Create spreadsheet "Trip" in Money/ (3 rows)'], outcome: "applied" };
+    const s = stage([say("", call("continue_in_file", { item: 4, request: "Add a chart" })), say("Ready.")], { items });
+    const record = await run(s, input("Add a chart to it", { chat: true, turns: [made] }));
+    expect(s.bodies[0]!.context).toBe("1 item that the user added.\n#4 spreadsheet: Trip");
+    expect(record.proposed).toHaveLength(1);
+
+    const lines = (l: string) => madeHere([l], items);
+    expect(lines('Create spreadsheet "trip", then have its assistant build it from the answer: Build')).toEqual(["other"]);
+    expect(lines('Save the answer as document "Budget" in Money/ (3 words, with its sources)')).toEqual(["budget"]);
+    for (const no of ['Create document "Budget" (3 words)', 'Rename "Budget" to "Trip"', 'Create spreadsheet "Trip" in Money/Old/ (3 rows)', "Create folder Money/"]) expect(lines(no), no).toEqual([]);
+    const left = stage([say("Hello.")], { items });
+    await run(left, input("Hello", { chat: true, turns: [{ ...made, outcome: "discarded" }] }));
+    expect(left.bodies[0]!.context).toBe(NOTHING_ADDED);
   });
 
   it("may make files without having seen them, and go on in one of those", async () => {
@@ -138,108 +194,93 @@ describe("the names in Drive and an AI outside the network", () => {
     expect(everything(s)).not.toContain("Divorce");
   });
 
-  it("gets as many as its context has room for", async () => {
-    const many = Array.from({ length: 400 }, (_, i): TreeItem => ({ id: `f${i}`, name: `A file with a name that takes rather a lot of room in the list, as names of files often do, number ${i}`, kind: "doc", parentId: null }));
-    const s = stage([list(), say("There are many.")], { items: many, config: { contextTokens: 9_000 } });
-    await run(s, input("How many files do I have?"));
-    const got = results(s.bodies[1]!)[0]!;
-    expect(got.length).toBeLessThan(26_000);
-    expect(got).toContain("Shortened because the model's context is small");
-    expect(s.view.activity.find((a) => a.text === "Looked at the names in your Drive")!.detail).toContain("Only part");
-  });
-
-  it("keeps them out of what is told of earlier changes, unless those are asked for", async () => {
-    const strict = async (more: Partial<RunInput>, config?: Partial<AIPublicConfig>) => {
-      const s = stage([say("Fine."), say("")], { config });
-      await run(s, input("What changed?", more));
-      return !!s.told[0]!.strict;
-    };
-    const moved: Turn = { ask: "Move it", said: "I moved it.", proposed: ["Move a file"], outcome: "applied" };
-    expect(await strict({ chat: true })).toBe(true);
-    expect(await strict({ chat: true, turns: [moved] })).toBe(false);
-    expect(await strict({})).toBe(false);
-    expect(await strict({ chat: true }, { local: true })).toBe(false);
-
-    let asked = 0;
-    const api = (async () => (asked++, { batches: [] })) as unknown as CallApi;
-    await tellDriveChanges(api, { ask: "What has changed in the tax rules?", strict: true });
-    expect(asked).toBe(0);
-    await tellDriveChanges(api, { ask: "What did I change yesterday?", strict: true });
-    expect(asked).toBe(1);
-    await tellDriveChanges(api, { ask: "Which of my files were renamed?", strict: true });
-    expect(asked).toBe(2);
-    for (const yes of ["What did I move last week?", "Was habe ich gestern geändert?", "Qu'est-ce que j'ai supprimé ?", "¿Qué he borrado?"]) expect(asksWhatIDid(yes), yes).toBe(true);
-    for (const no of ["What has he changed in the law?", "What was changed in iOS 27?", "Was hat sich geändert?", "History of Rome"]) expect(asksWhatIDid(no), no).toBe(false);
+  it("are all there again for a model inside, also with the same tools", async () => {
+    const s = stage([say("I cannot see it."), say(""), say("The hearing is in May."), say("")]);
+    await run(s, input("When is the hearing?"));
+    s.host.status = async () => ({ configured: true, local: true, contextTokens: 100_000, model: "m" }) as AIPublicConfig;
+    await run(s, input("When is the hearing?"));
+    expect(s.bodies.at(-1)!.context).toContain("#1 upload: Divorce papers.pdf");
+    expect(s.bodies.at(-1)!.onlyAdded).toBeUndefined();
+    expect(s.told).toHaveLength(1);
   });
 
   it("is told so in its rules, which stay as they were for a model inside", () => {
-    const rules = (unlisted: boolean) => buildAgentSystem("drive", { context: "" }, false, true, false, unlisted);
-    expect(rules(true)).toContain("call list_items first");
+    const rules = (onlyAdded: boolean) => buildAgentSystem("drive", { context: "" }, false, true, false, onlyAdded);
+    expect(rules(true)).toContain("typing @ and its name");
     expect(rules(true)).not.toContain("The folder is given below");
     expect(rules(false)).toContain("The folder is given below");
-    expect(rules(false)).not.toContain(LIST_ITEMS_TOOL);
-    const has = (unlisted: boolean, module: "drive" | "docs" = "drive") => agentTools(module, false, false, undefined, false, false, false, unlisted)!.some((t) => t.name === LIST_ITEMS_TOOL);
-    expect([has(true), has(false), has(true, "docs")]).toEqual([true, false, false]);
-    expect(isReadTool(LIST_ITEMS_TOOL)).toBe(true);
+    expect(rules(false)).not.toContain("outside their own network");
+    expect(agentTools("drive")!.some((t) => t.name === "list_items")).toBe(false);
   });
 });
 
 describe("opening files for an AI outside the network", () => {
+  // An attached folder stands for the files right inside it. What lies deeper is listed, and asked about before it is read.
+  const DEEP: TreeItem[] = [
+    { id: "home", name: "Home", kind: "folder", parentId: null },
+    { id: "old", name: "Old", kind: "folder", parentId: "home" },
+    ...ITEMS.map((i) => ({ ...i, parentId: i.parentId ?? "old" })),
+    { id: "far", name: "Zoo", kind: "doc", parentId: null },
+  ];
+  const [PAPERS, MONEY, BUDGET, PHOTO] = [3, 4, 5, 6];
+  const deep = (script: Script, o: Parameters<typeof stage>[1] = {}) => stage(script, { items: DEEP, attached: [{ id: "readme", folderId: "home" }], ...o });
+
   it("asks before it reads one, and says which", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [3] })), say("The rent is 900.")], { says: [true] });
+    const s = deep([say("", call("read_items", { items: [BUDGET] })), say("The rent is 900.")], { says: [true] });
     const opens = new Set<string>();
     const record = await run(s, input("What is my rent?", { opens }));
-    expect(s.asked).toEqual([[{ id: "budget", name: "Budget", kind: "doc", where: "Money" }]]);
-    expect(results(s.bodies[2]!)[1]).toContain("Rent is 900.");
+    expect(s.asked).toEqual([[{ id: "budget", name: "Budget", kind: "doc", where: "Home/Old/Money" }]]);
+    expect(results(s.bodies[1]!)[0]).toContain("Rent is 900.");
     expect([...opens]).toEqual(["budget"]);
     expect(record.read).toBe(true);
-    expect(s.view.activity.map((a) => a.text)).toEqual(["Looked at the names in your Drive", "You let it open Budget", "Read 1 file"]);
+    expect(s.view.activity.map((a) => a.text)).toEqual(["Sent as reference: readme", "You let it open Budget", "Read 1 file"]);
   });
 
   it("reads nothing of it after a no, and does not ask again in the same request", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [3] })), say("", call("read_details", { items: [3] })), say("", call("read_comments", { item: 3 })), say("I left it closed.")], { says: [false] });
+    const s = deep([say("", call("read_items", { items: [BUDGET] })), say("", call("read_details", { items: [BUDGET] })), say("", call("read_comments", { item: BUDGET })), say("I left it closed.")], { says: [false] });
     const record = await run(s, input("What is my rent?"));
     expect(s.asked).toHaveLength(1);
     expect(s.looked).toEqual([]);
     expect(s.paths).toEqual([]);
-    expect(results(s.bodies[4]!).slice(1)).toEqual(Array(3).fill(expect.stringMatching(/^The user did not allow opening "Money\/Budget"/)));
+    expect(results(s.bodies[3]!)).toEqual(Array(3).fill(expect.stringMatching(/^The user did not allow opening "Home\/Old\/Money\/Budget"/)));
     expect(everything(s)).not.toContain("Rent is 900");
     expect(record.read).toBeUndefined();
     expect(s.view.activity.at(-1)).toMatchObject({ text: "Did not open Budget", detail: "You did not allow it" });
   });
 
   it("takes no answer for a no", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [3] })), say("It stayed closed.")], { says: [null] });
+    const s = deep([say("", call("read_items", { items: [BUDGET] })), say("It stayed closed.")], { says: [null] });
     await run(s, input("What is my rent?"));
     expect(s.looked).toEqual([]);
     expect(s.view.activity.at(-1)!.detail).toContain("You did not answer");
   });
 
   it("asks once for all that a step wants, for every way of looking inside", async () => {
-    const s = stage(
-      [list(), say("", call("read_items", { items: [1, 3] }), call("look_at_images", { items: [4, 1] }), call("read_details", { items: [2, 3] }), call("list_versions", { item: 1 }), call("open_item", { item: 3 })), say("Here you are.")],
+    const s = deep(
+      [say("", call("read_items", { items: [PAPERS, BUDGET] }), call("look_at_images", { items: [PHOTO, PAPERS] }), call("read_details", { items: [MONEY, BUDGET] }), call("list_versions", { item: PAPERS }), call("open_item", { item: BUDGET })), say("Here you are.")],
       { says: [true] },
     );
     await run(s, input("Tell me all about my files"));
     // Folders have nothing inside to read, and showing a file to the person themselves tells the model nothing.
     expect(s.asked.map((a) => a.map((f) => f.id))).toEqual([["divorce", "budget", "photo"]]);
     expect(s.looked.sort()).toEqual(["budget", "divorce", "photo"]);
+    expect(everything(s)).not.toContain("Zoo");
   });
 
   it("goes on with what is allowed when another file of the same step is not", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [1] })), say("", call("read_items", { items: [1, 3] })), say("Only the budget.")], { says: [false, true] });
+    const s = deep([say("", call("read_items", { items: [PAPERS] })), say("", call("read_items", { items: [PAPERS, BUDGET] })), say("Only the budget.")], { says: [false, true] });
     await run(s, input("What is my rent?"));
     expect(s.asked.map((a) => a.map((f) => f.id))).toEqual([["divorce"], ["budget"]]);
     expect(s.looked).toEqual(["budget"]);
-    const got = results(s.bodies[3]!)[2]!;
+    const got = results(s.bodies[2]!)[1]!;
     expect(got).toContain("Rent is 900.");
-    expect(got).toContain('did not allow opening "Divorce papers.pdf"');
+    expect(got).toContain('did not allow opening "Home/Old/Divorce papers.pdf"');
     expect(got).not.toContain("hearing");
   });
 
   it("does not ask for attached files, those of an attached folder, or what was allowed before", async () => {
     for (const [attached, opens] of [[[{ id: "budget" }], []], [[{ id: "budget", folderId: "money" }], []], [[], ["budget"]]] as const) {
-      const s = stage([list(), say("", call("read_items", { items: [3] })), say("900.")], { attached: [...attached] });
+      const s = deep([say("", call("read_items", { items: [BUDGET] })), say("900.")], { attached: [...attached] });
       await run(s, input("What is my rent?", { opens: new Set(opens) }));
       expect(s.asked).toEqual([]);
       expect(s.looked).toEqual(["budget"]);
@@ -248,18 +289,18 @@ describe("opening files for an AI outside the network", () => {
 
   it("does not ask for what the anonymizer keeps back anyway", async () => {
     const config = { anonymizer: { on: true } } as unknown as Partial<AIPublicConfig>;
-    const s = stage([list(), say("", call("read_items", { items: [1, 3] })), say("One is held back.")], { config, held: ["divorce"], says: [true] });
+    const s = deep([say("", call("read_items", { items: [PAPERS, BUDGET] })), say("One is held back.")], { config, held: ["divorce"], says: [true] });
     await run(s, input("What is my rent?"));
     expect(s.asked.map((a) => a.map((f) => f.id))).toEqual([["budget"]]);
     expect(everything(s)).not.toContain("hearing");
     // Its details are not kept back, so for those it asks.
-    const t = stage([list(), say("", call("read_details", { items: [1] })), say("Fine.")], { config, held: ["divorce"], says: [false] });
+    const t = deep([say("", call("read_details", { items: [PAPERS] })), say("Fine.")], { config, held: ["divorce"], says: [false] });
     await run(t, input("How old is it?"));
     expect(t.asked).toHaveLength(1);
   });
 
   it("asks nothing when the call is wrong, or the model is on the person's own network", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [3, 99] })), say("", call("read_items", { items: [1, 2, 3, 4, 4, 5] })), say("Sorry.")]);
+    const s = deep([say("", call("read_items", { items: [BUDGET, 99] })), say("", call("read_items", { items: [1, 2, 3, 4, 5, 6] })), say("", call("read_items", { items: [7] })), say("Sorry.")]);
     await run(s, input("What is my rent?"));
     expect(s.asked).toEqual([]);
     expect(s.looked).toEqual([]);
@@ -267,7 +308,7 @@ describe("opening files for an AI outside the network", () => {
     const own = stage([say("", call("read_items", { items: [3] })), say("900.")], { config: { local: true } });
     await run(own, input("What is my rent?"));
     expect(own.bodies[0]!.context).toContain("Divorce papers.pdf");
-    expect(own.bodies[0]!.unlisted).toBeUndefined();
+    expect(own.bodies[0]!.onlyAdded).toBeUndefined();
     expect(own.asked).toEqual([]);
     expect(own.looked).toEqual(["budget"]);
   });
@@ -281,22 +322,21 @@ describe("opening files for an AI outside the network", () => {
     expect(s.looked).toEqual([]);
   });
 
-  it("remembers after a restart what was refused, and that the names did not go along", async () => {
-    const s = stage([list(), say("", call("read_items", { items: [1] })), say("It stayed closed.")], { says: [false] });
+  it("remembers after a restart what was refused, and goes no further with a request that had seen more", async () => {
+    const s = deep([say("", call("read_items", { items: [PAPERS] })), say("It stayed closed.")], { says: [false] });
     await run(s, input("When is the hearing?"));
     const from = s.saved.at(-1)!;
-    expect(from).toMatchObject({ unlisted: true, closed: ["divorce"] });
-    const again = stage([say("", call("read_items", { items: [1] })), say("Still closed.")]);
+    expect(from).toMatchObject({ onlyAdded: true, closed: ["divorce"] });
+    const again = deep([say("", call("read_items", { items: [PAPERS] })), say("Still closed.")]);
     await run(again, input("When is the hearing?"), JSON.parse(JSON.stringify(from)));
     expect(again.asked).toEqual([]);
     expect(again.looked).toEqual([]);
 
-    // A request that was saved before an update has the names in it.
-    const { unlisted: _u, closed: _c, ...old } = from;
-    const later = stage([say("Fine.")]);
-    await run(later, input("When is the hearing?"), { ...old, messages: [{ role: "user", content: "Hi" }], input: { context: "#1 upload: Divorce papers.pdf" } });
-    expect(JSON.stringify(later.bodies[0])).not.toContain("Divorce");
-    expect(later.bodies[0]!.unlisted).toBe(true);
+    // Saved before an update, or begun with a model inside the network: the names are in what was said so far.
+    const { onlyAdded: _o, closed: _c, ...old } = from;
+    const later = deep([say("Fine.")]);
+    await expect(run(later, input("When is the hearing?"), { ...old, input: { context: "#1 upload: Divorce papers.pdf" } })).rejects.toThrow("Ask again");
+    expect(later.bodies).toEqual([]);
   });
 
   it("puts the question in plain words", () => {

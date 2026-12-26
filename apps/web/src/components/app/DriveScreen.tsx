@@ -1,18 +1,22 @@
 "use client";
 import * as React from "react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, ShieldCheck, ShieldOff, X } from "lucide-react";
 import { shortWhen, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { listingPath, type Listing } from "@/components/drive/query";
 import { ApiError, api, errorMessage } from "@/lib/api";
+import { useAttach } from "./attach";
+import type { Chat } from "./chat";
 import { Composer } from "./Composer";
 import { useApp } from "./context";
 import { letGo, names, useKept, warm } from "./kept";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 import { DriveSheet } from "./PlusSheet";
+import { Sheet } from "./Sheet";
 import { FileShield } from "@/components/editor/Shielded";
-import { useLooked } from "@/lib/review";
+import { TakeOff, useHiddenIn } from "@/components/editor/TakeOff";
+import { lookThrough, staysHere, useLooked } from "@/lib/review";
 import { dropUpload, useUploads } from "./uploads";
 
 const VIEWS = [
@@ -23,16 +27,67 @@ const VIEWS = [
 
 const sorted = (files: FileMeta[]) => [...files].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || (a.kind === "folder" ? a.name.localeCompare(b.name) : b.updatedAt.localeCompare(a.updatedAt)));
 const drafts = new Map<string | null, string>();
+/** What is to go along with a question, by the folder it is asked in. */
+const along = new Map<string | null, Pick<Chat, "attached">>();
+const alongWith = (folder: string | null) => along.get(folder) ?? along.set(folder, { attached: [] }).get(folder)!;
 
 const listing = (folder: string | null, view: (typeof VIEWS)[number]["id"]) => api<Listing>(listingPath(folder ? { folderId: folder } : view === "mine" ? { folderId: "root" } : { view }), { prompt: true });
 /** With the menu open, the next tap may well be Drive. */
 export const warmDrive = () => warm("drive:mine", () => listing(null, "mine"));
+
+/** The anonymizer of one file: what of it is hidden, and the way to take it off again. */
+function ShieldSheet({ file, changed, onClose }: { file: FileMeta; changed: boolean; onClose: () => void }) {
+  const [off, setOff] = React.useState(false);
+  const { all } = useHiddenIn(file.id);
+  return (
+    <Sheet label={off ? "Remove the anonymizer" : "Anonymizer"} onClose={onClose}>
+      {(close) =>
+        off ? (
+          <>
+            <h2>Remove the anonymizer</h2>
+            <TakeOff file={file} onClose={close}>
+              {(go, busy) => (
+                <>
+                  <button type="button" className="app-btn" onClick={close}>
+                    Cancel
+                  </button>
+                  <button type="button" className="app-btn" data-go disabled={busy} onClick={go}>
+                    Remove
+                  </button>
+                </>
+              )}
+            </TakeOff>
+          </>
+        ) : (
+          <>
+            <h2 className="truncate">{file.name}</h2>
+            <p className="app-hint px-2 pb-2">{changed ? "It was changed since you looked through it, so the AI cannot read it until you look at what is new." : `The AI can read it when you add it to a chat. ${all.length ? `${all.length} ${all.length === 1 ? "word in it stays" : "words in it stay"} here.` : "Nothing in it is hidden."}`}</p>
+            <button type="button" className="app-row" onClick={() => (close(), void lookThrough([file]))}>
+              <ShieldCheck size={22} strokeWidth={1.75} />
+              <span>{changed ? "Look at what is new" : "Change what is hidden"}</span>
+              <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+            </button>
+            <button type="button" className="app-row" onClick={() => setOff(true)}>
+              <ShieldOff size={22} strokeWidth={1.75} />
+              <span>Remove the anonymizer</span>
+              <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+            </button>
+          </>
+        )
+      }
+    </Sheet>
+  );
+}
 
 /** One folder of Drive. What is asked here starts a chat that knows which folder it was. */
 export function DriveScreen({ folder }: { folder: string | null }) {
   const app = useApp();
   const toast = useToast();
   const [adding, setAdding] = React.useState(false);
+  const [shielded, setShielded] = React.useState<FileMeta | null>(null);
+  const attach = useAttach(alongWith(folder), (text) => toast(text, "error"));
+  /** An AI service that sees nothing of Drive but what is added to the question. */
+  const outside = !!app.status?.configured && !app.status.local;
   const coming = useUploads(folder);
   const [view, setView] = React.useState<(typeof VIEWS)[number]["id"]>("mine");
   const key = `drive:${folder ?? view}`;
@@ -97,7 +152,7 @@ export function DriveScreen({ folder }: { folder: string | null }) {
         ) : files.length || coming.length ? (
           <ul className="app-list app-column">
             {files.map((f) => (
-              <li key={f.id}>
+              <li key={f.id} className="app-pair">
                 <button type="button" className="app-row" onClick={() => app.openFile(f)}>
                   <i className="app-kind">
                     <KindIcon file={f} size={21} />
@@ -109,9 +164,13 @@ export function DriveScreen({ folder }: { folder: string | null }) {
                       {view === "shared" && !folder && f.ownerName ? ` · ${f.ownerName}` : ""}
                     </small>
                   </span>
-                  {looked?.[f.id] && <FileShield id={f.id} looked={looked} size={18} />}
-                  <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+                  {(!looked || f.kind === "folder") && <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />}
                 </button>
+                {looked && f.kind !== "folder" && (
+                  <button type="button" className="app-ic" aria-label={`Anonymizer of ${f.name}`} disabled={staysHere(f)} onClick={() => (looked[f.id] ? setShielded(f) : void lookThrough([f]))}>
+                    <FileShield id={f.id} looked={looked} picture={staysHere(f)} size={20} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
@@ -121,13 +180,18 @@ export function DriveScreen({ folder }: { folder: string | null }) {
       </div>
       <footer className="app-dock">
         <Composer
-          placeholder={folder ? "Ask about this folder" : "Ask about your files"}
+          placeholder={outside ? "Ask, @ adds a file" : folder ? "Ask about this folder" : "Ask about your files"}
           draft={{ get: () => drafts.get(folder) ?? "", set: (t) => void drafts.set(folder, t) }}
           disabled={!app.status?.configured || failed === "gone"}
-          onSend={(text) => app.begin(text, { folderId: folder })}
+          attach={attach}
+          onSend={(text) => {
+            app.begin(text, { folderId: folder, refs: attach.list });
+            attach.clear();
+          }}
           onPlus={mayAdd ? () => setAdding(true) : undefined}
         />
       </footer>
+      {shielded && looked && <ShieldSheet file={shielded} changed={looked[shielded.id] === "changed"} onClose={() => setShielded(null)} />}
       {adding && <DriveSheet folder={folder} name={title} onProblem={(err) => toast(errorMessage(err), "error")} onClose={() => (setAdding(false), !folder && view === "shared" && setView("mine"))} />}
     </>
   );

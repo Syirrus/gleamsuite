@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { Cover, findPrivate, leftKey, type AnonymizerSetting, type AnonymizerState, type FileLook, type HiddenKind, type HiddenWord } from "@gleamsuite/core";
+import { Cover, cleanHidden, findPrivate, leftKey, type AnonymizerSetting, type AnonymizerState, type FileLook, type HiddenKind, type HiddenList } from "@gleamsuite/core";
 import { api } from "./api";
 import { setAIStatus, statusNow } from "./aiStatus";
 
@@ -22,7 +22,7 @@ function take(next: AnonymizerState) {
   if (ai && (ai.anonymizer?.on !== next.on || ai.anonymizer?.set !== next.set)) setAIStatus({ ...ai, anonymizer: { on: next.on, set: next.set } });
   waiting.forEach((fn) => fn());
 }
-const takeWords = ({ words }: { words: HiddenWord[] }) => state && take({ ...state, words });
+const takeWords = ({ words, files }: HiddenList) => state && take({ ...state, words, files });
 
 export const loadAnonymizer = (): Promise<void> => (asking ??= api<AnonymizerState>("/anonymizer", { prompt: true }).then(take, () => {}).finally(() => (asking = null)));
 
@@ -52,8 +52,14 @@ export async function setAnonymizer(set: AnonymizerSetting): Promise<void> {
     throw err;
   }
 }
-export const hideWords = async (words: { text: string; kind: HiddenKind }[]): Promise<void> => void takeWords(await api<{ words: HiddenWord[] }>("/anonymizer/words", { body: { words } }));
-export const showWord = async (id: string): Promise<void> => void takeWords(await api<{ words: HiddenWord[] }>(`/anonymizer/words/${id}`, { method: "DELETE" }));
+/** `then` hears of each of them, before any screen does. */
+export const hideWords = async (words: { text: string; kind: HiddenKind }[], then?: (id: string) => void): Promise<void> => {
+  const list = await api<HiddenList>("/anonymizer/words", { body: { words } });
+  const texts = new Set(words.map((w) => cleanHidden(w.text).toLowerCase()));
+  if (then) for (const w of list.words) if (texts.has(w.text.toLowerCase())) then(w.id);
+  takeWords(list);
+};
+export const showWord = async (id: string): Promise<void> => void takeWords(await api<HiddenList>(`/anonymizer/words/${id}`, { method: "DELETE" }));
 
 /** The text of a file, to look through. What is surely private in it is on the list from here on. */
 export async function lookAt(id: string): Promise<FileLook> {
@@ -63,9 +69,21 @@ export async function lookAt(id: string): Promise<FileLook> {
   return look;
 }
 export const lookedAt = async (id: string, mark: string, kept: string[]): Promise<void> => {
-  takeWords(await api<{ words: HiddenWord[] }>("/anonymizer/looked", { body: { id, mark, kept } }));
+  takeWords(await api<HiddenList>("/anonymizer/looked", { body: { id, mark, kept } }));
   window.dispatchEvent(new CustomEvent("gs:looked", { detail: id }));
 };
+/** Takes the anonymizer off a file: it is as if nobody had looked through it. `words` go off the list with it. */
+export const forgetFile = async (id: string, words: string[]): Promise<void> => {
+  takeWords(await api<HiddenList>("/anonymizer/forget", { body: { id, words } }));
+  window.dispatchEvent(new CustomEvent("gs:looked", { detail: id }));
+};
+
+/** The hidden words that a conversation has to do with: they stand in what was said in it, or in a file that goes along. */
+export function wordsHere(texts: (string | undefined)[], fileIds: readonly string[]): Set<string> {
+  const here = new Set((state?.files ?? []).flatMap((f) => (fileIds.includes(f.id) ? f.words : [])));
+  if (cover) for (const text of texts) if (text) for (const h of cover.hits(text, true)) here.add(h.word.id);
+  return here;
+}
 
 /** Names somebody typed and chose not to hide: not asked about again on this page. */
 const left = new Set<string>();

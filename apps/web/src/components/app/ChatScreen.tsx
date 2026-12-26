@@ -444,6 +444,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           adding={sheet === "plus"}
           fill={fill}
           count={{ ...countOf(run, status?.contextTokens), ...(sending ? { rate: null, compacted: null } : {}), texts: () => [...view.turns.flatMap((t) => [t.ask, t.said]), run?.asked.text] }}
+          talk={{ files: [...(run?.refs ?? []), ...[...chat.went.values()].flat().map((f) => f.id)], hid: chat.hid }}
           tags={study && !view.research ? [{ label: "Research", off: () => setStudy(false) }] : []}
         />
         {view.load === "trashed" && (

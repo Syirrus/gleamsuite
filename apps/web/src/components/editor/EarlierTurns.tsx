@@ -6,6 +6,7 @@ import { copyText } from "@/lib/clipboard";
 import { answerText, splitRequest, type Turn } from "./contextFit";
 import { StreamedMarkdown } from "./StreamedMarkdown";
 import { BareNote } from "./FactCheck";
+import { ShieldNote, useCovered } from "./Shielded";
 import { PlaceMap } from "./PlaceMap";
 import { PhotoStrip } from "./WebMediaView";
 import { VideoCards } from "./WebVideos";
@@ -26,6 +27,8 @@ const EarlierAnswer = React.memo(function EarlierAnswer({ turn, page, onCheck, o
   /** Asked before a new tab opens: which sources come along. */
   const [asking, setAsking] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
+  const covered = useCovered([turn.said], turn.hid);
+  const [peeks, setPeeks] = React.useState(false);
   const branch = (sources: "own" | "all") => {
     setBusy(true);
     void onBranch!(turn.key!, sources).finally(() => setBusy(false));
@@ -37,7 +40,8 @@ const EarlierAnswer = React.memo(function EarlierAnswer({ turn, page, onCheck, o
           You added: {text}
         </p>
       ))}
-      {turn.said.trim() ? <StreamedMarkdown text={turn.said} streaming={false} className="gs-answer text-sm leading-6" /> : !turn.question && !turn.proposed.length && <p className="text-xs text-muted">There was no written answer.</p>}
+      {turn.said.trim() && <ShieldNote hid={turn.hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
+      {turn.said.trim() ? <StreamedMarkdown text={turn.said} instead={peeks ? covered?.[0] : null} streaming={false} className="gs-answer text-sm leading-6" /> : !turn.question && !turn.proposed.length && <p className="text-xs text-muted">There was no written answer.</p>}
       {turn.bare && <BareNote why={turn.bare} />}
       {turn.question && <p className="break-words">It asked you: {turn.question}</p>}
       {turn.map && <PlaceMap map={turn.map} page={page} />}

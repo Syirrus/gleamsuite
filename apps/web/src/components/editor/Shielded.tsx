@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
 import { Shield, ShieldAlert, ShieldCheck } from "lucide-react";
-import { type HeldFile } from "@gleamsuite/core";
-import { coverNow, useAnonymizer } from "@/lib/anonymizer";
+import { Cover, HIDDEN_LABEL, type HeldFile, type HiddenKind, type LabelledWord } from "@gleamsuite/core";
+import { cn } from "@gleamsuite/ui";
 import { lookThrough, type Looked } from "@/lib/review";
 import "./options.css";
 
@@ -41,18 +41,54 @@ export function LookButton({ files, again, className }: { files: HeldFile[]; aga
   );
 }
 
-/** What the AI service got and wrote, with labels in place of names. Null where nothing was hidden, or the anonymizer is off. */
-export function useCovered(texts: (string | undefined)[], there: boolean): string[] | null {
-  const state = useAnonymizer();
-  const words = state?.on ? state.words : null;
+const NAMES: ReadonlySet<HiddenKind> = new Set(["person", "company", "place"]);
+/** What went to the AI service while an answer was written, with labels in place of what is hidden. Null where nothing was, or it stands in none of the texts. */
+export function useCovered(texts: (string | undefined)[], hid: LabelledWord[] | undefined, there = true): string[] | null {
   const key = texts.join("\u0000");
   return React.useMemo(() => {
-    const cover = coverNow();
-    if (!there || !words?.length || !cover) return null;
+    if (!there || !hid?.length) return null;
+    const cover = coverOf(hid);
     const all = key.split("\u0000");
     const covered = all.map((t) => cover.cover(t, true));
     return covered.some((t, i) => t !== all[i]) ? covered : null;
-  }, [key, words, there]);
+  }, [key, hid, there]);
+}
+const covers = new WeakMap<LabelledWord[], Cover>();
+function coverOf(hid: LabelledWord[]): Cover {
+  let cover = covers.get(hid);
+  if (!cover) covers.set(hid, (cover = new Cover(hid.map((w) => ({ ...w, id: "" })))));
+  return cover;
+}
+
+/**
+ * Above an answer with real names in it: says that the AI service never had them, and shows what it had instead.
+ * `onPeek` comes once the answer is finished.
+ */
+export function ShieldNote({ hid, peeks, onPeek, className }: { hid: LabelledWord[] | undefined; peeks: boolean; onPeek?: () => void; className?: string }) {
+  const one = hid?.find((w) => w.kind === "person") ?? hid?.find((w) => NAMES.has(w.kind)) ?? hid?.[0];
+  if (!one) return null;
+  const what = hid!.some((w) => NAMES.has(w.kind)) ? "names" : "words";
+  return (
+    <div className={cn("gs-shield-note", className)} data-peeks={peeks || undefined}>
+      <ShieldCheck size={17} strokeWidth={2} />
+      {/* Both stand there, one over the other, so that nothing moves when it is switched. */}
+      <span>
+        <span aria-hidden={peeks || undefined}>
+          The AI only saw labels such as{" "}
+          <em className="gs-label">
+            {HIDDEN_LABEL[one.kind]} {one.n}
+          </em>
+          . The real {what} were put back on your side.
+        </span>
+        <span aria-hidden={!peeks || undefined}>This is what the AI saw and wrote. The real {what} did not go to it.</span>
+      </span>
+      {onPeek && (
+        <button type="button" onClick={onPeek}>
+          {peeks ? `Show ${what}` : "Show labels"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 const NAME = "gs-hidden";
@@ -64,15 +100,12 @@ const draw = () => {
   else CSS.highlights.delete(NAME);
 };
 /** A dotted line under the names in a finished answer that the AI service did not see. Nothing in the text itself changes. */
-export function useUnderlined(box: React.RefObject<HTMLElement | null>, on: boolean, text: string) {
-  const state = useAnonymizer();
-  const words = state?.on ? state.words : null;
+export function useUnderlined(box: React.RefObject<HTMLElement | null>, on: boolean, hid: LabelledWord[] | undefined, text: string) {
   React.useEffect(() => {
     const el = box.current;
-    const cover = coverNow();
-    if (!on || !el || !words?.length || !cover || typeof Highlight !== "function") return;
-    // Once the last words have come in: they stand in pieces of their own until then.
-    const timer = setTimeout(() => {
+    if (!on || !el || !hid?.length || typeof Highlight !== "function") return;
+    const cover = coverOf(hid);
+    const mark = () => {
       const nodes: { node: Text; at: number }[] = [];
       let all = "";
       const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -90,10 +123,18 @@ export function useUnderlined(box: React.RefObject<HTMLElement | null>, on: bool
       });
       ranges.set(el, found);
       draw();
-    }, 600);
+    };
+    // Once the last words have come in: the text is written anew with each of them.
+    let timer = setTimeout(mark, 300);
+    const watch = new MutationObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(mark, 300);
+    });
+    watch.observe(el, { childList: true, subtree: true });
     return () => {
       clearTimeout(timer);
+      watch.disconnect();
       if (ranges.delete(el)) draw();
     };
-  }, [box, on, words, text]);
+  }, [box, on, hid, text]);
 }

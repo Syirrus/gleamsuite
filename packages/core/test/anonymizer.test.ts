@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Cover, anonymizerOn, cleanHidden, findInBlocks, findPrivate, type HiddenKind, type HiddenWord, type LookBlock } from "../src";
+import { Cover, HIDDEN_KINDS, HIDDEN_LABEL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, guessKind, onlyIn, type HiddenKind, type HiddenWord, type LookBlock } from "../src";
 
 let n = 0;
 const w = (text: string, kind: HiddenKind = "person", num = ++n): HiddenWord => ({ id: `w${num}`, text, kind, n: num });
@@ -145,7 +145,7 @@ describe("finding what may have to be hidden", () => {
   });
   it("suggests names, companies, codes and birthdays", () => {
     expect(found("Yesterday Maria van Dyke met Mr. Quorn of Nordlicht Energie GmbH.")).toEqual(["person:Maria van Dyke", "person:Quorn", "company:Nordlicht Energie GmbH"]);
-    expect(found("Tenant: Zylphia Quorn, born 3 May 1990, case no. KX-2291-B")).toEqual(["person:Zylphia Quorn", "detail:3 May 1990", "code:KX-2291-B"]);
+    expect(found("Tenant: Zylphia Quorn, born 3 May 1990, case no. KX-2291-B")).toEqual(["person:Zylphia Quorn", "date:3 May 1990", "code:KX-2291-B"]);
     expect(found("ANNA SCHMIDT and Jean-Pierre Dupont")).toEqual(["person:ANNA SCHMIDT", "person:Jean-Pierre Dupont"]);
     expect(found("The report by Sam Okoro. Thomas agreed.")).toEqual(["person:Sam Okoro", "person:Thomas"]);
   });
@@ -276,5 +276,48 @@ describe("what a hidden word may look like in what is sent", () => {
     const t = performance.now();
     many.cover(text);
     expect(performance.now() - t).toBeLessThan(3000);
+  });
+});
+
+describe("what something is", () => {
+  it("is guessed from the words that were marked", () => {
+    const kinds = Object.fromEntries(
+      ["Luigi", "Mark Baker", "Ada van Dyke", "Quarterly Revenue", "blue harbour plan", "$5,200.00", "1.234,50 €", "4,200", "12 %", "900 EUR", "14 May 2026", "2026-05-14", "03/04/2026", "Mai 2026", "maria@example.org", "KX-2291", "4711"].map((t) => [t, guessKind(t)]),
+    );
+    expect(kinds).toEqual({
+      Luigi: "person", "Mark Baker": "person", "Ada van Dyke": "person", "Quarterly Revenue": "detail", "blue harbour plan": "detail", "$5,200.00": "amount", "1.234,50 €": "amount", "4,200": "amount", "12 %": "amount",
+      "900 EUR": "amount", "14 May 2026": "date", "2026-05-14": "date", "03/04/2026": "date", "Mai 2026": "date", "maria@example.org": "email", "KX-2291": "code", "4711": "code",
+    });
+  });
+  it("is what its label says, there and back", () => {
+    for (const kind of HIDDEN_KINDS) {
+      const c = new Cover([w("Zyx Qwv", kind, 3)]);
+      const label = `[${HIDDEN_LABEL[kind]} 3]`;
+      expect(c.cover("So Zyx Qwv it is")).toBe(`So ${label} it is`);
+      expect(c.uncover(`So ${label} it is`)).toBe("So Zyx Qwv it is");
+      // In pieces, as it comes in.
+      const s = c.stream();
+      expect([...`So ${label} it is`].map((x) => s.push(x)).join("") + s.end()).toBe("So Zyx Qwv it is");
+    }
+  });
+  it("finds a date and an amount in the other ways a spreadsheet shows them", () => {
+    expect(new Cover([w("14.05.2026", "date", 1)]).cover("due 2026-05-14")).toBe("due [Date 1.1]");
+    expect(new Cover([w("$5,200.00", "amount", 1)]).cover("costs 5200")).toBe("costs [Amount 1.1]");
+  });
+  it("notices a name that is hidden only in part", () => {
+    const c = new Cover([w("Mario", "person", 1), w("Ada van Dyke", "person", 2)]);
+    expect(["Mario Keller", "Tom Mario", "Mario", "Mario Jr.", "Tom Keller", "Ada van Dyke", "Ada Dyke", "Mario May"].filter((n) => c.halfHidden(n))).toEqual(["Mario Keller", "Tom Mario"]);
+  });
+  it("tells which words went as labels, once", () => {
+    const c = new Cover([w("Luigi", "person", 1), w("Peach", "person", 2)]);
+    c.cover("Luigi and Luigi");
+    expect(c.takeWent()).toEqual([{ text: "Luigi", kind: "person", n: 1 }]);
+    expect(c.takeWent()).toEqual([]);
+  });
+  it("belongs to a file when it stands in no other one", () => {
+    const words = [w("Luigi", "person", 1), w("Peach", "person", 2)];
+    const files = [{ id: "a", name: "A", words: words.map((x) => x.id) }, { id: "b", name: "B", words: [words[1]!.id] }];
+    expect(onlyIn("a", { words, files }).map((x) => x.text)).toEqual(["Luigi"]);
+    expect(onlyIn("b", { words, files })).toEqual([]);
   });
 });

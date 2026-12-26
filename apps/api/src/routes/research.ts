@@ -12,7 +12,7 @@ import { fetchImage } from "../webpage";
 import { signedMedia } from "../websearch";
 import { filesMayGo, isLocalEndpoint, resolveConfig } from "../aiConfig";
 import { Shield, withName } from "../shield";
-import { lookOf, looseWord, referenceTexts } from "./ai";
+import { labelledWord, lookOf, looseWord, referenceTexts } from "./ai";
 
 /** One saved question and answer; an answer is some pages long at most. */
 const TURN_CHARS = 400_000;
@@ -50,6 +50,7 @@ const savedTurn = z.object({
   back: z.array(z.string().max(64)).max(500).optional(),
   open: z.boolean().optional(),
   loose: z.array(looseWord).max(400).optional(),
+  hid: z.array(labelledWord).max(200).optional(),
 });
 
 /** Where someone was is never kept, nor a way that starts there: its line would show the place. */

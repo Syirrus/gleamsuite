@@ -1,5 +1,5 @@
 import type {
-  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -22,8 +22,12 @@ export interface AgentTools {
    * the scanned pages of files read and waits for it. May throw with a message for the model.
    */
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
-  /** For Drive: whether a call goes by numbers of the listing, which a model that has not seen it can only guess. */
-  usesNumbers?: (call: AIToolCall) => boolean;
+  /**
+   * For Drive: from here on the model hears of nothing but the items with these ids, what is in the folders among them,
+   * and the files it made itself in this conversation; null for all of them. Comes back with the lines of the list
+   * that are new since the last time.
+   */
+  only?: (ids: Iterable<string> | null, turns: readonly Pick<Turn, "proposed" | "outcome">[]) => string[];
   /**
    * For Drive: the files that a call would tell the model something of from inside, and the call without some of them,
    * or null when nothing is left of it.
@@ -194,6 +198,8 @@ export interface RunView {
   /** Messages waiting their turn, and those that went into the running work. */
   queue: QueuedMessage[];
   added: AddedMessage[];
+  /** What the anonymizer hid in this request: the AI service got labels for it, and the real words were put back in the answer. */
+  hid: LabelledWord[];
 }
 
 /** Changes one thing that is shown: to a value, or by a function of what is there now. */
@@ -270,6 +276,8 @@ export interface RunRecord {
   open?: boolean;
   /** Words that the anonymizer covered without asking, and that came back in what the model wrote. */
   loose?: LooseWord[];
+  /** The words that the AI service only got as labels. */
+  hid?: LabelledWord[];
 }
 
 /** What a task saves: before each step, where to pick up from; once ended, how it ended. */
@@ -312,9 +320,10 @@ export interface JobSnapshot {
   brought?: Brought[];
   open?: boolean;
   loose?: LooseWord[];
+  hid?: LabelledWord[];
   carried?: Carried;
-  /** The names in Drive did not go along with it, and the files that the person did not let it open. */
-  unlisted?: boolean;
+  /** Of Drive it was told only of what the person added, and the files that they did not let it open. */
+  onlyAdded?: boolean;
   closed?: string[];
 }
 
@@ -375,8 +384,7 @@ export interface AgentHost {
   brought: RunBrought;
   /** The person's own language, time zone and whether they think in miles. */
   person: { language: string; zone: string; miles: boolean };
-  /** `strict`: only when it is about the person's own files for sure. */
-  tellChanges: (o: { ask: string; contextTokens?: number; page?: boolean; strict?: boolean }) => Promise<Told | null>;
+  tellChanges: (o: { ask: string; contextTokens?: number; page?: boolean }) => Promise<Told | null>;
   /** A picture from Drive, made ready to send. */
   picture: (fileId: string, side: number, most: number) => Promise<string>;
   /** Asks before a search that would carry details out of an attached file. */
@@ -402,8 +410,8 @@ export interface StepBody {
   depth?: SearchDepth;
   saved?: boolean;
   earlier?: boolean;
-  /** The names in Drive are not in the context; there is a tool to ask for them. */
-  unlisted?: boolean;
+  /** Of Drive the context has only what the person added, as the model is outside their network. */
+  onlyAdded?: boolean;
   /** The model the request began with, null for everybody's. */
   model?: string | null;
   messages: AIAgentMessage[];

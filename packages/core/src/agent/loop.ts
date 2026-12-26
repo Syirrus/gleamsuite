@@ -3,7 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
-  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LIST_ITEMS_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, UNLISTED_CHAT_PAGE, UNLISTED_FOLDER, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, fitOutline, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
+  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   CREATE_FILE_TOOL, findPrivate, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
@@ -101,11 +101,13 @@ const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.broug
 const MAX_AGENT_ROUNDS = 8;
 
 /** Tools whose results hold nothing of the person's own files. What is found in saved sources is looked at by itself. */
-const OF_NO_FILE: ReadonlySet<string> = new Set([ASK_USER_TOOL, CANNOT_DO_TOOL, CREATE_FILE_TOOL, FIND_SAVED_TOOL, LIST_ITEMS_TOOL, LOOK_BACK_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL]);
-/** Names in Drive that a tool gives, in tokens: the server takes no longer result than 60,000 characters. */
-const MOST_LISTED = 14_000;
+const OF_NO_FILE: ReadonlySet<string> = new Set([ASK_USER_TOOL, CANNOT_DO_TOOL, CREATE_FILE_TOOL, FIND_SAVED_TOOL, LOOK_BACK_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL]);
+/** So many items of a folder that was added on the way are listed with the message that brought it. */
+const MOST_ADDED = 200;
 /** So many words that were covered without asking are remembered of one conversation. */
 const MAX_LOOSE = 300;
+/** How many of the words that went as labels are remembered with a request. */
+const MAX_HID = 500;
 
 /** Each message added on the way gives a request more steps, up to this many in all. */
 const MAX_ROUNDS_WITH_ADDED = 40;
@@ -191,11 +193,12 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   /** Choosing another model counts from the next request on. */
   const model = status?.chosen !== undefined ? { model: status.chosen } : {};
   /*
-   * An AI service outside the person's network gets the names in Drive only when it asks for them, which it is told to
-   * do when the request is about files, and nothing from inside a file they did not attach before they said yes.
+   * An AI service outside the person's network is told only of the files and folders they added to the conversation, by
+   * name as well: of the rest of their Drive it does not hear.
    */
   const outside = module === "drive" && !status?.local;
-  const unlisted = outside || !!from?.unlisted;
+  const onlyAdded = outside || !!from?.onlyAdded;
+  if (from && outside && !from.onlyAdded) throw new Error("The AI in use is outside your network, so it may only see files that you add. This request had seen more than that, so nothing further was sent. Ask again.");
   /*
    * What was written or read with the anonymizer off was never checked for private words. While it is on, answers like
    * that stay here, and the server refuses a step that has something of the kind in it.
@@ -219,6 +222,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   for (const t of all) cover(t.loose);
   cover(carried?.loose);
   cover(from?.loose, true);
+  record.hid = from?.hid;
+  show("hid", record.hid ?? []);
   const guard = () => {
     if (refs.length) ofFiles = true;
     // It may have been off only for the moment in which a tool read something.
@@ -231,6 +236,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       guard();
     }
     cover(g.loose, true);
+    const news = (g.hid ?? []).filter((w) => !record.hid?.some((h) => h.kind === w.kind && h.n === w.n));
+    if (news.length) show("hid", (record.hid = [...(record.hid ?? []), ...news].slice(0, MAX_HID)));
   };
   const stay = all.length - (guarded ? all.filter(again).length : all.length);
   if (stay && !from) show("activity", (a) => [...a, { kind: "note", text: stay === 1 ? "Held back an earlier answer" : `Held back ${stay} earlier answers`, detail: "Written while the anonymizer was off, so they may hold something private. Ask again to go on from one of them" }]);
@@ -269,24 +276,25 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   show("fromScan", refInfo.some((f) => (!!f.scan?.done || !!f.photo) && f.words > 0));
   show("answeredFrom", refs);
   if (page || ofFile || keeper?.id) keeper?.read(refs);
+  /** What of Drive the model may know: all of it, or what the person added to this conversation. Gives what is new in it. */
+  const limitItems = () => agent.only?.(onlyAdded ? [...refs, ...opens] : null, all) ?? [];
+  limitItems();
   // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
   let input = agent.getInput();
   host.madeFor.current = from?.basis || agent.basis?.() || "";
   if (from) input = from.input;
-  if (unlisted) input = { ...input, context: UNLISTED_FOLDER };
   // The model has no clock: each request says when it is, from this browser's clock and time zone.
   if (!from) input = { ...input, meta: { ...input.meta, Now: nowLine(host.person.zone) } };
   // Re:Search is a search page: questions about the world are looked up there, not answered from memory.
   if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE, ...(quick ? { Length: QUICK_ANSWER } : {}) } };
   else {
-    if (o.chat && !from) input = { ...input, meta: { ...input.meta, Page: unlisted ? UNLISTED_CHAT_PAGE : CHAT_PAGE } };
+    if (o.chat && !from) input = { ...input, meta: { ...input.meta, Page: onlyAdded ? ADDED_CHAT_PAGE : CHAT_PAGE } };
     // Asked to search with the web switched off: the way to switch it on is one click away.
     if (webChoice && !webOn && !from) input = { ...input, meta: { ...input.meta, "Web search": `switched off; the user can switch it on ${o.chat ? "with the + beside" : "with the Web button under"} the box` } };
   }
   // What was changed lately, as the app wrote it down: "what did I change on the previous slide?" is answered from it.
-  // They name files too, so in a chat they go out only when it is clear that those are meant.
-  const strict = outside && !!o.chat && !all.some((t) => t.proposed.length);
-  const told = from ? null : await host.tellChanges({ ask: splitRequest(instruction).request, contextTokens: status?.contextTokens ?? undefined, page, ...(strict ? { strict } : {}) });
+  // They name files too, so an AI outside the network is not told of them.
+  const told = from || onlyAdded ? null : await host.tellChanges({ ask: splitRequest(instruction).request, contextTokens: status?.contextTokens ?? undefined, page });
   if (told?.about && told.shown) show("activity", (a) => [...a, { kind: "step", text: "Looked at what was changed", detail: `${plural(told.shown, "change")} the app wrote down` }]);
   if (told?.shown) ofFiles = true;
   if (told?.own) {
@@ -369,7 +377,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       web,
       maps: !!status!.maps,
       saved: looksIn,
-      unlisted,
+      onlyAdded,
       outline: input.context ?? "",
       meta: input.meta,
       request: compose(),
@@ -537,8 +545,6 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   /** Files the assistant has read by itself, and the one it works in: searches are checked against those as well. */
   const opened = () => [...new Set([...(host.opened?.() ?? []), ...(agent.opened?.() ?? []), ...(module !== "drive" && fileId ? [fileId] : [])])].filter((f) => !refs.includes(f)).slice(-MAX_OPENED);
   let looks = 0;
-  /** Whether it has the numbers of the items in Drive from this request; before, it can only guess them. */
-  let numbered = !unlisted || messages.some((m) => m.role === "tool" && (m.name === LIST_ITEMS_TOOL || m.name === "find_items") && !m.content.startsWith("Error"));
   /** Files that the person did not let it open, or did not answer about; it is not asked again in this request. */
   const closed = new Set(from?.closed);
   /** Attached files, and those in an attached folder, were given by the person. */
@@ -687,10 +693,12 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     const fresh = host.attached().ids.filter((id) => !refs.includes(id));
     for (const f of host.attached().info) if (f.held) held.set(f.id, { id: f.id, name: f.name, state: f.held });
     const more = await takePhotos(host.attached().info.filter((r) => fresh.includes(r.id) || (r.folderId && fresh.includes(r.folderId))));
-    messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple), ...(more.length ? { images: more } : {}) });
+    refs = [...refs, ...fresh];
+    const items = limitItems();
+    const note = items.length ? `\n\n[A note from the app: the user added these items with it, which are now in your list:\n${items.slice(0, MOST_ADDED).join("\n")}${items.length > MOST_ADDED ? `\nand ${items.length - MOST_ADDED} more` : ""}]` : "";
+    messages.push({ role: "assistant", content: bridge }, { role: "user", content: addedMessage(item.text, !!status?.simple) + note, ...(more.length ? { images: more } : {}) });
     show("added", (a) => [...a, { id: item.id, text: item.text, when: null, reply: "" }]);
     if (fresh.length) {
-      refs = [...refs, ...fresh];
       const names = host.attached().info.filter((r) => fresh.includes(r.id) || (r.folderId && fresh.includes(r.folderId))).map((r) => r.name);
       show("activity", (a) => [...a, { kind: "note", text: `Sent as reference: ${names.join(", ") || plural(fresh.length, "file")}` }]);
     }
@@ -732,7 +740,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     await host.save({
       v: 1, phase: "running", instruction, answering, input, basis: host.madeFor.current, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
       proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: host.now("activity"), turns: all, handed, ...guard(), ...(carried ? { carried } : {}),
-      ...(unlisted ? { unlisted } : {}), ...(closed.size ? { closed: [...closed] } : {}),
+      ...(onlyAdded ? { onlyAdded } : {}), ...(closed.size ? { closed: [...closed] } : {}), ...(record.hid?.length ? { hid: record.hid } : {}),
       searched: !!record.searched, found: record.found ?? [], ...(record.kept ? { kept: record.kept } : {}), queue: host.now("queue"), added: host.now("added"),
     });
     show("liveUsed", startAt);
@@ -742,7 +750,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages },
+        { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages },
         {
           signal,
           onGuard,
@@ -792,7 +800,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     said = addStep(before, step.text);
     record.said = said;
     // The names of files went along, though nothing from inside them.
-    const names = unlisted ? (numbered ? agent.getInput().context : "") : input.context;
+    const names = module === "drive" ? agent.getInput().context : input.context;
     if (bare && !record.open && names) cover(findPrivate(said).filter((f) => names.includes(f.text)), true);
     show("output", said);
     if (step.looped) {
@@ -813,7 +821,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
         const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-        const body = { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages: thread };
+        const body = { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages: thread };
         record.askNext = async (s) => cleanSteps((await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
       }
       const open = gaps();
@@ -871,14 +879,12 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     messages.push({ role: "assistant", content: step.text, toolCalls: step.toolCalls, providerData: step.providerData });
     // The file may have been opened, or closed, since it was read: whoever holds it now has to count from the same state.
     if (host.madeFor.current && agent.basis?.() !== host.madeFor.current) agent.resume?.(host.madeFor.current);
-    const knows = numbered;
     let asked = false;
     for (const call of step.toolCalls) {
       let result = "";
       if (!OF_NO_FILE.has(call.name)) ofFiles = true;
       try {
         if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
-        if (!knows && agent.usesNumbers?.(call)) throw new Error(`Item numbers come from the list, which you have not seen in this request. Call ${LIST_ITEMS_TOOL} or find_items first and wait for its result, then use its numbers.`);
         // Where the person is, is for the map to ask: it has a button for it, and keeps the answer private. Turned back once at most.
         const toMap = call.name === ASK_USER_TOOL && web && !!status?.maps && !record.map && start === undefined && !turnedBack && asksWhere(String(call.arguments.question ?? ""));
         if (toMap) turnedBack = true;
@@ -1074,12 +1080,6 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           if (!agent.preview) throw new Error("A result preview is not available for this file.");
           result = proposed.length ? agent.preview(proposed.map((p) => p.call)).text : "Nothing is proposed yet, so the file is unchanged.";
           show("activity", (a) => [...a, { kind: "step", text: "Checked the result of its changes" }]);
-        } else if (call.name === LIST_ITEMS_TOOL && module === "drive") {
-          const room = status?.contextTokens ? Math.floor((status.contextTokens - stepReserve(status.contextTokens) - known) / (scale ?? 1)) : Infinity;
-          const list = fitOutline(agent.getInput().context ?? "", Math.max(400, Math.min(MOST_LISTED, room)), module);
-          numbered = true;
-          result = list.text;
-          show("activity", (a) => [...a, { kind: "step", text: "Looked at the names in your Drive", ...(list.cut ? { detail: "Only part of them, since the model's context is small" } : {}) }]);
         } else if (isReadTool(call.name)) {
           let looked: AIToolCall | null = call;
           // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
@@ -1095,7 +1095,6 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
             const may = withinLeave(call);
             looked = may.call;
             result = [may.call && (await agent.read(may.call, instruction, (files) => untilRead(files, signal))), may.note].filter(Boolean).join("\n\n");
-            if (call.name === "find_items") numbered = true;
           }
           if (!looked) {
             messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });

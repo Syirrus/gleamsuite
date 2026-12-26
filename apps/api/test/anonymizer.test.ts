@@ -3,7 +3,7 @@ import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOC_FRAGMENT, MAX_PDF_MB, type AnonymizerState, type FileLook } from "@gleamsuite/core";
 import { handoffText, type DrawingStore, type RunState } from "@gleamsuite/core/agent";
 import { DocCopy, docTools, readPageSetup } from "@gleamsuite/core/docs";
@@ -52,7 +52,7 @@ const looked = async (id: string, kept: string[] = []) => {
 };
 const hide = (...words: [string, string][]) => req("POST", "/anonymizer/words", { words: words.map(([text, kind]) => ({ text, kind })) });
 /** One step of the Drive assistant, as text of the stream it answers with. */
-const step = (body: object) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", open: false, messages: [{ role: "user", content: "Hello" }], ...body });
+const step = (body: object) => req("POST", "/ai/agent", { module: "drive", fileId: "drive", context: "", onlyAdded: true, open: false, messages: [{ role: "user", content: "Hello" }], ...body });
 const events = (body: string) => body.split("\n\n").flatMap((l) => (l.startsWith("data: {") ? [JSON.parse(l.slice(6)) as { type: string; text?: string; call?: { name: string; arguments: Record<string, unknown> } }] : []));
 const textOf = (body: string) => events(body).flatMap((e) => (e.type === "delta" ? [e.text] : [])).join("");
 const all = () => heard.join("\n");
@@ -153,12 +153,11 @@ describe("what reaches the AI service", () => {
   it("covers the conversation, tool calls, the system message and names of files it was not asked about", async () => {
     answers = [() => ({ calls: [["create_document", { name: "Letter to [Person 1]", content: "Dear [Person 1]" }]] })];
     const r = await step({
-      unlisted: true,
-      context: "Folder: Maria Keller",
+      context: "3 items that the user added.\n#1 folder: Maria Keller/",
       messages: [
         { role: "user", content: "What is there?" },
-        { role: "assistant", content: "", toolCalls: [{ id: "l", name: "list_items", arguments: {} }] },
-        { role: "tool", toolCallId: "l", name: "list_items", content: "#1 Lease Maria Keller.pdf\n#2 Divorce Peter Hoffmann.pdf\n#3 Budget" },
+        { role: "assistant", content: "", toolCalls: [{ id: "l", name: "find_items", arguments: { text: "pdf" } }] },
+        { role: "tool", toolCallId: "l", name: "find_items", content: "#1 Lease Maria Keller.pdf\n#2 Divorce Peter Hoffmann.pdf\n#3 Budget" },
         { role: "assistant", content: "Three files." },
         { role: "user", content: "Who is Maria Keller?" },
         { role: "assistant", content: "Maria Keller works at Acme Widgets.", toolCalls: [{ id: "a", name: "find_items", arguments: { text: "Maria Keller" } }] },
@@ -171,7 +170,7 @@ describe("what reaches the AI service", () => {
     expect(events(r.body).find((e) => e.type === "tool_call")!.call!.arguments).toEqual({ name: "Letter to Maria Keller", content: "Dear Maria Keller" });
   });
   it("covers names that are typed without their capital", async () => {
-    await step({ unlisted: true, context: "folder: keller", messages: [{ role: "user", content: "whats the rent of keller" }, { role: "assistant", content: "keller pays 900." }, { role: "user", content: "and maria?" }] });
+    await step({ context: "folder: keller", messages: [{ role: "user", content: "whats the rent of keller" }, { role: "assistant", content: "keller pays 900." }, { role: "user", content: "and maria?" }] });
     const sent = (JSON.parse(heard[0]!) as { messages: { role: string; content: string }[] }).messages.filter((m) => m.role !== "system").map((m) => m.content).join("\n");
     expect(sent).not.toMatch(/keller|maria/i);
     expect(sent).toMatch(/rent of \[Person \d+b\.\d+\]/);
@@ -297,18 +296,14 @@ describe("a request the server works on", () => {
 
   it("names what was left out, with the way to look through it", async () => {
     const id = await makeDoc("Offer", "Offer for Henrik Solberg, 12,000 euros.");
-    const listed = (await req("GET", "/drive/tree")).json.items as { id: string }[];
-    const n = listed.findIndex((i) => i.id === id);
-    expect(n).toBeGreaterThanOrEqual(0);
     answers = [
-      () => ({ calls: [["list_items", {}]] }),
       (m) => {
         const line = /#(\d+)[^\n]*Offer/.exec(m.map((x) => x.content).join("\n"));
-        return { calls: [["read_items", { items: [Number(line?.[1] ?? 1)] }]] };
+        return { calls: [["read_items", { items: [Number(line![1])] }]] };
       },
       () => ({ text: "The offer was left out." }),
     ];
-    const view = await run("What does the file Offer say?");
+    const view = await run("What does the file Offer say?", { refs: [id] });
     expect(all()).not.toMatch(/Solberg|12,000/);
     expect(view.notices).toMatchObject([{ kind: "warn", look: [{ id, name: "Offer", state: "new" }] }]);
     expect(view.notices[0]!.text).toBe("“Offer” was left out: you have not looked through it yet.");
@@ -326,6 +321,119 @@ describe("a request the server works on", () => {
     expect(await find()).not.toContain("77 volts");
     await looked(id);
     expect(await find()).toContain("77 volts");
+  });
+});
+
+describe("what is hidden, and where", () => {
+  let ann = "";
+  beforeAll(async () => {
+    ann = cookie;
+    cookie = await signIn("dora");
+  });
+  afterAll(() => {
+    cookie = ann;
+  });
+  const list = async () => (await req("GET", "/anonymizer")).json as { words: { id: string; text: string; kind: string }[]; files: { id: string; name: string; words: string[] }[] };
+  const textsIn = async (id: string) => {
+    const { words, files } = await list();
+    return (files.find((f) => f.id === id)?.words ?? []).map((w) => words.find((x) => x.id === w)?.text).sort();
+  };
+  const forget = (id: string, words: string[]) => req("POST", "/anonymizer/forget", { id, words });
+
+  let story = "";
+  let party = "";
+  it("tells which file a word belongs to", async () => {
+    await hide(["Rosalind Marsh", "person"], ["Harrow Mill", "place"], ["12,400 euros", "amount"]);
+    story = await makeDoc("Story", "Rosalind Marsh lives at Harrow Mill. Call 030 1234567.");
+    party = await makeDoc("Party", "Rosalind Marsh comes. It costs 12,400 euros.");
+    await looked(story);
+    await looked(party);
+    expect(await textsIn(story)).toEqual(["030 1234567", "Harrow Mill", "Rosalind Marsh"]);
+    expect(await textsIn(party)).toEqual(["12,400 euros", "Rosalind Marsh"]);
+  });
+  it("finds that out later for files that were looked through before it was kept", async () => {
+    await db.query("update file_checks set words = null where file_id = $1", [story]);
+    await list();
+    await vi.waitFor(async () => expect(await textsIn(story)).toEqual(["030 1234567", "Harrow Mill", "Rosalind Marsh"]));
+  });
+  it("tells nothing of a file that is no longer shared with the person", async () => {
+    const own = cookie;
+    cookie = ann;
+    const id = await makeDoc("Lent", "About Rosalind Marsh.");
+    await db.query("insert into permissions (file_id, user_id, role) values ($1, 'dora', 'viewer')", [id]);
+    cookie = own;
+    await looked(id);
+    expect(await textsIn(id)).toEqual(["Rosalind Marsh"]);
+    await db.query("delete from permissions where file_id = $1", [id]);
+    expect((await list()).files.map((f) => f.id)).not.toContain(id);
+  });
+  it("lets the AI know a word by the type the person chose", async () => {
+    answers = [() => ({ text: "At [Place 1] for [Amount 1]." })];
+    const r = await step({ messages: [{ role: "user", content: "Is Harrow Mill worth 12,400 euros?" }] });
+    expect(all()).toContain("Is [Place 1] worth [Amount 1]?");
+    expect(textOf(r.body)).toBe("At Harrow Mill for 12,400 euros.");
+    // And it says so, for the note above the answer.
+    expect((events(r.body) as { type: string; hid?: object[] }[]).flatMap((e) => e.hid ?? [])).toEqual([{ text: "Harrow Mill", kind: "place", n: 1 }, { text: "12,400 euros", kind: "amount", n: 1 }]);
+  });
+  it("keeps with an answer what the AI only got as labels", async () => {
+    answers = [() => ({ text: "[Person 1] lives at [Place 1]." })];
+    const view = await run("Who lives there?", { refs: [story] });
+    expect(view.hid.map((w) => w.text).sort()).toEqual(["030 1234567", "Harrow Mill", "Rosalind Marsh"]);
+    expect(view.turn!.said).toBe("Rosalind Marsh lives at Harrow Mill.");
+    expect(view.turn!.hid!.map((w) => w.text).sort()).toEqual(["Harrow Mill", "Rosalind Marsh"]);
+    // Nothing hidden in the answer: that there were labels is still told.
+    answers = [() => ({ text: "Yes." })];
+    expect((await run("Does somebody live there?", { refs: [story] })).turn!.hid).toHaveLength(1);
+    answers = [() => ({ text: "Four." })];
+    expect((await run("What is two and two?")).turn!.hid).toBeUndefined();
+  });
+
+  it("comes off a file, with the words that are only in it", async () => {
+    // A run before this may still be giving its conversation a name.
+    const always = (text: string) => (answers = Array.from({ length: 4 }, () => () => ({ text })));
+    always("[Person 1] lives at [Place 1].");
+    const before = await run("Who lives there?", { refs: [story] });
+    expect(before.turn!.said).toBe("Rosalind Marsh lives at Harrow Mill.");
+    const { words } = await list();
+    const of = (text: string) => words.find((w) => w.text === text)!.id;
+    expect((await forget(story, [of("Harrow Mill"), of("030 1234567")])).status).toBe(200);
+    expect((await list()).words.map((w) => w.text).sort()).toEqual(["12,400 euros", "Rosalind Marsh"]);
+    expect((await req("POST", "/anonymizer/files", { ids: [story, party] })).json.files).toEqual({ [party]: "ready" });
+
+    // The AI does not get to read it any more.
+    heard.length = 0;
+    answers = [() => ({ text: "It was left out." })];
+    const after = await run("Who lives there?", { refs: [story] });
+    expect(all()).not.toMatch(/Harrow|Marsh|1234567/);
+    expect(after.notices).toMatchObject([{ look: [{ id: story, state: "new" }] }]);
+
+    // What was said about it before keeps its labels, whatever is asked next.
+    heard.length = 0;
+    always("Yes, at [Place 1].");
+    const more = await run("And is it nice there?", { turns: [before.turn] });
+    expect(all()).toContain("[Person 1] lives at [Place 1].");
+    expect(all()).not.toContain("Harrow");
+    expect(more.turn!.said).toBe("Yes, at Harrow Mill.");
+    // Elsewhere it is a word like any other.
+    heard.length = 0;
+    await step({ messages: [{ role: "user", content: "Where is Harrow Mill?" }] });
+    expect(all()).toContain("Where is Harrow Mill?");
+  });
+  it("finds what is surely private again, as nobody took it off by itself", async () => {
+    heard.length = 0;
+    await step({ messages: [{ role: "user", content: "Call 030 1234567" }] });
+    expect(all()).toContain("Call [Phone 1]");
+    await looked(story);
+    expect(await textsIn(story)).toEqual(["030 1234567", "Rosalind Marsh"]);
+  });
+  it("leaves the anonymizers of others alone", async () => {
+    const { words } = await list();
+    const own = cookie;
+    cookie = ann;
+    expect((await forget(party, words.map((w) => w.id))).status).toBe(200);
+    cookie = own;
+    expect((await list()).words).toHaveLength(words.length);
+    expect((await req("POST", "/anonymizer/files", { ids: [party] })).json.files).toEqual({ [party]: "ready" });
   });
 });
 
@@ -534,9 +642,9 @@ describe("a name that was covered without asking", () => {
 
   it("is remembered with the answer, and in the next request", async () => {
     // The name stands in the name of a file that nobody was asked about.
-    await makeDoc("Letter to Mrs Birgit Halvorsen", "Hello.");
-    answers = [() => ({ calls: [["list_items", {}]] }), () => ({ text: "One, to Mrs [Person 100001]." })];
-    const one = await run("Which letters are there?", { page: false, title: "My Drive" });
+    const id = await makeDoc("Letter to Mrs Birgit Halvorsen", "Hello.");
+    answers = [() => ({ text: "One, to Mrs [Person 100001]." })];
+    const one = await run("Which letters are there?", { page: false, title: "My Drive", refs: [id] });
     without("Halvorsen");
     expect(one.turn).toMatchObject({ said: "One, to Mrs Birgit Halvorsen.", loose: [{ text: "Birgit Halvorsen", kind: "person" }], open: false });
     heard.length = 0;

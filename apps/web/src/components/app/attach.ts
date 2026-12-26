@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
-import { MAX_ATTACHED, type FileMeta } from "@gleamsuite/core";
+import { MAX_ATTACHED, type AIReferences, type FileMeta } from "@gleamsuite/core";
 import { uploadFile } from "@/components/drive/upload";
 import { readsHere } from "@/lib/anonymizer";
 import { api, errorMessage } from "@/lib/api";
 import { readScans } from "@/lib/scans";
+import type { ToLook } from "@/lib/review";
 import type { Attached, Chat } from "./chat";
 
 /** Where photos and files from the phone go in My Drive: in plain sight, to be moved or deleted like anything else. */
@@ -27,7 +28,7 @@ export const named = (file: File, i: number) => {
 };
 
 /** What goes along with the next message. It belongs to the chat, so it is still there after a look elsewhere. */
-export function useAttach(chat: Chat, onProblem: (text: string) => void) {
+export function useAttach(chat: Pick<Chat, "attached">, onProblem: (text: string) => void) {
   const [list, setList] = React.useState(chat.attached);
   const stops = React.useRef(new Map<string, AbortController>());
   const change = React.useCallback(
@@ -74,3 +75,25 @@ export function useAttach(chat: Chat, onProblem: (text: string) => void) {
   };
 }
 export type Attach = ReturnType<typeof useAttach>;
+
+/** A file to look through; `folder` is the one that was added, when it came with that. */
+export type Within = ToLook & { folder?: string };
+/** The files among what is attached, those right inside an added folder included. Null until that is known. `on`: somebody wants to know. */
+export function useWithin(list: Attached[], on: boolean): Within[] | null {
+  const [inside, setInside] = React.useState<Record<string, Within[]>>({});
+  const open = on ? list.filter((f) => f.kind === "folder" && !inside[f.id]).map((f) => f.id).join(" ") : "";
+  React.useEffect(() => {
+    if (!open) return;
+    let live = true;
+    const ids = open.split(" ");
+    api<AIReferences>("/ai/references", { body: { ids } }).then(
+      ({ files }) => live && setInside((now) => ({ ...now, ...Object.fromEntries(ids.map((id) => [id, files.filter((f) => f.folderId === id).map((f) => ({ id: f.id, name: f.name, folder: id }))])) })),
+      // The server holds back what nobody looked through, so nothing is lost by going on.
+      () => live && setInside((now) => ({ ...now, ...Object.fromEntries(ids.map((id) => [id, []])) })),
+    );
+    return () => {
+      live = false;
+    };
+  }, [open]);
+  return React.useMemo(() => (open ? null : list.flatMap((f): Within[] => (f.kind === "folder" ? (inside[f.id] ?? []) : [f]))), [open, list, inside]);
+}

@@ -1,10 +1,10 @@
 "use client";
 import * as React from "react";
-import { Check, ChevronLeft, ChevronRight, Cpu, Globe, Plus, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
-import { HIDDEN_KINDS, HIDDEN_LABEL, MAX_HIDDEN_CHARS, type AIPublicConfig, type HiddenKind } from "@gleamsuite/core";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Cpu, Globe, Plus, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Trash2, X } from "lucide-react";
+import { HIDDEN_KINDS, HIDDEN_LABEL, KIND_NAME, MAX_HIDDEN_CHARS, type AIPublicConfig, type HiddenKind, type HiddenWord } from "@gleamsuite/core";
 import { cn, useToast } from "@gleamsuite/ui";
 import { chooseModel } from "@/lib/aiStatus";
-import { hideWords, loadAnonymizer, setAnonymizer, showWord, useAnonymizer } from "@/lib/anonymizer";
+import { hideWords, loadAnonymizer, setAnonymizer, showWord, useAnonymizer, wordsHere } from "@/lib/anonymizer";
 import { errorMessage } from "@/lib/api";
 import "./options.css";
 
@@ -26,6 +26,8 @@ export interface OptionsProps {
   jobs?: { now: string; items: { label: string; checked?: boolean; onSelect?: () => void }[] };
   /** More that this box can do, under the rest. */
   more?: React.ReactNode;
+  /** The conversation it is about. */
+  here?: Here;
   /** In a sheet of the app, which has its own way to close. */
   sheet?: boolean;
   onDone?: () => void;
@@ -75,13 +77,72 @@ function Models({ status, attempt, isAdmin }: { status: AIPublicConfig; attempt:
   );
 }
 
+/** One hidden word: what the AI gets for it, which can be changed, and the way off the list. */
+function Word({ word, from, attempt }: { word: HiddenWord; from?: string; attempt: (what: Promise<void>) => void }) {
+  return (
+    <li>
+      <span>
+        {word.text}
+        {from && <small>{from}</small>}
+      </span>
+      <label className="gs-label gs-opt-kind">
+        {HIDDEN_LABEL[word.kind]} {word.n}
+        <ChevronDown size={13} strokeWidth={2.4} />
+        <KindPick value={word.kind} label={`What “${word.text}” is`} onPick={(kind) => attempt(hideWords([{ text: word.text, kind }]))} />
+      </label>
+      <button type="button" aria-label={`Stop hiding ${word.text}`} onClick={() => attempt(showWord(word.id))}>
+        <Trash2 size={18} strokeWidth={1.75} />
+      </button>
+    </li>
+  );
+}
+const KindPick = ({ value, label, onPick }: { value: HiddenKind; label: string; onPick: (kind: HiddenKind) => void }) => (
+  <select value={value} aria-label={label} onChange={(e) => onPick(e.target.value as HiddenKind)}>
+    {HIDDEN_KINDS.map((k) => (
+      <option key={k} value={k}>
+        {KIND_NAME[k]}
+      </option>
+    ))}
+  </select>
+);
+
+/** What this conversation has to do with, to tell its own hidden words from those of other files and chats. */
+export interface Here {
+  /** What was said and typed in it. */
+  texts: () => (string | undefined)[];
+  /** The files that go along. */
+  files: readonly string[];
+  /** Words that were put on the list here. */
+  added: Set<string>;
+}
+const NOWHERE: Here = { texts: () => [], files: [], added: new Set() };
+const useWords = (here: Here | undefined) => {
+  const words = useAnonymizer()?.words;
+  const { texts, files, added } = here ?? NOWHERE;
+  const key = files.join(" ");
+  return React.useMemo(() => {
+    const ids = wordsHere(texts(), key ? key.split(" ") : []);
+    const all = [...(words ?? [])].reverse();
+    return { mine: all.filter((w) => ids.has(w.id) || added.has(w.id)), others: all.filter((w) => !ids.has(w.id) && !added.has(w.id)) };
+    // The texts are read when the list changes or is opened.
+  }, [words, key, added]);
+};
+
 /** The list of what is hidden. Something can be added by hand too, before any file is looked at. */
-function Hidden({ attempt }: { attempt: (what: Promise<void>) => void }) {
-  const words = useAnonymizer()?.words ?? [];
+function Hidden({ here, attempt }: { here?: Here; attempt: (what: Promise<void>) => void }) {
+  const { mine, others } = useWords(here);
+  const files = useAnonymizer()?.files;
   const [text, setText] = React.useState("");
   const [kind, setKind] = React.useState<HiddenKind>("person");
   const add = () => {
-    if (text.trim()) attempt(hideWords([{ text, kind }]).then(() => setText("")));
+    if (!text.trim()) return;
+    attempt(
+      hideWords([{ text, kind }], (id) => here?.added.add(id)).then(() => setText("")),
+    );
+  };
+  const from = (w: HiddenWord) => {
+    const names = (files ?? []).filter((f) => f.words.includes(w.id)).map((f) => f.name);
+    return names.length ? `From ${names[0]}${names.length > 1 ? ` and ${names.length - 1} more` : ""}` : "Added in a chat or by hand";
   };
   return (
     <>
@@ -95,42 +156,44 @@ function Hidden({ attempt }: { attempt: (what: Promise<void>) => void }) {
             add();
           }}
         />
-        <select value={kind} aria-label="What it is" onChange={(e) => setKind(e.target.value as HiddenKind)}>
-          {HIDDEN_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {HIDDEN_LABEL[k]}
-            </option>
-          ))}
-        </select>
+        <KindPick value={kind} label="What it is" onPick={setKind} />
         <button type="button" aria-label="Hide it" disabled={!text.trim()} onClick={add}>
           <Plus size={20} />
         </button>
       </div>
-      {words.length > 0 && (
-        <ul className="gs-opt-words gs-opts-group">
-          {[...words].reverse().map((w) => (
-            <li key={w.id}>
-              <span>{w.text}</span>
-              <em className="gs-label">
-                {HIDDEN_LABEL[w.kind]} {w.n}
-              </em>
-              <button type="button" aria-label={`Stop hiding ${w.text}`} onClick={() => attempt(showWord(w.id))}>
-                <Trash2 size={18} strokeWidth={1.75} />
-              </button>
-            </li>
-          ))}
-        </ul>
+      <section aria-label="In this chat">
+        {others.length > 0 && <h3>In this chat</h3>}
+        {mine.length > 0 ? (
+          <ul className="gs-opt-words gs-opts-group">
+            {mine.map((w) => (
+              <Word key={w.id} word={w} attempt={attempt} />
+            ))}
+          </ul>
+        ) : (
+          <p className="gs-opt-note">Nothing yet. What you highlight in a file, or add here, is listed here.</p>
+        )}
+      </section>
+      {others.length > 0 && (
+        <section aria-label="From other files and chats">
+          <h3>From other files and chats</h3>
+          <p className="gs-opt-note">Not part of this chat. They stay hidden if they ever come up in it.</p>
+          <ul className="gs-opt-words gs-opts-group">
+            {others.map((w) => (
+              <Word key={w.id} word={w} from={from(w)} attempt={attempt} />
+            ))}
+          </ul>
+        </section>
       )}
-      {!words.length && <p className="gs-opt-note">Nothing yet. What you highlight in a file is listed here and stays hidden in every file and message.</p>}
     </>
   );
 }
 
 const TITLES = { models: "Model", words: "Hidden", jobs: "What it does" };
 
-export function Options({ status, web, jobs, more, sheet, onDone }: OptionsProps) {
+export function Options({ status, web, jobs, more, here, sheet, onDone }: OptionsProps) {
   const toast = useToast();
   const state = useAnonymizer();
+  const { mine: hidden } = useWords(here);
   const [sub, setSub] = React.useState<keyof typeof TITLES | null>(null);
   const [shown, setShown] = React.useState<keyof typeof TITLES>("models");
   const go = (to: keyof typeof TITLES | null) => {
@@ -180,7 +243,7 @@ export function Options({ status, web, jobs, more, sheet, onDone }: OptionsProps
               icon={on ? <ShieldCheck size={22} strokeWidth={1.9} className="gs-opt-ok" /> : <ShieldOff size={22} strokeWidth={1.75} />}
               about={on ? (status?.voice && !status.voiceLive ? "Covers text, not your voice" : "The AI gets labels instead") : outside ? "Off: the AI sees everything" : "Not needed on your network"}
             />
-            {on && <Row className="gs-opt-under" label="Hidden so far" onClick={() => go("words")} end={<><small>{state?.words.length ?? 0}</small> <ChevronRight size={18} className="gs-opt-more" /></>} />}
+            {on && <Row className="gs-opt-under" label="Hidden in this chat" onClick={() => go("words")} end={<><small>{hidden.length}</small> <ChevronRight size={18} className="gs-opt-more" /></>} />}
           </div>
           {(web || more || jobs) && (
             <div className="gs-opts-group">
@@ -195,7 +258,7 @@ export function Options({ status, web, jobs, more, sheet, onDone }: OptionsProps
         {head(TITLES[shown], true)}
         <div className="gs-opts-list">
           {shown === "models" && status && <Models status={status} attempt={attempt} isAdmin={isAdmin} />}
-          {shown === "words" && <Hidden attempt={attempt} />}
+          {shown === "words" && <Hidden here={here} attempt={attempt} />}
           {shown === "jobs" && jobs?.items.map((j) => <Row key={j.label} aria-pressed={!!j.checked} label={j.label} onClick={() => (j.onSelect?.(), onDone?.())} end={j.checked && <Check size={20} className="gs-opt-ok" />} />)}
         </div>
       </div>

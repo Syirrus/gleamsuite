@@ -3,6 +3,7 @@ import * as React from "react";
 import { ChevronRight, FileText, Presentation, Table2 } from "lucide-react";
 import type { FileRun, RunEffect, RunState, RunWord } from "@gleamsuite/core/agent";
 import { useToast } from "@gleamsuite/ui";
+import { ShieldNote, useCovered } from "@/components/editor/Shielded";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { useJobs } from "@/components/jobs/JobsHost";
 import { UndoTask } from "@/components/jobs/UndoTask";
@@ -98,12 +99,16 @@ export function FileRunBody({ id, run, name, here }: { id: string; run: RunState
   };
   const tell = (word: RunWord) => void attempt(tellRun(id, word));
   const said = busy ? "" : run.output || run.turn?.said || "";
+  const hid = run.turn?.hid ?? run.hid;
+  const covered = useCovered([said], hid);
+  const [peeks, setPeeks] = React.useState(false);
 
   return (
     <>
       {said.trim() && (
         <div className="app-card-body">
-          <StreamedMarkdown text={said} streaming={false} className="app-said text-text" />
+          <ShieldNote hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />
+          <StreamedMarkdown text={said} instead={peeks ? covered?.[0] : null} streaming={false} className="app-said text-text" />
         </div>
       )}
       {!!run.staged.length && (!busy || run.ended) && (

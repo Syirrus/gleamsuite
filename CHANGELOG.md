@@ -2,6 +2,19 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## 0.9.12
+
+- **An AI service outside your network knows only the files you add.** It gets neither the text nor the names of anything else in your Drive, and it cannot look for them. Type @ and the name of a file or a folder to let it see that one.
+  - @ works in the phone app now, in chats and in Drive, and finds folders as well as files.
+  - With a folder go the names of what is in it and the files directly in it. For a file deeper inside, it asks first.
+  - With a model on your own network, everything stays as it was.
+- **You say what it is that you hide.** Highlight something and choose: person, company, place, address, phone, email, date, amount, account, code, project or something else. GleamSuite makes a guess, and the AI gets the label that fits, such as [Amount 1]. The type can be changed later in the list.
+- **Answers say clearly that the AI only saw labels.** A line above the answer tells you that the real names were put back on your side, and "Show labels" shows what the AI wrote. Names that were put back have a dotted line under them.
+- **The list of hidden words shows what is in this chat.** A new chat starts at 0. Words from other files and chats are listed below, with the name of the file they come from. They stay hidden everywhere, as before.
+- **Add and remove the anonymizer in Drive.** Use the shield beside a file, or the file's menu. Removing it takes the words that are only in that file off your list, if you like, and the AI cannot read the file until you look through it again. Earlier chats keep the words hidden.
+- **When only part of a name is hidden, you are asked about the rest.** With "Mario" on your list, the surname in "Mario Keller" went to the AI without a question.
+- In the phone app, "Switch off" and other small buttons beside the message box did nothing while the keyboard was open.
+
 ## 0.9.11
 
 - **Scans and photos work with the anonymizer on.** An AI model on your own network reads them and writes out what is in them. You look through that text, hide what is private and tap Done. The AI service on the internet gets the text with labels, never the picture.

@@ -9,8 +9,8 @@ import { db } from "../src/db";
 import { docStateFromMarkdown } from "../src/docState";
 
 /*
- * An AI service outside the network, with the anonymizer off: it gets the names in Drive only when it asks for them,
- * and nothing from inside a file that was not attached before the person said yes. The stand-in for that service
+ * An AI service outside the network, with the anonymizer off: of Drive it gets only what the person added, names
+ * included, and nothing from inside a file deeper in an added folder before the person said yes. The stand-in for that service
  * writes down every byte it gets.
  */
 
@@ -24,6 +24,8 @@ let app: FastifyInstance;
 let cookie = "";
 let port = 0;
 let letter = "";
+/** The folder that the letter lies in, two levels down. */
+let health = "";
 
 const send = (res: ServerResponse, delta: object, more: object = {}) => res.write(`data: ${JSON.stringify({ choices: [{ delta, ...more }] })}\n\n`);
 const req = async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object, as = cookie) => {
@@ -52,7 +54,6 @@ const ended = (id: string) => when(id, (s) => s.ended && s.turn);
 const opening = async (id: string) => (await when(id, (s) => s.opening)).opening!;
 const say = (id: string, files: string[], yes: boolean, as = cookie) => req("POST", `/ai/runs/${id}/say`, { say: "open", files, yes }, as);
 
-const list = (): Answer => ({ calls: [["list_items", {}]] });
 /** Reads the letter, by the number it has in the list. */
 const read = (m: Message[]): Answer => ({ calls: [["read_items", { items: [Number(/#(\d+)[^\n]*Letter from the clinic/.exec(m.map((x) => x.content).join("\n"))![1])] }]] });
 const done = (): Answer => ({ text: "That is what I found." });
@@ -87,7 +88,9 @@ beforeAll(async () => {
 /** Two files, and no anonymizer. */
 async function furnish(): Promise<void> {
   expect((await req("PUT", "/anonymizer", { set: "off" })).json).toMatchObject({ on: false, outside: true });
-  letter = (await req("POST", "/files", { kind: "doc", name: "Letter from the clinic", state: await docStateFromMarkdown("Your appointment is on 14 May.") })).json.file.id;
+  health = (await req("POST", "/files", { kind: "folder", name: "Health" })).json.file.id;
+  const post = (await req("POST", "/files", { kind: "folder", name: "Post", parentId: health })).json.file.id;
+  letter = (await req("POST", "/files", { kind: "doc", name: "Letter from the clinic", parentId: post, state: await docStateFromMarkdown("Your appointment is on 14 May.") })).json.file.id;
   await req("POST", "/files", { kind: "doc", name: "Shopping", state: await docStateFromMarkdown("Bread.") });
 }
 /** Someone else: a person may ask only so much a minute. */
@@ -106,39 +109,45 @@ afterAll(async () => {
 });
 
 describe("the names in Drive", () => {
-  it("stay here with a general question, in every place where one can be asked", async () => {
-    for (const more of [{}, { chat: undefined }, { page: true }]) await ended(await ask("What time is it in Lima?", more));
+  it("stay here, in every place where something can be asked", async () => {
+    for (const more of [{}, { chat: undefined }, { page: true }]) await ended(await ask("What time is it in Lima, and which files do I have?", more));
     await req("POST", "/ai/complete", { task: "chat", input: { instruction: "What time is it in Lima?", context: "#1 document: Letter from the clinic" } });
     expect(heard.length).toBeGreaterThanOrEqual(4);
     expect(heard.join()).toContain("Lima");
-    expect([...heard, ...notes].join()).not.toMatch(/clinic|Shopping/);
+    expect([...heard, ...notes].join()).not.toMatch(/clinic|Shopping|Health|Post\//);
   });
-  it("go once they are asked for, and nothing from inside the files", async () => {
-    answers = [list, done];
-    const s = await ended(await ask("Which files do I have?"));
-    expect(heard[0]).not.toContain("clinic");
-    expect(heard[1]).toContain("Letter from the clinic");
-    expect(heard.join()).not.toContain("14 May");
-    expect(s.activity.map((a) => a.text)).toContain("Looked at the names in your Drive");
+  it("stay here also when the model looks for them", async () => {
+    answers = [() => ({ calls: [["find_items", { text: "appointment" }], ["read_items", { items: [1, 2, 3, 4] }], ["open_item", { item: 3 }], ["trash_items", { items: [4] }]] }), done];
+    const s = await ended(await ask("When is my appointment?"));
+    expect([...heard, ...notes].join()).not.toMatch(/clinic|Shopping|Health|Post\/|14 May/);
+    expect(s).toMatchObject({ opening: null, staged: [], ended: "done" });
+  });
+  it("go along with a folder that the person added, and with nothing beside it or from inside the files", async () => {
+    answers = [done];
+    await ended(await ask("What is in here?", { refs: [health] }));
+    expect(heard[0]).toContain("Health/Post/Letter from the clinic");
+    expect(heard[0]).not.toMatch(/14 May|Shopping/);
   });
   it("are refused when a page from before sends them along", async () => {
     const body = { module: "drive", fileId: "drive", open: false, messages: [{ role: "user", content: "Hello" }] };
-    const r = await req("POST", "/ai/agent", { ...body, context: "#1 document: Letter from the clinic" });
-    expect([r.status, r.json.error]).toEqual([409, expect.stringContaining("names of your files")]);
+    for (const old of [{ context: "#1 document: Letter from the clinic" }, { context: "Not listed.", unlisted: true }, {}]) {
+      const r = await req("POST", "/ai/agent", { ...body, ...old });
+      expect([r.status, r.json.error]).toEqual([409, expect.stringContaining("names of your files")]);
+    }
     expect(heard).toEqual([]);
-    expect((await req("POST", "/ai/agent", { ...body, context: "Not listed.", unlisted: true })).status).toBe(200);
+    expect((await req("POST", "/ai/agent", { ...body, context: "No items", onlyAdded: true })).status).toBe(200);
   });
 });
 
-describe("a file that was not attached", () => {
+describe("a file deeper in a folder that was added", () => {
   beforeAll(async () => {
     cookie = await person("bob");
     await furnish();
   });
   it("is read after a yes, and not asked about again in the conversation", async () => {
-    answers = [list, read, done];
-    const id = await ask("When is my appointment?");
-    expect(await opening(id)).toEqual([{ id: letter, name: "Letter from the clinic", kind: "doc" }]);
+    answers = [read, done];
+    const id = await ask("When is my appointment?", { refs: [health] });
+    expect(await opening(id)).toEqual([{ id: letter, name: "Letter from the clinic", kind: "doc", where: "Health/Post" }]);
     // Only an answer to this very question counts.
     await say(id, ["another"], true);
     await say(id, [letter, "another"], true);
@@ -150,24 +159,24 @@ describe("a file that was not attached", () => {
     expect(s).toMatchObject({ opening: null, opens: [letter] });
 
     heard.length = 0;
-    answers = [list, read, done];
+    answers = [read, done];
     await ended(await ask("And at what time?", { turns: [s.turn], opens: s.opens }));
     expect(heard.at(-1)).toContain("14 May");
   });
   it("stays closed after a no", async () => {
-    answers = [list, read, done];
-    const id = await ask("When is my appointment?");
+    answers = [read, done];
+    const id = await ask("When is my appointment?", { refs: [health] });
     await say(id, (await opening(id)).map((f) => f.id), false);
     const s = await ended(id);
-    expect(heard).toHaveLength(3);
+    expect(heard).toHaveLength(2);
     expect(heard.join()).not.toContain("14 May");
     expect(s).toMatchObject({ opening: null, opens: [], ended: "done" });
     expect(s.activity.at(-1)).toMatchObject({ text: "Did not open Letter from the clinic" });
   });
   it("is not opened by somebody else's yes", async () => {
     const eve = await person("eve");
-    answers = [list, read, done];
-    const id = await ask("When is my appointment?");
+    answers = [read, done];
+    const id = await ask("When is my appointment?", { refs: [health] });
     await opening(id);
     expect((await say(id, [letter], true, eve)).status).toBe(404);
     await say(id, [letter], false);
@@ -175,8 +184,8 @@ describe("a file that was not attached", () => {
     expect(heard.join()).not.toContain("14 May");
   });
   it("is asked about again after the server stopped in the middle, and stays closed when nobody answers", async () => {
-    answers = [list, read, read, done];
-    const id = await ask("When is my appointment?");
+    answers = [read, read, done];
+    const id = await ask("When is my appointment?", { refs: [health] });
     await opening(id);
     await app.runner.close();
     const { Runner } = await import("../src/runner");
@@ -186,7 +195,7 @@ describe("a file that was not attached", () => {
     expect(await opening(id)).toHaveLength(1);
     const s = await ended(id);
     expect(s.activity.at(-1)).toMatchObject({ text: "Did not open Letter from the clinic", detail: expect.stringContaining("You did not answer") });
-    expect(heard).toHaveLength(4);
+    expect(heard).toHaveLength(3);
     expect(heard.join()).not.toContain("14 May");
   });
   it("goes along with follow-ups only where the person gave it, also after a change of model", async () => {
@@ -213,14 +222,14 @@ describe("a file that was not attached", () => {
     expect(heard[0]).not.toContain("14 May");
     expect(two.opens).toEqual([]);
     // Given once, it stays given, also for someone who opened the conversation again and knows nothing of that.
-    answers = [list, read, done];
-    const id = await ask("So when is the appointment?", { research, turns: [one.turn, two.turn] });
+    answers = [read, done];
+    const id = await ask("So when is the appointment?", { refs: [health], research, turns: [one.turn, two.turn] });
     await opening(id);
     await say(id, [letter], true);
     const three = await ended(id);
     expect(await passages()).toContain("14 May");
     heard.length = 0;
-    answers = [list, read, done];
+    answers = [read, done];
     expect(await ended(await ask("When was the appointment again?", { research, turns: [one.turn, two.turn, three.turn] }))).toMatchObject({ opens: [letter] });
     expect(heard.at(-1)).toContain("14 May");
     // A conversation of its own begins with nothing.

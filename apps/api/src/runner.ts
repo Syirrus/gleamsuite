@@ -589,7 +589,7 @@ class Run {
         // Its last step is done again from the start, so what was half written goes. Messages that came in since stay.
         const read = new Set((from.added ?? []).map((a) => a.id));
         const lost = this.state.added.filter((a) => !read.has(a.id));
-        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose };
+        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose, hid: from.hid };
         this.set({
           output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, waiting: false, held: null, opening: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),

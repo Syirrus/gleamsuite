@@ -1,4 +1,4 @@
-import { checkFacts, mapToKeep, type AIHeldReason, type WebResult } from "../index";
+import { Cover, checkFacts, mapToKeep, type LabelledWord, type AIHeldReason, type WebResult } from "../index";
 import type { AgentTools, RunRecord } from "./host";
 import type { Turn } from "./turns";
 
@@ -12,6 +12,12 @@ function sourcesOf(said: string, found: WebResult[]): { title: string; url: stri
   const unique = found.filter((r, i) => found.findIndex((o) => o.url === r.url) === i);
   const cited = unique.filter((r) => said.includes(r.url));
   return (cited.length ? cited : unique.filter((r) => r.text)).slice(0, 8).map((r) => ({ title: r.title, url: r.url, ...(r.discovered ? { discovered: true } : {}) }));
+}
+/** Of the words that only went as labels, those that stand in an exchange. With none of them, one still tells that there were some. */
+function hidIn(text: string, hid: LabelledWord[]): LabelledWord[] {
+  const there = new Set(new Cover(hid.map((w) => ({ ...w, id: `${w.kind} ${w.n}` }))).hits(text, true).map((h) => h.word.id));
+  const own = hid.filter((w) => there.has(`${w.kind} ${w.n}`));
+  return own.length ? own.slice(0, 200) : hid.slice(0, 1);
 }
 /** Words of a sentence about the conversation itself, such as "Your second question was…". */
 const OF_THE_TALK = /\b(?:you asked|your (?:\w+ )?(?:question|request)s?|i (?:said|answered|told)|(?:my|no) (?:\w+ )?answers?|(?:this|our) conversation|if you'?d like|(?:deine|ihre) (?:\w+ )?frage|(?:meine|unser(?:em)?) (?:\w+ )?(?:antwort|gespräch)|ta question|votre question|ma réponse|tu pregunta|mi respuesta)\b/i;
@@ -96,5 +102,6 @@ export function turnOf(record: RunRecord, o: {
     ...(record.map ? { map: mapToKeep(record.map) } : {}),
     open: !!record.open,
     ...(record.loose?.length ? { loose: record.loose } : {}),
+    ...(record.hid?.length ? { hid: hidIn(`${o.asked}\n\n${record.said}`, record.hid) } : {}),
   };
 }

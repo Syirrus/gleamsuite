@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { doorKey, openDoor } from "../src/door.ts";
 import { placeOf, Servers } from "../src/servers.ts";
-import { makeKey } from "../src/ssh.ts";
+import { makeKey, readKey } from "../src/ssh.ts";
 import { Vault } from "../src/vault.ts";
 import { type FakeServer, fakeServer } from "./fake-server.ts";
 
@@ -69,6 +69,14 @@ describe("the door", () => {
 });
 
 describe("adding a server", () => {
+  it("never makes a key that does not open", () => {
+    // Without the look at it, about one in 200 did not.
+    for (let i = 0; i < 1_500; i++) {
+      const pair = makeKey();
+      expect(readKey(pair.key)).toBe(pair.publicKey);
+    }
+  }, 30_000);
+
   it("shows its fingerprint before anything is sent, puts the key there with the password, and forgets the password", async () => {
     const { server } = (await ask("POST", "/servers", { name: "web-01" })).body;
     expect(server).toMatchObject({ name: "web-01", way: "made", ready: false, about: null });

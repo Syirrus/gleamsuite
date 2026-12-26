@@ -212,8 +212,17 @@ export function run(client: SshClient, script: string, o: { seconds: number; byt
 export const quote = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
 
 export function makeKey(): { key: string; publicKey: string } {
-  const pair = utils.generateKeyPairSync("ed25519", { comment: "sys-admin" });
-  return { key: pair.private, publicKey: pair.public.trim() };
+  // About one in 200 comes out broken: ssh2 leaves out a zero that the key begins with. So each is read back first.
+  for (let tries = 0; tries < 20; tries++) {
+    const pair = utils.generateKeyPairSync("ed25519", { comment: "sys-admin" });
+    const parsed = utils.parseKey(pair.private);
+    const key = Array.isArray(parsed) ? parsed[0] : parsed;
+    const shown = utils.parseKey(pair.public);
+    const half = Array.isArray(shown) ? shown[0] : shown;
+    if (!key || key instanceof Error || !half || half instanceof Error || !key.getPublicSSH().equals(half.getPublicSSH())) continue;
+    return { key: pair.private, publicKey: pair.public.trim() };
+  }
+  throw new Trouble("No key could be made for this server. Try again.");
 }
 
 /** Checks a key that a person brought, and gives its public half. */

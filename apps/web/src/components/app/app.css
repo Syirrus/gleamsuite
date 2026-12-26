@@ -125,6 +125,9 @@
 }
 @keyframes app-mark-glow { 0% { opacity: 0; transform: scale(0.5); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
 .app-empty h2 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.18; text-wrap: balance; }
+/* The options come up as high as the greeting: it makes room instead of being cut in half. */
+.app-empty > :is(h2, p) { transition: opacity 0.24s; }
+body:has(.gs-place[data-pane]) .app-empty > :is(h2, p) { opacity: 0; transition-duration: 0.12s; }
 .app-ghost { border-radius: 10px; background: var(--surface-2); animation: app-ghost 1.6s ease-in-out infinite; }
 @keyframes app-ghost { 50% { opacity: 0.45; } }
 

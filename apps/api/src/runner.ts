@@ -414,7 +414,7 @@ class Run {
         for (const one of ids) this.reading.add(one);
         const read = async () => (await api<{ files: FileRead[] }>("/ai/read", { body: { ids, ...(about ? { about } : {}) } })).files;
         const files = await read();
-        const scans = files.filter((f) => f.scan?.whole && scanUnfinished(f)).map((f) => f.id);
+        const scans = files.filter((f) => !f.held && f.scan?.whole && scanUnfinished(f)).map((f) => f.id);
         if (!scans.length || !untilRead) return files;
         await untilRead(scans);
         return read();

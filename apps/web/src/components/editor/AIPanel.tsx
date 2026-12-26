@@ -10,7 +10,7 @@ import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, u
 import { glideToEnd } from "@/lib/glide";
 import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
 import { hideWords, useTyped } from "@/lib/anonymizer";
-import { mayGo, useLookAtNew } from "@/lib/review";
+import { lookThrough, mayGo, useLookAtNew } from "@/lib/review";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { askServer, decideRun, fileOfRun, followRun, stopRun, takeHandoffs, tellRun } from "@/lib/serverRun";
 import { copyText } from "@/lib/clipboard";
@@ -1202,7 +1202,7 @@ export function AIPanel({
   /** Scans of files that were taken off are not read any further. */
   const dropScans = (files: AIReferenceInfo[]) => {
     const ids = files.filter(unfinished).map((f) => f.id);
-    if (ids.length) readScans(ids, true).catch(() => {});
+    if (ids.length) readScans(ids, { stop: true }).catch(() => {});
     setAlsoScans((now) => now.filter((id) => !files.some((f) => f.id === id)));
   };
   /** Puts the file's name where "@…" was typed, as plain words, and attaches the file. */
@@ -1239,15 +1239,23 @@ export function AIPanel({
       live = false;
     };
   }, [refIds, refRound, toast]);
+  // Once a file was looked through, its label says what goes of it.
+  React.useEffect(() => {
+    const again = () => setRefRound((n) => n + 1);
+    window.addEventListener("gs:looked", again);
+    return () => window.removeEventListener("gs:looked", again);
+  }, []);
   /** Has the scans among the attached files read as soon as they are attached, and shows how far it is on their labels. */
-  const scans = refInfo.filter((f) => unfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id).join(" ");
+  const scans = refInfo.filter((f) => !f.held && unfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id).join(" ");
   React.useEffect(() => {
     if (!scans) return;
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let first = true;
     const look = async () => {
       try {
-        const files = await readScans(scans.split(" "));
+        const files = await readScans(scans.split(" "), { again: first });
+        first = false;
         if (!live) return;
         const now = new Map(files.map((f) => [f.id, f.scan]));
         setRefInfos((r) => ({ ...r, files: r.files.map((f) => (now.get(f.id) ? { ...f, scan: now.get(f.id)! } : f)) }));
@@ -1265,6 +1273,8 @@ export function AIPanel({
   }, [scans]);
   /** Reads what is left of a file's scanned pages: those between its text, or the rest after something went wrong. */
   const readRest = (f: AIReferenceInfo) => {
+    // With the anonymizer on they are looked through before they go.
+    if (status?.anonymizer?.on) return void lookThrough([{ id: f.id, name: f.name, rest: true }]);
     setAlsoScans((now) => [...new Set([...now, f.id])]);
     setRefInfos((r) => ({ ...r, files: r.files.map((o) => (o.id === f.id && o.scan ? { ...o, scan: { ...o.scan, problem: undefined, state: "waiting" } } : o)) }));
   };
@@ -2782,7 +2792,7 @@ export function AIPanel({
               {/* The app says this itself: a model does not always. */}
               {!running && output && !reopened && fromScan && (
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-muted">
-                  <ScanText size={13} className="shrink-0" /> This answer uses text read from a scan. Check important names and numbers against the page.
+                  <ScanText size={13} className="shrink-0" /> This answer uses text read from a scan or photo. Check important names and numbers against it.
                 </p>
               )}
               {!page && !staged.length && !settled && checkButton}

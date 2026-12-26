@@ -15,6 +15,7 @@
 
 .gs-look-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 16px 22px; outline: none; }
 .gs-look-tip { margin: 0 4px 12px; color: var(--muted); font-size: 0.9em; line-height: 1.45; }
+.gs-look-tip > button { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .gs-look-paper { position: relative; padding: 24px 22px 28px; border-radius: 12px; background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.1), 0 14px 34px -22px rgb(0 0 0 / 0.4); font-size: 1.0625em; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-line; cursor: text; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .gs-look-paper [data-piece] { position: relative; margin: 0; }
 .gs-look-block { padding-bottom: 0.55em; }
@@ -32,6 +33,22 @@
 .gs-look-empty { margin: 0; color: var(--muted); }
 .gs-look-ghost { display: block; height: 0.8em; margin: 0 0 1.1em; border-radius: 0.4em; background: var(--surface-2); animation: gs-look-wait 1.3s ease-in-out infinite; }
 @keyframes gs-look-wait { 50% { opacity: 0.45; } }
+
+/* a scan or photo while a model on the own network reads it: a line of light goes down the page */
+.gs-look-scan { max-width: 21rem; margin: 6vh auto 0; overflow: hidden; }
+.gs-look-scan[data-photo] { display: grid; justify-items: center; width: fit-content; min-width: 9rem; min-height: 9rem; padding: 0; }
+.gs-look-scan > img { max-width: 100%; max-height: 42vh; }
+.gs-look-line { display: block; height: 0.8em; margin: 0 0 1.1em; border-radius: 0.4em; background: var(--surface-2); }
+.gs-look-beam { position: absolute; inset: 0; background: linear-gradient(to top, color-mix(in srgb, var(--accent) 30%, transparent), transparent 24%); border-bottom: 2px solid var(--accent); animation: gs-look-beam 2.8s cubic-bezier(0.45, 0, 0.4, 1) infinite; will-change: transform; }
+@keyframes gs-look-beam { from { opacity: 0; transform: translateY(-101%); } 12% { opacity: 1; } 84% { opacity: 1; transform: none; } to { opacity: 0; transform: none; } }
+.gs-look-far { display: grid; justify-items: center; gap: 12px; max-width: 24rem; margin: 26px auto 0; text-align: center; }
+.gs-look-far > b { font-size: 1.12em; font-weight: 600; }
+.gs-look-far > p { margin: 0 0 6px; color: var(--muted); font-size: 0.94em; line-height: 1.5; }
+.gs-look-bar { width: 11rem; height: 4px; overflow: hidden; border-radius: 2px; background: var(--surface-2); }
+.gs-look-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: 0 50%; transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.gs-look-photo { display: block; width: fit-content; max-width: 100%; margin: 0 auto 14px; overflow: hidden; border-radius: 12px; }
+.gs-look-photo > img { display: block; max-width: 100%; max-height: 24vh; }
+.gs-look-photo[aria-expanded="true"] > img { max-height: none; }
 
 /* a hidden word: the real one, and its label swept over it when it is asked what the AI sees */
 .gs-hid { position: relative; display: inline-grid; vertical-align: baseline; cursor: pointer; white-space: pre; }
@@ -87,5 +104,5 @@
   .gs-look-say input, .gs-look-say select { font-size: 1em; }
   .gs-look-seg > button { min-height: 34px; }
 }
-@media (prefers-reduced-motion: reduce) { .gs-hid::before, .gs-look-ghost { animation: none; } .gs-hid > b, .gs-look-seg::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .gs-look-beam { display: none; } .gs-hid::before, .gs-look-ghost { animation: none; } .gs-hid > b, .gs-look-seg::before { transition: none; } }
 .gs-look [data-about] { outline: none; }

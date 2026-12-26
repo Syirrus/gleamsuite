@@ -81,6 +81,14 @@ export function isLocalEndpoint(c: { provider?: AIProviderId; baseUrl?: string; 
   );
 }
 
+/** The models on this machine or the local network, which nothing leaves: a person's own choice first, then everybody's, then the others. */
+export async function localModels(who?: { prefs?: UserPrefs } | null): Promise<ChosenModel[]> {
+  const chosen = (await resolveConfig(who)).config;
+  const main = (await mainModel()).config;
+  const all = [chosen, main, ...(await storedModels()).map((m): ChosenModel => ({ ...opened(m), id: m.id }))];
+  return all.filter((c, i): c is ChosenModel => !!c && isLocalEndpoint(c) && all.findIndex((o) => o?.id === c.id) === i);
+}
+
 /**
  * The model for the next step of a request that began with `model`. A request goes on with the one it began with, only
  * not outside the network once the person chose one inside: what is read for them from then on is not covered.

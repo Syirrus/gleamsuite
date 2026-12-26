@@ -1,27 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { barsPdf } from "./bars-pdf";
 import { db, initDb } from "../src/db";
-import { ScanStop, copyScans, drawArgs, drawPage, dropScans, scanProgress, scanTexts, startScan, stopScan, withStoredScans, type PageReader } from "../src/scans";
-
-/** A PDF whose pages have black bars on them, as many as given, and no text. */
-function barsPdf(bars: number[]): Buffer {
-  const kids = bars.map((_, i) => `${3 + i * 2} 0 R`).join(" ");
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Kids [${kids}] /Count ${bars.length} >>`];
-  bars.forEach((n, i) => {
-    const stream = Array.from({ length: n }, (_, b) => `60 ${700 - b * 40} 400 12 re f`).join("\n");
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${4 + i * 2} 0 R >>`, `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-  });
-  let out = "%PDF-1.4\n";
-  const at = objects.map((o, i) => {
-    const start = out.length;
-    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
-    return start;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, "latin1");
-}
+import { ScanStop, copyScans, drawArgs, drawPage, dropScans, scanPages, scanProgress, scanTexts, startScan, stopScan, withStoredScans, type PageReader } from "../src/scans";
 
 const until = async (done: () => Promise<boolean> | boolean) => {
   for (let i = 0; i < 200 && !(await done()); i++) await new Promise((r) => setTimeout(r, 50));
@@ -87,6 +69,37 @@ describe("reading scans", () => {
     await until(settled("blobs/s/1", [1, 2, 3]));
     await until(async () => (await scanTexts("blobs/s/1")).size === 2);
     expect(scanProgress("blobs/s/1", [1, 2, 3], await scanTexts("blobs/s/1"))).toEqual({ total: 3, done: 2, state: "idle" });
+  });
+
+  it("leaves the text as somebody saw it when they go on with the pages so far", async () => {
+    let go = () => {};
+    const slow = new Promise<void>((r) => (go = r));
+    let asked = 0;
+    const read: PageReader = async () => (++asked === 2 && (await slow), `Page ${asked}`);
+    const load = async () => barsPdf([1, 1, 1]);
+    startScan("blobs/n/1", [1, 2, 3], "ada", load, read);
+    await until(() => asked === 2);
+    stopScan("blobs/n/1", "ada", true);
+    // Wanted again while that page is still at the model: it is read anew, and not twice.
+    startScan("blobs/n/1", [2, 3], "ada", load, read);
+    go();
+    await until(settled("blobs/n/1", [1, 2, 3]));
+    expect([...(await scanTexts("blobs/n/1")).values()]).toEqual(["Page 1", "Page 3", "Page 4"]);
+  });
+
+  it("asks what is private on each page, also on those that were read before", async () => {
+    const seen: string[] = [];
+    const names = async (text: string) => (seen.push(text), [{ text, kind: "person" as const }]);
+    const read: PageReader = async () => "Ann Example";
+    startScan("blobs/w/1", [1], "ada", async () => barsPdf([1, 1]), read);
+    await until(settled("blobs/w/1", [1]));
+    expect((await scanPages("blobs/w/1")).named.size).toBe(0);
+    startScan("blobs/w/1", [1, 2], "bob", async () => barsPdf([1, 0]), read, { names });
+    await until(async () => (await scanPages("blobs/w/1")).named.size === 2);
+    expect(seen).toEqual(["Ann Example"]);
+    expect([...(await scanPages("blobs/w/1")).named]).toEqual([[1, [{ text: "Ann Example", kind: "person" }]], [2, []]]);
+    await copyScans("blobs/w/1", "blobs/w/2");
+    expect((await scanPages("blobs/w/2")).named.size).toBe(2);
   });
 
   it("says why it cannot go on, and tries again when asked", async () => {

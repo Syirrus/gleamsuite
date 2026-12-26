@@ -5,6 +5,7 @@
  * See docs/design/anonymizer.md.
  */
 import type { PdfTrouble } from "./attached";
+import type { ScanProgress, Spotted } from "./scans";
 import { EVERYDAY_WORDS } from "./everyday-words";
 import { FIRST_NAMES, WORDY_NAMES } from "./first-names";
 
@@ -38,7 +39,7 @@ export type HeldBack = "new" | "changed" | "cannot";
 export const HELD_BACK: Record<HeldBack, string> = {
   new: "held back: the user's anonymizer is on, and they have not looked through this file yet",
   changed: "held back: the user's anonymizer is on, and this file was changed since they looked through it",
-  cannot: "held back: the user's anonymizer is on, and this kind of file cannot be looked through yet",
+  cannot: "held back: the user's anonymizer is on, and this file cannot be looked through: it is of a kind that cannot be read, or a scan or photo and there is no AI model on their own network that can read it",
 };
 
 /** A word as it is kept: one line, without what stands around it. */
@@ -869,6 +870,12 @@ export interface FileLook {
   why?: PdfTrouble;
   /** Pages that are pictures: they are not in the text, and stay here. */
   unread?: string;
+  /** Its pages, or the photo itself, that a model on the own network can still read, and how far that is. */
+  scan?: ScanProgress;
+  /** What that model named as private in it: asked about like the names that are found by their form. */
+  spotted?: Spotted[];
+  /** It is a photo, put into words. */
+  photo?: boolean;
   /** The name of the person who looks, which is found by itself. */
   own: string;
   /** What is hidden now. What is surely private in the file is on it already. */
@@ -884,6 +891,8 @@ export interface AnonymizerState {
   set: AnonymizerSetting;
   /** The AI service in use is outside the network. */
   outside: boolean;
+  /** There is a model on the own network that may read scans and photos, so these can be looked through as well. */
+  reads: boolean;
   words: HiddenWord[];
 }
 
@@ -966,7 +975,37 @@ export function findInBlocks(blocks: readonly LookBlock[], own = ""): BlockFound
   return out.sort((a, b) => a.block - b.block || (a.cell ?? 0) - (b.cell ?? 0) || a.at - b.at);
 }
 
-/** A suggestion the person let stand, as it is remembered: the same words are not asked about again in that file. */
+const LETTERS = /[\p{L}\p{N}]/u;
+/** What was found in a file, and what a model that read it named besides, wherever it stands. Of two that overlap the longer one counts. */
+export function withSpotted(blocks: readonly LookBlock[], found: readonly BlockFound[], spotted: readonly Spotted[] = []): BlockFound[] {
+  if (!spotted.length) return [...found];
+  const flat = (s: string) => s.replace(/\s+/g, " ").toLowerCase();
+  const wanted = spotted.map((s) => ({ ...s, at: s.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), all: flat(s.text) }));
+  const extra: BlockFound[] = [];
+  blocks.forEach((b, block) => {
+    if (b.as === "part") return;
+    (b.cells ?? [b.text]).forEach((text, n) => {
+      const cell = b.cells ? { cell: n } : {};
+      const bare = flat(text.trim());
+      for (const w of wanted) {
+        for (const m of text.matchAll(new RegExp(w.at, "giu"))) {
+          const end = m.index + m[0].length;
+          // "Ann" is not in "Annual".
+          if ((LETTERS.test(m[0][0]!) && LETTERS.test(text[m.index - 1] ?? "")) || (LETTERS.test(m[0].at(-1)!) && LETTERS.test(text[end] ?? ""))) continue;
+          extra.push({ block, ...cell, at: m.index, end, text: m[0], kind: w.kind, sure: false });
+        }
+        // An address over several lines: each line is a part of it.
+        if (w.kind === "address" && bare.length > 3 && bare.length < w.all.length && w.all.includes(bare)) extra.push({ block, ...cell, at: text.indexOf(text.trim()), end: text.indexOf(text.trim()) + text.trim().length, text: text.trim(), kind: w.kind, sure: false });
+      }
+    });
+  });
+  const out: BlockFound[] = [];
+  const same = (a: BlockFound, b: BlockFound) => a.block === b.block && a.cell === b.cell && a.at < b.end && b.at < a.end;
+  // What is surely private stays as it was found; of the rest the longest first.
+  for (const f of [...found, ...extra].sort((a, b) => Number(b.sure) - Number(a.sure) || b.end - b.at - (a.end - a.at))) if (!out.some((o) => same(o, f))) out.push(f);
+  return out.sort((a, b) => a.block - b.block || (a.cell ?? 0) - (b.cell ?? 0) || a.at - b.at);
+}
+
 /** What it probably is that somebody marked by hand. They can say otherwise. */
 export function guessKind(text: string): HiddenKind {
   const whole = findPrivate(text).find((f) => f.end - f.at >= text.trim().length - 1);
@@ -976,4 +1015,5 @@ export function guessKind(text: string): HiddenKind {
   return words.length <= 4 && words.every((w) => /^\p{Lu}/u.test(w) || PARTICLES.has(w.toLowerCase())) ? "person" : "detail";
 }
 
+/** A suggestion the person let stand, as it is remembered: the same words are not asked about again in that file. */
 export const leftKey = (text: string): string => nameKey(text).slice(0, 80);

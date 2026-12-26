@@ -2,13 +2,16 @@ import { fork } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { withScans, type PdfText, type ScanProblem, type ScanProgress } from "@gleamsuite/core";
+import { withScans, type PdfText, type ScanProblem, type ScanProgress, type Spotted } from "@gleamsuite/core";
 import { db } from "./db";
 
 /*
  * Reads scanned PDFs: draws each page as a picture, has the AI model write out what is on it, and keeps the text in
  * `scan_pages`. One page at a time for the whole workspace, as the model has answers to give too. What was read stays,
  * so a restart or a closed browser tab costs one page at most.
+ *
+ * For people with the anonymizer on, photos are read the same way, as a file of one page, and what a model names as
+ * private on a page is kept beside its text.
  */
 
 /** Reading cannot go on, for a reason that is the same for the next page. */
@@ -20,6 +23,8 @@ export class ScanStop extends Error {
 
 /** Writes out the page in a picture; null when nothing useful came back. Throws a `ScanStop` when it is no use to go on. */
 export type PageReader = (jpeg: Buffer) => Promise<string | null>;
+/** Names what may be private in the text of a page. */
+export type NameFinder = (text: string) => Promise<Spotted[]>;
 
 const drawFile = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./pdfDraw.ts" : "./pdfDraw.js", import.meta.url));
 const DRAW_MS = 40_000;
@@ -74,8 +79,13 @@ interface Work {
   pages: number[];
   load: () => Promise<Uint8Array>;
   read: PageReader;
+  draw: (bytes: Uint8Array, page: number) => Promise<Buffer | "blank" | null>;
+  /** Somebody wants to know what is private in it as well. */
+  names?: NameFinder;
   /** Who asked for it; it stops when all of them take it back. */
   wanted: Set<string>;
+  /** Nobody wants it any more, not even the page that is being read. */
+  dropped?: boolean;
 }
 
 /** Files being read, the next one first. They take turns page by page, so a letter does not wait for a whole book. */
@@ -104,19 +114,28 @@ async function quiet(): Promise<void> {
 }
 
 async function readOne(work: Work, page: number): Promise<void> {
-  if (held?.key !== work.key) held = { key: work.key, bytes: await work.load() };
-  const picture = await drawPage(held.bytes, page);
-  // A page that cannot be drawn or made out is kept as such, so it is not tried again each time.
-  const began = Date.now();
-  const text = picture === "blank" ? "" : picture ? ((await work.read(picture)) ?? "[unreadable]") : "[unreadable]";
-  // Empty pages take no time and would make the rest look quicker than it is.
-  if (picture && picture !== "blank") {
+  // It may have been read before anybody wanted to know what is private in it.
+  let text = (await db.query<{ text: string }>("select text from scan_pages where blob_key = $1 and page = $2", [work.key, page]))[0]?.text;
+  let began: number | null = null;
+  if (text === undefined) {
+    if (held?.key !== work.key) held = { key: work.key, bytes: await work.load() };
+    const picture = await work.draw(held.bytes, page);
+    // Empty pages take no time and would make the rest look quicker than it is.
+    if (picture && picture !== "blank") began = Date.now();
+    // A page that cannot be drawn or made out is kept as such, so it is not tried again each time.
+    text = picture === "blank" ? "" : picture ? ((await work.read(picture)) ?? "[unreadable]") : "[unreadable]";
+    // The file may have been deleted meanwhile.
+    if (gone.has(work.key) || work.dropped) return;
+    await db.query("insert into scan_pages (blob_key, page, text) values ($1, $2, $3) on conflict (blob_key, page) do nothing", [work.key, page, text]);
+  }
+  if (work.names) {
+    const found = /\p{L}{2}|\d{2}/u.test(text.replace("[unreadable]", "")) ? await work.names(text) : [];
+    if (!gone.has(work.key)) await db.query("update scan_pages set found = $3::jsonb where blob_key = $1 and page = $2", [work.key, page, JSON.stringify(found)]);
+  }
+  if (began) {
     took.push((Date.now() - began) / 1000);
     if (took.length > 12) took.shift();
   }
-  // The file may have been deleted meanwhile.
-  if (gone.has(work.key)) return;
-  await db.query("insert into scan_pages (blob_key, page, text) values ($1, $2, $3) on conflict (blob_key, page) do nothing", [work.key, page, text]);
 }
 
 const gone = new Set<string>();
@@ -136,13 +155,19 @@ async function run(): Promise<void> {
         await readOne(work, page);
         work.pages = work.pages.filter((p) => p !== page);
       } catch (err) {
-        problems.set(work.key, err instanceof ScanStop ? err.problem : "away");
-        if (problems.size > 200) problems.delete(problems.keys().next().value!);
-        works.delete(work.key);
+        // Whoever stopped it, and perhaps began anew, is not told of trouble with the page before that.
+        if (works.get(work.key) === work) {
+          problems.set(work.key, err instanceof ScanStop ? err.problem : "away");
+          if (problems.size > 200) problems.delete(problems.keys().next().value!);
+          works.delete(work.key);
+        }
       }
       current = null;
       // To the back of the line, unless it was taken back or is finished.
-      if (works.delete(work.key) && work.pages.length) works.set(work.key, work);
+      if (works.get(work.key) === work) {
+        works.delete(work.key);
+        if (work.pages.length) works.set(work.key, work);
+      }
     }
   } finally {
     going = false;
@@ -152,31 +177,50 @@ async function run(): Promise<void> {
   }
 }
 
-/** Has these pages read, for this user. Asking again for a file that is being read changes nothing. */
-export function startScan(key: string, pages: number[], userId: string, load: Work["load"], read: PageReader): void {
+/**
+ * Has these pages read, for this user. Asking again for a file that is being read changes nothing, only what is
+ * private in it may be wanted now as well.
+ */
+export function startScan(key: string, pages: number[], userId: string, load: Work["load"], read: PageReader, more: { draw?: Work["draw"]; names?: NameFinder } = {}): void {
   if (!pages.length) return;
   problems.delete(key);
   const work = works.get(key);
-  if (work) work.wanted.add(userId);
-  else works.set(key, { key, pages: [...pages], load, read, wanted: new Set([userId]) });
+  if (work) {
+    work.wanted.add(userId);
+    if (more.names && !work.names) {
+      work.names = more.names;
+      work.pages = [...new Set([...work.pages, ...pages])].sort((a, b) => a - b);
+    }
+  } else works.set(key, { key, pages: [...pages], load, read, draw: more.draw ?? drawPage, names: more.names, wanted: new Set([userId]) });
   void run();
 }
 
-/** This user no longer needs it. What was read is kept, and it goes on when someone else is waiting for it. */
-export function stopScan(key: string, userId: string): void {
+/**
+ * This user no longer needs it. What was read is kept, and it goes on when someone else is waiting for it. With `now`
+ * the page that is just being read is not kept either, so that the text stays as they see it.
+ */
+export function stopScan(key: string, userId: string, now = false): void {
   const work = works.get(key);
-  if (!work?.wanted.delete(userId)) return;
-  if (!work.wanted.size) works.delete(key);
+  if (!work?.wanted.delete(userId) || work.wanted.size) return;
+  work.dropped = now;
+  works.delete(key);
 }
+
+/** Why the reading of a file stopped by itself, until it is asked for again. */
+export const scanProblem = (key: string): ScanProblem | undefined => problems.get(key);
 
 /** The pages of a stored file that were read. */
 export async function scanTexts(key: string): Promise<Map<number, string>> {
-  const rows = await db.query<{ page: number; text: string }>("select page, text from scan_pages where blob_key = $1", [key]);
-  return new Map(rows.map((r) => [Number(r.page), r.text]));
+  return (await scanPages(key)).read;
+}
+/** The same, with what was named as private on them: `named` has the pages where somebody asked for that. */
+export async function scanPages(key: string): Promise<{ read: Map<number, string>; named: Map<number, Spotted[]> }> {
+  const rows = await db.query<{ page: number; text: string; found: Spotted[] | null }>("select page, text, found from scan_pages where blob_key = $1 order by page", [key]);
+  return { read: new Map(rows.map((r) => [Number(r.page), r.text])), named: new Map(rows.flatMap((r) => (r.found ? [[Number(r.page), r.found]] : []))) };
 }
 
 /** How far a file is, of whose pages these are pictures. */
-export function scanProgress(key: string, pages: number[], read: ReadonlyMap<number, string>): ScanProgress {
+export function scanProgress(key: string, pages: number[], read: ReadonlyMap<number, unknown>): ScanProgress {
   const done = pages.filter((p) => read.has(p)).length;
   if (done >= pages.length) return { total: pages.length, done, state: "done" };
   const work = works.get(key);
@@ -189,9 +233,9 @@ export function scanProgress(key: string, pages: number[], read: ReadonlyMap<num
 }
 
 /** A PDF with the pages that were read from pictures in their places. */
-export async function withStoredScans(key: string, pdf: PdfText): Promise<{ pdf: PdfText; read: Map<number, string> }> {
-  const read = await scanTexts(key);
-  return { pdf: read.size ? withScans(pdf, read) : pdf, read };
+export async function withStoredScans(key: string, pdf: PdfText): Promise<{ pdf: PdfText; read: Map<number, string>; named: Map<number, Spotted[]> }> {
+  const { read, named } = await scanPages(key);
+  return { pdf: read.size ? withScans(pdf, read) : pdf, read, named };
 }
 
 /** Forgets files that are deleted for good. */
@@ -207,5 +251,5 @@ export async function dropScans(keys: string[]): Promise<void> {
 
 /** A copy of a file does not have to be read again. */
 export async function copyScans(from: string, to: string): Promise<void> {
-  await db.query("insert into scan_pages (blob_key, page, text) select $2, page, text from scan_pages where blob_key = $1 on conflict do nothing", [from, to]);
+  await db.query("insert into scan_pages (blob_key, page, text, found) select $2, page, text, found from scan_pages where blob_key = $1 on conflict do nothing", [from, to]);
 }

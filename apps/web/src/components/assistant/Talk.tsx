@@ -170,7 +170,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         keeperRef.current?.read(ids);
         const read = async () => (await api<{ files: FileRead[] }>("/ai/read", { body: { ids, ...(about ? { about } : {}) } })).files;
         const files = await read();
-        const scans = files.filter((f) => f.scan?.whole && unfinished(f)).map((f) => f.id);
+        const scans = files.filter((f) => !f.held && f.scan?.whole && unfinished(f)).map((f) => f.id);
         if (!scans.length || !untilRead) return files;
         await untilRead(scans);
         return read();

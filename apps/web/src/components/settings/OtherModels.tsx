@@ -60,7 +60,7 @@ export function OtherModels({ providers }: { providers: Record<AIProviderId, Pro
         <div>
           <div className="font-medium">More models to choose from</div>
           <p className="mt-1 text-muted">
-            Everyone starts with the model above. The models listed here can be chosen instead, in the options of any message box. People see their names and whether they run on your network, never the key.
+            Everyone starts with the model above. The models listed here can be chosen instead, in the options of any message box. People see their names and whether they run on your network, never the key. One on your network that sees pictures also reads scans and photos while the anonymizer is on, whichever model is chosen.
           </p>
         </div>
         <Button className="shrink-0" onClick={() => setDraft(EMPTY)}>

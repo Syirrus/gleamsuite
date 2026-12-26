@@ -1,6 +1,6 @@
 # The anonymizer
 
-**Status: the first part is built (documents, spreadsheets, presentations, PDFs with text, plain text, typed messages). Photos, scans, Office files and folders follow.**
+**Status: built for documents, spreadsheets, presentations, PDFs, plain text, typed messages, and for scans and photos, which go along as text. Office files, folders and black bars on a picture follow.**
 
 Not everyone can run a model of their own. With an AI service on the internet, the anonymizer keeps the names and numbers that must not leave GleamSuite out of what is sent. The service gets labels instead, such as `[Person 1]`. You see the real names, in the answer as well.
 
@@ -10,6 +10,7 @@ Not everyone can run a model of their own. With an AI service on the internet, t
 - **A shield** in the box while the anonymizer is on, with how many words are hidden.
 - **Look at a file once.** Attach a file and its text opens. What is surely private (phone numbers, email addresses, account numbers) is already hidden. Likely names are marked, and you decide on each. So is a number you once took off the list, in every file that is new. Anything else you mark with a finger or the mouse, because only you know that "the harbour project" gives someone away.
 - **Remembered everywhere.** What you hid once is hidden in every file, chat and request from then on. Take it off the list in the options panel.
+- **Scans and photos are read at home.** A model on your own network that can see pictures writes out what is in them, and suggests what may be private. You look through that text like any other. The AI service gets the text with its labels, never the picture. A photo becomes what stands in it and a sentence on what it shows, so "what does this letter say?" works and "which shade of blue is this?" does not.
 - **A file you looked at has a shield.** When it changes, the shield is empty again and you see what is new.
 - **What the AI sees**, a button on an answer, shows the labels instead of the names.
 
@@ -44,15 +45,20 @@ A few things it does not cover:
 | Options in a message box | `components/editor/Options.tsx`, a sheet on the phone and a panel over the box on the web |
 | The screen to look through a file | `components/editor/Review.tsx`; `lib/review.ts` opens it before a request goes |
 | Shields, "What the AI sees", the way back to a file that was left out | `components/editor/Shielded.tsx` |
-| Tables | `hidden_words` (your list) and `file_checks` (which files you looked at) |
+| Reading scans and photos | `apps/api/src/scans.ts` (one page at a time), `eyesHere` and `nameFinder` in `apps/api/src/routes/ai.ts`; the prompts are in `packages/core/src/scans.ts` |
+| Tables | `hidden_words` (your list), `file_checks` (which files you looked at) and `scan_pages` (what was read on a page, and what may be private on it) |
 
 **What counts as the same word.** `Cover` in `anonymizer.ts` searches a text three times: as it is, without what may stand inside a word (Markdown and HTML marks, line breaks as JSON writes them, invisible characters), and with joined words taken apart. It also takes the beginning of a hidden word before "…". Numbers match without their spaces, zeros in front and country code; dates and amounts in the other ways of writing them; a street without its town. In what you type, a name also counts without its capital ("whats the rent of keller"), unless it is an everyday word such as "baker" or "may" (`everyday-words.ts`). In a file it needs the capital, as the screen shows.
 
 **Labels.** `[Person 1]` is a whole name, `[Person 1a]` and `[Person 1b]` its parts. A different way of writing it, such as in capitals or over two lines, gets a number of its own, `[Person 1.1]`, so that it comes back the same. An address of a page that holds a hidden name becomes `[Link 1]` as a whole. Numbers are never given to another word.
 
-**The gate** wraps the provider in `routes/ai.ts`. On the way out it goes through the instructions, the messages, the results of tools and the earlier answers. On the way in it goes through the text as it streams, the thinking, and what the model hands to its tools. It holds back a `[` until it is clear whether a label follows, so half a label never shows. Pictures are taken out: they cannot be covered yet.
+**The gate** wraps the provider in `routes/ai.ts`. On the way out it goes through the instructions, the messages, the results of tools and the earlier answers. On the way in it goes through the text as it streams, the thinking, and what the model hands to its tools. It holds back a `[` until it is clear whether a label follows, so half a label never shows. Pictures are taken out: names on them cannot be covered yet.
 
 **Which files count as looked at.** `file_checks` holds a fingerprint (SHA-256) of the text you looked at, not the text itself, and the marked words you let stand, so that you are not asked about them again. It never leaves your server. If the text no longer matches, the file has to be looked at again. The one exception is the file you have open in an editor. It changes with every key you press, so there you are asked again only when a new likely name turns up. New phone numbers and the like are hidden without asking.
+
+**Scans and photos.** While the anonymizer is on, only a model on this machine or the local network may look at a picture: the person's own choice if it is one, else everybody's, else any of the others in Settings › AI. Whether it sees is asked with a red square before the first page. Without one, scans and photos stay here. A photo is read as a scan of one page. After each page the same model lists the names, addresses and the like it finds in the text. What does not stand in the text is dropped, and the rest is only a suggestion: the person decides on each, and GleamSuite's own patterns are searched for as well.
+
+The text is what is looked at and compared, so the rule stays the same: nothing goes that was not seen. Somebody who does not want to wait goes on with the pages so far. The reading stops then, also in the middle of a page, so that nothing is added to what they saw. The other pages can be read later, and make the file one that changed.
 
 **Spreadsheets are shown as the assistant gets them.** A phone number typed into a cell as `0301234567` is a number there, and the assistant gets `301234567`. So the screen shows that too, and beside a formula what it gives now. The titles of charts, the lists cells are picked from and the descriptions of pictures are there as well.
 
@@ -62,10 +68,11 @@ A few things it does not cover:
 
 **A file behind a request.** Bringing a translation up to date sends the changed paragraphs of the original. So the original has to be looked through too (`uses`).
 
-**Held back while it is on:** files that were not looked at, photos and scans, earlier versions of a file, and what a picture shows. The assistant is told that something was held back, so it says so instead of guessing.
+**Held back while it is on:** files that were not looked at, scans and photos that no model on the own network can read, pictures as such, and earlier versions of a file. The assistant is told that something was held back, so it says so instead of guessing.
 
 ## Order of work
 
 1. **Built.** **Documents, spreadsheets, presentations, PDFs with text, plain text, typed messages.** The options panel, choosing among models, and the screen to look through a file.
-2. **Photos and scans** (read on this server or by a model on your network, then covered on the picture), Office files, and folders: "2 of 6 files are ready".
-3. **Files open in the editors** in full: marking words to hide in the editor itself.
+2. **Built.** **Scans and photos**, read by a model on your own network and sent as text.
+3. **Office files, and folders:** "2 of 6 files are ready". Black bars on the picture itself, for a service that sees pictures.
+4. **Files open in the editors** in full: marking words to hide in the editor itself.

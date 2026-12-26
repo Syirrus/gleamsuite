@@ -80,17 +80,21 @@ function Hidden({ attempt }: { attempt: (what: Promise<void>) => void }) {
   const words = useAnonymizer()?.words ?? [];
   const [text, setText] = React.useState("");
   const [kind, setKind] = React.useState<HiddenKind>("person");
+  const add = () => {
+    if (text.trim()) attempt(hideWords([{ text, kind }]).then(() => setText("")));
+  };
   return (
     <>
-      <form
-        className="gs-opt-add"
-        onSubmit={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (text.trim()) attempt(hideWords([{ text, kind }]).then(() => setText("")));
-        }}
-      >
-        <input value={text} maxLength={MAX_HIDDEN_CHARS} placeholder="Name or word" aria-label="Hide a name or word" enterKeyHint="done" onChange={(e) => setText(e.target.value)} />
+      {/* No form: on the web this stands inside the one of the message box, and browsers keep the submit of a form in a form to themselves and load the page anew. */}
+      <div className="gs-opt-add" role="group" aria-label="Hide a name or word">
+        <input
+          value={text} maxLength={MAX_HIDDEN_CHARS} placeholder="Name or word" aria-label="Name or word" enterKeyHint="done" onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            add();
+          }}
+        />
         <select value={kind} aria-label="What it is" onChange={(e) => setKind(e.target.value as HiddenKind)}>
           {HIDDEN_KINDS.map((k) => (
             <option key={k} value={k}>
@@ -98,10 +102,10 @@ function Hidden({ attempt }: { attempt: (what: Promise<void>) => void }) {
             </option>
           ))}
         </select>
-        <button type="submit" aria-label="Hide it" disabled={!text.trim()}>
+        <button type="button" aria-label="Hide it" disabled={!text.trim()} onClick={add}>
           <Plus size={20} />
         </button>
-      </form>
+      </div>
       {words.length > 0 && (
         <ul className="gs-opt-words gs-opts-group">
           {[...words].reverse().map((w) => (

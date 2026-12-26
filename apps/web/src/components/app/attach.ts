@@ -2,7 +2,9 @@
 import * as React from "react";
 import { MAX_ATTACHED, type FileMeta } from "@gleamsuite/core";
 import { uploadFile } from "@/components/drive/upload";
+import { readsHere } from "@/lib/anonymizer";
 import { api, errorMessage } from "@/lib/api";
+import { readScans } from "@/lib/scans";
 import type { Attached, Chat } from "./chat";
 
 /** Where photos and files from the phone go in My Drive: in plain sight, to be moved or deleted like anything else. */
@@ -64,6 +66,8 @@ export function useAttach(chat: Chat, onProblem: (text: string) => void) {
     addDrive: (file: FileMeta) => change((l) => (l.some((a) => a.id === file.id) || l.length >= MAX_ATTACHED ? l : [...l, { id: file.id, name: file.name, mime: file.mime, kind: file.kind }])),
     remove: (id: string) => {
       stops.current.get(id)?.abort();
+      // A scan or photo that was taken off need not be read any further.
+      if (readsHere() && !stops.current.has(id)) readScans([id], { stop: true }).catch(() => {});
       change((l) => l.filter((a) => a.id !== id));
     },
     clear: () => change(() => []),

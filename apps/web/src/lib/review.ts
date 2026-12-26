@@ -1,8 +1,8 @@
 "use client";
 import * as React from "react";
-import { PICTURE_FILE, type HeldFile } from "@gleamsuite/core";
+import { PICTURE_FILE, READABLE_PICTURE, type HeldFile } from "@gleamsuite/core";
 import { api, patience } from "./api";
-import { useAnonymizer } from "./anonymizer";
+import { readsHere, useAnonymizer } from "./anonymizer";
 
 /*
  * Files that have to be looked through before the assistant may read them. Whoever needs that asks here, and the
@@ -15,12 +15,17 @@ export interface ToLook {
   mime?: string | null;
   /** It is open in an editor, where it changes all the time: once it was looked through, only what is new and private is asked about. */
   open?: boolean;
+  /** Its pages that are pictures are to be read as well. */
+  rest?: boolean;
 }
 export interface Ask {
+  /** One for each time the screen opens. */
+  n: number;
   files: ToLook[];
   done: (ready: string[]) => void;
 }
 let ask: Ask | null = null;
+let opened = 0;
 const waiting = new Set<() => void>();
 const say = (next: Ask | null) => {
   ask = next;
@@ -36,14 +41,19 @@ export const useAsked = (): Ask | null =>
     () => null,
   );
 
-/** Shows these files one after another. Comes back with those the person finished; none when they closed it at once. */
+/**
+ * Shows these files one after another. Comes back with those the person finished; none when they closed it at once.
+ * When the screen is open already, they come after the ones that are in it.
+ */
 export function lookThrough(files: ToLook[]): Promise<string[]> {
   if (!files.length) return Promise.resolve([]);
-  ask?.done([]);
+  const open = ask;
   return new Promise((go) =>
     say({
-      files,
+      n: open?.n ?? ++opened,
+      files: open ? [...open.files, ...files.filter((f) => !open.files.some((o) => o.id === f.id))] : files,
       done: (ready) => {
+        open?.done(ready);
         say(null);
         go(ready);
       },
@@ -54,9 +64,11 @@ export function lookThrough(files: ToLook[]): Promise<string[]> {
 export type Looked = Record<string, "ready" | "changed">;
 const lookedOf = async (ids: string[]): Promise<Looked> => (ids.length ? (await api<{ files: Looked }>("/anonymizer/files", { body: { ids: ids.slice(0, 500) } })).files : {});
 
-/** Files that nobody can look through yet, such as scans, as the screen found out. They are not asked about again. */
+/** Files that cannot be looked through, as the screen found out, or that the person leaves out. They are not asked about again. */
 export const closed = new Set<string>();
-const canOpen = (f: ToLook) => !closed.has(f.id) && !f.mime?.startsWith("image/") && !PICTURE_FILE.test(f.name);
+/** A picture that never leaves this place: nothing on the person's own network can put it into words. */
+export const staysHere = (f: Pick<ToLook, "name" | "mime">, reads = readsHere()) => (!!f.mime?.startsWith("image/") || PICTURE_FILE.test(f.name)) && !(reads && READABLE_PICTURE.test(f.name));
+const canOpen = (f: ToLook) => !closed.has(f.id) && !staysHere(f);
 
 /** Before a message goes: what was attached and not looked through yet is shown. False when the person closed that. */
 export async function mayGo(files: ToLook[]): Promise<boolean> {

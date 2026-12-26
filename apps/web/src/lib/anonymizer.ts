@@ -38,6 +38,8 @@ export function useAnonymizer(): AnonymizerState | null {
   );
 }
 export const coverNow = () => cover;
+/** Whether a model on the person's own network may read their scans and photos, so that these can be looked through. */
+export const readsHere = () => !!state?.reads;
 
 /** The switch goes over at once, and back when the server does not take it. */
 export async function setAnonymizer(set: AnonymizerSetting): Promise<void> {

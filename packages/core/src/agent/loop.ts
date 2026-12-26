@@ -3,7 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
-  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
+  ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   CREATE_FILE_TOOL, findPrivate, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
@@ -149,9 +149,11 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     host.enoughScans.current = false;
     let last = { total: 0, done: 0 };
     let began: number | null = null;
+    let first = true;
     try {
       while (!signal.aborted && !host.enoughScans.current) {
-        const files = await readScans(host.api, ids).catch(() => null);
+        const files = await readScans(host.api, ids, { again: first }).catch(() => null);
+        first = false;
         if (files) {
           const known = files.flatMap((f) => (f.scan ? [f.scan] : []));
           last = together(known);
@@ -247,14 +249,15 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   if (refs.length && !from) {
     // Sent right after attaching, before the list was in.
     if (!refs.every((id) => refInfo.some((f) => f.id === id || f.folderId === id))) refInfo = await host.api<AIReferences>("/ai/references", { body: { ids: refs } }).then((r) => r.files).catch(() => refInfo);
-    const scans = refInfo.filter((f) => scanUnfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id);
+    // What the anonymizer holds back is read when its person looks through it.
+    const scans = refInfo.filter((f) => !f.held && scanUnfinished(f) && (f.scan!.whole || alsoScans.includes(f.id))).map((f) => f.id);
     if (scans.length) {
       await untilRead(scans, signal);
       refInfo = await host.api<AIReferences>("/ai/references", { body: { ids: refs } }).then((r) => r.files).catch(() => refInfo);
     }
   }
   for (const f of refInfo) if (f.held) held.set(f.id, { id: f.id, name: f.name, state: f.held });
-  show("fromScan", refInfo.some((f) => !!f.scan?.done && f.words > 0));
+  show("fromScan", refInfo.some((f) => (!!f.scan?.done || !!f.photo) && f.words > 0));
   show("answeredFrom", refs);
   if (page || ofFile || keeper?.id) keeper?.read(refs);
   // Called on a resume too: it is what lets the editor note the file as the assistant reads it.
@@ -1009,7 +1012,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
           result = HISTORY_TOOLS.includes(call.name) && module !== "drive" ? await readHistory(host.api, fileId, call) : await agent.read(call, instruction, (files) => untilRead(files, signal));
           record.read = true;
-          if (call.name === "read_items" && result.includes(SCAN_CARE)) show("fromScan", true);
+          if (/^(?:read_items|look_at_images)$/.test(call.name) && (result.includes(SCAN_CARE) || result.includes(PHOTO_CARE))) show("fromScan", true);
           if (call.name === "read_items") show("evidence", (e) => gather(e, fileSources(result)));
           const what = call.arguments.range ?? (call.arguments.slide !== undefined ? `slide ${String(call.arguments.slide)}` : "the file");
           const did =

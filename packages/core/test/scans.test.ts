@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanScan, pageRanges, scannedPages, withScans } from "../src";
+import { cleanScan, findInBlocks, lookAtPhoto, pageRanges, readNames, scannedPages, withScans, withSpotted } from "../src";
 
 describe("scanned pages", () => {
   it("are the ones with no text of their own", () => {
@@ -45,5 +45,32 @@ describe("a page the model wrote out", () => {
     expect(cleanScan(loop, true)).toBe("Name | Amount\nRent | 900\nTotal | 0\nVAT | 0\n[unreadable]");
     // Only when it had to be stopped: a form may well have the same line many times.
     expect(cleanScan("Yes | No\n".repeat(8))!.split("\n")).toHaveLength(8);
+  });
+});
+
+describe("what a model named as private", () => {
+  const text = "Photo: A letter.\nDear Henrik  Solberg,\nannual report of Ann & Co\nLindenstraße 4 | 10969 Berlin";
+  it("is taken only as it stands in the text, whatever way it was listed", () => {
+    const raw = "Here you go:\nperson | Henrik Solberg\n- company: Ann & Co\n* **nothing**\n3. address | Lindenstraße 4, 10969 Berlin\ncity: Berlin\nname | Nobody Atall\nperson | henrik solberg\nperson | none\nprice | 40";
+    expect(readNames(raw, text)).toEqual([{ text: "Henrik Solberg", kind: "person" }, { text: "Ann & Co", kind: "company" }, { text: "Berlin", kind: "address" }]);
+    expect(readNames("none", text)).toEqual([]);
+  });
+
+  it("is found wherever it stands, as whole words, and gives way to what is surely private", () => {
+    const blocks = lookAtPhoto(`${text}\nAnn wrote to ann@example.com`);
+    expect(blocks.map((b) => b.as)).toEqual(["note", "p", "p", "row", "p"]);
+    const own = findInBlocks(blocks);
+    const all = withSpotted(blocks, own, [{ text: "Henrik Solberg", kind: "person" }, { text: "Ann", kind: "person" }, { text: "Berlin", kind: "address" }]);
+    expect(all.filter((f) => f.text === "Ann").map((f) => f.block)).toEqual([2, 4]);
+    expect(all.filter((f) => /solberg/i.test(f.text)).length).toBe(1);
+    expect(all.some((f) => f.block === 3 && f.text.includes("Berlin"))).toBe(true);
+    expect(all.filter((f) => f.text === "ann@example.com")).toMatchObject([{ sure: true }]);
+    // None overlap, and each says where it is.
+    for (const f of all) expect((blocks[f.block]!.cells?.[f.cell ?? 0] ?? blocks[f.block]!.text).slice(f.at, f.end)).toBe(f.text);
+    expect(withSpotted(blocks, own)).toEqual(own);
+    // An address over two lines is found on both; a part of any other name is only a word.
+    const lines = lookAtPhoto("Photo: An offer.\nBoiler & Sons\nLindenstraße 4\n10969 Berlin\nBoiler | 3,480");
+    const parts = withSpotted(lines, [], [{ text: "Boiler & Sons", kind: "company" }, { text: "Lindenstraße 4 10969 Berlin", kind: "address" }]);
+    expect(parts.map((f) => f.text)).toEqual(["Boiler & Sons", "Lindenstraße 4", "10969 Berlin"]);
   });
 });

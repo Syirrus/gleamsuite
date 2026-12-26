@@ -4,6 +4,7 @@ import { ANONYMIZER_SETTINGS, HIDDEN_KINDS, MAX_HIDDEN_CHARS, type AnonymizerSta
 import { requireUser } from "../auth";
 import { isLocalEndpoint, resolveConfig } from "../aiConfig";
 import { db } from "../db";
+import { readsHere } from "./ai";
 import { anonymizerFor, hiddenWords, hideWords, lookedAt, showWord } from "../shield";
 
 /*
@@ -14,7 +15,7 @@ import { anonymizerFor, hiddenWords, hideWords, lookedAt, showWord } from "../sh
 async function stateOf(user: Pick<User, "id" | "name" | "isAdmin" | "prefs">): Promise<AnonymizerState> {
   const { config } = await resolveConfig(user);
   const outside = !!config && !isLocalEndpoint(config);
-  return { ...anonymizerFor(user.prefs, outside), outside, words: await hiddenWords(user.id), own: user.name, admin: user.isAdmin };
+  return { ...anonymizerFor(user.prefs, outside), outside, reads: await readsHere(user), words: await hiddenWords(user.id), own: user.name, admin: user.isAdmin };
 }
 
 export async function anonymizerRoutes(app: FastifyInstance) {

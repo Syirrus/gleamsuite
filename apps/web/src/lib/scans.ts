@@ -1,9 +1,9 @@
-import { readScans as read } from "@gleamsuite/core/agent";
+import { readScans as read, type ReadHow } from "@gleamsuite/core/agent";
 import { api } from "./api";
 
 export { SCAN_POLL, scanUnfinished as unfinished, together } from "@gleamsuite/core/agent";
 
-export const readScans = (ids: string[], stop = false) => read(api, ids, stop);
+export const readScans = (ids: string[], how?: ReadHow) => read(api, ids, how);
 
 /** A time to wait, in words that promise no more than is known. */
 export function aboutTime(seconds: number): string {

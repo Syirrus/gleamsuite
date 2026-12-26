@@ -11,7 +11,7 @@ import "./options.css";
 /** Beside a file: filled once it was looked through, open when it was not, or changed since. */
 export function FileShield({ id, looked, picture, size = 17 }: { id: string; looked: Looked; picture?: boolean; size?: number }) {
   const [Icon, says] = picture
-    ? [ShieldAlert, "Stays here: pictures cannot be anonymized yet"]
+    ? [ShieldAlert, "Stays here: no AI model on your network can read this picture"]
     : looked[id] === "ready"
       ? [ShieldCheck, "Looked through: hidden words stay here"]
       : [Shield, looked[id] === "changed" ? "Changed since you looked through it" : "Not looked through yet"];

@@ -499,6 +499,12 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index file_checks_file on file_checks(file_id)`,
   },
+  {
+    // What a model on the own network named as private on a page it read, for the person to decide when they look
+    // through it. Null where nobody asked for that yet.
+    id: "023_scan_names",
+    sql: "alter table scan_pages add column found jsonb",
+  },
 ];
 
 export let db: Db;

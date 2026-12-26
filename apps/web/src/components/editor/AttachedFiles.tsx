@@ -22,11 +22,15 @@ const STOPPED: Record<ScanProblem, string> = {
   away: "a scan; the model did not answer",
   outside: "a scan; it may not leave this network",
   none: "a scan; no AI model is set up",
-  covered: "a scan; the anonymizer cannot cover it yet",
+  covered: "a scan; no AI model on your network can read it",
+  unopened: "could not be opened",
+  unclear: "the model could not make it out",
 };
 
 /** What the label of a file says after its name. */
 function amount(f: AIReferenceInfo, reading: boolean, blind: boolean): string {
+  if (f.held && !f.picture) return f.held === "changed" ? "changed since you looked" : f.held === "new" ? "not looked through yet" : "held back";
+  if (f.photo) return "photo, as text";
   if (f.picture) return blind ? "this model cannot see pictures" : "photo";
   if (f.scan && f.scan.state !== "done") {
     if (f.scan.problem && f.scan.whole) return STOPPED[f.scan.problem];
@@ -34,6 +38,7 @@ function amount(f: AIReferenceInfo, reading: boolean, blind: boolean): string {
     // Short, so the file's name keeps its room in a narrow panel.
     if (reading) return `reading ${Math.min(f.scan.done + 1, f.scan.total)} of ${f.scan.total}${(f.scan.left ?? 0) >= 50 ? `, ${shortTime(f.scan.left!)}` : ""}`;
   }
+  if (f.scan?.whole && f.scan.enough) return `${f.scan.done} of ${plural(f.scan.total, "page")} from a scan`;
   if (f.scan?.whole && f.scan.state === "done") return f.words ? `${plural(f.pages ?? f.scan.total, "page")} from a scan${f.truncated ? ", the parts that fit" : ""}` : "a scan without text";
   if (f.why) return TROUBLE[f.why];
   if (!f.readable) return "not readable";
@@ -108,9 +113,9 @@ export function AttachedFiles({
                 )
               }
               more={
-                f.scan && f.scan.state !== "done" && !reading.includes(f.id) && (!f.scan.whole || f.scan.problem) ? (
+                f.scan && !f.held && f.scan.state !== "done" && !reading.includes(f.id) && (!f.scan.whole || f.scan.problem || f.scan.enough) ? (
                   <button type="button" onClick={() => onRead(f)} title={f.scan.whole ? "Read the pages again" : "These pages are pictures or empty. The AI model can read what is on them."} className="shrink-0 rounded-full px-1.5 text-text underline underline-offset-2 hover:text-accent">
-                    {f.scan.problem ? "Try again" : `Read ${plural(f.scan.total - f.scan.done, "scanned page")}`}
+                    {f.scan.problem ? "Try again" : f.scan.whole ? "Read the rest" : `Read ${plural(f.scan.total - f.scan.done, "scanned page")}`}
                   </button>
                 ) : null
               }

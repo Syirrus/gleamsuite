@@ -23,13 +23,21 @@ export async function readHistory(api: CallApi, fileId: string, call: AIToolCall
 /** How often the server is asked how far it is. A page takes some twenty seconds, so this is soon enough. */
 export const SCAN_POLL = 2000;
 
+export interface ReadHow {
+  /** They are no longer needed. */
+  stop?: boolean;
+  /** Also those where it stopped because something was wrong. */
+  again?: boolean;
+  /** Only files that are pictures from front to back: scans, not a letter with a drawing in it. */
+  whole?: boolean;
+}
 /** Has the server read the scanned pages of these files, or go on with it, and hears how far each is. */
-export async function readScans(api: CallApi, ids: string[], stop = false): Promise<{ id: string; scan: ScanProgress | null }[]> {
-  return (await api<{ files: { id: string; scan: ScanProgress | null }[] }>("/ai/scans", { body: { ids, ...(stop ? { stop } : {}) } })).files;
+export async function readScans(api: CallApi, ids: string[], how: ReadHow = {}): Promise<{ id: string; scan: ScanProgress | null }[]> {
+  return (await api<{ files: { id: string; scan: ScanProgress | null }[] }>("/ai/scans", { body: { ids, ...how } })).files;
 }
 
 /** Whether pages of it are still to be read, and can be. */
-export const scanUnfinished = (f: Pick<AIReferenceInfo | FileRead, "scan">) => !!f.scan && f.scan.state !== "done" && !f.scan.problem;
+export const scanUnfinished = (f: Pick<AIReferenceInfo | FileRead, "scan">) => !!f.scan && f.scan.state !== "done" && !f.scan.problem && !f.scan.enough;
 
 /** Several files as one, for a single line of progress. */
 export function together(scans: ScanProgress[]): Pick<ScanProgress, "total" | "done" | "left"> {

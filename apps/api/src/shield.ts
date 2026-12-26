@@ -145,7 +145,11 @@ export class Shield {
     readonly user: { id: string; name: string },
     private words: HiddenWord[],
     private readonly shown: Set<string>,
+    readonly prefs: UserPrefs,
   ) {}
+
+  /** Whether a model on the own network may read scans and photos, once somebody asked. */
+  reads?: Promise<boolean>;
 
   /** Null when it is off. Asked anew for each request: the choice may just have been changed. */
   static async of(user: { id: string }, config: ChosenModel | null): Promise<Shield | null> {
@@ -154,7 +158,7 @@ export class Shield {
     const [row] = await db.query<{ name: string; prefs: UserPrefs | null }>("select name, prefs from users where id = $1", [user.id]);
     if (!row || !anonymizerFor(row.prefs ?? {}, !isLocalEndpoint(config)).on) return null;
     const all = await listed(user.id);
-    return new Shield({ id: user.id, name: row.name }, all.filter((w) => !w.gone), new Set(all.filter((w) => w.gone).map((w) => leftKey(w.text))));
+    return new Shield({ id: user.id, name: row.name }, all.filter((w) => !w.gone), new Set(all.filter((w) => w.gone).map((w) => leftKey(w.text))), row.prefs ?? {});
   }
 
   get cover(): Cover {

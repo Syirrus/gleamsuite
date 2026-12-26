@@ -11,7 +11,7 @@ import type { RunState } from "@gleamsuite/core/agent";
 import { hideWords, useTyped } from "@/lib/anonymizer";
 import { useVoice } from "@/lib/dictation";
 import { makeRoom } from "@/lib/keyboard";
-import { lookThrough, mayGo, useLookAtNew, useLooked, type ToLook } from "@/lib/review";
+import { lookThrough, mayGo, staysHere, useLookAtNew, useLooked, type ToLook } from "@/lib/review";
 import { reshape } from "@/lib/reshape";
 import type { Attach } from "./attach";
 import { useApp } from "./context";
@@ -51,7 +51,6 @@ export interface ComposerProps {
   options?: { web?: { on: boolean; set: (on: boolean) => void } | null; more?: React.ReactNode };
 }
 const NO_FILES: Attach["list"] = [];
-const isPicture = (f: { mime?: string | null }) => !!f.mime?.startsWith("image/");
 const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
 
 /**
@@ -158,8 +157,8 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
               {f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
               <span>{f.name}</span>
               {looked && f.progress === undefined && (
-                <button type="button" className="app-file-shield" disabled={isPicture(f)} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])}>
-                  <FileShield id={f.id} looked={looked} picture={isPicture(f)} />
+                <button type="button" className="app-file-shield" disabled={staysHere(f)} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])}>
+                  <FileShield id={f.id} looked={looked} picture={staysHere(f)} />
                 </button>
               )}
               <button type="button" aria-label={`Take ${f.name} off`} onClick={() => attach.remove(f.id)}>

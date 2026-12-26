@@ -8,6 +8,8 @@ export const MAX_ATTACHED = 12;
 /** So many of the files the assistant read by itself, the latest ones, are looked at before a web search. */
 export const MAX_OPENED = 48;
 
+/** Pictures the server can open by itself, to have them read by a model on the own network. */
+export const READABLE_PICTURE = /\.(jpe?g|png|gif|webp)$/i;
 /** Picture files a browser can open, by name. */
 export const PICTURE_FILE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|heif)$/i;
 
@@ -67,6 +69,8 @@ export interface AIReferenceInfo {
   readable: boolean;
   /** A photo or other picture: it has no text, and is shown to the model instead. */
   picture?: boolean;
+  /** A picture that goes along as text: what a model on the own network wrote down about it. The anonymizer is on. */
+  photo?: boolean;
   /** Why it cannot be read, when there is more to say than its kind. */
   why?: PdfTrouble;
   /** For a PDF: how many pages it has. */
@@ -94,6 +98,8 @@ export interface FileRead {
   unread?: string;
   why?: PdfTrouble;
   held?: HeldBack;
+  /** A picture that was put into words. */
+  photo?: boolean;
 }
 
 /** An attached folder. It stands for the files directly inside it. */

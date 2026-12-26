@@ -1,5 +1,5 @@
 import {
-  HELD_BACK, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
+  HELD_BACK, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -661,7 +661,7 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
             if (f.kind === "folder") return `${head}: a folder; read the files inside it instead.`;
             if (t?.held) {
               held.set(f.id, { id: f.id, name: f.name, state: t.held });
-              return `${head}: ${HELD_BACK[t.held]}. No tool can read it. Go on without it, and tell the user in a few words that it was left out; the app shows them how to look through it.`;
+              return `${head}: ${HELD_BACK[t.held]}. No other tool can read it either. Go on without it, and tell the user in a few words that it was left out; the app shows them how to look through it.`;
             }
             held.delete(f.id);
             if (t?.why) return `${head}: could not be read: ${PDF_TROUBLE[t.why]}${t.scan?.problem ? `. Reading the pages stopped: ${SCAN_PROBLEM[t.scan.problem]}` : t.scan ? "; they are not read yet" : ""}. No other tool can read it either; tell the user so if the request needs it.`;
@@ -670,7 +670,7 @@ export function driveTools(opts: DriveToolOptions): Omit<AgentTools, "apply" | "
             // A file cannot close its own block and pose as something else.
             const safe = t.text.replace(/<\/?file_content\b/gi, "<\u200bfile_content");
             const parts = !t.truncated ? "" : t.pages ? "its opening and the parts that fit what you look for; ask again with other words in about for other parts" : "only the first part";
-            const note = [t.pages ? `a PDF of ${t.pages} ${t.pages === 1 ? "page" : "pages"}` : "", parts, t.pages && t.text.includes(" | ") ? PDF_CELLS : "", t.scan?.done ? `scanned pages, ${SCAN_CARE}: say so when a name, number or amount from it matters, with the page to check` : "", t.unread ? `pages ${t.unread} have no text: pictures or scans that were not read, or empty pages` : ""].filter(Boolean).join("; ");
+            const note = [t.pages ? `a PDF of ${t.pages} ${t.pages === 1 ? "page" : "pages"}` : "", parts, t.pages && t.text.includes(" | ") ? PDF_CELLS : "", t.photo ? PHOTO_CARE : "", t.scan?.done ? `scanned pages, ${SCAN_CARE}: say so when a name, number or amount from it matters, with the page to check` : "", t.unread ? `pages ${t.unread} have no text: pictures or scans that were not read, or empty pages` : ""].filter(Boolean).join("; ");
             return `${head}${note ? ` (${note})` : ""}:\n<file_content>\n${safe}\n</file_content>`;
           })
           .join("\n\n");

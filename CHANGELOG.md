@@ -4,6 +4,10 @@ What changed in each version, newest first. The version an install runs is shown
 
 ## 0.9.11
 
+- **Scans and photos work with the anonymizer on.** An AI model on your own network reads them and writes out what is in them. You look through that text, hide what is private and tap Done. The AI service on the internet gets the text with labels, never the picture.
+  - The same model suggests what to hide: names, companies, addresses and reference numbers. You decide on each. Phone numbers, email addresses and account numbers are found as before.
+  - The screen shows how far the reading is. You can close it and it goes on, or go on with the pages that are read so far.
+  - It needs a model that can see pictures, on your own computer or network. It can be one of "More models to choose from" in Settings › AI, and need not be the one you chat with. Without one, scans and photos stay on your server, and the screen says so.
 - **In the phone app, the options look and work like "add files":** a sheet with a handle that you pull down to close, or tap beside. The check mark in the corner is gone.
 - On the web, the options have their name and a small × at the top, in line with the switches, in place of the check mark.
 - In the phone app, a swipe to the side on a sheet no longer opens the menu behind it, and a list inside a sheet can be scrolled back up without pulling the sheet down.
@@ -11,6 +15,10 @@ What changed in each version, newest first. The version an install runs is shown
 - When a PDF cannot be looked through for the anonymizer, the screen says why: it is a scan, it is too large, it has a password or it is damaged. Before, it spoke of photos and scans whatever the reason was.
 - Looking through a PDF in which some pages are pictures says so in words. It only showed the page numbers.
 - When something goes wrong while a dialog or a sheet is open, the message is shown over it. Before, it was behind it.
+- **Adding a name to the hidden list with the plus works on the web.** The page loaded anew and nothing was added.
+- When several files are attached on the web, each one opens to be looked through. A file that took longer could push away the one before it.
+- The label of an attached file says when it has not been looked through yet, or has changed since. It said "not readable".
+- When the AI model cannot read a scan, the reading stops and says why. Before, it was tried again every two seconds for as long as the file was attached.
 
 ## 0.9.10
 

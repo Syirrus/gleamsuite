@@ -138,6 +138,10 @@ export const lookAtPages = (pages: readonly string[][]): LookBlock[] =>
     return lines.length ? [{ as: "part" as const, text: `Page ${i + 1}` }, ...lines] : [];
   });
 
+/** A photo that a model put into words: what it shows, and then the text in it. */
+export const lookAtPhoto = (text: string): LookBlock[] =>
+  filled(text.split("\n").map((l, i): LookBlock => (l.includes(" | ") ? row(l.split(" | ").map(flat)) : { as: i === 0 && /^photo:/i.test(l) ? "note" : "p", text: tidy(l) })));
+
 /** A file of plain text. */
 export function lookAtText(name: string, text: string): LookBlock[] {
   if (/\.(csv|tsv)$/i.test(name)) return filled(parseCsv(text, /\.tsv$/i.test(name) ? "\t" : ",").map((r) => row(r.map(flat))));

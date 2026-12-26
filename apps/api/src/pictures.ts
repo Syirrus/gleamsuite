@@ -84,6 +84,9 @@ async function make(bytes: Buffer, o: { side: number; most: number | null; accen
 /** A picture ready to send to the model, as a data address of at most `most` characters. */
 export const shrinkPicture = async (bytes: Buffer, side: number, most: number): Promise<string> => `data:image/jpeg;base64,${(await make(bytes, { side, most })).jpeg.toString("base64")}`;
 
+/** The same as it is, for a model that writes down what is in it. */
+export const photoJpeg = async (bytes: Buffer, side: number, most: number): Promise<Buffer> => (await make(bytes, { side, most })).jpeg;
+
 /** A picture as a wallpaper, drawn afresh, which also leaves behind where and with what it was taken; and its colour. */
 export async function wallpaperJpeg(bytes: Buffer, side: number): Promise<{ jpeg: Buffer; accent: string | null }> {
   const { jpeg, small } = await make(bytes, { side, most: null, accent: true });

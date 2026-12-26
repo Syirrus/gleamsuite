@@ -211,7 +211,7 @@ If the AI service you use is on the internet, the anonymizer keeps names and num
 - **You look, then it goes.** Attach a file and its text opens. Phone numbers, email addresses and account numbers are hidden already, likely names are asked about, and you highlight the rest with your finger or the mouse. Until you have looked through a file, your server does not send its text.
 - **Labels instead of black bars.** The AI reads "[Person 1] rents from [Company 1]", so it can still work with the text. You see the real names, in answers and in your files.
 - **Hidden once, hidden everywhere.** Your list counts for every file, chat and request. It belongs to you alone.
-- **Photos and scans stay on your server** while it is on. Hiding parts of a picture comes later.
+- **Scans and photos are read at home first.** While it is on, only an AI model on your own network looks at them. It writes out what is in them and suggests what to hide, you check that text, and the AI service on the internet gets the text with labels, never the picture. Add a model that can see pictures in **Settings > AI**, under "More models to choose from"; it does not have to be the one you chat with. Without one, scans and photos stay on your server.
 
 It hides what you hid and the patterns it knows. It cannot tell who may be recognised from the rest, such as "the only dentist in the village". For your most sensitive files, use a model on your own network. How it works is in [docs/design/anonymizer.md](docs/design/anonymizer.md).
 

@@ -1,16 +1,17 @@
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import {
-  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, TEXT_SIDE, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
+  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, SAVE_COUNTS_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type AddonId, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
   type FileKind, type MapAsk, type MapView, type User,
 } from "@gleamsuite/core";
 import {
   EMPTY_VIEW, diff, driveTools, findPlace, headline, leftSomething, madeBy, mustWait, newKey, nowFirst, phaseOf, researchByName, runDriveOps, runLoop, scanUnfinished, setWallpaperFrom, stepReader, tellDriveChanges,
-  turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunEvent, type RunRecord, type RunRequest, type RunState,
+  turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunAddon, type RunEvent, type RunRecord, type RunRequest, type RunState,
   type RunView, type RunWord, type Turn,
 } from "@gleamsuite/core/agent";
 import { ChangeKeeper, SERVER_KINDS, carriedOf, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile, type ReadAnswer } from "@gleamsuite/core/agent";
 import { requireAccess, type FileRow } from "./access";
+import { addonStep, callAddon, mayUse } from "./addons";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
 import { docStateFromMarkdown } from "./docState";
@@ -511,7 +512,7 @@ class Run {
   private ensure(ask: string): Promise<string | null> {
     if (this.state.research) return Promise.resolve(this.state.research.id);
     if (!this.request.keep || this.keepOff) return Promise.resolve(null);
-    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.file ? { fileId: this.request.file.id } : this.request.chat && !this.request.page ? { chat: true } : this.request.quick ? { quick: true } : {}) } }).then(
+    this.making ??= this.api<{ id: string; title: string }>("/research", { body: { ask: ask.slice(0, 2_000), ...(this.request.file ? { fileId: this.request.file.id } : this.request.chat && !this.request.page ? { chat: true, ...(this.request.addon ? { addon: this.request.addon } : {}) } : this.request.quick ? { quick: true } : {}) } }).then(
       async (r) => {
         this.set({ research: r });
         // Written down at once, so that after a break the same one is gone on with.
@@ -591,7 +592,7 @@ class Run {
         const lost = this.state.added.filter((a) => !read.has(a.id));
         this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose };
         this.set({
-          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, waiting: false, held: null, opening: null, where: null, question: null, nextSteps: [],
+          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, looking: false, waiting: false, held: null, opening: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),
         });
       } else {
@@ -606,7 +607,8 @@ class Run {
       if (q.file && !from) await this.copyFile();
       const tools = await this.toolbox();
       if (q.file) this.set({ file: { ...this.state.file!, basis: tools.basis?.() ?? "" } });
-      await runLoop(this.host(tools), this.input(), this.record, this.abort.signal, from ?? undefined);
+      const addon = q.addon && (await this.addon(q.addon));
+      await runLoop({ ...this.host(tools), ...(addon ? { addon } : {}) }, this.input(), this.record, this.abort.signal, from ?? undefined);
       this.abort.signal.throwIfAborted();
     } catch (err) {
       this.abortIfGone();
@@ -631,6 +633,18 @@ class Run {
       discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.said("allowed"), opens: this.said("opens"), handed: q.handed, ...(q.carried ? { carried: q.carried } : {}),
     };
   }
+  /** The addon this chat belongs to. Its tools are called from here and nowhere else, as the person who asks. */
+  private async addon(choice: AddonChoice): Promise<RunAddon> {
+    const { user } = await this.person();
+    const { tools, rules } = await addonStep(user!, choice);
+    return {
+      choice,
+      tools: new Set(tools.filter((t) => t.name !== SAVE_COUNTS_TOOL).map((t) => t.name)),
+      tokens: tokensOf(JSON.stringify(tools) + rules),
+      call: async (name, args, signal) => callAddon((await this.person()).user!, choice.id, name, args, { chat: await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction), signal: AbortSignal.any([signal, this.abort.signal]) }),
+    };
+  }
+
   private said(what: "allowed" | "opens"): Set<string> {
     // What is allowed on the way is told to whoever watches, for the next request.
     const set = new Set(this.state[what] ?? []);
@@ -789,7 +803,7 @@ class Run {
         })
       : null;
     // What a stopped run had proposed until then can still be looked at, and made or discarded.
-    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, held: null, opening: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
+    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, looking: false, held: null, opening: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
     const spent = this.seconds;
     await this.keep({ phase: "finish" });
     this.set({ ended: how, seconds: spent });
@@ -1124,7 +1138,7 @@ export class Runner {
     }
     if (q.chat && !q.file) q = await this.inPlace(userId, q);
     const file = q.file && (await this.fileFor(userId, linkIds, q.file.id));
-    if (file) q = { ...q, folderId: null, page: false, quick: false, chat: undefined, title: file.name, ...(await this.researchOf(userId, file.id, q)) };
+    if (file) q = { ...q, folderId: null, page: false, quick: false, chat: undefined, addon: undefined, title: file.name, ...(await this.researchOf(userId, file.id, q)) };
     const runId = id();
     const reserve = Math.max(JOB_MIN_RESERVE, Math.round(q.used));
     const made = await db.tx(async (query) => {
@@ -1150,7 +1164,7 @@ export class Runner {
       }
       const view: RunState = {
         ...EMPTY_VIEW, id: runId, job: jobId, status: "queued", seconds: 0, next: null, title: q.title, asked: { text: q.instruction, answering: q.answering }, turns: q.turns, turn: null, ended: null, waits: null, tree: null,
-        folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, opens: q.opens ?? [], page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
+        folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, opens: q.opens ?? [], page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), ...(q.addon ? { addon: q.addon } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
         brought: q.brought, held: null, opening: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
       };
       if (q.research) {
@@ -1187,11 +1201,15 @@ export class Runner {
     return { id: made.id, job: made.job_id };
   }
 
-  /** The file a request is about, if this person may have it changed and this server can. */
-  private async fileFor(userId: string, linkIds: string[], fileId: string): Promise<FileRow> {
+  private async whoIs(userId: string): Promise<{ user: User }> {
     const [row] = await db.query("select * from users where id = $1 and disabled_at is null", [userId]);
     if (!row) throw new HttpError(401, "This account is switched off");
-    const { file } = await editable({ user: await toUser(row), linkIds, run: true }, fileId);
+    return { user: await toUser(row) };
+  }
+
+  /** The file a request is about, if this person may have it changed and this server can. */
+  private async fileFor(userId: string, linkIds: string[], fileId: string): Promise<FileRow> {
+    const { file } = await editable({ ...(await this.whoIs(userId)), linkIds, run: true }, fileId);
     if (!SERVER_KINDS.includes(file.kind)) throw new HttpError(400, "The assistant does not work on this kind of file on the server");
     return file;
   }
@@ -1209,7 +1227,15 @@ export class Runner {
    * quick question that is gone on with becomes a chat, and a chat in which research is asked for becomes research.
    */
   private async inPlace(userId: string, q: RunRequest): Promise<RunRequest> {
-    const [row] = q.research ? await db.query<{ quick: boolean; kind: string }>("select quick, kind from research where id = $1 and user_id = $2", [q.research, userId]) : [];
+    const [row] = q.research ? await db.query<{ quick: boolean; kind: string; addon: AddonId | null; addon_on: string | null }>("select quick, kind, addon, addon_on from research where id = $1 and user_id = $2", [q.research, userId]) : [];
+    // A chat belongs to an addon from its first question on or never. Another server may be chosen at any time.
+    if (row) q = { ...q, addon: row.addon ? { id: row.addon, on: q.addon?.id === row.addon ? q.addon.on : row.addon_on } : undefined };
+    if (q.addon) {
+      const { user } = await this.whoIs(userId);
+      if (!(await mayUse(user, q.addon.id))) throw new HttpError(403, "sys:admin is switched off, or you may not use it any more. Ask an admin of this workspace.");
+      q = { ...q, page: false, quick: false };
+      if (row && q.addon!.on !== row.addon_on) await db.query("update research set addon_on = $2 where id = $1", [q.research, q.addon!.on]);
+    }
     if (!q.page && row?.quick) await db.query("update research set quick = false, kind = 'chat' where id = $1", [q.research]);
     if (q.page && !q.quick && row?.kind === "chat") await db.query("update research set kind = 'research' where id = $1", [q.research]);
     if (q.turns.length) return q;

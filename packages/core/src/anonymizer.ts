@@ -9,12 +9,12 @@ import type { ScanProgress, Spotted } from "./scans";
 import { EVERYDAY_WORDS } from "./everyday-words";
 import { FIRST_NAMES, WORDY_NAMES } from "./first-names";
 
-export const HIDDEN_KINDS = ["person", "company", "address", "phone", "email", "account", "code", "detail"] as const;
+export const HIDDEN_KINDS = ["person", "company", "address", "phone", "email", "account", "host", "code", "detail"] as const;
 export type HiddenKind = (typeof HIDDEN_KINDS)[number];
 
 /** The word in a label, and what people read. */
 export const HIDDEN_LABEL: Record<HiddenKind, string> = {
-  person: "Person", company: "Company", address: "Address", phone: "Phone", email: "Email", account: "Account", code: "Code", detail: "Detail",
+  person: "Person", company: "Company", address: "Address", phone: "Phone", email: "Email", account: "Account", host: "Host", code: "Code", detail: "Detail",
 };
 
 export interface HiddenWord {
@@ -704,6 +704,32 @@ const PHONES = [
 /** Numbers a word before them gives away. The first group identifies a person; the second a matter or a paper. */
 const NUMBERED = /\b(account|acct|konto(?:nummer)?|kontonr|customer|kunden(?:nummer|nr)?|client|member(?:ship)?|mitglied(?:snummer)?|policy|police|passport|reisepass(?:nummer)?|driver'?s licen[cs]e|licen[cs]e|führerschein(?:nummer)?|tax(?:payer)?(?: id)?|steuer(?:-?id|nummer)|ssn|social security|sozialversicherung(?:snummer)?|insurance|versicherung(?:snummer|snr)?|patient(?:en)?(?:nummer|nr)?|personal(?:nummer|nr)|personnel|employee|national id|id card|ausweis(?:nummer)?|bsn|nif|dni|siret|vat|ust-?id)\b[\s.:#-]*(?:no|nr|number|nummer|num|id|n°)?[\s.:#°-]*((?=[A-Z0-9/. -]*\d)[A-Z0-9](?:[A-Z0-9/-]| (?=\d)){3,24})(?![\p{L}\p{N}])/giu;
 const REFERENCED = /\b(case|file|docket|matter|aktenzeichen|az|reference|ref|referenz|invoice|rechnung(?:snummer|snr)?|order|bestell(?:nummer|nr)|contract|vertrag(?:snummer|snr)?|claim|ticket|project|projekt|serial|vin|dossier)\b[\s.:#-]*(?:no|nr|number|nummer|id|n°)?[\s.:#°-]*((?=[A-Z0-9/.-]*\d)[A-Z0-9][A-Z0-9/.-]{3,29})(?![\p{L}\p{N}])/giu;
+const IPV4 = /(?<![\d.])(?<!(?:Chrome|Chromium|CriOS|Edge?|EdgA|OPR|Version|Safari|Browser|Vivaldi)\/)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\.?\d)/g;
+/** The machine itself, no address at all, netmasks, and name servers that everybody uses. */
+const EVERYONES_IP = /^(?:127\.|0\.|255\.|169\.254\.169\.254$|1\.1\.1\.1$|1\.0\.0\.1$|8\.8\.[84]\.[84]$|9\.9\.9\.9$)/;
+const IPV6 = /(?<![\w:.])(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?![\w:])|(?<![\w:.])(?=[0-9a-f:]*\d)(?:[0-9a-f]{1,4}:){0,6}(?:[0-9a-f]{1,4})?::(?:[0-9a-f]{1,4}:){0,6}[0-9a-f]{0,4}(?![\w:])/gi;
+const MAC = /(?<![\w:-])(?:[0-9a-f]{2}([:-]))(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])/gi;
+/** Names that only mean something inside a network: "nas.local", "db-1.internal", "laptop.tail1234.ts.net". */
+const INSIDE = /(?<![\w.-])(?<!(?:^|[^/])\/)(?!(?:localhost|jail|fail2ban)\.)(?:[a-z0-9_](?:[\w-]*[a-z0-9])?\.)+(?:local|localdomain|internal|intranet|lan|corp|home\.arpa|ts\.net)(?![\w-]|\.\w)/gi;
+/** A line of a private key, or a long token: 40 characters and more, with capitals, small letters and digits. */
+const LONG_KEY = /(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*\d)(?![A-Za-z0-9+/_-]*\/[a-z]+[/.])[A-Za-z0-9+/_-]{40,300}={0,2}(?![A-Za-z0-9+/_-])/g;
+/** In what a server says, every name of a site may tell whose server it is. Endings that are those of files as well are left out. */
+const SITE = /(?<![\w.@-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|org|net|io|dev|app|cloud|info|biz|online|site|store|shop|tech|xyz|me|tv|eu|gov|edu|agency|digital|studio|systems|solutions|services|software|company|group|team|network|host|website|space|blog|news|live|world|life|today|media|design|consulting|email|health|care|law|legal|bank|finance|berlin|hamburg|koeln|cologne|bayern|wien|swiss|london|paris|amsterdam|nyc|de|at|ch|fr|nl|be|lu|uk|ie|es|pt|it|dk|se|no|fi|pl|cz|sk|hu|ro|bg|gr|hr|si|rs|ee|lv|lt|ua|tr|us|ca|mx|br|ar|cl|co|pe|au|nz|jp|kr|cn|hk|tw|sg|th|vn|id|ph|za|ng|ke|eg|il|ae|sa|ir|pk)(?![\w-]|\.\w)/gi;
+/** Sites that everybody's servers talk to, and that say nothing about whose this is. */
+const EVERYONES_SITE = /(?:^|\.)(?:ubuntu|debian|canonical|launchpad|centos|fedoraproject|redhat|rockylinux|almalinux|alpinelinux|archlinux|kernel|gnu|docker|ghcr|quay|gcr|github|githubusercontent|gitlab|npmjs|pypi|pythonhosted|python|rubygems|golang|rust-lang|nodejs|nodesource|php|sury|composer|packagist|wordpress|nginx|apache|caddyserver|traefik|haproxy|postgresql|mysql|mariadb|mongodb|redis|elastic|letsencrypt|sectigo|digicert|zerossl|cloudflare|cloudfront|amazonaws|googleapis|gstatic|google|googlebot|googleusercontent|bing|msn|microsoft|azure|duckduckgo|yandex|baidu|apple|semrush|ahrefs|mj12bot|openai|anthropic|facebook|w3|ietf|iana|icann|openssl|openssh|systemd|freedesktop|debian-security|digitalocean|hetzner|linode|vultr|ovh|tailscale|grafana|prometheus|example)\.(?:com|org|net|io|dev|app|cloud|de|ru|fr|eu|me|ai|co)$/i;
+/** The name of the machine, as each line of its log begins with it: "Dec 22 10:11:12 web-1 sshd[41]:". */
+const LOG_HOST = /^(?:\p{L}{3}\s+\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[\d.,:+Z-]*) ([\w.-]{2,63}) [\w./()@-]{1,80}(?:\[\d+\])?:/gmu;
+/** Who signs in on a server. */
+const LOGINS = [
+  /(?<=(?:^|[\s"'=:(])\/(?:home|Users)\/)([a-z_][\w.-]{1,31})(?=[/\s"':,)]|$)/gim,
+  /\b(?:accepted|failed|postponed) [\w/-]+ for (?:invalid user )?([\w.@-]{2,32})(?= from\b)/gi,
+  /\b(?:session (?:opened|closed) for user|(?:invalid|authenticating|new|to|by) user|removed session \S+ of user|sudo:)\s+([a-z_][\w.-]{1,31})\b/gi,
+  /\b(?:user|logname|ruser)=([a-z_][\w.-]{1,31})\b/gi,
+];
+/** Accounts that nearly every server has, or that strangers try everywhere. */
+const EVERYONES_LOGIN = new Set(
+  "root admin administrator ubuntu debian centos fedora ec2-user opc user users guest test tester deploy deployer git docker nginx apache apache2 httpd caddy www www-data http postgres mysql mariadb mongodb mongo redis elasticsearch rabbitmq nobody daemon bin sys sync mail postfix dovecot news uucp proxy backup list irc gnats sshd messagebus systemd systemd-network systemd-resolve systemd-timesync syslog tss uuidd landscape pollinate lxd snapd ntp chrony cron node pi vagrant oracle hadoop jenkins ftp ftpuser anonymous support service server web app dev default from with for and the in on not on failure session pam_unix".split(" "),
+);
 const BORN = /\b(?:born(?: on)?|date of birth|d\.?o\.?b\.?|birth ?da(?:y|te)|geboren(?: am)?|geb\.|geburtsdatum|née? le|date de naissance|nacid[oa] el|fecha de nacimiento|geboortedatum)\s*[:.]?\s*((?:\d{1,4}[./-]\d{1,2}[./-]\d{1,4})|(?:\d{1,2}\.? \p{L}{3,10} \d{4})|(?:\p{L}{3,10} \d{1,2}(?:st|nd|rd|th)?,? \d{4}))/giu;
 
 const CAP = "\\p{Lu}[\\p{L}\\p{M}'’.-]*";
@@ -745,8 +771,11 @@ const luhn = (card: string): boolean => {
   return sum % 10 === 0;
 };
 
-/** What may have to be hidden in a text, in its order and without overlap. `own` is the person's own name. */
-export function findPrivate(text: string, { own = "", sureOnly = false }: { own?: string; sureOnly?: boolean } = {}): Found[] {
+/**
+ * What may have to be hidden in a text, in its order and without overlap. `own` is the person's own name. With `server`
+ * the text is what a server said: names of sites and accounts count too, and what only looks private in a letter does not.
+ */
+export function findPrivate(text: string, { own = "", sureOnly = false, server = false }: { own?: string; sureOnly?: boolean; server?: boolean } = {}): Found[] {
   // A line break as JSON writes it is one here too, or the word after it would begin with an "n".
   if (text.includes("\\")) text = text.replace(/(\\+)([nrt])/g, (_, b: string, c: string) => `${" ".repeat(b.length)}${c === "n" ? "\n" : " "}`);
   const all: (Found & { rank: number })[] = [];
@@ -772,6 +801,19 @@ export function findPrivate(text: string, { own = "", sureOnly = false }: { own?
   each(CARD, "account", true, 0, luhn);
   each(SSN, "account", true);
   each(NUMBERED, "account", true, 2, (s) => digitsOf(s).length >= 3 && !/^(?:19|20)\d{2}$/.test(s));
+  // "1.2.3.4" may as well be the number of a section, so in a letter the person is asked.
+  const section = (s: string) => !server && s.split(".").filter((n) => n.length > 1).length < 2;
+  each(IPV4, "host", true, 0, (s) => !EVERYONES_IP.test(s) && !section(s));
+  if (!sureOnly) each(IPV4, "host", false, 0, (s) => !EVERYONES_IP.test(s) && section(s));
+  each(IPV6, "host", true, 0, (s) => !/^(?:::1?|::ffff:?)$/i.test(s));
+  each(MAC, "host", true, 0, (s) => !/^(?:00[:-]?|ff[:-]?)+$/i.test(s));
+  each(INSIDE, "host", true);
+  each(LONG_KEY, "code", true);
+  if (server) {
+    each(SITE, "host", true, 0, (s) => !EVERYONES_SITE.test(s));
+    each(LOG_HOST, "host", true, 1, (s) => !/^(?:localhost|kernel|systemd)$/i.test(s));
+    for (const re of LOGINS) each(re, "account", true, 1, (s) => !EVERYONES_LOGIN.has(s.toLowerCase()));
+  }
   for (const re of PHONES) each(re, "phone", true, 0, (s) => digitsOf(s).length >= 7 && digitsOf(s).length <= 15 && !/^\d{1,2}[./-]\d{1,2}[./-]\d{2,4}$/.test(s));
   for (const re of [STREET_EN, STREET_DE, STREET_FR]) each(re, "address", true);
   if (all.some((f) => f.kind === "address")) {
@@ -785,12 +827,14 @@ export function findPrivate(text: string, { own = "", sureOnly = false }: { own?
     }
   }
   if (!sureOnly) {
-    each(BORN, "detail", false, 1);
-    each(REFERENCED, "code", false, 2, (s) => digitsOf(s).length >= 3 && !/^(?:19|20)\d{2}$/.test(s));
-    each(FIRM, "company", false);
+    if (!server) {
+      each(BORN, "detail", false, 1);
+      each(REFERENCED, "code", false, 2, (s) => digitsOf(s).length >= 3 && !/^(?:19|20)\d{2}$/.test(s));
+      each(FIRM, "company", false);
+    }
     if (own.trim().length > 2) for (const h of new Cover([{ id: "", text: cleanHidden(own), kind: "person", n: 1 }]).hits(text)) add("person", false, h.at, text.slice(h.at, h.end));
     each(TITLED, "person", false, 1, (s) => !NOT_NAMES.has(s.toLowerCase()));
-    each(HEADED, "person", false, 1, (s) => /^\p{Lu}/u.test(s) && !NOT_NAMES.has(s.split(/\s/)[0]!.toLowerCase()));
+    if (!server) each(HEADED, "person", false, 1, (s) => /^\p{Lu}/u.test(s) && !NOT_NAMES.has(s.split(/\s/)[0]!.toLowerCase()));
     for (const m of text.matchAll(LISTED)) {
       // The first name may come after other capitalised words: "Yesterday Maria Keller called".
       const words = [...m[0].matchAll(/\S+/g)];
@@ -813,7 +857,7 @@ export function findPrivate(text: string, { own = "", sureOnly = false }: { own?
       const at = words[first]!.index;
       add("person", false, m.index + at, m[0].slice(at, words[last]!.index + words[last]![0].length));
     }
-    each(MIXED, "code", false, 0, (s) => s.length >= 5 && !COMMON_CODE.test(s));
+    if (!server) each(MIXED, "code", false, 0, (s) => s.length >= 5 && !COMMON_CODE.test(s));
   }
   const taken: typeof all = [];
   // Surely private before likely, then the order above. A longer name wins over a shorter one inside it.

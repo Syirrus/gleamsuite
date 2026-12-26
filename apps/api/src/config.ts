@@ -73,6 +73,8 @@ export const config = {
   stt: env.STT_BASE_URL
     ? { baseUrl: env.STT_BASE_URL.replace(/\/+$/, "").replace(/\/v1$/, ""), model: env.STT_MODEL || "whisper-1", apiKey: env.STT_API_KEY || "" }
     : null,
+  /** The sys:admin addon, a container of its own. Both sides need the same secret. */
+  sysAdmin: env.SYSADMIN_URL?.trim() && env.SYSADMIN_SECRET?.trim() ? { url: env.SYSADMIN_URL.trim().replace(/\/+$/, ""), secret: env.SYSADMIN_SECRET.trim() } : null,
   maxMediaBytes: 50 * 1024 ** 2,
   /** Whether anyone may create an account once the first one exists, until an admin chooses in Settings. Off unless asked for. */
   allowSignup: env.ALLOW_SIGNUP === "true",

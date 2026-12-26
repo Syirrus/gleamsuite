@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AIAgentMessage, type AIModule, type Exchange, type LooseWord, type MapView, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LooseWord, type MapView, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -13,6 +13,9 @@ export interface Turn extends Exchange {
   sources?: { title: string; url: string; discovered?: boolean }[];
   /** Photos and videos shown with the answer on Re:Search, so a reopened search shows them again. */
   media?: WebMedia[];
+  /** What an addon ran for it, and what it counted: shown as charts under the answer. */
+  looks?: AddonLook[];
+  counts?: AddonCount[];
   /** Places shown on a map with the answer, without where the person was. */
   map?: MapView;
   /** The sources kept in Research that were read for it, and what the search found but nobody opened. */
@@ -119,6 +122,8 @@ export function planAsBefore(o: {
   meta: Record<string, string> | undefined;
   request: string;
   referenceWords: number;
+  /** What the tools and rules of an addon take. */
+  addonTokens?: number;
   turns: Turn[];
   pictures: number;
 }) {
@@ -126,7 +131,8 @@ export function planAsBefore(o: {
     tokensOf(JSON.stringify(agentTools(o.module, o.simple, o.web, undefined, o.maps, o.saved, false, o.unlisted) ?? []) + buildAgentSystem(o.module, { context: "" }, o.simple, o.web, o.maps, o.unlisted)) +
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
-    Math.ceil(o.referenceWords * 1.4);
+    Math.ceil(o.referenceWords * 1.4) +
+    (o.addonTokens ?? 0);
   // The answer, the thinking and what the tools return as the run goes on all need room too.
   const reserve = reserveOf(o.contextTokens);
   // Only a request whose fixed part leaves no room at all is refused; a tight one goes with the least it needs.

@@ -70,6 +70,8 @@ export interface RequestParts {
   /** The person's own words in it. */
   ask: string;
   referenceWords: number;
+  /** What the tools and rules of an addon take. */
+  addonTokens?: number;
   turns: Exchange[];
   pictures: number;
   /** What the photos the user attached take. They always go along, so they come before the rest. */
@@ -106,6 +108,7 @@ export function planRequest(o: RequestParts): RequestPlan {
     tokensOf(JSON.stringify(o.meta ?? {})) +
     tokensOf(o.request) +
     Math.ceil(o.referenceWords * 1.4) +
+    (o.addonTokens ?? 0) +
     (o.photoTokens ?? 0);
   const reserve = reserveOf(holds);
   // Only a request whose fixed part leaves no room at all is refused; a tight one goes with the least it needs.

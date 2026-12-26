@@ -1,0 +1,67 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { ADDON_IDS, ADDON_USERS, SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type User } from "@gleamsuite/core";
+import { addonsFor, serverAsk, serversOf, setAddon } from "../addons";
+import { getCtx, requireAdmin, requireUser } from "../auth";
+import { db } from "../db";
+import { HttpError, notFound } from "../util";
+
+const which = z.object({ id: z.enum(ADDON_IDS) });
+const one = z.object({ server: z.string().regex(/^[\w-]{1,64}$/) });
+
+/** What only a person does with their own hands. The assistant, whose requests come from this server too, never may. */
+async function byHand(req: FastifyRequest): Promise<User> {
+  const user = await requireUser(req);
+  if ((await getCtx(req)).run) throw new HttpError(403, "The assistant cannot do that.");
+  return user;
+}
+
+export async function addonRoutes(app: FastifyInstance) {
+  /** The addons this person may use; with `all`, for an admin, every one there is and how it stands. */
+  app.get("/addons", async (req): Promise<{ addons: AddonInfo[] }> => {
+    const { all } = z.object({ all: z.literal("1").optional() }).parse(req.query);
+    if (all) return { addons: await addonsFor(await requireAdmin(req), true) };
+    return { addons: await addonsFor(await requireUser(req), false) };
+  });
+
+  app.put("/addons/:id", async (req): Promise<{ addons: AddonInfo[] }> => {
+    await byHand(req);
+    const user = await requireAdmin(req);
+    const { id } = which.parse(req.params);
+    await setAddon(user, id, z.object({ on: z.boolean().optional(), who: z.enum(ADDON_USERS).optional(), people: z.array(z.string().max(64)).max(500).optional(), agree: z.boolean().optional() }).strict().parse(req.body));
+    return { addons: await addonsFor(user, true) };
+  });
+
+  // The tools have no address of their own: only a request that this server works on uses them, from inside.
+
+  /* ---- sys:admin: a person's own servers ---- */
+
+  const base = `/addons/${SYS_ADMIN}/servers`;
+  app.get(base, async (req): Promise<{ servers: AddonServer[] }> => ({ servers: await serversOf(await byHand(req)) }));
+  app.post(base, async (req) => serverAsk(await byHand(req), "POST", "", z.record(z.string(), z.unknown()).parse(req.body)));
+  app.patch(`${base}/:server`, async (req) => serverAsk(await byHand(req), "PATCH", `/${one.parse(req.params).server}`, z.record(z.string(), z.unknown()).parse(req.body)));
+  app.delete(`${base}/:server`, async (req) => {
+    const user = await byHand(req);
+    const { server } = one.parse(req.params);
+    await serverAsk(user, "DELETE", `/${server}`);
+    await db.query("delete from addon_log where user_id = $1 and addon = $2 and place = $3", [user.id, SYS_ADMIN, server]);
+    await db.query("update research set addon_on = null where user_id = $1 and addon = $2 and addon_on = $3", [user.id, SYS_ADMIN, server]);
+    return { ok: true };
+  });
+  for (const step of ["connect", "confirm", "refresh"] as const) {
+    app.post(`${base}/:server/${step}`, async (req) => serverAsk(await byHand(req), "POST", `/${one.parse(req.params).server}/${step}`, z.record(z.string(), z.unknown()).parse(req.body ?? {})));
+  }
+
+  /** What ran on one server, newest first. */
+  app.get(`${base}/:server/ran`, async (req): Promise<{ ran: AddonLogEntry[] }> => {
+    const user = await byHand(req);
+    const { server } = one.parse(req.params);
+    if (!(await serversOf(user)).some((s) => s.id === server)) throw notFound();
+    const rows = await db.query<{ id: string; at: Date; looks: AddonLook[]; ok: boolean; chat: string | null; title: string | null }>(
+      `select l.id, l.at, l.looks, l.ok, r.id as chat, r.title from addon_log l left join research r on r.id = l.research_id and r.trashed_at is null
+       where l.user_id = $1 and l.addon = $2 and l.place = $3 order by l.at desc, l.id limit 60`,
+      [user.id, SYS_ADMIN, server],
+    );
+    return { ran: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), looks: r.looks, ok: r.ok, chat: r.chat ? { id: r.chat, title: r.title ?? "" } : null })) };
+  });
+}

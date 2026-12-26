@@ -1127,6 +1127,7 @@ export function AIPanel({
   const [media, setMedia] = React.useState<WebMedia[]>([]);
   const lead = media.some((m) => m.lead);
   const [searched, setSearched] = React.useState(false);
+  const [looking, setLooking] = React.useState(false);
   /** A search on its way, so the live line can say so; `deep` when it also reads the top pages. */
   const [searching, setSearching] = React.useState<{ deep: boolean; map?: boolean } | null>(null);
   /** Re:Search's recent searches, kept in this browser; which one this conversation is; and whether it was reopened from the list. */
@@ -1460,7 +1461,7 @@ export function AIPanel({
     output: setOutput, activity: setActivity, notices: setNotices, question: setQuestion, nextSteps: setNextSteps, staged: setStaged, cannot: setCannot,
     live: setLive, used: setUsed, liveUsed: setLiveUsed, rate: setRate,
     compacted: (next) => setCompacted((compactedRef.current = typeof next === "function" ? next(compactedRef.current) : next)),
-    waiting: setWaiting, searching: setSearching, scanning: setScanning, searched: setSearched,
+    waiting: setWaiting, searching: setSearching, scanning: setScanning, looking: setLooking, searched: setSearched,
     found: setFound, evidence: setEvidence, media: setMedia, map: setMap, fromScan: setFromScan, answeredFrom: setAnsweredFrom, aboutFile: setAboutFile,
     workedFrom: setWorkedFrom, shownLinks: setShownLinks,
     still: (next) => {
@@ -1976,7 +1977,7 @@ export function AIPanel({
 
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   const reading = scanning ? `Reading the scan, page ${Math.min(scanning.done + 1, scanning.total)} of ${scanning.total}` : null;
-  const phase = phaseOf({ scanning, waiting, searching, live, output }, !!(where || held || opening));
+  const phase = phaseOf({ scanning, waiting, searching, looking, live, output }, !!(where || held || opening));
   // The timeline names only what nothing else on screen shows: the reasoning box says "Thinking", the reply shows itself.
   const now = phase === "Writing changes" || phase === "Drawing" || phase === "Waiting for the model" || phase === "Waiting for your answer" || searching || reading ? phase : null;
   const shortPhase = phase;

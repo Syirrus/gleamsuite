@@ -17,7 +17,7 @@ export interface Tool {
 }
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; ran: { title: string; command: string }[]; tables?: Table[] };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string }[]; tables?: Table[] };
   isError?: boolean;
 }
 
@@ -88,7 +88,7 @@ const oldest = (text: string, most: number): string => (text.length <= most ? te
 
 const say = (server: Server, text: string, looks: Look[], tables?: Table[]): Answer => ({
   content: [{ type: "text", text }],
-  structuredContent: { server: server.name, ran: looks.map((l) => ({ title: l.title, command: l.shown })), ...(tables?.length ? { tables } : {}) },
+  structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l) => ({ title: l.title, command: l.shown })), ...(tables?.length ? { tables } : {}) },
 });
 
 type Args = Record<string, unknown>;

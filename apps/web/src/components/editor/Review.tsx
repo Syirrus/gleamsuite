@@ -384,7 +384,7 @@ function Paper({ look, onReady, onRest, last }: { look: FileLook; onReady: (kept
     return () => watch.disconnect();
   }, [upTo]);
 
-  const kindName = (k: HiddenKind) => (k === "person" ? "Looks like a name" : k === "company" ? "Looks like a company" : k === "address" ? "Looks like an address" : k === "code" ? "This number could be looked up" : k === "phone" ? "Looks like a phone number" : k === "email" ? "Looks like an email address" : `Looks like ${/^[aeiou]/i.test(k) ? "an" : "a"} ${HIDDEN_LABEL[k].toLowerCase()}`);
+  const kindName = (k: HiddenKind) => (k === "person" ? "Looks like a name" : k === "company" ? "Looks like a company" : k === "address" ? "Looks like an address" : k === "code" ? "This number could be looked up" : k === "phone" ? "Looks like a phone number" : k === "email" ? "Looks like an email address" : k === "host" ? "Looks like the address of a computer" : `Looks like ${/^[aeiou]/i.test(k) ? "an" : "a"} ${HIDDEN_LABEL[k].toLowerCase()}`);
   return (
     <>
       <div ref={body} className="gs-look-body" tabIndex={0} aria-label="The text of the file">

@@ -128,6 +128,10 @@ const bump = (all: Map<string, Tally>, key: string, hit: Hit, bot: boolean) => {
   if (hit.took !== null) t.times.add(hit.took);
 };
 
+const SHORT = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+/** "2026-12-20 10:00" as a chart has room for it: "20 Dec 10h". A day stays as it is, so that a spreadsheet knows it. */
+const span = (key: string) => (key.length > 10 ? `${Number(key.slice(8, 10))} ${SHORT[Number(key.slice(5, 7)) - 1]} ${key.slice(11, 13)}h` : key);
+
 const MEANING: Record<number, string> = {
   200: "OK", 204: "OK, nothing to send", 206: "Part of a file", 301: "Moved", 302: "Moved for now", 304: "Not changed", 400: "Bad request", 401: "Not signed in", 403: "Not allowed", 404: "Not found", 405: "Not allowed that way", 408: "Took too long to ask",
   413: "Too large", 429: "Too many requests", 444: "Closed without an answer", 499: "Visitor gave up waiting", 500: "Error in the program", 502: "Program behind it did not answer", 503: "Overloaded or switched off", 504: "Program behind it was too slow",
@@ -201,8 +205,8 @@ export class WebLog {
     const tables: Table[] = [
       {
         id: "time", title: byHour ? "By hour" : "By day",
-        columns: [byHour ? "Hour" : "Day", "Visitors", "Bots", "Server errors", ...(timed ? ["Seconds"] : [])],
-        rows: spans.map(([k, t]) => [k, t.n - t.bots, t.bots, t.bad, ...(timed ? [t.times.at(0.5) ?? ""] : [])]),
+        columns: [byHour ? "Hour" : "Day", "Visitors", "Bots", "Server errors"],
+        rows: spans.map(([k, t]) => [span(k), t.n - t.bots, t.bots, t.bad]),
         chart: { kind: byHour ? "line" : "column", values: [1, 2], title: "Who asks for pages" },
       },
       {
@@ -212,10 +216,14 @@ export class WebLog {
       },
     ];
     if (timed) {
+      tables.splice(1, 0, {
+        id: "speed", title: byHour ? "Speed by hour" : "Speed by day", columns: [byHour ? "Hour" : "Day", "Seconds, usual", "Seconds, slowest tenth"],
+        rows: spans.filter(([, t]) => t.times.count).map(([k, t]) => [span(k), t.times.at(0.5) ?? "", t.times.at(0.9) ?? ""]), chart: { kind: "line", values: [1, 2], title: "Seconds a page takes" },
+      });
       // One that was asked for once says nothing about the page.
       const least = Math.max(3, Math.ceil(this.counted / 5_000));
       const slow = top(new Map([...this.pages].filter(([, t]) => t.times.count >= least)), 25, (t) => t.times.at(0.5) ?? 0);
-      if (slow.length) tables.push({ id: "slow", title: "Slowest pages", columns: ["Page", "Seconds", "Slowest tenth from", "Requests"], rows: slow.map(([k, t]) => [mask(k), t.times.at(0.5) ?? "", t.times.at(0.9) ?? "", t.n]), chart: { kind: "bar", values: [1], title: "Seconds a page takes" } });
+      if (slow.length) tables.push({ id: "slow", title: "Slowest pages", columns: ["Page", "Seconds", "Slowest tenth from", "Requests"], rows: slow.map(([k, t]) => [mask(k), t.times.at(0.5) ?? "", t.times.at(0.9) ?? "", t.n]), chart: { kind: "bar", values: [1], title: "Slowest pages, in seconds" } });
     }
     tables.push(
       { id: "agents", title: "Browsers and bots", columns: ["Name", "Requests", "Kind"], rows: top(this.agents, 25).map(([k, t]) => [mask(k), t.n, t.bots * 2 > t.n ? "Bot" : "Browser"]), chart: { kind: "bar", values: [1], title: "Requests by browser or bot" } },
@@ -236,9 +244,10 @@ export class WebLog {
       ...(cut ? ["The log is larger than what is counted at once, so this is its newest part."] : []),
     ];
     for (const t of this.tables()) {
-      const most = t.id === "time" ? 31 : 10;
-      const rows = t.id === "time" ? t.rows.slice(-most) : t.rows.slice(0, most);
-      lines.push("", `${t.title}${t.rows.length > rows.length ? ` (${t.id === "time" ? "the last" : "the first"} ${rows.length} of ${t.rows.length})` : ""}: ${t.columns.join(" | ")}`, ...rows.map((r) => r.join(" | ")));
+      const over = t.id === "time" || t.id === "speed";
+      const most = over ? 31 : 10;
+      const rows = over ? t.rows.slice(-most) : t.rows.slice(0, most);
+      lines.push("", `${t.title}${t.rows.length > rows.length ? ` (${over ? "the last" : "the first"} ${rows.length} of ${t.rows.length})` : ""}: ${t.columns.join(" | ")}`, ...rows.map((r) => r.join(" | ")));
     }
     return lines.join("\n");
   }

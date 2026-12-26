@@ -1,5 +1,5 @@
 import {
-  HELD_BACK, LIST_ITEMS_TOOL, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
+  HELD_BACK, LIST_ITEMS_TOOL, SAVE_COUNTS_TOOL, chartsIn, countState, type AddonCount, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -28,7 +28,7 @@ export type DriveOp =
   | { op: "rename"; id: string; name: string }
   /** A new document with the text the assistant wrote, in Markdown. */
   | { op: "create"; id: string; name: string; parent: string | null; markdown: string }
-  | { op: "create_sheet"; id: string; name: string; parent: string | null; rows: string[][] }
+  | { op: "create_sheet"; id: string; name: string; parent: string | null; rows: string[][]; /** What an addon counted: a page of charts and a tab for each table. */ counts?: AddonCount[] }
   | { op: "create_slides"; id: string; name: string; parent: string | null }
   | { op: "append"; id: string; add: Addition }
   /** Puts a file back as a saved version had it: how an addition is taken back. */
@@ -292,6 +292,20 @@ export class DrivePlan {
         this.sheets.push({ path: this.pathOf(id), rows });
         return `Create spreadsheet "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`} (${rows.length} ${rows.length === 1 ? "row" : "rows"})`;
       }
+      case SAVE_COUNTS_TOOL: {
+        const counts = (Array.isArray(a.counts) ? a.counts : []) as AddonCount[];
+        if (!counts.length) return fail("Nothing was counted in this conversation yet. Call count_web_log first.");
+        const name = String(a.name ?? "").trim().replace(/\.(xlsx?|csv|ods)$/i, "").trim();
+        if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
+        const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, "sheet", to);
+        const id = `new:${++this.made}`;
+        this.nodes.set(id, { id, name, kind: "sheet", parent: to, note: "new spreadsheet" });
+        this.ops.push({ op: "create_sheet", id, name, parent: this.real(to), rows: [], counts });
+        const tables = counts.reduce((n, c) => n + c.tables.length, 0);
+        const charts = chartsIn(counts);
+        return `Create spreadsheet "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`} (${charts} ${charts === 1 ? "chart" : "charts"}, ${tables} ${tables === 1 ? "table" : "tables"} from ${[...new Set(counts.map((c) => c.server))].join(" and ")})`;
+      }
       case "save_answer": {
         // The app filled in `answer`: the previous answer as written, with its sources.
         const answer = String(a.answer ?? "").trim();
@@ -498,7 +512,7 @@ export async function runDriveOps(env: DriveEnv, ops: DriveOp[], o: { real?: Map
     } else if (op.op === "create") {
       back = { op: "trash", id: await make(op.id, { name: op.name, kind: "doc", parentId: id(op.parent), state: await env.docState(op.markdown) }) };
     } else if (op.op === "create_sheet") {
-      const file = await make(op.id, { name: op.name, kind: "sheet", parentId: id(op.parent) });
+      const file = await make(op.id, { name: op.name, kind: "sheet", parentId: id(op.parent), ...(op.counts?.length ? { state: countState(op.counts) } : {}) });
       back = { op: "trash", id: file };
       if (op.rows.length) await append(file, { rows: op.rows }, again);
     } else if (op.op === "create_slides") {

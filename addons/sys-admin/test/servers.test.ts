@@ -203,7 +203,8 @@ describe("looking", () => {
     expect(r.bad).toBe(false);
     expect(r.text).toContain("Counted by a program: 8 requests, from 2026-12-15 10:00 to 2026-12-22 10:00 UTC. Visitors 7, bots 1, server errors 1.");
     const table = (id: string) => r.tables.find((t: any) => t.id === id);
-    expect(table("time").rows).toEqual([["2026-12-15 10:00", 1, 0, 0, 0.12], ["2026-12-21 10:00", 5, 0, 1, 4], ["2026-12-22 10:00", 1, 1, 0, 0.12]].map((x) => x));
+    expect(table("time").rows).toEqual([["15 Dec 10h", 1, 0, 0], ["21 Dec 10h", 5, 0, 1], ["22 Dec 10h", 1, 1, 0]]);
+    expect(table("speed").rows[1]).toEqual(["21 Dec 10h", 4, 4]);
     expect(table("pages").rows[0]).toEqual(["/a", 3, 1, 0, 0.12]);
     expect(table("slow").rows[0].slice(0, 2)).toEqual(["/slow", 4]);
     expect(JSON.stringify(r)).not.toContain("abcdef");

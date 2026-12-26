@@ -22,6 +22,7 @@ import { startTelling } from "./tell";
 import { deviceRoutes } from "./routes/devices";
 import { passkeyRoutes } from "./routes/passkeys";
 import { changeRoutes } from "./routes/changes";
+import { addonRoutes } from "./routes/addons";
 import { chatRoutes } from "./routes/chats";
 import { researchRoutes } from "./routes/research";
 import { settingsRoutes } from "./routes/settings";
@@ -103,6 +104,7 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
       await api.register(changeRoutes);
       await api.register(researchRoutes);
       await api.register(chatRoutes);
+      await api.register(addonRoutes);
       await api.register(settingsRoutes);
       await api.register(mailRoutes);
       await api.register(translationRoutes);

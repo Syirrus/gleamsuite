@@ -311,28 +311,28 @@ export async function fileRoutes(app: FastifyInstance) {
         name,
         kind: z.enum(["folder", "doc", "sheet", "slides"]),
         parentId: z.string().nullable().optional(),
-        // A new document can start with content: its saved state, base64, as the assistant builds it in the browser.
+        // A new document or spreadsheet can start with content: its saved state, base64, as the app builds it.
         state: z.string().max(900_000).optional(),
         id: madeId,
       })
       .parse(req.body);
     const there = await alreadyMade(ctx, body.id);
     if (there) return { file: there };
-    if (body.state !== undefined && body.kind !== "doc") throw new HttpError(400, "Only a new document can start with content");
+    if (body.state !== undefined && body.kind !== "doc" && body.kind !== "sheet") throw new HttpError(400, "Only a new document or spreadsheet can start with content");
     const parent = await resolveParent(ctx, body.parentId);
     let state: Buffer | null = null;
     let searchText = "";
     if (body.state !== undefined) {
-      // The state is read here and saved afresh, so only a well-formed document with text in it is stored.
+      // The state is read here and saved afresh, so only a well-formed file with something in it is stored.
       const doc = new Y.Doc();
       try {
         Y.applyUpdate(doc, Buffer.from(body.state, "base64"));
       } catch {
         throw new HttpError(400, "The document content could not be read");
       }
-      if (!doc.getXmlFragment(DOC_FRAGMENT).length) throw new HttpError(400, "The document content is empty");
+      if (body.kind === "sheet" ? !doc.getArray(SHEETS_TABS).length || !doc.getMap(SHEETS_CELLS).size : !doc.getXmlFragment(DOC_FRAGMENT).length) throw new HttpError(400, "The document content is empty");
       state = Buffer.from(Y.encodeStateAsUpdate(doc));
-      searchText = extractText("doc", doc);
+      searchText = extractText(body.kind as FileKind, doc);
       doc.destroy();
       await assertQuota(user.id, state.length);
     }

@@ -513,6 +513,27 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     sql: `alter table research_sources add column given boolean not null default false;
       update research_sources s set given = true from research r where r.id = s.research_id and r.file_id is not null and s.kind = 'file'`,
   },
+  {
+    // What the tools of an addon ran, for whom and where. And a chat that belongs to an addon, with what it is about,
+    // such as the server that was chosen.
+    id: "025_addons",
+    sql: `create table addon_log (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      addon text not null,
+      place text,
+      tool text not null,
+      looks jsonb not null default '[]',
+      ok boolean not null,
+      ms integer not null,
+      research_id text references research(id) on delete set null,
+      at timestamptz not null default now()
+    );
+    create index addon_log_of on addon_log(user_id, addon, place, at desc);
+    create index addon_log_at on addon_log(at);
+    alter table research add column addon text;
+    alter table research add column addon_on text`,
+  },
 ];
 
 export let db: Db;

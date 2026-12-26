@@ -1,0 +1,302 @@
+import { hkdfSync } from "node:crypto";
+import { z } from "zod";
+import { ADDON_IDS, ADDON_USERS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, SAVE_COUNTS, SYS_ADMIN, sysAdminRules, type AddonChoice, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
+import { config } from "./config";
+import { db, getSetting, setSetting } from "./db";
+import { HttpError, id, rateLimiter, sha256 } from "./util";
+
+/*
+ * Addons on the server. Each is a container of its own that offers tools over MCP; nothing of it runs in here. This is
+ * the one gate to them: an addon has to be switched on by an admin, the person has to be allowed to use it, the tools
+ * must be those that were there when it was switched on, and only tools that read are run. What ran is written down.
+ * See docs/design/addons.md.
+ */
+
+interface Place {
+  url: string;
+  key: string;
+  about: Pick<AddonInfo, "name" | "about">;
+}
+/** The key is made from the secret, which itself is never sent. The addon makes the same one. */
+const doorKey = (secret: string) => Buffer.from(hkdfSync("sha256", secret, "gleamsuite/sys-admin", "door", 32)).toString("hex");
+const placeOf = (addon: AddonId): Place | null =>
+  addon === SYS_ADMIN && config.sysAdmin
+    ? { url: config.sysAdmin.url, key: doorKey(config.sysAdmin.secret), about: { name: "sys:admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } }
+    : null;
+const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]: { name: "sys:admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } };
+
+/* ---- asking the container ---- */
+
+const MOST_ANSWER = 4 * 1024 * 1024;
+class Away extends HttpError {
+  constructor(readonly state: "away" | "refused") {
+    super(502, state === "refused" ? "sys:admin has another secret than GleamSuite. An admin has to set the same SYSADMIN_SECRET for both." : "sys:admin does not answer. Its container may not be running.");
+  }
+}
+
+async function ask(place: Place, method: string, path: string, o: { person?: string; body?: unknown; seconds?: number; signal?: AbortSignal } = {}): Promise<{ status: number; body: any }> {
+  const late = AbortSignal.timeout((o.seconds ?? 30) * 1000);
+  let res: Response;
+  const parts: Buffer[] = [];
+  try {
+    res = await fetch(`${place.url}${path}`, {
+      method,
+      redirect: "error",
+      signal: o.signal ? AbortSignal.any([late, o.signal]) : late,
+      headers: {
+        authorization: `Bearer ${place.key}`,
+        accept: "application/json",
+        ...(o.person ? { "x-gleam-person": o.person } : {}),
+        ...(o.body !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}),
+    });
+    let size = 0;
+    for await (const part of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+      if ((size += part.length) > MOST_ANSWER) throw new Error("too long");
+      parts.push(Buffer.from(part));
+    }
+  } catch (err) {
+    if (o.signal?.aborted) throw o.signal.reason;
+    if (late.aborted) throw new HttpError(504, "sys:admin took too long to answer.");
+    if ((err as Error).message === "too long") throw new HttpError(502, "sys:admin answered with more than can be taken in.");
+    throw new Away("away");
+  }
+  if (res.status === 401) throw new Away("refused");
+  try {
+    return { status: res.status, body: parts.length ? JSON.parse(Buffer.concat(parts).toString("utf8")) : null };
+  } catch {
+    throw new Away("away");
+  }
+}
+
+const mcpTools = z.object({
+  tools: z
+    .array(
+      z.object({
+        name: z.string().regex(/^[a-z][a-z0-9_]{2,60}$/),
+        title: z.string().max(100).optional(),
+        description: z.string().max(4_000),
+        inputSchema: z.record(z.string(), z.unknown()),
+        annotations: z.object({ readOnlyHint: z.boolean().optional() }).passthrough().optional(),
+      }),
+    )
+    .max(40),
+});
+async function rpc(place: Place, person: string, method: string, params: unknown, o: { seconds?: number; signal?: AbortSignal } = {}): Promise<unknown> {
+  const { status, body } = await ask(place, "POST", "/mcp", { person, body: { jsonrpc: "2.0", id: 1, method, params }, ...o });
+  if (status !== 200 || !body || body.error || !body.result) throw new HttpError(502, typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : typeof body?.error === "string" ? body.error.slice(0, 300) : "sys:admin gave no answer that can be used.");
+  return body.result;
+}
+
+/* ---- what it offers ---- */
+
+interface Offer {
+  version: string;
+  can: { what: string; about: string }[];
+  cannot: string;
+  tools: AddonTool[];
+}
+const aboutIt = z.object({
+  version: z.string().max(40),
+  can: z.array(z.object({ what: z.string().max(60), about: z.string().max(400) })).max(6),
+  cannot: z.string().max(400).default(""),
+});
+const FRESH = 60_000;
+const offers = new Map<AddonId, { at: number; key: string; offer: Promise<Offer> }>();
+
+async function offerOf(addon: AddonId, place: Place, now = false): Promise<Offer> {
+  const key = `${place.url} ${place.key}`;
+  const known = offers.get(addon);
+  if (!now && known && known.key === key && Date.now() - known.at < FRESH) return known.offer;
+  const offer = (async (): Promise<Offer> => {
+    const [about, list] = await Promise.all([ask(place, "GET", "/addon", { seconds: 5 }), rpc(place, "gleamsuite", "tools/list", {}, { seconds: 5 })]);
+    const told = aboutIt.safeParse(about.body);
+    const tools = mcpTools.safeParse(list);
+    if (!told.success || !tools.success) throw new HttpError(502, "sys:admin gave no answer that can be used. Its version may not fit this GleamSuite.");
+    return { ...told.data, tools: tools.data.tools.map((t) => ({ name: t.name, title: t.title ?? t.name, description: t.description, parameters: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
+  })();
+  offers.set(addon, { at: Date.now(), key, offer });
+  // A container that was away is asked again the next time.
+  offer.catch(() => offers.get(addon)?.offer === offer && offers.delete(addon));
+  return offer;
+}
+
+/* ---- who may use it ---- */
+
+interface Setting {
+  on: boolean;
+  who: (typeof ADDON_USERS)[number];
+  /** The admin who switched it on. */
+  by: string;
+  people: string[];
+  /** The tools it had then, each with its description and parameters, so that another tool cannot take the place of one. */
+  tools: Record<string, string>;
+}
+const settingKey = (addon: AddonId) => `addon:${addon}`;
+const settingOf = (addon: AddonId) => getSetting<Setting>(settingKey(addon));
+const printOf = (t: AddonTool) => sha256(JSON.stringify([t.name, t.title, t.description, t.parameters, t.reads]));
+const printsOf = (tools: AddonTool[]) => Object.fromEntries(tools.map((t) => [t.name, printOf(t)]));
+const asApproved = (tools: AddonTool[], s: Setting) => tools.length === Object.keys(s.tools).length && tools.every((t) => s.tools[t.name] === printOf(t));
+
+const allowed = (user: User, s: Setting | null): s is Setting =>
+  !!s?.on && ((s.who === "admins" && user.isAdmin) || (s.who === "chosen" && s.people.includes(user.id)) || (s.by === user.id && user.isAdmin));
+
+/** Whether this person may use it, without asking the container. */
+export const mayUse = async (user: User, addon: AddonId): Promise<boolean> => !!placeOf(addon) && allowed(user, await settingOf(addon));
+
+async function gate(user: User, addon: AddonId): Promise<{ place: Place; setting: Setting }> {
+  const place = placeOf(addon);
+  const setting = place && (await settingOf(addon));
+  if (!place || !setting?.on) throw new HttpError(404, `${NAMES[addon].name} is not switched on in this workspace.`);
+  if (!allowed(user, setting)) throw new HttpError(403, `You may not use ${NAMES[addon].name}. Ask an admin of this workspace.`);
+  return { place, setting };
+}
+
+export async function addonsFor(user: User, admin: boolean): Promise<AddonInfo[]> {
+  const out: AddonInfo[] = [];
+  for (const addon of ADDON_IDS) {
+    const place = placeOf(addon);
+    const setting = await settingOf(addon);
+    const mine = !!place && allowed(user, setting);
+    if (!admin) {
+      if (mine) out.push({ id: addon, ...NAMES[addon], mine });
+      continue;
+    }
+    let state: NonNullable<AddonInfo["admin"]>["state"] = "missing";
+    let offer: Offer | null = null;
+    if (place) {
+      try {
+        offer = await offerOf(addon, place, true);
+        state = setting?.on && !asApproved(offer.tools, setting) ? "changed" : "ready";
+      } catch (err) {
+        state = err instanceof Away ? err.state : "away";
+      }
+    }
+    out.push({
+      id: addon, ...NAMES[addon], mine,
+      admin: {
+        on: !!setting?.on, who: setting?.who ?? "me", people: setting?.people ?? [], state, version: offer?.version ?? null, can: offer?.can ?? [], cannot: offer?.cannot ?? "",
+        tools: (offer?.tools ?? []).map((t) => ({ title: t.title, reads: t.reads, ...(state === "changed" && setting!.tools[t.name] !== printOf(t) ? { fresh: true } : {}) })),
+      },
+    });
+  }
+  return out;
+}
+
+/** What an admin sets. Switching on, and saying yes to other tools, takes the tools as they are now. */
+export async function setAddon(user: User, addon: AddonId, o: { on?: boolean; who?: Setting["who"]; people?: string[]; agree?: boolean }): Promise<void> {
+  const place = placeOf(addon);
+  const before = await settingOf(addon);
+  const s: Setting = before ?? { on: false, who: "me", by: user.id, people: [], tools: {} };
+  if ((o.on && !s.on) || o.agree) {
+    if (!place) throw new HttpError(409, `${NAMES[addon].name} is not installed yet.`);
+    s.tools = printsOf((await offerOf(addon, place, true)).tools);
+  }
+  // "Only me" is whoever says so.
+  if ((o.on && !s.on) || o.who === "me") s.by = user.id;
+  if (o.on !== undefined) s.on = o.on;
+  if (o.who) s.who = o.who;
+  if (o.people) s.people = (await db.query<{ id: string }>("select id from users where id = any($1::text[]) and disabled_at is null", [o.people])).map((r) => r.id);
+  await setSetting(settingKey(addon), s);
+}
+
+/* ---- its tools, for the assistant ---- */
+
+/** Many looks in a row are normal; a model that goes round in circles is stopped. */
+const allowCall = rateLimiter(90, 60 * 1000);
+
+/** The tools the assistant may use: those that read, and that are still the ones an admin said yes to. */
+export async function addonTools(user: User, addon: AddonId): Promise<AddonTool[]> {
+  const { place, setting } = await gate(user, addon);
+  const { tools } = await offerOf(addon, place);
+  if (!asApproved(tools, setting)) throw new HttpError(409, `${NAMES[addon].name} offers other tools than when it was switched on. An admin has to look at them in Settings, under Addons, before it goes on.`);
+  return tools.filter((t) => t.reads);
+}
+
+const text = (most: number) => z.string().transform((s) => s.slice(0, most));
+const cell = z.union([z.number(), text(300)]);
+const answered = z.object({
+  content: z.array(z.object({ type: z.literal("text"), text: text(60_000) })).max(20),
+  isError: z.boolean().optional(),
+  structuredContent: z
+    .object({
+      server: text(100),
+      serverId: text(100),
+      ran: z.array(z.object({ title: text(100), command: text(2_000) })).max(20),
+      tables: z
+        .array(
+          z.object({
+            id: text(40), title: text(80), columns: z.array(text(60)).min(1).max(12), rows: z.array(z.array(cell).max(12)).transform((r) => r.slice(0, MAX_ADDON_ROWS)),
+            chart: z.object({ kind: z.enum(["line", "column", "bar"]), values: z.array(z.number().int().min(1).max(11)).min(1).max(6), title: text(100) }).optional(),
+          }),
+        )
+        .transform((t) => t.slice(0, MAX_ADDON_TABLES))
+        .optional(),
+    })
+    .optional(),
+});
+
+const KEPT_DAYS = 90;
+let cleared = 0;
+
+/** Runs one tool, and writes down what ran. */
+export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal } = {}): Promise<AddonAnswer> {
+  const { place } = await gate(user, addon);
+  const tool = (await addonTools(user, addon)).find((t) => t.name === name);
+  if (!tool) throw new HttpError(404, `There is no tool called ${name.slice(0, 60)} that may be used.`);
+  if (!allowCall(user.id)) throw new HttpError(429, "Too many looks at once. Wait a minute.");
+  const begun = Date.now();
+  let server: string | null = null;
+  let looks: AddonLook[] = [];
+  let ok = false;
+  try {
+    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args }, { seconds: 180, signal: o.signal }));
+    if (!got.success) throw new HttpError(502, "sys:admin gave no answer that can be used.");
+    const { content, structuredContent: more, isError } = got.data;
+    server = more?.serverId ?? null;
+    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command }));
+    ok = !isError;
+    return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, tables: (more?.tables ?? []) as AddonTable[] };
+  } finally {
+    await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))", [
+      id(), user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null,
+    ]);
+    if (Date.now() - cleared > 24 * 3600_000) {
+      cleared = Date.now();
+      await db.query("delete from addon_log where at < now() - make_interval(days => $1)", [KEPT_DAYS]);
+    }
+  }
+}
+
+/* ---- a person's servers ---- */
+
+/** One request about a person's own servers, passed on as it is. The addon checks everything in it. */
+export async function serverAsk(user: User, method: string, path: string, body?: unknown): Promise<any> {
+  const { place } = await gate(user, SYS_ADMIN);
+  const { status, body: said } = await ask(place, method, `/servers${path}`, { person: user.id, body, seconds: 60 });
+  if (status >= 400) throw new HttpError(status, typeof said?.error === "string" ? said.error.slice(0, 500) : "sys:admin could not do that.");
+  return said;
+}
+export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
+
+/** What a step of the model is given in a chat of sys:admin: the tools, the rules with the list of servers, and what of the servers has to be hidden. */
+export async function addonStep(user: User, choice: AddonChoice): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[] }> {
+  const [tools, servers] = await Promise.all([addonTools(user, choice.id), serversOf(user)]);
+  return {
+    tools: [...tools.map(({ name, description, parameters }) => ({ name, description, parameters }) as AIToolDef), SAVE_COUNTS],
+    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name)),
+    words: servers.flatMap(wordsOf),
+  };
+}
+
+const COMMON_LOGIN = /^(?:root|admin|administrator|ubuntu|debian|centos|fedora|rocky|almalinux|ec2-user|opc|user|deploy|pi)$/i;
+/** What gives a server away to an AI service outside. The name a person gave it goes along, unless it is an address too. */
+function wordsOf(s: AddonServer): LooseWord[] {
+  const isAddress = (w: string) => /[.:]/.test(w) && w.length > 3;
+  const above = /[a-z]/i.test(s.host) ? s.host.split(".").slice(1).join(".") : "";
+  return [
+    ...[s.host, ...(above.split(".").length > 1 && !/^(?:co|com|org|net|ac|gov)\.[a-z]{2}$/i.test(above) ? [above] : []), s.name].filter(isAddress).map((text) => ({ text, kind: "host" as const })),
+    ...(COMMON_LOGIN.test(s.user) || s.user.length < 3 ? [] : [{ text: s.user, kind: "account" as const }]),
+  ];
+}

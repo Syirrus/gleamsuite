@@ -92,7 +92,7 @@ export const NAMES_SYSTEM = "You find private details in a text, so that a perso
 export const namesPrompt = (text: string): string =>
   [
     "List every detail in the text below that tells who somebody is, or how to find or reach them: names of people, companies and organisations, street addresses and towns, phone numbers, email addresses, account, customer, contract and other reference numbers, dates of birth, licence plates.",
-    `Write one detail per line as: kind | the words exactly as they stand in the text. The kinds are ${HIDDEN_KINDS.join(", ")}; "code" is for reference numbers and "detail" for anything else that is private.`,
+    `Write one detail per line as: kind | the words exactly as they stand in the text. The kinds are ${HIDDEN_KINDS.filter((k) => k !== "host").join(", ")}; "code" is for reference numbers and "detail" for anything else that is private.`,
     "Leave out products, prices, amounts, ordinary dates, job titles and general words. When there is nothing, answer: none",
     // Marked, not taken out: what is left of a tag in a tag would be one again.
     `<text>\n${text.replace(/<(?=\s*\/?\s*text)/gi, "‹")}\n</text>`,

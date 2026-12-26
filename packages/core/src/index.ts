@@ -40,3 +40,4 @@ export * from "./fingerprint";
 export * from "./phone";
 export * from "./devices";
 export * from "./fonts";
+export * from "./addons";

@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, ADDON_IDS, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -15,6 +15,7 @@ import { currentState } from "../rooms";
 import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
+import { addonStep } from "../addons";
 import { HttpError, encrypt, id, rateLimiter } from "../util";
 import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, mapsOn, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting, withLead } from "../websearch";
 import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
@@ -653,6 +654,8 @@ const agentStepBody = z
     earlier: z.boolean().optional(),
     /** The names in Drive are not in the context: it asks for them when a request needs them. */
     unlisted: z.boolean().optional(),
+    /** The addon the conversation belongs to, and the server it is about. Only a run on this server may say so. */
+    addon: z.object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable() }).optional(),
     /** How far it may research, scaled below to the model's context. */
     depth: z.enum(["quick", "standard", "deep"]).optional(),
     /** For the anonymizer: something in this was written or read while it was off, */
@@ -712,12 +715,18 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const { config } = await stepModel(user, body.model);
   const allowance = searchAllowance(body.depth, web && config ? (await contextWindow(config)).tokens : null);
   const maps = web && (await mapsOn());
-  const tools = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier, !!body.unlisted);
+  const own = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier, !!body.unlisted);
+  if (body.addon && (!ctx.run || body.module !== "drive")) throw new HttpError(403, "Addons work only in their own chats.");
+  const addon = body.addon ? await addonStep(user, body.addon) : null;
+  const tools = own && [...own, ...(addon?.tools ?? [])];
   if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
   if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
   // The names in Drive go outside only when they are asked for. A page from before that, or a request that began with a model inside, has them.
   if (body.module === "drive" && body.context && !body.unlisted && !isLocalEndpoint(config)) {
     throw new HttpError(409, "The names of your files were about to go along to an AI service outside your network, so this was not sent. Ask again. If that does not help, reload the page.");
+  }
+  if (addon && !isLocalEndpoint(config) && (await getSetting<boolean>("ai_refs_local")) === true) {
+    throw new HttpError(403, "This workspace keeps files and what servers say away from AI services outside its network. Choose a model on your own network, or ask your admin.");
   }
   const shield = await Shield.of(user, config);
   const typed = typedIn(body.messages);
@@ -733,9 +742,13 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
       if (held) throw new LookFirst(file, held);
     }
   }
+  const looked = addon?.tools.map((t) => t.name) ?? [];
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
-  const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[]), ...handedIn(body.messages)] : [];
+  const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[], looked), ...handedIn(body.messages)] : [];
+  /** What servers said is gone through more closely: names of sites and accounts count too. */
+  const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : [])) : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.unlisted);
+  if (addon) system += `\n\n${addon.rules}`;
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
       throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
@@ -757,7 +770,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
 
   // From here on everything goes through the gate of the person's anonymizer.
   const direct = createProvider(config);
-  const cover = shield && (await shield.coverWith(loose, typed.join("\n"), body.loose));
+  const cover = shield && (await shield.coverWith(loose, typed.join("\n"), [...(addon?.words ?? []), ...(body.loose ?? [])], heard));
   const provider = cover ? guarded(direct, cover) : direct;
   const thinking = await thinkingFor();
   const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;

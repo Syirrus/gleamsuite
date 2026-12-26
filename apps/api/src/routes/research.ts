@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
+import { ADDON_IDS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
 import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting } from "../db";
@@ -24,6 +24,21 @@ const allowNew = rateLimiter(30, 60 * 1000);
 
 const line = z.string().max(2_000);
 const link = z.string().max(4_000);
+const addonChoice = z.object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable() });
+const cell = z.union([z.number(), z.string().max(300)]);
+/** Numbers that a program counted, as charts and spreadsheets are made of them. */
+export const addonCount = z.object({
+  title: z.string().max(240),
+  server: z.string().max(100),
+  tables: z
+    .array(
+      z.object({
+        id: z.string().max(40), title: z.string().max(80), columns: z.array(z.string().max(60)).min(1).max(12), rows: z.array(z.array(cell).max(12)).max(MAX_ADDON_ROWS),
+        chart: z.object({ kind: z.enum(["line", "column", "bar"]), values: z.array(z.number().int().min(1).max(11)).min(1).max(6), title: z.string().max(100) }).optional(),
+      }),
+    )
+    .max(MAX_ADDON_TABLES),
+});
 const savedTurn = z.object({
   ask: z.string().max(60_000),
   said: z.string().max(200_000),
@@ -50,6 +65,8 @@ const savedTurn = z.object({
   back: z.array(z.string().max(64)).max(500).optional(),
   open: z.boolean().optional(),
   loose: z.array(looseWord).max(400).optional(),
+  looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000) })).max(60).optional(),
+  counts: z.array(addonCount).max(3).optional(),
 });
 
 /** Where someone was is never kept, nor a way that starts there: its line would show the place. */
@@ -109,7 +126,7 @@ export async function researchRoutes(app: FastifyInstance) {
   app.post("/research", async (req): Promise<{ id: string; title: string }> => {
     const user = await requireUser(req);
     await requireResearchOn();
-    const body = z.object({ ask: z.string().max(60_000), fileId: z.string().max(64).optional(), quick: z.boolean().default(false), chat: z.boolean().default(false) }).parse(req.body);
+    const body = z.object({ ask: z.string().max(60_000), fileId: z.string().max(64).optional(), quick: z.boolean().default(false), chat: z.boolean().default(false), addon: addonChoice.optional() }).parse(req.body);
     const file = body.fileId ? (await requireAccess(await getCtx(req), body.fileId, "viewer")).file : null;
     if (file) {
       const [has] = await db.query<{ id: string; title: string }>("select id, title from research where user_id = $1 and file_id = $2 and trashed_at is null order by created_at limit 1", [user.id, file.id]);
@@ -124,7 +141,8 @@ export async function researchRoutes(app: FastifyInstance) {
     for (const r of empty) await purgeResearch(r.id);
     const researchId = id();
     const title = (file?.name || researchTitle(body.ask)).slice(0, RESEARCH_TITLE);
-    await db.query("insert into research (id, user_id, title, file_id, quick, kind) values ($1, $2, $3, $4, $5, $6)", [researchId, user.id, title, file?.id ?? null, body.quick && !body.chat && !file, body.chat && !file ? "chat" : "research"]);
+    const addon = body.chat && !file ? body.addon : undefined;
+    await db.query("insert into research (id, user_id, title, file_id, quick, kind, addon, addon_on) values ($1, $2, $3, $4, $5, $6, $7, $8)", [researchId, user.id, title, file?.id ?? null, body.quick && !body.chat && !file, body.chat && !file ? "chat" : "research", addon?.id ?? null, addon?.on ?? null]);
     if (file) await db.query("insert into research_made (research_id, file_id, written) values ($1, $2, true) on conflict do nothing", [researchId, file.id]);
     return { id: researchId, title };
   });
@@ -247,7 +265,7 @@ export async function researchRoutes(app: FastifyInstance) {
     const plain = (s: string) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const said = plain(one.turn.said);
     const checks = ((row.checks as ResearchCheck[]) ?? []).filter((c) => said.includes(plain(c.text)));
-    await db.query("insert into research (id, user_id, title, checks, quick, kind) values ($1, $2, $3, $4::jsonb, $5, $6)", [to, user.id, title, JSON.stringify(checks), row.quick, row.kind]);
+    await db.query("insert into research (id, user_id, title, checks, quick, kind, addon, addon_on) values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)", [to, user.id, title, JSON.stringify(checks), row.quick, row.kind, row.addon, row.addon_on]);
     try {
       const now = new Map<string, string>();
       for (const s of all) {

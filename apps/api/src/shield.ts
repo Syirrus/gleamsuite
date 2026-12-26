@@ -203,16 +203,16 @@ export class Shield {
    * private in it is covered for this request alone, without asking. Not what the person wrote themselves, nor what
    * they let stand in a file. `before` are words covered that way earlier in the conversation: the answers have them.
    */
-  async coverWith(loose: string[], typed: string, before: LooseWord[] = []): Promise<Cover> {
+  async coverWith(loose: string[], typed: string, before: LooseWord[] = [], said: string[] = []): Promise<Cover> {
     const extra: HiddenWord[] = [];
-    if (loose.length || before.length) {
+    if (loose.length || before.length || said.length) {
       const kept = new Set((await db.query<{ kept: string[] }>("select kept from file_checks where user_id = $1", [this.user.id])).flatMap((r) => r.kept));
       const cover = this.cover;
-      const said = typed.toLowerCase().replace(/\s+/g, " ");
+      const asked = typed.toLowerCase().replace(/\s+/g, " ");
       const taken = new Set<string>();
-      for (const f of [...before, ...loose.flatMap((t) => findPrivate(t, { own: this.user.name }))]) {
+      for (const f of [...before, ...loose.flatMap((t) => findPrivate(t, { own: this.user.name })), ...said.flatMap((t) => findPrivate(t, { own: this.user.name, server: true }))]) {
         const key = leftKey(f.text);
-        if (taken.has(key) || kept.has(key) || this.shown.has(key) || said.includes(f.text.toLowerCase().replace(/\s+/g, " ")) || cover.cover(f.text) !== f.text) continue;
+        if (taken.has(key) || kept.has(key) || this.shown.has(key) || asked.includes(f.text.toLowerCase().replace(/\s+/g, " ")) || cover.cover(f.text) !== f.text) continue;
         taken.add(key);
         extra.push({ id: "", text: cleanHidden(f.text), kind: f.kind, n: LOOSE_FROM + extra.length });
       }
@@ -227,7 +227,7 @@ export const typedIn = (messages: { role: string; content: string }[]): string[]
 export const handedIn = (messages: { role: string; content: string }[]): string[] => messages.flatMap((m) => (m.role === "user" && splitRequest(m.content).material ? [m.content.slice(m.content.indexOf("<handoff_material>"))] : []));
 
 /** What the assistant's tools say about files the person did not look through: their names, above all. */
-export const looseIn = (messages: AIAgentMessage[]): string[] => messages.flatMap((m) => (m.role === "tool" && m.name !== SEARCH_WEB_TOOL && m.name !== FIND_SAVED_TOOL ? [m.content] : []));
+export const looseIn = (messages: AIAgentMessage[], not: readonly string[] = []): string[] => messages.flatMap((m) => (m.role === "tool" && m.name !== SEARCH_WEB_TOOL && m.name !== FIND_SAVED_TOOL && !not.includes(m.name) ? [m.content] : []));
 
 const CHANGE_LOG = /<change_log>[\s\S]*?<\/change_log>/g;
 const NO_LOG = "<change_log>\nWhat was changed is written down by the app, but held back: the user's anonymizer is on, and nobody looked through these words. If the user asks what was changed, say that.\n</change_log>";

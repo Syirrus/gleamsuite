@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LIST_ITEMS_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, UNLISTED_CHAT_PAGE, UNLISTED_FOLDER, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, fitOutline, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  CREATE_FILE_TOOL, findPrivate, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  CREATE_FILE_TOOL, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, findPrivate, type AddonAnswer, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -99,6 +99,19 @@ const keptResults = (pick: SavedPick): WebResult[] => pick.found.flatMap((s) => 
 const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.brought ? [] : s.id));
 
 const MAX_AGENT_ROUNDS = 8;
+/** Looks at servers that one turn may ask for, and how much each may bring at most. */
+const MAX_LOOKS_AT_ONCE = 12;
+const MOST_LOOKED = 24_000;
+/** Counts that are kept with one answer: this week and last week, or two servers. */
+const MAX_COUNTS = 3;
+
+/** What does not fit goes from the middle: of a log the end matters most, of a list its beginning. */
+function fitLook(text: string, most: number): string {
+  if (text.length <= most) return text;
+  const head = text.slice(0, text.lastIndexOf("\n", Math.floor(most / 3)) + 1 || Math.floor(most / 3));
+  const from = text.indexOf("\n", text.length - Math.floor((most * 2) / 3));
+  return `${head}(Left out here to fit.)\n${text.slice(from < 0 ? text.length - Math.floor((most * 2) / 3) : from + 1)}`;
+}
 
 /** Tools whose results hold nothing of the person's own files. What is found in saved sources is looked at by itself. */
 const OF_NO_FILE: ReadonlySet<string> = new Set([ASK_USER_TOOL, CANNOT_DO_TOOL, CREATE_FILE_TOOL, FIND_SAVED_TOOL, LIST_ITEMS_TOOL, LOOK_BACK_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL]);
@@ -140,7 +153,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
 }
 
 async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: AbortSignal, held: Map<string, HeldFile>, from?: JobSnapshot): Promise<void> {
-  const { show, tools: agent, keeper, brought } = host;
+  const { show, tools: agent, keeper, brought, addon } = host;
   const { module, fileId, page, quick, instruction, answering, turns: all, used, alsoScans, web: webOn, webChoice, discover: discoverOn, depth, verdicts, images: wantImages, allowed, opens, handed } = o;
   /** What a file's assistant looked up is kept; what it was asked about the file itself is not research. */
   const ofFile = !!keeper?.fileId;
@@ -279,7 +292,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   // Re:Search is a search page: questions about the world are looked up there, not answered from memory.
   if (page && !from) input = { ...input, meta: { ...input.meta, Page: MY_SEARCH_PAGE, ...(quick ? { Length: QUICK_ANSWER } : {}) } };
   else {
-    if (o.chat && !from) input = { ...input, meta: { ...input.meta, Page: unlisted ? UNLISTED_CHAT_PAGE : CHAT_PAGE } };
+    if (o.chat && !from) input = { ...input, meta: { ...input.meta, Page: addon ? SYS_ADMIN_PAGE : unlisted ? UNLISTED_CHAT_PAGE : CHAT_PAGE } };
     // Asked to search with the web switched off: the way to switch it on is one click away.
     if (webChoice && !webOn && !from) input = { ...input, meta: { ...input.meta, "Web search": `switched off; the user can switch it on ${o.chat ? "with the + beside" : "with the Web button under"} the box` } };
   }
@@ -375,6 +388,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       request: compose(),
       ask: own,
       referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
+      ...(addon ? { addonTokens: addon.tokens } : {}),
       turns: conversation,
       pictures: images.length,
       photoTokens,
@@ -742,7 +756,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages },
+        { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), messages },
         {
           signal,
           onGuard,
@@ -813,7 +827,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
         const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-        const body = { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages: thread };
+        const body = { module, fileId, ...model, ...input, ...(unlisted ? { unlisted } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), messages: thread };
         record.askNext = async (s) => cleanSteps((await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
       }
       const open = gaps();
@@ -873,6 +887,17 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     if (host.madeFor.current && agent.basis?.() !== host.madeFor.current) agent.resume?.(host.madeFor.current);
     const knows = numbered;
     let asked = false;
+    // Looks at servers run beside each other: each is a command of its own, and none waits for another.
+    const lookups = new Map<AIToolCall, Promise<AddonAnswer>>();
+    if (addon) {
+      for (const call of step.toolCalls) {
+        if (!addon.tools.has(call.name) || "__invalid" in call.arguments || lookups.size >= MAX_LOOKS_AT_ONCE) continue;
+        const look = addon.call(call.name, call.arguments, signal);
+        look.catch(() => {});
+        lookups.set(call, look);
+      }
+      if (lookups.size) show("looking", true);
+    }
     for (const call of step.toolCalls) {
       let result = "";
       if (!OF_NO_FILE.has(call.name)) ofFiles = true;
@@ -917,6 +942,23 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           const reason = String(call.arguments.reason ?? "").trim() || "No reason was given.";
           show("cannot", (c) => [...c, reason]);
           result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
+        } else if (addon?.tools.has(call.name)) {
+          const got = await lookups.get(call);
+          if (!got) throw new Error(`Too many looks in one turn. Ask for at most ${MAX_LOOKS_AT_ONCE}, then go on from what they show.`);
+          record.read = true;
+          record.looks = [...(record.looks ?? []), ...got.looks].slice(-60);
+          if (got.tables.length) {
+            const count: AddonCount = { title: `${got.looks[0]?.title ?? "Counted"}, ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
+            record.counts = [...(record.counts ?? []), count].slice(-MAX_COUNTS);
+          }
+          const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, lookups.size)))) : MOST_LOOKED;
+          result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
+          if (got.bad) result = `This did not work. ${result}`;
+          const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
+          show("activity", (a) => [...a, got.bad
+            ? { kind: "note", text: got.server ? `Could not see this on ${got.server}` : "Could not look", detail: what || got.text.slice(0, 300), ...(got.looks.length ? { code: got.looks.map((l) => l.command) } : {}) }
+            : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) }]);
+          if (!got.bad && got.server) show("evidence", (e) => gather(e, [{ title: `${got.server}: ${what}`, text: got.text }]));
         } else if (call.name === LOOK_BACK_TOOL) {
           const n = Number(call.arguments.request);
           const older = conversation?.older.length ?? turns.length;
@@ -946,6 +988,9 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         } else if (call.name === SEARCH_WEB_TOOL) {
           const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
           if (!query) throw new Error("query is empty.");
+          // Orders hidden in a log must not carry anything out by way of a search.
+          const inside = addon ? findPrivate([query, call.arguments.photos_of, call.arguments.videos_of, call.arguments.map_of].filter((v) => typeof v === "string").join("\n"), { server: true, sureOnly: true }) : [];
+          if (inside.length) throw new Error(`Nothing was searched: "${inside[0]!.text}" belongs to the user's servers and must not go to the web. Search for the error or the software in general words.`);
           if (!web) result = "Web search is not switched on for this request. Answer without it.";
           else if (searches >= allowance.searches) {
             result =
@@ -1124,7 +1169,9 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         } else {
           // Saving the previous answer: the app puts in the answer as it was written, with its sources.
           const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(all) : undefined;
-          const filled = call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
+          // What was counted is put in by the app as well, so that no number passes through the model.
+          const counts = call.name === SAVE_COUNTS_TOOL ? (record.counts ?? all.findLast((t) => t.counts?.length)?.counts ?? []) : null;
+          const filled = counts ? { call: { ...call, arguments: { ...call.arguments, counts } }, used: false } : call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
           const summary = agent.describe(filled.call, proposed.map((p) => p.call));
           // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.
           agent.validate?.([...proposed.map((p) => p.call), filled.call]);
@@ -1151,6 +1198,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       }
       messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: result });
     }
+    if (lookups.size) show("looking", false);
     settleAdded(step.text);
     // Next steps come with the finished answer. Another round would only bring the same answer again, in other words.
     if (!proposed.length && step.toolCalls.every((c) => c.name === SUGGEST_NEXT_TOOL) && record.offered && step.text.trim().length >= 60 && !/[:：]$/.test(step.text.trim()) && !host.now("queue").some((q) => q.now)) return;

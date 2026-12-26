@@ -1,3 +1,4 @@
+import type { AddonChoice, AddonCount, AddonId, AddonLook } from "./addons";
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
 import type { LooseWord } from "./anonymizer";
@@ -23,6 +24,8 @@ export interface ResearchInfo {
   quick?: boolean;
   /** A chat: in the list of chats rather than among the research. */
   chat?: boolean;
+  /** It is a chat of an addon, about this server. */
+  addon?: AddonChoice;
 }
 
 /** One line of the list of chats. A search finds research too. */
@@ -30,6 +33,8 @@ export interface ChatInfo {
   id: string;
   title: string;
   chat: boolean;
+  /** The addon it belongs to. */
+  addon?: AddonId;
   updatedAt: string;
   /** Its request is worked on, or waits for the person. */
   state: "working" | "waiting" | null;
@@ -76,6 +81,9 @@ export interface ResearchTurn {
 }
 
 export interface SavedTurn {
+  /** What an addon ran for the answer, and what it counted. */
+  looks?: AddonLook[];
+  counts?: AddonCount[];
   ask: string;
   said: string;
   proposed: string[];

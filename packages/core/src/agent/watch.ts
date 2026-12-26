@@ -1,4 +1,4 @@
-import { ADD_DRAWING_TOOL, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
+import { ADD_DRAWING_TOOL, type AddonChoice, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
 import type { TableRange } from "../slide-table";
 import type { DriveTree, Handoff } from "./drive";
 import type { Verdict } from "./evidence";
@@ -58,6 +58,8 @@ export interface RunRequest {
    * `turns` may stay empty.
    */
   chat?: boolean;
+  /** Asked in a chat of an addon, such as sys:admin, with the server that was chosen. */
+  addon?: AddonChoice;
   instruction: string;
   answering: string | null;
   turns: Turn[];
@@ -129,6 +131,7 @@ export interface RunState extends RunView {
   page: boolean;
   quick: boolean;
   chat?: boolean;
+  addon?: AddonChoice;
   research: { id: string; title: string } | null;
   /** Why the answer is not kept, in words for the person. */
   problem: string | null;
@@ -168,10 +171,11 @@ export const openMeans = (files: AskedFile[]): string =>
     : "You did not attach them, and the AI in use is outside your network. If you allow it, what is in these files can go there, for this conversation.";
 
 /** What a run is doing at this moment, in a few words. */
-export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "live" | "output">, asks: boolean): string {
+export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "looking" | "live" | "output">, asks: boolean): string {
   if (v.scanning) return `Reading the scan, page ${Math.min(v.scanning.done + 1, v.scanning.total)} of ${v.scanning.total}`;
   if (v.waiting) return "Waiting for room";
   if (asks) return "Waiting for your answer";
+  if (v.looking) return "Looking at your server";
   if (v.searching) return v.searching.map ? "Looking on the map" : v.searching.deep ? "Searching and reading the top pages" : "Searching the web";
   if (v.live?.edit) return v.live.edit.name === ADD_DRAWING_TOOL ? "Drawing" : "Writing changes";
   if (v.output && !v.live?.thinking) return "Writing the reply";
@@ -198,6 +202,6 @@ export function headline(text: string): string {
 
 export const EMPTY_VIEW: RunView = {
   output: "", activity: [], notices: [], question: null, nextSteps: [], staged: [], cannot: [], live: null, used: 0, liveUsed: null, compacted: null, rate: null, waiting: false,
-  searching: null, scanning: null, searched: false, found: [], evidence: [], media: [], map: null, still: false, fromScan: false, answeredFrom: [], aboutFile: null,
+  searching: null, scanning: null, looking: false, searched: false, found: [], evidence: [], media: [], map: null, still: false, fromScan: false, answeredFrom: [], aboutFile: null,
   workedFrom: null, shownLinks: "", queue: [], added: [],
 };

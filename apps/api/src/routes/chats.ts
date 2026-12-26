@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { ChatInfo } from "@gleamsuite/core";
+import { ADDON_IDS, type AddonId, type ChatInfo } from "@gleamsuite/core";
 import { requireAdmin, requireUser } from "../auth";
 import { db, setSetting } from "../db";
 import { researchOn } from "../research";
@@ -31,8 +31,8 @@ export async function chatRoutes(app: FastifyInstance) {
    */
   app.get("/chats", async (req): Promise<{ on: boolean; chats: ChatInfo[]; next: string | null }> => {
     const user = await requireUser(req);
-    const { q, before } = z
-      .object({ q: z.string().trim().max(200).optional(), before: z.string().regex(/^[\d\-+:. ]{10,40}~[\w-]{1,64}$/).optional() })
+    const { q, before, addon } = z
+      .object({ q: z.string().trim().max(200).optional(), addon: z.enum(ADDON_IDS).optional(), before: z.string().regex(/^[\d\-+:. ]{10,40}~[\w-]{1,64}$/).optional() })
       .parse(req.query);
     // What is worked on or waits for the person. A chat is listed from its first question on, before there is an answer.
     const open = new Map(
@@ -45,8 +45,8 @@ export async function chatRoutes(app: FastifyInstance) {
       ).flatMap((r) => (r.research ? [[r.research, r.status === "asking" || r.status === "review" ? ("waiting" as const) : ("working" as const)]] : [])),
     );
     const [at, last] = before?.split("~") ?? [null, null];
-    const rows = await db.query<{ id: string; title: string; kind: string; updated_at: Date; stamp: string; ask: string | null; said: string | null }>(
-      `select r.id, r.title, r.kind, r.updated_at, r.updated_at::text as stamp, hit.ask, hit.said from research r
+    const rows = await db.query<{ id: string; title: string; kind: string; addon: AddonId | null; updated_at: Date; stamp: string; ask: string | null; said: string | null }>(
+      `select r.id, r.title, r.kind, r.addon, r.updated_at, r.updated_at::text as stamp, hit.ask, hit.said from research r
        left join lateral (
          select t.turn->>'ask' as ask, t.turn->>'said' as said from research_turns t
          where $2::text is not null and t.research_id = r.id and (t.turn->>'ask' ilike $2 or t.turn->>'said' ilike $2) order by t.n desc limit 1
@@ -54,9 +54,10 @@ export async function chatRoutes(app: FastifyInstance) {
        where r.user_id = $1 and r.trashed_at is null and not r.quick
          and (case when $2::text is null then r.kind = 'chat' else r.title ilike $2 or hit.ask is not null end)
          and (r.id = any($3::text[]) or exists (select 1 from research_turns t where t.research_id = r.id))
+         and ($6::text is null or r.addon = $6)
          and ($4::timestamptz is null or (r.updated_at, r.id) < ($4::timestamptz, $5::text))
        order by r.updated_at desc, r.id desc limit ${PAGE + 1}`,
-      [user.id, q ? contains(q) : null, [...open.keys()], at, last],
+      [user.id, q ? contains(q) : null, [...open.keys()], at, last, addon ?? null],
     );
     const page = rows.slice(0, PAGE);
     const end = page.at(-1);
@@ -64,7 +65,7 @@ export async function chatRoutes(app: FastifyInstance) {
       on: await researchOn(),
       chats: page.map((r) => {
         const found = q ? wordsAround(r.said ?? "", q) || wordsAround(r.ask ?? "", q) : "";
-        return { id: r.id, title: r.title, chat: r.kind === "chat", updatedAt: new Date(r.updated_at).toISOString(), state: open.get(r.id) ?? null, ...(found ? { found } : {}) };
+        return { id: r.id, title: r.title, chat: r.kind === "chat", ...(r.addon ? { addon: r.addon } : {}), updatedAt: new Date(r.updated_at).toISOString(), state: open.get(r.id) ?? null, ...(found ? { found } : {}) };
       }),
       next: rows.length > PAGE && end ? `${end.stamp}~${end.id}` : null,
     };

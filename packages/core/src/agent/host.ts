@@ -1,5 +1,5 @@
 import type {
-  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonChoice, AddonCount, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -92,6 +92,8 @@ export interface StepLine {
   kind: "step" | "note" | "retry";
   text: string;
   detail?: string;
+  /** The commands that ran, word for word. */
+  code?: string[];
 }
 
 /** Something to read after the reply: a warning, or why the request failed. */
@@ -173,6 +175,8 @@ export interface RunView {
   waiting: boolean;
   /** A search on its way; `deep` when it also reads the top pages. */
   searching: { deep: boolean; map?: boolean } | null;
+  /** Looking at a server, or whatever else an addon looks at. */
+  looking: boolean;
   /** Waiting for scans to be read. */
   scanning: { total: number; done: number; left?: number } | null;
   searched: boolean;
@@ -251,6 +255,9 @@ export interface RunRecord {
   askNext?: (signal: AbortSignal) => Promise<string[]>;
   /** It searched the web, so its changes wait for approval. */
   searched?: boolean;
+  /** What an addon ran for it, and what it counted. */
+  looks?: AddonLook[];
+  counts?: AddonCount[];
   /** What its searches found, so the answer keeps its sources. */
   found?: WebResult[];
   /** The saved sources it was given passages from, by id; set (perhaps empty) when there are any. */
@@ -352,6 +359,15 @@ export interface RunBrought {
   byName: (request: string, page: boolean, answering: boolean) => Promise<{ found?: Brought; which?: string[] }>;
 }
 
+/** An addon that a run may use. The server adds its tools and rules to each step; here is what the run has to know. */
+export interface RunAddon {
+  choice: AddonChoice;
+  /** The names of its tools, and what they and the rules take of the context. */
+  tools: ReadonlySet<string>;
+  tokens: number;
+  call: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<AddonAnswer>;
+}
+
 /** Everything a run needs from where it runs. */
 export interface AgentHost {
   tools: AgentTools;
@@ -372,6 +388,7 @@ export interface AgentHost {
   /** The mark of the file that the proposed changes count slides or paragraphs in. */
   madeFor: { current: string };
   keeper: RunKeeper | null | undefined;
+  addon?: RunAddon;
   brought: RunBrought;
   /** The person's own language, time zone and whether they think in miles. */
   person: { language: string; zone: string; miles: boolean };
@@ -404,6 +421,8 @@ export interface StepBody {
   earlier?: boolean;
   /** The names in Drive are not in the context; there is a tool to ask for them. */
   unlisted?: boolean;
+  /** The addon this conversation belongs to. Only taken from a run on the server. */
+  addon?: AddonChoice;
   /** The model the request began with, null for everybody's. */
   model?: string | null;
   messages: AIAgentMessage[];

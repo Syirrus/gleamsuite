@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
-import { EyeOff, Table2 } from "lucide-react";
-import { countState, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type FileMeta } from "@gleamsuite/core";
+import { ChevronRight, EyeOff, FileText, Globe, Table2 } from "lucide-react";
+import { countState, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type DocSource, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { ChartView } from "@/components/sheets/ChartView";
 import { api, errorMessage } from "@/lib/api";
+import { docPlace, useOpenDoc } from "./DocFrom";
 
 /* What an addon did for an answer: the commands that ran, and what it counted, as charts and a spreadsheet. */
 
@@ -27,7 +28,7 @@ export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDou
   const blind = looks.filter((l, i) => l.unseen && looks.findIndex((x) => x.server === l.server && x.title === l.title && x.unseen === l.unseen) === i);
   // Looked again in another way, and seen after all.
   const still = blind.filter((l) => !looks.some((x) => x.server === l.server && x.title === l.title && !x.unseen));
-  if (!still.length && !doubt?.unlooked && !doubt?.names?.length) return null;
+  if (!still.length && !doubt?.unlooked && !doubt?.names?.length && !doubt?.written?.length) return null;
   return (
     <div className="app-note app-unseen" data-bad role="note">
       <EyeOff size={17} strokeWidth={1.9} aria-hidden />
@@ -43,8 +44,49 @@ export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDou
             <b>May be made up:</b> {doubt.names.join(", ")}. No server said {doubt.names.length === 1 ? "this" : "these"}.
           </p>
         )}
+        {!!doubt?.written?.length && (
+          <p>
+            <b>From your documentation, not from a server:</b> {doubt.written.join(", ")}. It may be different by now.
+          </p>
+        )}
       </div>
     </div>
+  );
+}
+
+/** The files and pages it was given something of. Those it went by come first, and show without a tap. */
+export function WentBy({ docs }: { docs: DocSource[] }) {
+  const open = useOpenDoc();
+  const [all, setAll] = React.useState(false);
+  const used = docs.filter((d) => d.used);
+  const rest = docs.filter((d) => !d.used);
+  const shown = all || !used.length ? [...used, ...rest] : used;
+  if (!docs.length) return null;
+  return (
+    <section aria-label="Documentation" className="app-card">
+      <p className="app-card-head">{used.length ? "It went by" : "Read for this"}</p>
+      {shown.map((d) => {
+        const Mark = d.url ? Globe : FileText;
+        return (
+          <button key={d.fileId ?? d.url} type="button" className="app-row" style={{ minHeight: 56 }} onClick={() => open(d)}>
+            <Mark size={20} strokeWidth={1.75} className="shrink-0 text-muted" />
+            <span>
+              <b>{d.title}</b>
+              <small>
+                {docPlace(d).replace(/^y/, "Y")}
+                {used.length > 0 && !d.used && " · Read, not used"}
+              </small>
+            </span>
+            <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+          </button>
+        );
+      })}
+      {shown.length < docs.length && (
+        <button type="button" className="app-row text-accent" style={{ minHeight: 52 }} onClick={() => setAll(true)}>
+          <span>{rest.length} more that it read</span>
+        </button>
+      )}
+    </section>
   );
 }
 

@@ -43,4 +43,12 @@ describe("searches that would carry file details", () => {
     expect(searchLeaks("deduction rules each year", file, "")).toEqual([]);
     expect(searchLeaks("Mark Hollis tax adviser", file, "")).toEqual(["Mark", "Hollis"]);
   });
+
+  it("keeps folders of one's own in, and lets what every system has out", () => {
+    const notes = "# Restic\n\nList with:\n\nsudo restic -r /mnt/tank/backup snapshots\n\nThe settings are in /etc/nginx/nginx.conf.\n\n> **Caddy** is not used.";
+    expect(searchLeaks("sudo restic -r /mnt/tank/backup snapshots", notes, "")).toEqual(["mnt/tank/backup"]);
+    expect(searchLeaks("sudo restic -r /mnt/tank/backup snapshots", notes, "What is in /mnt/tank/backup?")).toEqual([]);
+    expect(searchLeaks("restic list snapshots documentation", notes, "")).toEqual([]);
+    expect(searchLeaks("nginx /etc/nginx/nginx.conf caddy", notes, "")).toEqual([]);
+  });
 });

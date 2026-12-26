@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type User } from "@gleamsuite/core";
-import { addonsFor, serverAsk, serversOf, setAddon } from "../addons";
+import { ADDON_IDS, ADDON_USERS, SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type DocsChoice, type User } from "@gleamsuite/core";
+import { addonsFor, mayUse, serverAsk, serversOf, setAddon } from "../addons";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { db } from "../db";
+import { chooseDocs, docsChoice } from "../docs";
 import { HttpError, notFound, rateLimiter } from "../util";
 
 const allowTry = rateLimiter(6, 5 * 60_000);
@@ -60,6 +61,20 @@ export async function addonRoutes(app: FastifyInstance) {
   for (const step of ["connect", "confirm", "refresh"] as const) {
     app.post(`${base}/:server/${step}`, async (req) => serverAsk(await byHand(req), "POST", `/${one.parse(req.params).server}/${step}`, z.record(z.string(), z.unknown()).parse(req.body ?? {})));
   }
+
+  /** What it goes by: a folder of documentation and saved topics. */
+  const docs = `/addons/${SYS_ADMIN}/docs`;
+  const mine = async (req: FastifyRequest) => {
+    if (!(await mayUse(await byHand(req), SYS_ADMIN))) throw notFound();
+    // Only as the person themselves, not by way of a link that somebody gave them.
+    return { ...(await getCtx(req)), linkIds: [] };
+  };
+  app.get(docs, async (req): Promise<DocsChoice> => docsChoice(await mine(req)));
+  app.put(docs, async (req): Promise<DocsChoice> => {
+    const ctx = await mine(req);
+    await chooseDocs(ctx, z.object({ folder: z.string().max(64).nullable().optional(), topics: z.boolean().optional() }).strict().parse(req.body));
+    return docsChoice(ctx);
+  });
 
   /** What ran on one server, newest first. */
   app.get(`${base}/:server/ran`, async (req): Promise<{ ran: AddonLogEntry[] }> => {

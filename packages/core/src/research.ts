@@ -1,4 +1,5 @@
 import type { AddonChoice, AddonCount, AddonDoubt, AddonId, AddonLook } from "./addons";
+import type { DocSource } from "./addon-docs";
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
 import type { LabelledWord, LooseWord } from "./anonymizer";
@@ -84,6 +85,8 @@ export interface SavedTurn {
   /** What an addon ran for the answer, and what it counted. */
   looks?: AddonLook[];
   doubt?: AddonDoubt;
+  /** The documentation it was given something of. */
+  docs?: DocSource[];
   counts?: AddonCount[];
   ask: string;
   said: string;

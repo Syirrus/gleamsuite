@@ -1,10 +1,11 @@
 "use client";
 import * as React from "react";
 import { TerminalSquare, TriangleAlert } from "lucide-react";
-import { askTitle, type AddonAsk } from "@gleamsuite/core";
+import { askTitle, pageKind, type AddonAsk } from "@gleamsuite/core";
 import { errorMessage } from "@/lib/api";
 import { unlockServer } from "@/lib/addons";
 import { useApp } from "./context";
+import { docPlace, useOpenDoc } from "./DocFrom";
 
 /**
  * Before a command runs on a server: exactly what would run, where, and as whom. The password for sudo goes from here
@@ -12,6 +13,7 @@ import { useApp } from "./context";
  */
 export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boolean) => void }) {
   const { status } = useApp();
+  const openDoc = useOpenDoc();
   const [busy, setBusy] = React.useState(false);
   const [trouble, setTrouble] = React.useState<string | null>(null);
   const locked = asks.filter((a, i) => a.password && asks.findIndex((x) => x.password && x.serverId === a.serverId) === i);
@@ -69,6 +71,16 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
               {asks.some((x) => x.serverId !== a.serverId) && `On ${a.server}. `}
               {a.admin ? `As administrator, with sudo of “${a.user}”` : `As “${a.user}”`}
             </p>
+            {a.from && (
+              <p className="app-hint min-w-0 break-words">
+                From{" "}
+                <button type="button" className="font-semibold text-accent" onClick={() => openDoc(a.from!)}>
+                  {a.from.title}
+                </button>
+                , {docPlace(a.from)}
+                {a.from.url && pageKind(a.from.url) === "talk" && ". People wrote this in a forum, so look twice"}.
+              </p>
+            )}
             {a.warnings.map((w) => (
               <p key={w} className="app-run-warn">
                 <TriangleAlert size={16} strokeWidth={2} aria-hidden /> <span>{w}</span>

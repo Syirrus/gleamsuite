@@ -1,5 +1,5 @@
 import type {
-  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, DocsFound, DocSource, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -265,6 +265,8 @@ export interface RunRecord {
   looks?: AddonLook[];
   counts?: AddonCount[];
   doubt?: AddonDoubt;
+  /** What it was given of the person's documentation, and pages that a command was written by. */
+  docs?: DocSource[];
   /** What its searches found, so the answer keeps its sources. */
   found?: WebResult[];
   /** The saved sources it was given passages from, by id; set (perhaps empty) when there are any. */
@@ -314,6 +316,7 @@ export interface JobSnapshot {
   handed: "apply" | "review" | null;
   searched: boolean;
   found: WebResult[];
+  docs?: DocSource[];
   question?: { text: string; options: string[] } | null;
   ended?: "done" | "stopped" | "failed" | null;
   held?: AIHeldReason | null;
@@ -380,6 +383,8 @@ export interface RunAddon {
   call: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<AddonAnswer>;
   /** Asks the person whether these commands may run. Null when nobody answers. */
   mayRun: (asks: AddonAsk[], signal: AbortSignal) => Promise<boolean | null>;
+  /** Looks in the person's own documentation; not there when they have none. */
+  docs?: (o: { ask: string; chars: number; before?: string[] }, signal?: AbortSignal) => Promise<DocsFound>;
   /** Runs one that they said yes to. */
   run: (name: string, ask: AddonAsk, signal: AbortSignal) => Promise<AddonAnswer>;
 }

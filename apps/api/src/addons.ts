@@ -1,8 +1,9 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, RUN_COMMAND, SAVE_COUNTS, SYS_ADMIN, sysAdminRules, type AddonChoice, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, RUN_COMMAND, SAVE_COUNTS, SYS_ADMIN, sysAdminRules, withSource, type AddonChoice, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
+import { hasDocs } from "./docs";
 import { HttpError, id, rateLimiter, sha256 } from "./util";
 
 /*
@@ -294,11 +295,14 @@ export async function serverAsk(user: User, method: string, path: string, body?:
 export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
 
 /** What a step of the model is given in a chat of Sys:Admin: the tools, the rules with the list of servers, and what of the servers has to be hidden. */
-export async function addonStep(user: User, choice: AddonChoice): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[] }> {
-  const [tools, servers] = await Promise.all([addonTools(user, choice.id), serversOf(user)]);
+export async function addonStep(user: User, choice: AddonChoice, o: { model?: string | null; web: boolean }): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[] }> {
+  const [tools, servers, own] = await Promise.all([addonTools(user, choice.id), serversOf(user), hasDocs(user, o.model)]);
   return {
-    tools: [...tools.map(({ name, description, parameters }) => ({ name, description, parameters }) as AIToolDef), SAVE_COUNTS],
-    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name)),
+    tools: [
+      ...tools.map(({ name, description, parameters }) => ({ name, description, parameters }) as AIToolDef).map((t) => (t.name === RUN_COMMAND && (own || o.web) ? withSource(t) : t)),
+      ...(own ? [FIND_DOCS] : []), SAVE_COUNTS,
+    ],
+    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name), { own, web: o.web }),
     words: servers.flatMap(wordsOf),
   };
 }

@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import {
   CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, SAVE_COUNTS_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type AddonId, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
   type FileKind, type MapAsk, type MapView, type User,
+  FIND_DOCS_TOOL,
 } from "@gleamsuite/core";
 import {
   EMPTY_VIEW, diff, driveTools, findPlace, headline, leftSomething, madeBy, mustWait, newKey, nowFirst, phaseOf, researchByName, runDriveOps, runLoop, scanUnfinished, setWallpaperFrom, stepReader, tellDriveChanges,
@@ -19,7 +20,8 @@ import { MODULE_OF, openFileWork, type FileWork, type OpenFile } from "./fileWor
 import { SERVER_HOLDER, addOutcome, jobLimits, runAdmission } from "./jobs";
 import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { fileResearch } from "./research";
-import { modelContextTokens, runAgentStep } from "./routes/ai";
+import { findInDocs } from "./docs";
+import { docReader, modelContextTokens, runAgentStep } from "./routes/ai";
 import { BEFORE_ASSISTANT, documentNow, mergeEdit } from "./rooms";
 import { LookFirst } from "./shield";
 import { HttpError, id } from "./util";
@@ -590,7 +592,7 @@ class Run {
         // Its last step is done again from the start, so what was half written goes. Messages that came in since stay.
         const read = new Set((from.added ?? []).map((a) => a.id));
         const lost = this.state.added.filter((a) => !read.has(a.id));
-        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose, hid: from.hid };
+        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, docs: from.docs, open: from.open, loose: from.loose, hid: from.hid };
         this.set({
           output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, looking: false, waiting: false, held: null, opening: null, asks: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),
@@ -636,10 +638,10 @@ class Run {
   /** The addon this chat belongs to. Its tools are called from here and nowhere else, as the person who asks. */
   private async addon(choice: AddonChoice): Promise<RunAddon> {
     const { user } = await this.person();
-    const { tools, rules } = await addonStep(user!, choice);
+    const { tools, rules } = await addonStep(user!, choice, { web: this.request.web });
     return {
       choice,
-      tools: new Set(tools.filter((t) => t.name !== SAVE_COUNTS_TOOL).map((t) => t.name)),
+      tools: new Set(tools.filter((t) => t.name !== SAVE_COUNTS_TOOL && t.name !== FIND_DOCS_TOOL).map((t) => t.name)),
       tokens: tokensOf(JSON.stringify(tools) + rules),
       rules,
       mayRun: async (asks, signal) => {
@@ -650,6 +652,14 @@ class Run {
         this.set({ asks: null });
         return yes;
       },
+      ...(tools.some((t) => t.name === FIND_DOCS_TOOL)
+        ? {
+            docs: async (o, signal) => {
+              const ctx = { ...(await this.person()), linkIds: [] };
+              return findInDocs(ctx, { ...o, chat: this.state.research?.id ?? null, read: await docReader(ctx.user!), signal: signal ? AbortSignal.any([signal, this.abort.signal]) : this.abort.signal });
+            },
+          }
+        : {}),
       run: async (name, asks, signal) => callAddon((await this.person()).user!, choice.id, name, {}, { approved: asks.id, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) }),
       call: async (name, args, signal) => callAddon((await this.person()).user!, choice.id, name, args, { chat: await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction), signal: AbortSignal.any([signal, this.abort.signal]) }),
     };
@@ -696,7 +706,8 @@ class Run {
         return config;
       },
       attached: () => ({ ids: this.state.refs, info: this.refInfo }),
-      opened: () => [...this.reading],
+      // What it was given of their documentation counts as well: a search is checked against it.
+      opened: () => [...new Set([...this.reading, ...[...q.turns.flatMap((t) => t.docs ?? []), ...(this.record.docs ?? [])].flatMap((d) => d.fileId ?? [])])],
       enoughScans: this.enough,
       madeFor: { current: "" },
       keeper: q.keep

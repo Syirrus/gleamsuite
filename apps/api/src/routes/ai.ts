@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, ADDON_IDS, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { FIND_DOCS_TOOL, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, ADDON_IDS, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -16,6 +16,7 @@ import { readAll } from "../storage";
 import { db, deleteSetting, getSetting, setSetting } from "../db";
 import { config } from "../config";
 import { addonStep } from "../addons";
+import { DOC_CHARS, type DocReader } from "../docs";
 import { HttpError, encrypt, id, rateLimiter } from "../util";
 import { DISCOVER_ENGINES, cleanInstanceUrl, discoverEngines, mapsOn, newSites, searchMedia, searchWeb, signedMedia, testDiscoverEngines, webSearchOn, webSearchSetting, withLead } from "../websearch";
 import { MAP_STYLES, findPlaces, findRoute, mapPiece, mapStyle } from "../maps";
@@ -56,11 +57,12 @@ interface StoredCaps extends AICapabilities {
 
 const REF_FILES = MAX_ATTACHED;
 const MAX_ALLOWED = 200;
+/** Results to pick documentation from, for a search in a chat about servers. */
+const DOCS_FROM = 12;
 const REF_CHARS_EACH = 20_000;
 const REF_CHARS_ALL = 60_000;
 /** The most of one file's text that is sent to the browser for checking an answer. */
 const CHECK_CHARS = 600_000;
-const TEXT_UPLOAD = /\.(md|markdown|txt|csv|tsv|json|log|xml|html?|ya?ml)$/i;
 
 const isPdfFile = (row: Pick<FileRow, "name" | "mime">) => /\.pdf$/i.test(row.name) || row.mime === "application/pdf";
 
@@ -116,6 +118,18 @@ async function pdfFileText(key: string, size: number, cap: number, about: string
   return { text, truncated: cut, readable: true, whole: pdf.pages.map((p) => p.join("\n")).join("\n"), ...more };
 }
 
+/** How the documentation of Sys:Admin is read: all of a file, and with the anonymizer on, whether the person looked through it. */
+export async function docReader(user: Pick<User, "id" | "prefs">): Promise<DocReader> {
+  const shield = await Shield.of(user, (await resolveConfig(user)).config);
+  return {
+    text: async (row) => (await fileText(row, DOC_CHARS, "", user.id)).text || null,
+    checked: shield && (async (row) => {
+      const got = await fileText(row, DOC_CHARS, "", user.id, shield);
+      return got.held ? { held: got.held } : { text: got.text };
+    }),
+  };
+}
+
 const isPicture = (row: Pick<FileRow, "name" | "kind">) => row.kind === "blob" && PICTURE_FILE.test(row.name);
 
 /** With the anonymizer on a picture never goes along itself, only what was read in it, once the person looked through that. */
@@ -142,7 +156,7 @@ async function fileText(row: FileRow, cap: number, about: string, userId: string
     doc.destroy();
     return { ...out, readable: true };
   }
-  if (row.blob_key && (TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
+  if (row.blob_key && (TEXT_FILE.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
     const all = (await readAll(row.blob_key)).toString("utf8");
     const held = shield && (await shield.holds(row, lookAtText(row.name, all)));
     if (held) return heldBack(held);
@@ -161,7 +175,7 @@ export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unrea
     return { blocks: blocksOfState(kind, state), ...(kind === "sheet" ? { typed: () => blocksOfState(kind, state, { typed: true }), results: async () => blocksOfState(kind, state, { results: await formulaResults(state) }) } : {}) };
   }
   if (!row.blob_key) return null;
-  if ((TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, (await readAll(row.blob_key)).toString("utf8")) };
+  if ((TEXT_FILE.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, (await readAll(row.blob_key)).toString("utf8")) };
   if (!isPdfFile(row)) {
     const { read, named } = isPicture(row) ? await scanPages(row.blob_key) : { read: null, named: null };
     const text = read?.get(1);
@@ -718,7 +732,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const maps = web && (await mapsOn());
   const own = agentTools(body.module, simple, web, allowance, maps, !!body.saved, !!body.earlier);
   if (body.addon && (!ctx.run || body.module !== "drive")) throw new HttpError(403, "Addons work only in their own chats.");
-  const addon = body.addon ? await addonStep(user, body.addon) : null;
+  const addon = body.addon ? await addonStep(user, body.addon, { model: body.model, web }) : null;
   const tools = own && [...own, ...(addon?.tools ?? [])];
   if (!tools) throw new HttpError(400, `The assistant cannot edit ${body.module} files yet`);
   if (!config) throw new HttpError(503, "No AI provider is configured for this workspace");
@@ -746,7 +760,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
       if (held) throw new LookFirst(file, held);
     }
   }
-  const looked = addon?.tools.map((t) => t.name) ?? [];
+  const looked = addon?.tools.flatMap((t) => (t.name === FIND_DOCS_TOOL ? [] : [t.name])) ?? [];
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
   const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[], looked), ...handedIn(body.messages)] : [];
   /** What servers said is gone through more closely: names of sites and accounts count too. */
@@ -1067,6 +1081,8 @@ export async function aiRoutes(app: FastifyInstance) {
         research: z.string().max(64).optional(),
         // Other research the person brought in.
         with: z.array(z.string().max(64)).max(MAX_BROUGHT).optional(),
+        // For a chat about servers: documentation counts for more than what people say in forums.
+        docsFirst: z.boolean().optional(),
       })
       .parse(req.body);
     // A query that would carry details out of an attached file is held back, before anything leaves, until the user
@@ -1114,7 +1130,7 @@ export async function aiRoutes(app: FastifyInstance) {
       // Research reads one of the independent pages too, so the answer can weigh it against the rest.
       toRead = body.pages && fresh.length ? [...main.slice(0, Math.max(1, body.pages - 1)), fresh[0]!] : main.slice(0, body.pages);
     } else {
-      results = await searchWeb(setting.url, body.query);
+      results = body.docsFirst ? docsFirst(await searchWeb(setting.url, body.query, undefined, DOCS_FROM)).slice(0, WEB_RESULTS) : await searchWeb(setting.url, body.query);
       toRead = results.slice(0, body.pages);
     }
     if (!body.pages) toRead = results.filter((r) => looksLikePdf(r.url)).slice(0, body.pdfs);
@@ -1661,7 +1677,7 @@ export async function aiRoutes(app: FastifyInstance) {
       Y.applyUpdate(doc, new Uint8Array(v.snapshot));
       out = referenceText(file.kind as FileKind, doc, cap);
       doc.destroy();
-    } else if (v.blob_key && (TEXT_UPLOAD.test(file.name) || /^text\//.test(file.mime ?? "")) && Number(v.size) <= 2 * 1024 ** 2) {
+    } else if (v.blob_key && (TEXT_FILE.test(file.name) || /^text\//.test(file.mime ?? "")) && Number(v.size) <= 2 * 1024 ** 2) {
       const all = (await readAll(v.blob_key)).toString("utf8");
       out = { text: all.slice(0, cap), truncated: all.length > cap };
     } else if (v.blob_key && isPdfFile(file)) {

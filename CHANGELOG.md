@@ -10,13 +10,15 @@ What changed in each version, newest first. The version an install runs is shown
   - Sudo works too. Its password goes from the card straight to Sys:Admin, never to the AI, and is forgotten 15 minutes after its last use.
   - What it could not see, the app says itself, above the answer. An answer that names containers, images or services which no server said is thrown away and written again; if they are still in it, they are marked as maybe made up.
   - It knows the processor, memory, disks, graphics card and temperatures, and the health of ZFS pools and arrays.
-  - A chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
+  - **It goes by your documentation.** Choose a folder in Drive with your notes and manuals under "What it goes by". For each question the app finds the parts that fit and gives them to the AI. Pages kept in your Re:Search topics count too, then official documentation on the web, and forums only as a hint. The card shows which file or page a command is from, and the answer lists what it went by.
+  - Otherwise a chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
 - **Re:Search on the web looks like Sys:Admin and is one page to read.** Each question is a heading with its answer below it, and earlier answers stay open instead of folding away.
   - The tabs are gone. Topics are on the start page and under Re:Search in the side menu, with a dot on those still at work. Each has its own address, so Back and a reload bring you where you were.
   - Links to sources carry a number. Click it to see that source in the list at the side.
   - The message box is always at the bottom. A new question moves to the top and its answer fills the page below it.
   - Quick or Research can be chosen for every question, also in the middle of a topic.
+- A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
 - On Re:Search, the Stop button ran over the edge of the message box.
 - When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.
 

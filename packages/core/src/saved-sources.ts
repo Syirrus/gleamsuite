@@ -364,7 +364,7 @@ export function pickAnswers(all: SavedAnswer[], ask: string, chars: number): Sav
 }
 
 /** What the app puts before a request stands in one of these, in this order. */
-const FRONT = ["earlier_conversation", "change_log", "saved_sources"];
+const FRONT = ["earlier_conversation", "change_log", "saved_sources", "own_docs"];
 const TAGS = new RegExp(`<(?=/?\\s*(?:${FRONT.join("|")})\\b)`, "gi");
 /** Text from anywhere else must not be able to open or close such a block. */
 export const withoutFrontTags = (text: string) => text.replace(TAGS, "‹");

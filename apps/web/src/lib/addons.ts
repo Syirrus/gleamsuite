@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonUsers } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
 import { api, errorMessage } from "./api";
 
 /*
@@ -88,6 +88,13 @@ export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id
 /** The password for sudo, for the addon alone. It is tried on the server at once. */
 export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });
 export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);
+
+/* ---- what it goes by ---- */
+
+const DOCS = `/addons/${SYS_ADMIN}/docs`;
+export const docsNow = () => api<DocsChoice>(DOCS);
+/** A folder of Drive with documentation, or null for none; and whether saved topics count. */
+export const setDocs = (o: { folder?: string | null; topics?: boolean }) => api<DocsChoice>(DOCS, { method: "PUT", body: o });
 
 /* ---- in words ---- */
 

@@ -20,7 +20,7 @@ import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
-import { Commands, Counts, NotSeen } from "./Looks";
+import { Commands, Counts, NotSeen, WentBy } from "./Looks";
 
 const LONG = 700;
 const host = (url: string) => {
@@ -509,6 +509,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         ))}
         {run && !busy && <Notices run={run} again={last ? (ready) => (chat.mayOpen(ready), onAsk(run.asked.text, files)) : undefined} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
+        {!busy && !!done?.docs?.length && <WentBy docs={done.docs} />}
         {sources.length > 0 && <Sources said={said} sources={sources} />}
         {!busy && last && done?.bare && onLookUp && (
           <div className="app-more">

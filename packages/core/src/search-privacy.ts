@@ -7,6 +7,7 @@
  * - numbers of three or more characters (amounts, codes, phone numbers), but not years;
  * - names: words the file writes with a capital in the middle of a sentence, or in a table's cells, such as people,
  *   firms and places, unless it mostly writes them in small letters;
+ * - folders of one's own, such as /mnt/tank/backup, but not those that every system has, such as /etc/nginx;
  * - wording: four or more words in a row exactly as the file has them.
  */
 
@@ -14,6 +15,9 @@ const MONTHS_AND_DAYS = new Set(
   "january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday saturday sunday".split(" "),
 );
 const SMALL = new Set("the a an and or of to in on at for by with from as is are was were be it its this that these those not no".split(" "));
+
+/** Where people keep what is theirs. */
+const OWN_PATH = /^(?:mnt|home|srv|media|data|users|shares?|volumes?\d*)\/[^/]/i;
 
 const WORD = /[\p{L}\p{N}](?:[\p{L}\p{N}'’.,$%&/-]*[\p{L}\p{N}%])?/gu;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -27,7 +31,7 @@ const EVERYDAY = 8;
 function namesIn(text: string): Set<string> {
   const names = new Set<string>();
   // A sentence, line, list item or cell begins after these.
-  const re = /([.!?:;|\n\t•\-–—(]\s*|^\s*)?(\p{Lu}[\p{L}'’-]{2,})/gu;
+  const re = /([.!?:;|\n\t•\-–—(#>*]\s*|^\s*)?(\p{Lu}[\p{L}'’-]{2,})/gu;
   for (const m of text.matchAll(re)) if (!m[1]) names.add(m[2]!.toLowerCase());
   // In a table every cell begins with a capital. A short cell of up to three capitalised words is usually a name, of a
   // firm, person or place, so its words count; anything else reads as a sentence and was handled above.
@@ -66,7 +70,9 @@ export function searchLeaks(query: string, source: string, said: string): string
   for (const w of words) {
     const bare = w.replace(/[.,]+$/, "");
     const lower = bare.toLowerCase();
-    if (/\d/.test(bare)) {
+    if (OWN_PATH.test(bare)) {
+      if (inFile([bare]) && !saidIt([bare])) hits.add(bare);
+    } else if (/\d/.test(bare)) {
       const digits = bare.replace(/\D/g, "");
       if (bare.length < 3 || /^(19|20)\d{2}$/.test(bare) || digits.length < 2) continue;
       if (inFile([bare]) && !saidIt([bare])) hits.add(bare);

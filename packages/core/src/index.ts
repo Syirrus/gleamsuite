@@ -41,3 +41,5 @@ export * from "./phone";
 export * from "./devices";
 export * from "./fonts";
 export * from "./addons";
+export * from "./addon-docs";
+export { mask } from "./mask";

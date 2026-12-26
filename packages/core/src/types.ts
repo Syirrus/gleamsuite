@@ -113,6 +113,8 @@ export interface UserPrefs {
   model?: string;
   /** Whether names and the like are replaced before they reach the AI service, as they chose it for a service of this kind. */
   anonymizer?: { on: boolean; outside: boolean };
+  /** What Sys:Admin goes by: a folder of documentation, and pages kept in research topics. Each for the kind of service in use when they chose it. */
+  sysAdmin?: { docs?: { id: string; outside: boolean }; topics?: { on: boolean; outside: boolean } };
 }
 
 /** Identity used for presence; guests arriving through a share link have no id. */

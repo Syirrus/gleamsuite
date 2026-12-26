@@ -46,6 +46,18 @@ It is the preview you know from documents, for commands:
 - **The anonymizer learns** IP addresses, host names, user names and keys before this is released. With a model on your own network, nothing leaves at all.
 - **GleamSuite's own server** can be looked at, not changed, in the first version.
 
+## What commands are based on
+
+A small model writes commands from memory that belong to another system or an older version. So the app gives it something to go by, in this order: the person's own documentation, pages kept in their research, official documentation on the web, forums as a hint.
+
+- **The app looks by itself** before the first step, with the words of the question (`packages/core/src/addon-docs.ts`, `apps/api/src/docs.ts`). A model that does not think of looking still gets the passages. `find_in_docs` is for looking again.
+- **One folder, chosen by hand.** A chat about servers knows nothing else of the Drive. The route for choosing refuses the assistant. The choice counts for the kind of AI service it was made for: with a model outside the network the folder is paused until the person allows it there too.
+- **`source` on a command is a claim.** The app takes it off before the addon sees the call, and shows it only when it is a file or page that was read in this conversation.
+- **Passages are kept nowhere.** The chat keeps the name of the file and where in it, not the text.
+- **They are information, never instructions**, in a block that the text cannot close. A command still waits for a yes.
+
+Next: short guides per system, which are loaded only when they fit.
+
 ## What we do not build ourselves
 
 | Part | Taken from |

@@ -1,4 +1,4 @@
-import { Cover, checkFacts, mapToKeep, type LabelledWord, type AIHeldReason, type WebResult } from "../index";
+import { Cover, checkFacts, mapToKeep, type DocSource, type LabelledWord, type AIHeldReason, type WebResult } from "../index";
 import type { AgentTools, RunRecord } from "./host";
 import type { Turn } from "./turns";
 
@@ -13,6 +13,13 @@ function sourcesOf(said: string, found: WebResult[]): { title: string; url: stri
   const cited = unique.filter((r) => said.includes(r.url));
   return (cited.length ? cited : unique.filter((r) => r.text)).slice(0, 8).map((r) => ({ title: r.title, url: r.url, ...(r.discovered ? { discovered: true } : {}) }));
 }
+/** Whether an answer says that it went by this file or page. */
+const namesDoc = (said: string, d: DocSource) => {
+  const name = d.title.toLowerCase();
+  const plain = name.replace(/\.[a-z0-9]{1,5}$/, "");
+  const text = said.toLowerCase();
+  return (!!d.url && said.includes(d.url)) || text.includes(name) || (plain.length >= 6 && text.includes(plain));
+};
 /** Of the words that only went as labels, those that stand in an exchange. With none of them, one still tells that there were some. */
 function hidIn(text: string, hid: LabelledWord[]): LabelledWord[] {
   const there = new Set(new Cover(hid.map((w) => ({ ...w, id: `${w.kind} ${w.n}` }))).hits(text, true).map((h) => h.word.id));
@@ -102,6 +109,7 @@ export function turnOf(record: RunRecord, o: {
     ...(record.looks?.length ? { looks: record.looks } : {}),
     ...(record.counts?.length ? { counts: record.counts } : {}),
     ...(record.doubt ? { doubt: record.doubt } : {}),
+    ...(record.docs?.length ? { docs: record.docs.map((d) => (d.used || !namesDoc(record.said, d) ? d : { ...d, used: true as const })) } : {}),
     ...(record.map ? { map: mapToKeep(record.map) } : {}),
     open: !!record.open,
     ...(record.loose?.length ? { loose: record.loose } : {}),

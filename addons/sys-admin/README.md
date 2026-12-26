@@ -28,6 +28,21 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 - **A command may take 10 minutes at most.** Nobody can type anything while it runs, so editors and installers with questions do not work.
 - **There is no undo yet.** The assistant is told to look first and to copy a settings file before changing it. Make a snapshot before anything large.
 
+## What it goes by
+
+On the start page of Sys:Admin, **What it goes by** says where commands come from. In this order:
+
+1. **Your documentation.** Choose a folder in your Drive with notes, manuals, scripts or settings files. Folders inside it count too. It reads documents, spreadsheets, slides, PDFs with text, Markdown and other plain text, up to 400 files, the newest first.
+2. **Saved research.** Web pages kept in your Re:Search topics.
+3. **The web**, when it is switched on: official documentation for the version you have, then forums and issue lists, which count only as a hint.
+
+- **The app looks, not only the AI.** For each question it finds the passages that fit and gives them to the AI, so this works with small models too. Nothing else in the folder goes along. The AI can look again in other words.
+- **You see where a command is from.** The card names the file or page, and says so when it is a forum. It names only what was really read. Below the answer stands what it went by; a tap opens it.
+- **A note is not a server.** When an answer names something that only stands in your documentation, the app says so, because it may be different by now.
+- **Passwords and keys are taken out** of the passages, by the same rules as in logs, with the same limits. Better keep them out of your notes.
+- **An AI service outside your network** reads the folder only if you chose it while using such a service, or allow it again. With the anonymizer on, only files that you looked through go along.
+- **A web search is checked against the files it was given.** If it would carry a name, a number or a folder of yours such as `/mnt/tank/backup` out of them, you are asked first.
+
 ## Installing it
 
 It runs in a container of its own.

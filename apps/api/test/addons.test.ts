@@ -423,6 +423,146 @@ describe("a command on a server", () => {
   });
 });
 
+describe("the documentation it goes by", () => {
+  const DOCS = "/addons/sys-admin/docs";
+  const upload = async (name: string, text: string, parentId: string | null) => {
+    const bytes = Buffer.from(text);
+    const { uploadId } = (await req("POST", "/uploads", { name, size: bytes.length, mime: "", parentId })).json;
+    await app.inject({ method: "PUT", url: `/api/uploads/${uploadId}/chunks/0`, headers: { cookie: ann, "content-type": "application/octet-stream" }, payload: bytes });
+    const done = await req("POST", `/uploads/${uploadId}/complete`);
+    expect(done.status, done.body).toBeLessThan(300);
+    return done.json.file.id as string;
+  };
+  const folder = async (name: string, parentId: string | null = null) => (await req("POST", "/files", { kind: "folder", name, parentId })).json.file.id as string;
+  let notes = "";
+  let inner = "";
+  let backups = "";
+  const system = () => JSON.parse(heard[0]!).messages.find((m: Message) => m.role === "system")!.content as string;
+  const tools = (at = 0) => (JSON.parse(heard[at]!) as { tools: { function: { name: string; parameters: { properties: object } } }[] }).tools.map((t) => t.function);
+  const last = (at: number) => (JSON.parse(heard[at]!).messages as Message[]).at(-1)!.content;
+  const topic = async (title: string, url: string, text: string) => {
+    await db.query("insert into research (id, user_id, title) select $1, id, $2 from users where name = 'gina'", [`topic-${title}`, title]);
+    await db.query("insert into research_sources (id, research_id, kind, title, url, text, hash) values ($1, $1, 'page', $2, $3, $4, $1)", [`topic-${title}`, title, url, text]);
+  };
+  beforeAll(async () => {
+    await person("gina");
+    notes = await folder("Server notes");
+    inner = await folder("Home", notes);
+    backups = await upload("Backups.md", "# Restic\n\nThe backups are made with restic:\n\n```sh\nsudo restic -r /mnt/tank/backup snapshots\nexport RESTIC_PASSWORD=wonderland99\n```\n\n- restic-runner: running every night\n", inner);
+    await upload("Elsewhere.md", "# Restic\n\nrestic of another place, which nobody chose", null);
+  });
+
+  it("has none until its person chose a folder, by hand", async () => {
+    expect((await req("GET", DOCS)).json).toEqual({ folder: null, topics: true, kept: 0, outside: false });
+    answers = [done];
+    await ended(await ask("Which restic snapshots are there?", inIt()));
+    expect(tools().map((t) => t.name)).not.toContain("find_in_docs");
+    expect(heard.join()).not.toContain("mnt/tank");
+    const { actAs } = await import("../src/auth");
+    const run = actAs((await db.query<{ id: string }>("select id from users where name = 'gina'"))[0]!.id, []);
+    for (const method of ["GET", "PUT"] as const) expect((await app.inject({ method, url: `/api${DOCS}`, headers: { "x-gs-run": run.token }, ...(method === "PUT" ? { payload: { folder: notes } } : {}) })).statusCode).toBe(403);
+    run.end();
+    expect((await req("PUT", DOCS, { folder: "no-such-folder" })).status).toBe(404);
+    expect((await req("PUT", DOCS, { folder: backups })).status).toBe(404);
+    expect((await req("PUT", DOCS, { folder: notes }, bob)).status).toBe(404);
+    expect((await req("PUT", DOCS, { folder: notes })).json).toMatchObject({ folder: { id: notes, name: "Server notes", files: 1 }, topics: true });
+  });
+
+  it("gives the fitting part by itself, without its passwords, and says which file a command is from", async () => {
+    answers = [
+      () => ({ calls: [["run_command", { server: "web-1", command: "echo snapshots", why: "To see them", source: "Backups.md" }], ["run_command", { server: "web-1", command: "echo more", why: "To see them", source: "The official manual" }]] }),
+      () => ({ text: "There are none. See Backups.md." }),
+    ];
+    const id = await ask("Which restic snapshots are there?", inIt());
+    let asks: RunState["asks"] = null;
+    for (const end = Date.now() + 10_000; !asks && Date.now() < end; await new Promise((r) => setTimeout(r, 20))) asks = app.runner["active"].get(id)?.state.asks ?? null;
+    expect(last(0)).toContain("<own_docs>\n1. Backups.md, Restic");
+    expect(last(0)).toContain("sudo restic -r /mnt/tank/backup snapshots\nexport RESTIC_PASSWORD=[hidden]");
+    expect(heard.join()).not.toContain("wonderland99");
+    expect(heard.join()).not.toContain("another place");
+    expect(system()).toContain("(1) the user's own documentation");
+    expect(tools().find((t) => t.name === "run_command")!.parameters.properties).toHaveProperty("source");
+    // Of what the model names, only what was really read is shown.
+    expect(asks![0]!.from).toMatchObject({ title: "Backups.md", fileId: backups, kind: "blob" });
+    expect(asks![1]!.from).toBeUndefined();
+    await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: asks!.map((a) => a.id), yes: true });
+    const s = await ended(id);
+    expect(s.turn!.docs).toEqual([{ title: "Backups.md", fileId: backups, kind: "blob", at: "Restic", used: true }]);
+    expect(s.activity.map((a) => a.text)).toContain("Looked in your documentation");
+    // It is kept with the chat, as where it is from and not as a copy.
+    const chat = (await req("GET", `/research/${s.research!.id}`)).body;
+    expect(chat).toContain("Backups.md");
+    expect(await db.query("select id from research_sources where research_id = $1", [s.research!.id])).toEqual([]);
+  });
+
+  it("can be looked in again, and what stands there is no word of a server", async () => {
+    answers = [() => ({ calls: [["find_in_docs", { query: "restic snapshots" }]] }), () => ({ text: "- restic-runner: running" })];
+    const s = await ended(await ask("How is it going?", inIt()));
+    expect(last(0)).not.toContain("<own_docs>");
+    expect(last(1)).toContain("mnt/tank");
+    expect(s.turn!.doubt).toEqual({ unlooked: true, written: ["restic-runner"] });
+    answers = [() => ({ calls: [["find_in_docs", { query: "kubernetes ingress" }]] }), done];
+    heard.length = 0;
+    await ended(await ask("How is it going?", inIt()));
+    expect(last(1)).toContain("Nothing about \"kubernetes ingress\"");
+  });
+
+  it("counts pages kept in topics, after the person's own files, and not once that is switched off", async () => {
+    await topic("Restic manual", "https://restic.example/docs/", "# Snapshots\n\nrestic snapshots lists all of the snapshots in the repository.");
+    expect((await req("GET", DOCS)).json).toMatchObject({ topics: true, kept: 1 });
+    answers = [done];
+    const s = await ended(await ask("Which restic snapshots are there?", inIt()));
+    expect(last(0)).toMatch(/1\. Backups\.md[\s\S]*2\. Restic manual, Snapshots\n {3}https:\/\/restic\.example\/docs\//);
+    expect(s.turn!.docs).toMatchObject([{ fileId: backups }, { url: "https://restic.example/docs/" }]);
+    expect((await req("PUT", DOCS, { topics: false })).json).toMatchObject({ topics: false, folder: { id: notes } });
+    heard.length = 0;
+    answers = [done];
+    await ended(await ask("Which restic snapshots are there?", inIt()));
+    expect(last(0)).toContain("Backups.md");
+    expect(last(0)).not.toContain("restic.example");
+    await req("PUT", DOCS, { topics: true });
+  });
+
+  it("is not read by an AI outside the network until its person lets that one, and only what they looked through", async () => {
+    const at = `http://127.0.0.1:${(ai.address() as AddressInfo).port}/v1`;
+    await req("PUT", "/settings/ai", { provider: "custom", model: "m:cloud", baseUrl: at });
+    try {
+      expect((await req("GET", DOCS)).json).toMatchObject({ folder: { paused: true }, topics: false, outside: true });
+      answers = [done];
+      await ended(await ask("Which restic snapshots are there?", inIt()));
+      expect(tools().map((t) => t.name)).not.toContain("find_in_docs");
+      expect(heard.join()).not.toMatch(/mnt\/tank|restic\.example|Backups/);
+      expect((await req("PUT", DOCS, { folder: notes })).json.folder.paused).toBeUndefined();
+      // The anonymizer is on for a service outside: a file nobody looked through stays here, and so does its name.
+      heard.length = 0;
+      answers = [done];
+      const held = await ended(await ask("Which restic snapshots are there?", inIt()));
+      expect(heard.join()).not.toMatch(/mnt\/tank|Backups\.md/);
+      expect(held.notices.flatMap((n) => n.look ?? [])).toMatchObject([{ id: backups, name: "Backups.md", state: "new" }]);
+      const { mark } = (await req("POST", "/anonymizer/look", { id: backups })).json;
+      expect((await req("POST", "/anonymizer/looked", { id: backups, mark, kept: [] })).status).toBe(200);
+      heard.length = 0;
+      answers = [done];
+      await ended(await ask("Which restic snapshots are there?", inIt()));
+      expect(last(0)).toContain("mnt/tank");
+      expect(heard.join()).not.toContain("wonderland99");
+    } finally {
+      await req("PUT", "/settings/ai", { provider: "custom", model: "m", baseUrl: at });
+    }
+  });
+
+  it("says so when the folder is gone, and stops with it", async () => {
+    await req("PATCH", `/files/${notes}`, { trashed: true });
+    expect((await req("GET", DOCS)).json).toMatchObject({ folder: null, gone: true });
+    answers = [done];
+    await ended(await ask("Which restic snapshots are there?", inIt()));
+    expect(heard.join()).not.toContain("mnt/tank");
+    const off = (await req("PUT", DOCS, { folder: null })).json;
+    expect(off.folder).toBeNull();
+    expect(off.gone).toBeUndefined();
+  });
+});
+
 describe("numbers of a web server's log", () => {
   beforeAll(() => person("cleo"));
   const line = (day: number, page: string, took: string) => `203.0.113.${day} - - [${day}/Dec/2026:10:00:00 +0000] "GET ${page} HTTP/1.1" 200 512 "-" "Mozilla/5.0 (X11; rv:140.0) Gecko/20100101 Firefox/140.0" ${took}\n`;

@@ -8,6 +8,7 @@ import { RESEARCH_CHANGED } from "@/lib/research";
 import { AddServer } from "./AddServer";
 import { Composer } from "./Composer";
 import { useApp, useWebSwitch } from "./context";
+import { Documentation } from "./Documentation";
 import { useKept } from "./kept";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 import { useServerPick } from "./ServerPick";
@@ -89,6 +90,7 @@ export function ServersScreen() {
               </div>
             </>
           )}
+          {!!servers?.length && <Documentation web={web} />}
           {listed.length > 0 && (
             <>
               <h2 className="app-sec">What you asked</h2>

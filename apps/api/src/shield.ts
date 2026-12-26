@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import {
   ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, LOOSE_FROM, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc,
   splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenIn, type HiddenKind, type HiddenList, type HiddenWord, type LookBlock, type LooseWord, type UserPrefs,
+  FIND_DOCS_TOOL,
 } from "@gleamsuite/core";
 import type { AICompletionRequest, AIProvider } from "@gleamsuite/core/ai";
 import { FILE_COLUMNS, liveRole, type FileRow } from "./access";
@@ -287,7 +288,7 @@ export const typedIn = (messages: { role: string; content: string }[]): string[]
 export const handedIn = (messages: { role: string; content: string }[]): string[] => messages.flatMap((m) => (m.role === "user" && splitRequest(m.content).material ? [m.content.slice(m.content.indexOf("<handoff_material>"))] : []));
 
 /** What the assistant's tools say about files the person did not look through: their names, above all. */
-export const looseIn = (messages: AIAgentMessage[], not: readonly string[] = []): string[] => messages.flatMap((m) => (m.role === "tool" && m.name !== SEARCH_WEB_TOOL && m.name !== FIND_SAVED_TOOL && !not.includes(m.name) ? [m.content] : []));
+export const looseIn = (messages: AIAgentMessage[], not: readonly string[] = []): string[] => messages.flatMap((m) => (m.role === "tool" && m.name !== SEARCH_WEB_TOOL && m.name !== FIND_SAVED_TOOL && m.name !== FIND_DOCS_TOOL && !not.includes(m.name) ? [m.content] : []));
 
 const CHANGE_LOG = /<change_log>[\s\S]*?<\/change_log>/g;
 const NO_LOG = "<change_log>\nWhat was changed is written down by the app, but held back: the user's anonymizer is on, and nobody looked through these words. If the user asks what was changed, say that.\n</change_log>";

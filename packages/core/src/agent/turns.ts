@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type DocSource, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -18,6 +18,8 @@ export interface Turn extends Exchange {
   counts?: AddonCount[];
   /** What the app found missing under it. */
   doubt?: AddonDoubt;
+  /** The documentation it was given something of. */
+  docs?: DocSource[];
   /** Places shown on a map with the answer, without where the person was. */
   map?: MapView;
   /** The sources kept in Research that were read for it, and what the search found but nobody opened. */

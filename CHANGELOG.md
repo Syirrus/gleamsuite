@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.9
 
 - **The anonymizer.** With an AI service on the internet, the names and numbers you hide stay on your server. The AI gets labels such as [Person 1] in their place, and you see the real names, in the answer too.
   - Attach a document, spreadsheet, presentation, text file or PDF with text, and it opens for you to look through. Phone numbers, email addresses, account numbers and the like are hidden already. Likely names are asked about one by one. Anything else you hide with a tap, a swipe of the finger or the mouse. "AI sees" shows what is left.

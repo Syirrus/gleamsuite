@@ -361,15 +361,15 @@ To add a provider, implement the `AIProvider` interface in [`packages/core/src/a
 A Helm chart lives in [`infra/helm/gleamsuite`](infra/helm/gleamsuite). It deploys the API and web app; bring your own Postgres, Redis and S3-compatible storage.
 
 ```bash
-docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.8 .
-docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.8 .
-docker push registry.example.com/gleamsuite-api:0.9.8
-docker push registry.example.com/gleamsuite-web:0.9.8
+docker build -f apps/api/Dockerfile -t registry.example.com/gleamsuite-api:0.9.9 .
+docker build -f apps/web/Dockerfile -t registry.example.com/gleamsuite-web:0.9.9 .
+docker push registry.example.com/gleamsuite-api:0.9.9
+docker push registry.example.com/gleamsuite-web:0.9.9
 
 helm install suite infra/helm/gleamsuite \
   --set image.api=registry.example.com/gleamsuite-api \
   --set image.web=registry.example.com/gleamsuite-web \
-  --set image.tag=0.9.8 \
+  --set image.tag=0.9.9 \
   --set host=suite.example.com \
   --set secrets.APP_SECRET="$(openssl rand -hex 32)" \
   --set secrets.DATABASE_URL=postgres://user:pass@postgres:5432/gleamsuite \

@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { DOMSerializer, type Fragment } from "@tiptap/pm/model";
 import * as Y from "yjs";
 import { docBlockTexts } from "@gleamsuite/core";
+import { handoffText } from "@gleamsuite/core/agent";
 import { runAI } from "@/lib/ai";
 import { fragment } from "./agent";
 
@@ -86,10 +87,11 @@ export const diffCount = (d: BlockDiff) => d.changed.length + d.added.length + d
 /** The request handed to the assistant so it brings a translation in line with its changed original. */
 export function updateRequest(d: BlockDiff, language: string, original: string): string {
   const q = (t: string, max = 4000) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
-  const lines = [
+  const request = [
     `This document is the ${language} translation of "${original}". The original has changed. Update this translation so it matches, writing in ${language}.`,
-    "Change only the paragraphs listed below and leave everything else exactly as it is. Find each paragraph here by its meaning: the quotes below are in the original's language.",
-  ];
+    "Change only the paragraphs listed in the material below and leave everything else exactly as it is. Find each paragraph here by its meaning: the quotes below are in the original's language.",
+  ].join("\n");
+  const lines: string[] = [];
   if (d.changed.length) {
     lines.push("", "Paragraphs that changed in the original:");
     d.changed.forEach((c, i) => lines.push(`${i + 1}. Was: ${q(c.was, 1200)}`, `   Now: ${q(c.now)}`));
@@ -102,7 +104,8 @@ export function updateRequest(d: BlockDiff, language: string, original: string):
     lines.push("", "Paragraphs removed from the original (delete the matching paragraph here):");
     d.removed.forEach((t, i) => lines.push(`${i + 1}. ${q(t, 1200)}`));
   }
-  return lines.join("\n").slice(0, 38_000);
+  // The words of the original are not the person's own request, and are treated like that.
+  return handoffText(request, lines.join("\n").trim().slice(0, 38_000));
 }
 
 const MARK = /^\s*\[\[(\d+)\]\]\s*$/;

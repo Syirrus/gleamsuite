@@ -15,6 +15,9 @@ const MAX_CONTENT = 60_000;
 const MAX_TABLE_LINES = 1_000;
 /** Stands in for images, line breaks and other non-text inline nodes so text offsets match document positions. */
 const LEAF = "\ufffc";
+const leaf = (node: PMNode) => (node.type.name === "hardBreak" ? "\n" : LEAF);
+/** The words of a paragraph, with its line breaks: without them, the last word of a line would run into the next. */
+const wordsOf = (node: PMNode | null | undefined): string => node?.textBetween(0, node.content.size, "\n", (n) => (n.type.name === "hardBreak" ? "\n" : (n.type.spec.leafText?.(n) ?? ""))) ?? "";
 
 const fail = (message: string): never => {
   throw new Error(message);
@@ -79,7 +82,7 @@ function tableText(table: PMNode): string {
         cell.attrs.rowspan > 1 ? `spans ${cell.attrs.rowspan} rows` : "",
         typeof cell.attrs.backgroundColor === "string" && cell.attrs.backgroundColor ? `shaded ${cell.attrs.backgroundColor}` : "",
       ].filter(Boolean);
-      cells.push(`${cell.textBetween(0, cell.content.size, " ", LEAF).trim()}${notes.length ? ` {${notes.join(", ")}}` : ""}`);
+      cells.push(`${cell.textBetween(0, cell.content.size, " ", (n) => (n.type.name === "hardBreak" ? " " : LEAF)).trim()}${notes.length ? ` {${notes.join(", ")}}` : ""}`);
     });
     rows.push(`row ${r + 1}: ${cells.join(" | ")}`);
   });
@@ -109,9 +112,9 @@ function blocksOf(doc: PMNode): Block[] {
   const out: Block[] = [];
   let pictures = 0;
   doc.forEach((node, offset, index) => {
-    let text = node.isTextblock ? node.textContent : node.textBetween(0, node.content.size, "\n", " ");
+    let text = node.isTextblock ? wordsOf(node) : node.textBetween(0, node.content.size, "\n", (n) => (n.type.name === "hardBreak" ? "\n" : " "));
     if (node.type.name === "table") text = tableText(node);
-    if (node.type.name === "taskList") text = checklist(node).map(({ node: item }) => `[${item.attrs.checked ? "x" : " "}] ${item.firstChild?.textContent ?? ""}`).join("\n");
+    if (node.type.name === "taskList") text = checklist(node).map(({ node: item }) => `[${item.attrs.checked ? "x" : " "}] ${wordsOf(item.firstChild)}`).join("\n");
     if (node.type.name === "youtube") text = String(node.attrs.src ?? "");
     const mark = (n: PMNode) => {
       if (n.type.name !== "image") return;
@@ -183,7 +186,7 @@ function findText(base: Base, find: string, a: Record<string, unknown>, verb: st
     const wanted = as(find);
     base.doc.nodesBetween(within?.from ?? 0, within?.to ?? base.doc.content.size, (node, pos) => {
       if (!node.isTextblock) return true;
-      const text = as(node.textBetween(0, node.content.size, undefined, LEAF));
+      const text = as(node.textBetween(0, node.content.size, undefined, leaf));
       for (let i = text.indexOf(wanted); i >= 0; i = text.indexOf(wanted, i + wanted.length)) hits.push({ from: pos + 1 + i, to: pos + 1 + i + wanted.length });
       return false;
     });
@@ -741,7 +744,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const wrong = wanted.find((n) => !Number.isInteger(n) || n < 1 || n > items.length);
       if (wrong !== undefined) fail(`items must be numbers from 1 to ${items.length}.`);
       const checked = a.checked !== false;
-      const names = wanted.slice(0, 3).map((n) => quote(items[n - 1]!.node.firstChild?.textContent ?? "", 32));
+      const names = wanted.slice(0, 3).map((n) => quote(wordsOf(items[n - 1]!.node.firstChild), 32));
       return {
         summary: `${checked ? "Tick" : "Untick"} ${names.join(", ")}${wanted.length > 3 ? ` and ${wanted.length - 3} more` : ""}`,
         run: (tr) => {
@@ -1076,7 +1079,7 @@ export function docTools(host: DocAgentHost): DocTools {
       const { doc, selection: { from } } = state();
       let under: string | undefined;
       doc.forEach((node, at) => {
-        if (node.type.name === "heading" && at <= from && node.textContent.trim()) under = node.textContent;
+        if (node.type.name === "heading" && at <= from && node.textContent.trim()) under = wordsOf(node);
       });
       return { fileId, kind: "doc", doc: host.doc, here: under ? { under } : {} };
     },

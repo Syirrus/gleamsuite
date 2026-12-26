@@ -182,7 +182,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
     const handed = takeHandoff(fileId);
     if (!handed) return;
     setNext(handed.next);
-    setSeed({ text: handed.text, auto: true, review: true });
+    setSeed({ text: handed.text, auto: true, review: true, carried: handed.carried });
     setPanel("ai");
   }, [fileId]);
   React.useEffect(() => {
@@ -190,7 +190,7 @@ export function EditorChrome({ state, actions, besideAssistant, dictate, factTex
       const detail = (e as CustomEvent<string | Seed>).detail;
       const text = typeof detail === "string" ? detail : detail?.text;
       if (typeof text !== "string" || !text) return;
-      setSeed({ text, auto: typeof detail === "object" && detail.auto === true, typed: typeof detail === "object" && detail.typed === true });
+      setSeed({ text, auto: typeof detail === "object" && detail.auto === true, typed: typeof detail === "object" && detail.typed === true, carried: typeof detail === "object" ? detail.carried : undefined });
       setPanel("ai");
     };
     window.addEventListener("gs:ai-ask", ask);

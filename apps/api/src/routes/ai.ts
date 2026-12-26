@@ -3,12 +3,13 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
+import { formulaResults } from "../fileWork";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "../access";
 import { type ChosenModel, type Resolved, type StoredAI, type StoredModel, filesMayGo, isLocalEndpoint, modelChoices, modelsChanged, resolveConfig, stepModel, storedModels } from "../aiConfig";
-import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, hiddenWords, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
+import { LookFirst, Shield, anonymizerFor, blocksOfState, guarded, handedIn, hiddenWords, lookThrough, lookedThrough, looseIn, markOf, typedIn, withName } from "../shield";
 import { fileDetails } from "../details";
 import { currentState } from "../rooms";
 import { readAll } from "../storage";
@@ -136,8 +137,12 @@ async function fileText(row: FileRow, cap: number, about = "", shield: Shield | 
 }
 
 /** All the text of a file, for its person to look through. Null when there is none to look at. */
-export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unread?: string } | null> {
-  if (isEditorKind(row.kind as FileKind)) return { blocks: blocksOfState(row.kind as FileKind, await currentState(row.id)) };
+export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unread?: string; typed?: () => LookBlock[]; results?: () => Promise<LookBlock[]> } | null> {
+  if (isEditorKind(row.kind as FileKind)) {
+    const kind = row.kind as FileKind;
+    const state = await currentState(row.id);
+    return { blocks: blocksOfState(kind, state), ...(kind === "sheet" ? { typed: () => blocksOfState(kind, state, { typed: true }), results: async () => blocksOfState(kind, state, { results: await formulaResults(state) }) } : {}) };
+  }
   if (!row.blob_key) return null;
   if ((TEXT_UPLOAD.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, (await readAll(row.blob_key)).toString("utf8")) };
   if (!isPdfFile(row)) return null;
@@ -531,6 +536,7 @@ const aiErrorFor = (user: { isAdmin: boolean }, message: string) => {
 };
 
 const toolCall = z.object({ id: z.string().max(200), name: z.string().max(100), arguments: z.record(z.string(), z.unknown()) });
+export const looseWord = z.object({ text: z.string().min(1).max(MAX_HIDDEN_CHARS * 2), kind: z.enum(HIDDEN_KINDS) });
 const agentStepBody = z
   .object({
     module: z.enum(["docs", "sheets", "slides", "drive"]),
@@ -548,6 +554,12 @@ const agentStepBody = z
     earlier: z.boolean().optional(),
     /** How far it may research, scaled below to the model's context. */
     depth: z.enum(["quick", "standard", "deep"]).optional(),
+    /** For the anonymizer: something in this was written or read while it was off, */
+    open: z.boolean().optional(),
+    /** the words it covered without asking so far, */
+    loose: z.array(looseWord).max(400).optional(),
+    /** and the files whose text is in the request itself. */
+    uses: z.array(z.string().max(64)).max(REF_FILES).optional(),
     /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
     jobId: z.string().max(64).optional(),
     /** The model the request began with, so that choosing another one meanwhile does not move it. Null is everybody's. */
@@ -605,11 +617,17 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const shield = await Shield.of(user, config);
   const typed = typedIn(body.messages);
   if (shield) {
+    if (body.open) throw new HttpError(409, "The anonymizer was switched on while the assistant worked, so the rest was not sent: what it read until then was not checked for private words. Ask again.");
     await shield.learn(typed);
     if (target) await mayGoOpen(shield, target.file);
+    for (const used of body.uses ?? []) {
+      const { file } = await requireAccess(ctx, used, "viewer");
+      const held = await shield.holds(file, (await lookOf(file))?.blocks ?? null);
+      if (held) throw new LookFirst(file, held);
+    }
   }
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
-  const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[])] : [];
+  const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[]), ...handedIn(body.messages)] : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps);
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
@@ -632,11 +650,13 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
 
   // From here on everything goes through the gate of the person's anonymizer.
   const direct = createProvider(config);
-  const provider = shield ? guarded(direct, await shield.coverWith(loose, typed.join("\n"))) : direct;
+  const cover = shield && (await shield.coverWith(loose, typed.join("\n"), body.loose));
+  const provider = cover ? guarded(direct, cover) : direct;
   const thinking = await thinkingFor();
   const job = body.jobId ? (await db.query<{ id: string }>("update ai_jobs set beat_at = now() where id = $1 and user_id = $2 returning id", [body.jobId, user.id]))[0]?.id : undefined;
   const { abort, send, finish, timedOut } = open({ userId: user.id, userName: user.name, where: target?.file.name ?? "Drive", kind: "Assistant", model: config.model });
   if (job) stepStarted(job);
+  send({ type: "guard", on: !!shield });
 
   try {
     // A small model may call a tool that does not exist. It gets the names of those that do.
@@ -645,6 +665,8 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     );
     const cut = new AbortController();
     for await (const chunk of untilLooping(provider.stream({ system, messages, tools, signal: AbortSignal.any([abort.signal, cut.signal]), thinking }), () => cut.abort())) {
+      const back = cover?.takeLoose() ?? [];
+      if (back.length) send({ type: "guard", loose: back });
       if (chunk.type !== "done") send(chunk);
       else {
         await db.query(
@@ -1417,7 +1439,7 @@ export async function aiRoutes(app: FastifyInstance) {
       }
       return { text: text || "The model gave no description." };
     } catch (err) {
-      if (err instanceof AIError) throw new HttpError(502, err.message);
+      if (err instanceof AIError) throw new HttpError(502, aiErrorFor(user, err.message));
       throw err;
     }
   });
@@ -1520,7 +1542,11 @@ export async function aiRoutes(app: FastifyInstance) {
     const about = { id: file.id, name: file.name, kind: file.kind, own: user.name };
     const look = file.kind === "folder" ? null : await lookOf(file);
     if (!look) return { ...about, blocks: [], mark: "", state: "cannot", kept: [], words: await hiddenWords(user.id) };
-    return { ...about, ...(await lookThrough(user, file.id, withName(file.name, look.blocks))), ...(look.unread ? { unread: look.unread } : {}) };
+    const seen = await lookThrough(user, file.id, withName(file.name, look.blocks));
+    // The person sees what formulas give as well. That has no part in whether the file changed: it may do so by itself.
+    const shown = seen.blocks.length && look.blocks.some((b) => b.cells?.some((c) => c.startsWith("="))) ? await look.results?.() : undefined;
+    const blocks = shown ? withName(file.name, shown).map((b, i) => ({ ...b, ...(seen.blocks[i]?.fresh ? { fresh: true } : {}) })) : seen.blocks;
+    return { ...about, ...seen, blocks, ...(look.unread ? { unread: look.unread } : {}) };
   });
 
   /** The person is done with a file: `mark` says which text they saw. Anything that changed meanwhile has to be seen first. */

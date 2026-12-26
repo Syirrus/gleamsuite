@@ -2,9 +2,15 @@ import "./own-data";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
+import * as Y from "yjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { AnonymizerState, FileLook } from "@gleamsuite/core";
-import type { RunState } from "@gleamsuite/core/agent";
+import { DOC_FRAGMENT, type AnonymizerState, type FileLook } from "@gleamsuite/core";
+import { handoffText, type DrawingStore, type RunState } from "@gleamsuite/core/agent";
+import { DocCopy, docTools, readPageSetup } from "@gleamsuite/core/docs";
+import { SheetStore, sheetInput, sheetTools } from "@gleamsuite/core/sheets";
+import { DEFAULT_MASTER, addSlide, readMaster, readSlides, setMaster, slideTools } from "@gleamsuite/core/slides";
+import { isLocalEndpoint } from "../src/aiConfig";
+import { readHtml } from "../src/htmlReader";
 import { buildApp } from "../src/app";
 import { db } from "../src/db";
 import { docStateFromMarkdown } from "../src/docState";
@@ -318,5 +324,243 @@ describe("other models", () => {
     expect((await req("PUT", "/ai/model", { id: "nope" }, as)).status).toBe(404);
     expect((await req("DELETE", `/settings/ai/models/${id}`)).json.models).toEqual([]);
     expect((await req("GET", "/ai/config", undefined, as)).json).toMatchObject({ model: "m:cloud", chosen: null, models: [{ id: null, name: "m:cloud", by: "Own service" }], anonymizer: { on: true } });
+  });
+});
+
+/** A file of its own shape, as an editor would have stored it. */
+const store = async (kind: "doc" | "sheet" | "slides", name: string, doc: Y.Doc) => {
+  const made = await req("POST", "/files", { kind, name });
+  expect(made.status, made.body).toBeLessThan(300);
+  const id = (made.json.file ?? made.json).id as string;
+  await db.query("delete from ydocs where file_id = $1", [id]);
+  await db.query("insert into ydocs (file_id, state) values ($1, $2)", [id, Buffer.from(Y.encodeStateAsUpdate(doc))]);
+  return id;
+};
+const noDrawings = {} as DrawingStore;
+/** What went to the service in place of the person's words: neither these nor any part of them. */
+const without = (...words: string[]) => {
+  expect(heard.length).toBeGreaterThan(0);
+  for (const w of words) expect(all().toLowerCase()).not.toContain(w.toLowerCase());
+};
+
+describe("the text of a file as its assistant gets it", () => {
+  const PRIVATE: [string, string][] = [["Maria Keller", "person"], ["Lange Str. 12", "address"], ["030 1234567", "phone"], ["harbour project", "detail"]];
+  beforeAll(async () => {
+    await req("PUT", "/anonymizer", { set: "auto" });
+    await hide(...PRIVATE);
+  });
+
+  it("covers a document with line breaks inside its paragraphs, and words that are partly bold", async () => {
+    const doc = new Y.Doc();
+    const p = new Y.XmlElement("paragraph");
+    p.insert(0, ["Tenant:", "Maria Keller", "Lange Str. 12", "030 1234567", "Berlin"].flatMap((t, i) => [...(i ? [new Y.XmlElement("hardBreak")] : []), new Y.XmlText(t)]));
+    doc.getXmlFragment(DOC_FRAGMENT).insert(0, [p]);
+    const id = await store("doc", "Letter", doc);
+    await looked(id);
+    const text = new DocCopy(doc);
+    const tools = docTools({ fileId: id, doc, title: () => "Letter", state: () => text.state, dispatch: () => {}, readHtml, page: { get: () => readPageSetup(doc), set: () => {} }, drawings: noDrawings });
+    const { context } = tools.getInput();
+    expect(context).toContain("Maria Keller\nLange Str. 12\n030 1234567\nBerlin");
+    expect((await step({ module: "docs", fileId: id, context, messages: [{ role: "user", content: "Tidy this" }] })).status).toBe(200);
+    without("Maria", "Keller", "Lange", "1234567");
+    expect(all()).toContain("Berlin");
+    heard.length = 0;
+    const html = "[[1]]\n<p>The harbour <strong>project</strong> of <em>Maria</em> Keller &amp; Sons</p>";
+    expect((await req("POST", "/ai/complete", { task: "docs.translate", fileId: id, input: { instruction: "", context: html, meta: { language: "German" } } })).status).toBe(200);
+    without("harbour", "Maria", "Keller");
+  });
+
+  it("covers a presentation: text boxes and notes of several lines, and what is cut short", async () => {
+    const doc = new Y.Doc();
+    setMaster(doc, DEFAULT_MASTER);
+    addSlide(doc, "title-content", 0);
+    const tools = slideTools({ fileId: "f", doc, drawings: noDrawings, state: () => ({ slides: readSlides(doc), master: readMaster(doc), currentId: readSlides(doc)[0]?.id ?? null, selection: [], range: null, title: "Deck" }), onApplied: () => {} });
+    tools.getInput();
+    await tools.apply([
+      { id: "1", name: "update_element", arguments: { slide: 1, element: "e2", text: "Contact:\nMaria Keller\nLange Str. 12\n030 1234567" } },
+      { id: "2", name: "set_notes", arguments: { slide: 1, notes: `${"About the lease and what it costs. ".repeat(8)}Then call Maria Keller first.` } },
+    ]);
+    const id = await store("slides", "Deck", doc);
+    await looked(id);
+    const { context } = tools.getInput();
+    expect(context).toContain("\\nMaria Keller\\nLange Str. 12");
+    expect((await step({ module: "slides", fileId: id, context, messages: [{ role: "user", content: "Tidy this" }] })).status).toBe(200);
+    without("Maria", "Keller", "Lange", "1234567");
+  });
+
+  it("covers a spreadsheet the way its cells are shown, and shows the person the same", async () => {
+    const doc = new Y.Doc();
+    const sheet = new SheetStore({ doc, readOnly: false });
+    sheet.writeBlock([["Name", "Phone", "Born", "Both"], ["Xiulan Zhao", "0301234567", "12.03.1985", "=A2&\" / \"&LEN(A2)"]], { row: 0, col: 0 });
+    sheet.charts.push([{ id: "c", sheetId: sheet.activeSheet, type: "bar", title: "Overtime of Xiulan Zhao", range: { r1: 0, c1: 0, r2: 1, c2: 1 }, x: 0, y: 0, w: 200, h: 100 }]);
+    const id = await store("sheet", "Hours", doc);
+    const seen = await look(id);
+    const cells = seen.blocks.flatMap((b) => b.cells ?? []);
+    expect(cells).toEqual(expect.arrayContaining(["301234567", "1985-03-12"]));
+    expect(cells.find((c) => c.startsWith("=A2"))).toMatch(/ → Xiulan Zhao \/ 11$/);
+    expect(seen.blocks.map((b) => b.text)).toContain("Overtime of Xiulan Zhao");
+    await looked(id);
+    // It is still the same file: what formulas give has no part in that.
+    expect((await look(id)).state).toBe("ready");
+    await hide(["Xiulan Zhao", "person"], ["1985-03-12", "detail"]);
+    const tools = sheetTools({ fileId: id, store: sheet, drawings: noDrawings, getInput: () => sheetInput(sheet) });
+    expect((await step({ module: "sheets", fileId: id, ...tools.getInput(), messages: [{ role: "user", content: "Sum it up" }] })).status).toBe(200);
+    without("Xiulan", "Zhao", "1234567", "1985");
+    sheet.destroy();
+  });
+});
+
+describe("a conversation in which the anonymizer was off", () => {
+  let home = "";
+  let salaries = "";
+  beforeAll(async () => {
+    home = (await req("POST", "/settings/ai/models", { name: "Home", provider: "custom", model: "home", baseUrl: `http://127.0.0.1:${port}/v1` })).json.id;
+    salaries = await makeDoc("Salaries", "Henrik Solberg earns 77,000 euros and is on sick leave.");
+  });
+
+  it("keeps answers from files at home once a service outside is chosen, and says so", async () => {
+    await req("PUT", "/ai/model", { id: home });
+    answers = [() => ({ text: "Henrik Solberg earns 77,000 euros." })];
+    const first = await run("What does he earn?", { refs: [salaries] });
+    expect(all()).toContain("Henrik Solberg earns 77,000");
+    expect(first.turn).toMatchObject({ said: "Henrik Solberg earns 77,000 euros.", open: true });
+    const plain = await run("What is a lease?");
+    expect(plain.turn).toMatchObject({ open: false });
+
+    await req("PUT", "/ai/model", { id: null });
+    heard.length = 0;
+    const next = await run("Make that shorter", { turns: [first.turn, plain.turn] });
+    expect(next.ended).toBe("done");
+    without("Solberg", "77,000");
+    expect(all()).toContain("held back by the app");
+    expect(all()).toContain("What does he earn?");
+    expect(next.activity.map((a) => a.text)).toContain("Held back an earlier answer");
+    // The conversation itself stays as it was.
+    expect(next.turns[0]).toMatchObject({ said: "Henrik Solberg earns 77,000 euros." });
+    expect(next.turn).toMatchObject({ open: false });
+  });
+
+  it("sends nothing on when the anonymizer comes on in the middle of the work", async () => {
+    const r = await step({ open: true, messages: [{ role: "user", content: "What does it say?" }, { role: "assistant", content: "", toolCalls: [{ id: "a", name: "read_items", arguments: { items: [1] } }] }, { role: "tool", toolCallId: "a", name: "read_items", content: "Henrik Solberg earns 77,000 euros." }] });
+    expect(r.status).toBe(409);
+    expect(r.json.error).toMatch(/switched on while the assistant worked/);
+    expect(heard).toEqual([]);
+  });
+
+  it("does not know how older answers were made, so those from files stay here as well", async () => {
+    const old = { key: "old", ask: "What does he earn?", said: "Henrik Solberg earns 77,000 euros.", proposed: [], outcome: "none" };
+    await run("Shorter", { turns: [{ ...old, from: ["some-source"] }] });
+    without("Solberg", "77,000");
+    heard.length = 0;
+    await run("Shorter", { turns: [{ ...old, said: "A lease is a contract." }] });
+    expect(all()).toContain("A lease is a contract.");
+  });
+});
+
+describe("a name that was covered without asking", () => {
+  // Each person may ask only so often in a minute.
+  let ann = "";
+  beforeAll(async () => {
+    ann = cookie;
+    cookie = await signIn("bea");
+  });
+  afterAll(() => {
+    cookie = ann;
+  });
+  const DETAILS = [{ role: "user", content: "Who owns item 1?" }, { role: "assistant", content: "", toolCalls: [{ id: "a", name: "read_details", arguments: { items: [1] } }] }, { role: "tool", toolCallId: "a", name: "read_details", content: "Owner: Ingrid Solheim, shared with nobody" }];
+
+  it("stays covered in what follows", async () => {
+    answers = [() => ({ text: "The owner is [Person 100001], and [Person 100001b] pays." })];
+    const r = await step({ messages: DETAILS });
+    without("Ingrid", "Solheim");
+    const said = textOf(r.body);
+    expect(said).toBe("The owner is Ingrid Solheim, and Solheim pays.");
+    const told = events(r.body) as { type: string; on?: boolean; loose?: { text: string; kind: string }[] }[];
+    expect(told[0]).toEqual({ type: "guard", on: true });
+    const loose = told.flatMap((e) => e.loose ?? []);
+    expect(loose).toEqual([{ text: "Ingrid Solheim", kind: "person" }]);
+    heard.length = 0;
+    await step({ loose, messages: [{ role: "user", content: "Who owns item 1?" }, { role: "assistant", content: said }, { role: "user", content: "Thanks. Anything else?" }] });
+    without("Ingrid", "Solheim");
+    // What the person writes themselves is theirs to send.
+    heard.length = 0;
+    await step({ loose, messages: [{ role: "user", content: "Write to Ingrid Solheim" }] });
+    expect(all()).toContain("Ingrid Solheim");
+  });
+
+  it("is remembered with the answer, and in the next request", async () => {
+    // The name stands in the name of a file that nobody was asked about.
+    await makeDoc("Letter to Mrs Birgit Halvorsen", "Hello.");
+    answers = [() => ({ text: "One, to Mrs [Person 100001]." })];
+    const one = await run("Which letters are there?", { page: false, title: "My Drive" });
+    without("Halvorsen");
+    expect(one.turn).toMatchObject({ said: "One, to Mrs Birgit Halvorsen.", loose: [{ text: "Birgit Halvorsen", kind: "person" }], open: false });
+    heard.length = 0;
+    await run("What is a letter?", { turns: [one.turn] });
+    without("Halvorsen");
+    expect(all()).toContain("One, to Mrs [Person 100001].");
+  });
+});
+
+describe("work that was handed over", () => {
+  let ann = "";
+  beforeAll(async () => {
+    ann = cookie;
+    cookie = await signIn("cleo");
+  });
+  afterAll(() => {
+    cookie = ann;
+  });
+
+  it("to bring a translation up to date needs the original to be looked through", async () => {
+    const source = await makeDoc("Vertrag", "Astrid Nyberg bekommt 5.000 Euro.");
+    const copy = await makeDoc("Contract", "Nothing new.");
+    await looked(copy);
+    const text = handoffText("Update this translation so it matches.", "Paragraphs that changed:\n1. Now: \"Astrid Nyberg bekommt 5.000 Euro.\"");
+    const body = { module: "docs", fileId: copy, context: "[1] (paragraph) Nothing new.", uses: [source], messages: [{ role: "user", content: text }] };
+    const r = await step(body);
+    expect([r.status, r.json.look]).toEqual([409, [{ id: source, name: "Vertrag", state: "new" }]]);
+    expect(heard).toEqual([]);
+    await hide(["Astrid Nyberg", "person"]);
+    await looked(source);
+    expect((await step(body)).status).toBe(200);
+    without("Astrid", "Nyberg");
+  });
+});
+
+describe("where a model is", () => {
+  it("goes by the address, not by a name that looks like one", () => {
+    const local = (baseUrl: string) => isLocalEndpoint({ provider: "custom", baseUrl, model: "m" });
+    for (const at of ["http://192.168.1.5:1234/v1", "http://10.0.0.2/v1", "http://127.0.0.1/v1", "http://localhost:11434/v1", "http://ollama:11434/v1", "http://nas.local/v1", "http://[::1]/v1", "http://[fd12:3456::1]/v1", "http://[::ffff:192.168.1.5]/v1", "http://172.20.0.3/v1"]) expect(local(at), at).toBe(true);
+    for (const at of ["https://[2606:4700:4700::1111]/v1", "https://10.example.com/v1", "https://192.168.example.com/v1", "https://127.0.0.1.example.com/v1", "https://fd12.example.com/v1", "http://[::ffff:8.8.8.8]/v1", "http://172.32.0.1/v1", "https://api.openai.com/v1"]) expect(local(at), at).toBe(false);
+  });
+
+  it("is told to admins only, also when a picture cannot be described", async () => {
+    const dead = (await req("POST", "/settings/ai/models", { name: "Dead", provider: "custom", model: "dead", baseUrl: "http://dead.internal:9/secret-path/v1" })).json.id;
+    const as = await signIn("member");
+    await req("PUT", "/ai/model", { id: dead }, as);
+    const file = await req("POST", "/files", { kind: "doc", name: "x", state: await docStateFromMarkdown("x") }, as);
+    const r = await req("POST", "/ai/look", { id: (file.json.file ?? file.json).id, image: `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64")}` }, as);
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(r.body).not.toContain("dead.internal");
+  });
+
+  it("never gets the server's own key for another service", async () => {
+    const got: unknown[] = [];
+    const other = createServer((q, r) => {
+      got.push(q.headers["x-api-key"] ?? "", q.headers.authorization ?? "");
+      r.writeHead(401, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((ok) => other.listen(0, "127.0.0.1", ok));
+    process.env.ANTHROPIC_API_KEY = "sk-ant-of-the-server";
+    try {
+      const m = await req("POST", "/settings/ai/models", { name: "Elsewhere", provider: "anthropic", model: "m", baseUrl: `http://127.0.0.1:${(other.address() as AddressInfo).port}` });
+      await req("POST", "/settings/ai/test", { model: m.json.id });
+      expect(got.length).toBeGreaterThan(0);
+      expect(got.join()).not.toContain("sk-ant");
+    } finally {
+      delete process.env.ANTHROPIC_API_KEY;
+      await new Promise((ok) => other.close(ok));
+    }
   });
 });

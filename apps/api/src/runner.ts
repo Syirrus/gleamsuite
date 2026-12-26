@@ -9,7 +9,7 @@ import {
   turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunEvent, type RunRecord, type RunRequest, type RunState,
   type RunView, type RunWord, type Turn,
 } from "@gleamsuite/core/agent";
-import { ChangeKeeper, SERVER_KINDS, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile } from "@gleamsuite/core/agent";
+import { ChangeKeeper, SERVER_KINDS, carriedOf, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile } from "@gleamsuite/core/agent";
 import { requireAccess, type FileRow } from "./access";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
@@ -586,7 +586,7 @@ class Run {
         // Its last step is done again from the start, so what was half written goes. Messages that came in since stay.
         const read = new Set((from.added ?? []).map((a) => a.id));
         const lost = this.state.added.filter((a) => !read.has(a.id));
-        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept };
+        this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, open: from.open, loose: from.loose };
         this.set({
           output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, waiting: false, held: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),
@@ -625,7 +625,7 @@ class Run {
     const q = this.request;
     return {
       module: (this.state.file && MODULE_OF[this.state.file.kind]) || ("drive" as const), fileId: q.file?.id ?? "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
-      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.allowed, handed: q.handed,
+      discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.allowed, handed: q.handed, ...(q.carried ? { carried: q.carried } : {}),
     };
   }
   private get allowed(): Set<string> {
@@ -944,15 +944,16 @@ class Run {
     const { request: q } = this;
     const handoffs: Handoff[] = [];
     const runs: FileRun[] = [];
+    const carried = carriedOf(this.record);
     for (const { id: fileId, kind, name, text } of list) {
       const made = !SERVER_KINDS.includes(kind) ? null : await this.runner.ask(this.userId, this.links, {
         key: `h:${this.id}:${fileId}`.slice(0, 64), folderId: null, file: { id: fileId }, from: { run: q.from?.run ?? this.id, research: q.from ? q.from.research : (this.state.research?.id ?? null) },
         title: name, page: false, quick: false, instruction: text, answering: null, turns: [], used: 0, refs: [], alsoScans: [], web: q.web, webChoice: q.webChoice, discover: q.discover, depth: q.depth, verdicts: [], allowed: [],
         // Whatever the person set, they look at what is done in a file before it is.
-        handed: "review", autoApply: false, research: null, keep: q.keep, brought: [], person: q.person,
+        handed: "review", ...(carried ? { carried } : {}), autoApply: false, research: null, keep: q.keep, brought: [], person: q.person,
       }).catch((err: unknown) => (this.runner.app.log.warn({ err }, "work for a file could not be begun"), null));
       if (made) runs.push({ run: made.id, job: made.job, file: { id: fileId, kind, name } });
-      else handoffs.push({ id: fileId, kind, name, text });
+      else handoffs.push({ id: fileId, kind, name, text, ...(carried ? { carried } : {}) });
     }
     return { handoffs, ...(runs.length ? { runs } : {}) };
   }
@@ -1211,7 +1212,7 @@ export class Runner {
     const [row] = await db.query<RunRow>("select * from ai_runs where id = $1", [runId]);
     if (!row) throw new HttpError(404, "That request is gone");
     const s = active?.state ?? row.view;
-    const { continue: _one, previous: _two, ...q } = row.request;
+    const { continue: _one, previous: _two, carried: _three, ...q } = row.request;
     const { id: next } = await this.ask(row.user_id, row.links, {
       ...q, key: o.key, instruction: text, answering: s.question?.text ?? null, turns: [...q.turns, ...(s.turn ? [s.turn] : [])], used: s.used, refs: s.refs, allowed: s.allowed, handed: null, research: s.research?.id ?? null,
       brought: s.brought, queue: o.queue ?? s.queue, ...(s.question ? { continue: row.job_id } : {}),

@@ -404,7 +404,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
       for (const h of list) {
         const s = create(h.id, h.kind, h.name, true);
         s.away = !s.dock;
-        s.seed = { text: h.text, auto: true, review: true };
+        s.seed = { text: h.text, auto: true, review: true, carried: h.carried };
         if (s.dropTimer) clearTimeout(s.dropTimer);
         s.dropTimer = null;
       }

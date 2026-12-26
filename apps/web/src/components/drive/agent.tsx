@@ -61,14 +61,14 @@ export function createDriveAgent({ onApplied, onHandoff, onMade, ...opts }: Omit
   return {
     ...tools,
     changes: () => "drive",
-    apply: async (calls) => {
+    apply: async (calls, carried) => {
       const made = plan(calls);
       const real = new Map<string, string>();
       const undo = await runDriveOps(made.ops, real, "assistant");
       await onApplied(undo, calls.length);
       const { file, handoffs } = madeBy(made, real);
       if (file) onMade?.(file);
-      if (handoffs.length) onHandoff?.(handoffs);
+      if (handoffs.length) onHandoff?.(handoffs.map((h) => ({ ...h, ...(carried ? { carried } : {}) })));
     },
     preview: (calls) => {
       const sim = plan(calls);

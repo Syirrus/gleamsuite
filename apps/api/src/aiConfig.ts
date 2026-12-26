@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import type { AIModelChoice, AIProviderId, AIPublicConfig, UserPrefs } from "@gleamsuite/core";
 import { PROVIDER_DEFAULTS, configFromEnv, type AIProviderConfig } from "@gleamsuite/core/ai";
 import { db, getSetting } from "./db";
@@ -68,14 +69,15 @@ export function isLocalEndpoint(c: { provider?: AIProviderId; baseUrl?: string; 
   let host: string;
   try {
     host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const old = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
+    if (old) host = [old[1]!, old[2]!].flatMap((h) => [parseInt(h, 16) >> 8, parseInt(h, 16) & 255]).join(".");
   } catch {
     return false;
   }
   return (
     host === "localhost" || host === "::1" || host === "host.docker.internal" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal") ||
-    !host.includes(".") ||
-    /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) ||
-    /^f[cd][0-9a-f]{2}:/.test(host)
+    // Only the address of a machine has such numbers: "10.example.com" is a name like any other.
+    (isIP(host) === 4 ? /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) : isIP(host) === 6 ? /^f[cd][0-9a-f]{2}:/.test(host) : !host.includes("."))
   );
 }
 

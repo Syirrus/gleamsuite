@@ -1,5 +1,5 @@
 import { contrastRatio, type CellStyle, type ConditionalFormat } from "../index";
-import { DATE_FUNCTIONS, formatDateAs, isError, numberToText, parseDate, parseNumeric, type Scalar } from "../formula";
+import { DATE_FUNCTIONS, formatDateAs, isCurrency, isDateFormat, isError, isFormula, numberToText, parseDate, parseLiteral, parseNumeric, type Scalar } from "../formula";
 
 /** What cells fall back to when they name no currency or date format of their own, and how numbers are written. */
 export interface FormatDefaults {
@@ -8,6 +8,19 @@ export interface FormatDefaults {
   /** "comma" writes 1.234,50 and reads a typed 12,50 as a number; "point" writes 1,234.50. Unset follows each reader's browser. */
   numbers?: "comma" | "point";
 }
+
+/** What a spreadsheet says about them in its settings. */
+export function formatDefaults(settings: { get: (key: string) => unknown }): FormatDefaults {
+  const [currency, dateFormat, numbers] = ["currency", "dateFormat", "numbers"].map((k) => settings.get(k));
+  return {
+    ...(isCurrency(currency) ? { currency } : {}),
+    ...(isDateFormat(dateFormat) ? { dateFormat } : {}),
+    ...(numbers === "comma" || numbers === "point" ? { numbers } : {}),
+  };
+}
+
+/** What a cell shows, as far as that is known without working out formulas: "0012" typed as a number shows 12. */
+export const shownText = (cell: { v: string; s?: CellStyle }, defaults?: FormatDefaults): string => (isFormula(cell.v) ? cell.v : formatValue(parseLiteral(cell.v), cell.s, cell.v, defaults).text);
 
 /** The language whose number style a spreadsheet asks for; undefined is the reader's own. */
 const localeOf = (numbers: FormatDefaults["numbers"]) => (numbers === "comma" ? "de-DE" : numbers === "point" ? "en-US" : undefined);

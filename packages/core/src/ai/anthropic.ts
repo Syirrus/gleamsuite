@@ -17,9 +17,10 @@ export class AnthropicProvider implements AIProvider {
 
   constructor(opts: { model: string; apiKey?: string; baseUrl?: string }) {
     this.model = opts.model;
-    // Without an explicit key the SDK resolves credentials from the environment.
+    // Without an explicit key the SDK resolves credentials from the environment. Those are for Anthropic itself, so
+    // another address never gets them.
     this.client = new Anthropic({
-      ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
+      ...(opts.apiKey ? { apiKey: opts.apiKey } : opts.baseUrl ? { apiKey: "", authToken: null } : {}),
       ...(opts.baseUrl ? { baseURL: opts.baseUrl } : {}),
     });
     // The fallback beta is a first-party API feature; skip it behind custom gateways.

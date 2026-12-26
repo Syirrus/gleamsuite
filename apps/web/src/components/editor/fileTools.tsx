@@ -2,17 +2,18 @@
 import * as React from "react";
 import { FilePlus2, Languages } from "lucide-react";
 import { TRANSLATE_LINKED_TOOL, docBlockTexts, fileHref, type AIToolCall } from "@gleamsuite/core";
-import { isFileStep, withFileSteps, type FileStep, type MadeFile } from "@gleamsuite/core/agent";
+import { isFileStep, withFileSteps, type Carried, type FileStep, type MadeFile } from "@gleamsuite/core/agent";
 import { api } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
 import { startHandoffs } from "@/lib/handoff";
 import type { AgentConfig } from "./EditorChrome";
 
 /** Where to go for a file that was just made; work for its own assistant waits there. */
-const hrefOf = ({ id, kind, name, text, translate }: MadeFile) => (translate ? `/docs/${id}?translate=1` : ((text && startHandoffs([{ id, kind, name, text }])) || fileHref({ id, kind })));
+const hrefOf = ({ id, kind, name, text, translate }: MadeFile, carried?: Carried) => (translate ? `/docs/${id}?translate=1` : ((text && startHandoffs([{ id, kind, name, text, ...(carried ? { carried } : {}) }])) || fileHref({ id, kind })));
 
 /** Gives a file's assistant its tools for other files (see `withFileSteps`), with what the person sees of them. */
 export function withFileTools(inner: AgentConfig, { collab, go }: { collab: Collab; go: (href: string) => void }): AgentConfig {
+  let along: Carried | undefined;
   const tools = withFileSteps(
     inner,
     {
@@ -21,7 +22,7 @@ export function withFileTools(inner: AgentConfig, { collab, go }: { collab: Coll
       parentId: () => (collab.role === "owner" ? collab.file.parentId : null),
       blocks: () => docBlockTexts(collab.doc),
     },
-    (file) => go(hrefOf(file)),
+    (file) => go(hrefOf(file, along)),
   );
   const { preview, previewOf } = tools;
   const withSteps = (calls: AIToolCall[], view: React.ReactNode) => {
@@ -36,6 +37,10 @@ export function withFileTools(inner: AgentConfig, { collab, go }: { collab: Coll
   };
   return {
     ...tools,
+    apply: (calls, carried) => {
+      along = carried;
+      return tools.apply(calls);
+    },
     preview: preview && ((calls) => {
       const seen = preview(calls);
       return { ...seen, view: withSteps(calls, seen.view) };

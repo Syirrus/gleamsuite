@@ -12,7 +12,7 @@ import { fetchImage } from "../webpage";
 import { signedMedia } from "../websearch";
 import { filesMayGo, resolveConfig } from "../aiConfig";
 import { Shield, withName } from "../shield";
-import { lookOf, referenceTexts } from "./ai";
+import { lookOf, looseWord, referenceTexts } from "./ai";
 
 /** One saved question and answer; an answer is some pages long at most. */
 const TURN_CHARS = 400_000;
@@ -48,6 +48,8 @@ const savedTurn = z.object({
   bare: z.enum(["none", "nothing"]).optional(),
   with: z.array(z.object({ id: z.string().max(64), title: line })).max(MAX_BROUGHT).optional(),
   back: z.array(z.string().max(64)).max(500).optional(),
+  open: z.boolean().optional(),
+  loose: z.array(looseWord).max(400).optional(),
 });
 
 /** Where someone was is never kept, nor a way that starts there: its line would show the place. */
@@ -393,7 +395,7 @@ export async function researchRoutes(app: FastifyInstance) {
       const look = (async () => {
         const { file } = await requireAccess(ctx, fileId, "viewer");
         const found = file.kind === "folder" ? null : await lookOf(file);
-        return found && !(await shield!.holds(file, found.blocks)) ? withName(file.name, found.blocks) : null;
+        return found && !(await shield!.holds(file, found.blocks)) ? withName(file.name, [...found.blocks, ...(found.typed?.() ?? [])]) : null;
       })().catch((err: unknown) => {
         if (err instanceof HttpError && err.status < 500) return null;
         throw err;
@@ -432,7 +434,7 @@ export async function researchRoutes(app: FastifyInstance) {
       if (!mayGo || shield) for (const r of await db.query<{ id: string; file_id: string | null; text: string }>("select id, file_id, text from research_sources where research_id = any($1::text[]) and kind = 'file'", [brought.map((b) => b.id)])) if (!(await fileMayGo(r))) onFiles.add(r.id);
       talk = brought.flatMap((b) =>
         turns
-          .filter((t) => t.research_id === b.id && !(t.turn.from ?? []).some((f) => onFiles.has(f)))
+          .filter((t) => t.research_id === b.id && !(shield && t.turn.open) && !(t.turn.from ?? []).some((f) => onFiles.has(f)))
           .map((t): SavedAnswer => ({ research: b.title, n: t.n, at: new Date(t.created_at).toISOString(), ask: t.turn.ask.split("<handoff_material>")[0]!.trim(), said: t.turn.said, ...(t.turn.bare ? { bare: true } : {}) })),
       );
     }

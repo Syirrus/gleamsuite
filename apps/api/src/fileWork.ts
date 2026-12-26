@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { docBlockTexts, fileShape, type AIModule, type AIToolCall, type FileKind, type FileShape } from "@gleamsuite/core";
+import { cellKey, docBlockTexts, fileShape, parseCellKey, type FormulaResult, type AIModule, type AIToolCall, type FileKind, type FileShape } from "@gleamsuite/core";
 import { withFileSteps, type AgentTools, type CallApi, type DrawingStore, type FileStepTools, type RunFile } from "@gleamsuite/core/agent";
 import { SheetStore, sheetInput, sheetTools } from "@gleamsuite/core/sheets";
 import { measureWith, readMaster, readSlides, slideTools } from "@gleamsuite/core/slides";
@@ -112,6 +112,30 @@ async function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Ne
     };
   }
   throw new Error("The assistant cannot work on this kind of file here.");
+}
+
+/** What the formulas of a spreadsheet give, as their cells show it. Knows nothing when they take too long to work out. */
+export async function formulaResults(state: Uint8Array | null): Promise<FormulaResult> {
+  if (!state) return () => null;
+  const doc = new Y.Doc();
+  const shown = new Map<string, string>();
+  let store: SheetStore | undefined;
+  try {
+    Y.applyUpdate(doc, state);
+    const sheet: SheetStore = new SheetStore({ doc, readOnly: true }, { startWorker: () => startFormulas("", (why) => sheet.giveUp(why)) });
+    store = sheet;
+    await sheet.settled();
+    sheet.cells.forEach((cell, key) => {
+      const at = cell?.v?.startsWith("=") ? parseCellKey(key) : null;
+      if (at) shown.set(key, sheet.display(at.row, at.col, at.sheetId).text);
+    });
+  } catch {
+    shown.clear();
+  } finally {
+    store?.destroy();
+    doc.destroy();
+  }
+  return (sheetId, row, col) => shown.get(cellKey(sheetId, row, col)) ?? null;
 }
 
 export async function openFileWork(file: OpenFile, state: Uint8Array, needs: Needs): Promise<FileWork> {

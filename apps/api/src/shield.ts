@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
-  ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc,
-  splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenKind, type HiddenWord, type LookBlock, type UserPrefs,
+  ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, LOOSE_FROM, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc,
+  splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenKind, type HiddenWord, type LookBlock, type LooseWord, type UserPrefs,
 } from "@gleamsuite/core";
 import type { AICompletionRequest, AIProvider } from "@gleamsuite/core/ai";
 import type { FileRow } from "./access";
@@ -197,30 +197,30 @@ export class Shield {
   /**
    * Text that GleamSuite adds by itself and nobody looked through, such as the names of all files: what is likely
    * private in it is covered for this request alone, without asking. Not what the person wrote themselves, nor what
-   * they let stand in a file.
+   * they let stand in a file. `before` are words covered that way earlier in the conversation: the answers have them.
    */
-  async coverWith(loose: string[], typed: string): Promise<Cover> {
+  async coverWith(loose: string[], typed: string, before: LooseWord[] = []): Promise<Cover> {
     const extra: HiddenWord[] = [];
-    if (loose.length) {
+    if (loose.length || before.length) {
       const kept = new Set((await db.query<{ kept: string[] }>("select kept from file_checks where user_id = $1", [this.user.id])).flatMap((r) => r.kept));
       const cover = this.cover;
       const said = typed.toLowerCase().replace(/\s+/g, " ");
       const taken = new Set<string>();
-      for (const f of loose.flatMap((t) => findPrivate(t, { own: this.user.name }))) {
+      for (const f of [...before, ...loose.flatMap((t) => findPrivate(t, { own: this.user.name }))]) {
         const key = leftKey(f.text);
         if (taken.has(key) || kept.has(key) || this.shown.has(key) || said.includes(f.text.toLowerCase().replace(/\s+/g, " ")) || cover.cover(f.text) !== f.text) continue;
         taken.add(key);
-        extra.push({ id: "", text: cleanHidden(f.text), kind: f.kind, n: LOOSE + extra.length });
+        extra.push({ id: "", text: cleanHidden(f.text), kind: f.kind, n: LOOSE_FROM + extra.length });
       }
     }
     return new Cover([...this.words, ...extra]);
   }
 }
-/** Numbers for words that are covered in one request only: far from those on anyone's list. */
-const LOOSE = 100_001;
-
 /** What the person typed in a request, without what the app put before and after it. */
 export const typedIn = (messages: { role: string; content: string }[]): string[] => messages.flatMap((m) => (m.role === "user" ? [splitRequest(withoutSaved(m.content)).request] : []));
+
+/** What a request that was handed over brings along: gathered by an assistant, not typed by the person. */
+export const handedIn = (messages: { role: string; content: string }[]): string[] => messages.flatMap((m) => (m.role === "user" && splitRequest(m.content).material ? [m.content.slice(m.content.indexOf("<handoff_material>"))] : []));
 
 /** What the assistant's tools say about files the person did not look through: their names, above all. */
 export const looseIn = (messages: AIAgentMessage[]): string[] => messages.flatMap((m) => (m.role === "tool" && m.name !== SEARCH_WEB_TOOL && m.name !== FIND_SAVED_TOOL ? [m.content] : []));
@@ -293,12 +293,12 @@ export function guarded(provider: AIProvider, cover: Cover): AIProvider {
 }
 
 /** The pieces of a stored document, to be looked through or compared with what was. */
-export function blocksOfState(kind: FileKind, state: Uint8Array | null): LookBlock[] {
+export function blocksOfState(kind: FileKind, state: Uint8Array | null, sheet?: Parameters<typeof lookAtDoc>[2]): LookBlock[] {
   if (!state || !isEditorKind(kind)) return [];
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, state);
-    return lookAtDoc(kind, doc);
+    return lookAtDoc(kind, doc, sheet);
   } finally {
     doc.destroy();
   }

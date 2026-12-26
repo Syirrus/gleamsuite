@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, tokensOf, type AIAgentMessage, type AIModule, type Exchange, type MapView, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AIAgentMessage, type AIModule, type Exchange, type LooseWord, type MapView, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -24,7 +24,36 @@ export interface Turn extends Exchange {
   with?: { id: string; title: string }[];
   /** The earlier answers it went back to, by the key of their exchange. */
   back?: string[];
+  /** Whether it was written with the anonymizer off and something of the person's files at hand. Not known of answers from before there was one. */
+  open?: boolean;
+  /** Words in it that the anonymizer covered without asking. */
+  loose?: LooseWord[];
 }
+
+/** What goes along with a request that was put together from more than what somebody typed. */
+export interface Carried {
+  /** Something in it was written or read with the anonymizer off. */
+  open?: boolean;
+  loose?: LooseWord[];
+  /** Files with text of theirs in the request: with the anonymizer on, they have to be looked through first. */
+  uses?: string[];
+}
+
+/** What the work that comes out of an answer has to take along. */
+export const carriedOf = (t: Pick<Turn, "open" | "loose"> | undefined): Carried | undefined => (t?.open || t?.loose?.length ? { ...(t.open ? { open: true } : {}), ...(t.loose?.length ? { loose: t.loose } : {}) } : undefined);
+
+/**
+ * Whether an answer may go to the AI service again while the anonymizer is on. Of older ones it is not known how they
+ * were made: those that have to do with files or sources stay here. `panel`: they were given beside a file or in Drive.
+ */
+export const mayGoAgain = (t: Turn, panel: boolean): boolean => (t.open === undefined ? !(panel || t.proposed.length || t.from?.length || t.with?.length || t.back?.length) : !t.open);
+
+/** Stands for an answer that stays here. */
+export const HELD_ANSWER = "(This answer is held back by the app: it was written while the user's anonymizer was off, so nobody checked it for private words. If it is needed, say that it was not sent, and that the user can ask that question again.)";
+export const heldTurn = (t: Turn): Turn => {
+  const { question: _question, offered: _offered, since: _since, ...rest } = t;
+  return { ...rest, ask: splitRequest(t.ask).request, said: HELD_ANSWER, proposed: [], outcome: "none" };
+};
 
 /** An earlier answer is cut to this in the conversation; the latest is kept nearly whole, since the next request often builds on it. */
 const EARLIER_ANSWER_CHARS = 1500;

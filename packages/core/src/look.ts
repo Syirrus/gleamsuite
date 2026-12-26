@@ -5,7 +5,8 @@
 import * as Y from "yjs";
 import type { LookBlock } from "./anonymizer";
 import { parseCsv } from "./csv";
-import { DOC_FRAGMENT, DOC_PAGE, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_DV, SHEETS_TABS, SLIDES_LIST, parseCellKey, referenceText, type CellData, type SheetTab, type SlideElement } from "./schema";
+import { DOC_FRAGMENT, DOC_PAGE, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, SLIDES_LIST, parseCellKey, referenceText, type CellData, type SheetTab, type SlideElement } from "./schema";
+import { formatDefaults, shownText } from "./sheets/format";
 import { tableTexts, joinTable, readTableCells } from "./slide-table";
 import type { FileKind } from "./types";
 
@@ -42,7 +43,16 @@ function docBlocks(doc: Y.Doc): LookBlock[] {
   return out;
 }
 
-function sheetBlocks(doc: Y.Doc): LookBlock[] {
+/** What a formula gives, or null when that is not known. */
+export type FormulaResult = (sheetId: string, row: number, col: number) => string | null;
+interface SheetLook {
+  /** Cells as they were typed, not as they are shown. */
+  typed?: boolean;
+  results?: FormulaResult;
+}
+
+function sheetBlocks(doc: Y.Doc, { typed, results }: SheetLook): LookBlock[] {
+  const defaults = formatDefaults(doc.getMap<string>(SHEETS_SETTINGS));
   const sheets = new Map<string, Map<number, Map<number, string>>>();
   doc.getMap<CellData>(SHEETS_CELLS).forEach((cell, key) => {
     const at = parseCellKey(key);
@@ -51,7 +61,10 @@ function sheetBlocks(doc: Y.Doc): LookBlock[] {
     if (!rows) sheets.set(at.sheetId, (rows = new Map()));
     let cells = rows.get(at.row);
     if (!cells) rows.set(at.row, (cells = new Map()));
-    cells.set(at.col, String(cell.v));
+    // The assistant gets what a cell shows: a phone number that was typed as a number has lost its zero by then.
+    const text = typed ? String(cell.v) : shownText({ ...cell, v: String(cell.v) }, defaults);
+    const result = results && text.startsWith("=") ? results(at.sheetId, at.row, at.col) : null;
+    cells.set(at.col, result ? `${text} → ${result}` : text);
   });
   const out: LookBlock[] = [];
   const tabs = doc.getArray<SheetTab | Y.Map<unknown>>(SHEETS_TABS).toArray();
@@ -98,7 +111,7 @@ function beside(kind: FileKind, doc: Y.Doc): string[] {
   if (kind === "doc") {
     walk(doc.getMap(DOC_PAGE).toJSON(), "");
     for (const m of doc.getXmlFragment(DOC_FRAGMENT).toString().matchAll(/\b(?:alt|title|caption)="([^"]+)"|\b((?:mailto|tel):[^"'<>\s]+)/g)) out.add(tidy(m[1] ?? m[2]!));
-  } else if (kind === "sheet") for (const part of [SHEETS_CHARTS, SHEETS_DV]) walk(doc.getMap(part).toJSON(), "");
+  } else if (kind === "sheet") for (const part of [SHEETS_CHARTS, SHEETS_DV, SHEETS_PICTURES]) walk(doc.getArray(part).toJSON(), "");
   return [...out];
 }
 
@@ -108,11 +121,12 @@ const filled = (blocks: LookBlock[]) => blocks.filter((b) => (b.cells ? b.cells.
  * The pieces of a document, spreadsheet or presentation. What the assistant would get from the file and is in none of
  * them, because it is kept in a way this does not know, is added at the end: nothing goes along unseen.
  */
-export function lookAtDoc(kind: FileKind, doc: Y.Doc): LookBlock[] {
-  const blocks = filled(kind === "sheet" ? sheetBlocks(doc) : kind === "slides" ? slideBlocks(doc) : docBlocks(doc));
+export function lookAtDoc(kind: FileKind, doc: Y.Doc, sheet: SheetLook = {}): LookBlock[] {
+  const blocks = filled(kind === "sheet" ? sheetBlocks(doc, sheet) : kind === "slides" ? slideBlocks(doc) : docBlocks(doc));
   const known = flat(blocks.map((b) => b.text).join(" "));
   const each = new Set(blocks.map((b) => flat(b.text)));
-  const lines = referenceText(kind, doc, MAX_LOOK_CHARS * 2).text.split("\n");
+  // A spreadsheet has nothing but its cells, and they are all there, in the way they are shown.
+  const lines = kind === "sheet" ? [] : referenceText(kind, doc, MAX_LOOK_CHARS * 2).text.split("\n");
   const rest = lines.map((l) => flat(l.replace(/^\d+: /, ""))).filter((l) => l && !/^(?:Slide \d+:|Speaker notes:.*|Sheet ".*" \(\d+ rows with content\))$/.test(l) && !each.has(l) && !known.includes(l));
   return [...blocks, ...[...new Set(rest)].filter((l) => !/^<|>$/.test(l)).map((text): LookBlock => ({ as: "note", text })), ...beside(kind, doc).filter((l) => !each.has(l)).map((text): LookBlock => ({ as: "note", text }))];
 }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ASK_USER_TOOL, CANNOT_DO_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, type AIPublicConfig, type AIToolCall } from "../src";
 import {
-  runLoop, stepReader, turnOf, wordingChanged, mustWait,
-  type AgentHost, type AgentStep, type AgentTools, type HeldChoice, type JobSnapshot, type RunInput, type RunRecord, type RunView, type StepBody,
+  carriedOf, runLoop, stepReader, turnOf, wordingChanged, mustWait,
+  type AgentHost, type AgentStep, type AgentTools, type HeldChoice, type JobSnapshot, type RunInput, type RunRecord, type RunView, type StepBody, type Turn,
 } from "../src/agent";
 
 const call = (name: string, args: Record<string, unknown> = {}, id = `${name}-${JSON.stringify(args).length}`): AIToolCall => ({ id, name, arguments: args });
@@ -290,5 +290,79 @@ describe("reading one turn of the model", () => {
     expect(seen).toEqual(["Hel", "Hello", 'create_folder:{"pa']);
     expect(r.end()).toMatchObject({ text: "Hello", toolCalls: [{ name: "create_folder" }], usage: { inputTokens: 5 } });
     expect(() => r.take({ type: "error", message: "broken" })).toThrow("broken");
+  });
+});
+
+describe("the anonymizer and what was said before", () => {
+  const ON = { anonymizer: { on: true, set: "auto" } } as Partial<AIPublicConfig>;
+  const turn = (ask: string, said: string, more: Partial<Turn> = {}): Turn => ({ key: ask, ask, said, proposed: [], outcome: "none", ...more });
+  const words = (b: StepBody) => b.messages.map((m) => m.content).join("\n");
+
+  it("holds back answers that were written from files without it, and only those", async () => {
+    const turns = [
+      turn("Salaries?\n\n<handoff_material>\nHenrik earns 77,000\n</handoff_material>", "Henrik earns 77,000.", { open: true, question: "Shall I tell Henrik?" }),
+      turn("What is a lease?", "A contract.", { open: false }), turn("Old one", "Astrid pays.", { from: ["s1"] }), turn("Old and plain", "Tea is hot."),
+    ];
+    const s = stage([say("Done.")], { config: ON });
+    const record = await run(s, input("And now?", { turns, page: true }));
+    const sent = words(s.asked[0]!);
+    for (const gone of ["Henrik", "77,000", "Astrid"]) expect(sent).not.toContain(gone);
+    for (const there of ["Salaries?", "A contract.", "Old one", "Tea is hot."]) expect(sent).toContain(there);
+    expect(s.asked[0]!.open).toBeUndefined();
+    expect(s.view.activity[0]!.text).toBe("Held back 2 earlier answers");
+    // What is kept is the conversation as it was.
+    expect(s.saved[0]!.turns).toEqual(turns);
+    expect(record.open).toBeUndefined();
+    // Beside a file, nothing is known of an older answer.
+    const panel = stage([say("Done.")], { config: ON });
+    await run(panel, input("And now?", { turns, module: "docs", fileId: "f" }));
+    expect(words(panel.asked[0]!)).not.toContain("Tea is hot.");
+  });
+
+  it("remembers which answers were written without it from files, and what was built on them", async () => {
+    const read = stage([say("", call("read_items", { items: [1] })), say("Rent is 900.")]);
+    const one = await run(read, input("Rent?", { page: true }));
+    expect(one.open).toBe(true);
+    const o = { taken: [], outcome: "none", sourced: true, done: true, attached: false } as const;
+    const first = turnOf(one, { ...o, key: "a", asked: "Rent?", turns: [] });
+    expect(first.open).toBe(true);
+    const on = await run(stage([say("It is a lot.")]), input("Is that much?", { page: true, turns: [first] }));
+    expect(on.open).toBe(true);
+    const plain = await run(stage([say("Paris.")]), input("Capital of France?", { page: true }));
+    expect(turnOf(plain, { ...o, key: "b", asked: "Capital of France?", turns: [] }).open).toBe(false);
+    // In a file, its text always goes along.
+    expect((await run(stage([say("Done.")]), input("Tidy", { module: "docs", fileId: "f" }))).open).toBe(true);
+  });
+
+  it("says so when the model was changed for one inside and back while it worked", async () => {
+    const guarded = (on: boolean, step: AgentStep) => step && { on, step };
+    const script = [guarded(true, say("", call("read_items", { items: [1] }))), guarded(false, say("", call("read_items", { items: [2] }))), guarded(true, say("Done."))];
+    const s = stage([], { config: ON });
+    s.host.step = async (body, opts) => {
+      s.asked.push(structuredClone(body));
+      const next = script.shift()!;
+      opts.onGuard?.({ on: next.on });
+      return next.step;
+    };
+    const record = await run(s, input("Look", { page: true }));
+    expect(s.asked.map((b) => !!b.open)).toEqual([false, false, true]);
+    expect(record.open).toBe(true);
+  });
+
+  it("keeps the words that were covered without asking covered, also after a break and in work handed on", async () => {
+    const s = stage([], { config: ON });
+    const script = [say("Ingrid owns it.", call("read_items", { items: [1] })), say("Ingrid and Birgit.")];
+    s.host.step = async (body, opts) => {
+      s.asked.push(structuredClone(body));
+      opts.onGuard?.({ on: true });
+      opts.onGuard?.({ loose: [{ text: s.asked.length === 1 ? "Ingrid Solheim" : "Birgit", kind: "person" }] });
+      return script.shift()!;
+    };
+    const record = await run(s, input("Who?", { page: true, turns: [turn("Before", "Per did.", { open: false, loose: [{ text: "Per", kind: "person" }] })], carried: { loose: [{ text: "Olaf", kind: "person" }], uses: ["file-1"] } }));
+    expect(s.asked.map((b) => b.loose?.map((w) => w.text))).toEqual([["Per", "Olaf"], ["Per", "Olaf", "Ingrid Solheim"]]);
+    expect(s.asked[1]!.uses).toEqual(["file-1"]);
+    expect(record.loose?.map((w) => w.text)).toEqual(["Ingrid Solheim", "Birgit"]);
+    expect(s.saved[1]).toMatchObject({ loose: [{ text: "Per" }, { text: "Olaf" }, { text: "Ingrid Solheim" }], carried: { uses: ["file-1"] } });
+    expect(carriedOf(turnOf(record, { key: "k", asked: "Who?", taken: [], outcome: "none", sourced: true, done: true, attached: false, turns: [] }))).toEqual({ loose: record.loose });
   });
 });

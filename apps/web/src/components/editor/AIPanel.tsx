@@ -5,7 +5,7 @@ import {
   ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, Eye, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
 import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
-import { EMPTY_VIEW, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
+import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { glideToEnd } from "@/lib/glide";
 import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
@@ -244,6 +244,8 @@ export interface Seed {
   auto?: boolean;
   review?: boolean;
   typed?: boolean;
+  /** What comes along with a request that was handed over. */
+  carried?: Carried;
 }
 /** Sent once, however often the panel is drawn anew. */
 const sentSeeds = new WeakSet<Seed>();
@@ -874,6 +876,7 @@ export function AIPanel({
    * "review" (from the Drive assistant) still waits for approval.
    */
   const handoff = React.useRef<"apply" | "review" | null>(null);
+  const carrying = React.useRef<Carried | undefined>(undefined);
   const busy = React.useRef(false);
   const seeded = React.useRef<typeof seed>(null);
   React.useEffect(() => {
@@ -886,6 +889,7 @@ export function AIPanel({
     if (!seed.auto || !agent || busy.current) return;
     // A request handed over from Drive starts at once but still waits for approval; one sent with a button counts as typed.
     handoff.current = seed.typed ? null : seed.review ? "review" : "apply";
+    carrying.current = seed.carried;
     const timer = setTimeout(() => {
       if (seed.typed) sentSeeds.add(seed);
       form.current?.requestSubmit();
@@ -1387,6 +1391,7 @@ export function AIPanel({
   const activityRef = React.useRef<StepLine[]>([]);
   activityRef.current = activity;
   const handedRef = React.useRef<"apply" | "review" | null>(null);
+  const carriedRef = React.useRef<Carried | undefined>(undefined);
   /** A saved task waiting for its state to be shown before it carries on. */
   const pendingResume = React.useRef<JobSnapshot | null>(null);
   const [resumeTick, setResumeTick] = React.useState(0);
@@ -1466,7 +1471,7 @@ export function AIPanel({
     };
     const input: RunInput = {
       module: config.module, fileId: collab.fileId, page, quick: quickly, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
-      depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, handed: handedRef.current,
+      depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, handed: handedRef.current, carried: carriedRef.current,
     };
     await runLoop(host, input, record, signal, from);
   };
@@ -1645,7 +1650,7 @@ export function AIPanel({
         // The same message or answer sent from two places is one request.
         key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
         folderId: server.folderId, ...file, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
-        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], handed: handedRef.current, autoApply, research: keeper?.id ?? null, keep: !!keeper,
+        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
         brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
         ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
       });
@@ -1703,6 +1708,8 @@ export function AIPanel({
     const handed = from ? from.handed : handoff.current;
     handoff.current = null;
     handedRef.current = handed;
+    carriedRef.current = from ? from.carried : carrying.current;
+    carrying.current = undefined;
     busy.current = true;
     let appliedNow = false;
     let endedAs: "done" | "stopped" | "failed" = "done";
@@ -1789,7 +1796,7 @@ export function AIPanel({
           try {
             await agent.ready?.();
             onSameFile();
-            await applyLogged(agent.changes?.(), { ask: asked, did: record.proposed.map((p) => p.summary) }, () => agent.apply(record.proposed.map((p) => p.call)));
+            await applyLogged(agent.changes?.(), { ask: asked, did: record.proposed.map((p) => p.summary) }, () => agent.apply(record.proposed.map((p) => p.call), carriedOf(record)));
             appliedNow = true;
             tie(record.with);
             job?.applied(record.proposed.map((p) => p.summary));
@@ -2083,7 +2090,7 @@ export function AIPanel({
     try {
       await agent.ready?.();
       onSameFile();
-      await applyLogged(agent.changes?.(), { ask: turns.at(-1)?.ask ?? "", did: items }, () => agent.apply(staged.map((s) => s.call)));
+      await applyLogged(agent.changes?.(), { ask: turns.at(-1)?.ask ?? "", did: items }, () => agent.apply(staged.map((s) => s.call), carriedOf(turns.at(-1))));
       window.dispatchEvent(new Event("gs:ai-applied"));
       tie(turns.at(-1)?.with);
       job?.applied(items);

@@ -56,15 +56,20 @@ const LETTER = "[\\p{L}\\p{N}\\p{M}]";
 const GAP = "[\\s._\\-\\u2010-\\u2015]+";
 const DIGIT_GAP = "[\\s()./\\-\\u2010-\\u2015]*";
 
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 /** A word as a pattern: either way of writing accents and apostrophes. */
 function letters(word: string): string {
   const one = (s: string) => escape(s).replace(/['’ʼ`´]/g, "['’ʼ`´]");
   const [c, d] = [word.normalize("NFC"), word.normalize("NFD")];
   return c === d ? one(c) : `(?:${one(c)}|${one(d)})`;
 }
+/** A word of the list as a pattern. The parts of a name may be joined by spaces, hyphens and the like. */
+const patternOf = (text: string, kind: HiddenKind): string =>
+  kind === "person" || kind === "company" ? text.split(/[\s,\-\u2010-\u2015]+/).filter(Boolean).map(letters).join(GAP) : text.split(/[\s,]+/).filter(Boolean).map(letters).join("[\\s,]+");
 const DIGITS: ReadonlySet<HiddenKind> = new Set(["phone", "account"]);
 const digitsOf = (s: string) => s.replace(/\D/g, "");
+/** Without the zeros in front, which a spreadsheet takes away from a number. */
+const numberOf = (s: string) => digitsOf(s).replace(/^0+(?=\d{5})/, "");
 /** The same however it is spaced, joined or written in capitals. */
 const nameKey = (s: string) => s.normalize("NFC").toLowerCase().replace(/['’ʼ`´]/g, "'").replace(/[\s._\-\u2010-\u2015,]+/g, " ").trim();
 /** With a capital somewhere, as in "van Dyke", or in letters that have none. */
@@ -87,15 +92,155 @@ interface Sought {
   pattern?: RegExp;
 }
 
+/** Other ways to write the letters of a word: "Mueller" and "Muller" for "Müller", "Gross" for "Groß". */
+function spellings(text: string): string[] {
+  const swap = (s: string, with_: Record<string, string>) => s.normalize("NFC").replace(/\p{L}/gu, (c) => with_[c.toLowerCase()] ?? c);
+  const bare = (s: string) => swap(s, { ß: "ss", ø: "o", æ: "ae", œ: "oe", ł: "l", đ: "d", ð: "d", þ: "th" }).normalize("NFD").replace(/\p{M}/gu, "").normalize("NFC");
+  const out = new Set([swap(text, { ä: "ae", ö: "oe", ü: "ue", ß: "ss", ø: "oe", æ: "ae", å: "aa" }), bare(text)]);
+  if (/[aou]e/i.test(text)) out.add(text.replace(/([aou])e/gi, (_, c: string) => ({ a: "ä", o: "ö", u: "ü" })[c.toLowerCase()]!));
+  if (/ss/i.test(text)) out.add(text.replace(/ss/gi, "ß"));
+  out.delete(text);
+  return [...out];
+}
+
+const STREETS: [RegExp, string][] = [
+  [/str\.(?=\s?\d)/i, "straße"], [/str\.(?=\s?\d)/i, "strasse"], [/str(?:aße|asse)(?=\s?\d)/i, "str."], [/str(?:aße|asse)(?=\s?\d)/i, "str"], [/\bStreet\b/, "St"], [/\bSt\b/, "Street"], [/\bRoad\b/, "Rd"], [/\bRd\b/, "Road"],
+  [/\bAvenue\b/, "Ave"], [/\bAve\b/, "Avenue"], [/\bLane\b/, "Ln"], [/\bLn\b/, "Lane"], [/\bDrive\b/, "Dr"], [/\bDr\b/, "Drive"], [/\bBoulevard\b/, "Blvd"], [/\bBlvd\b/, "Boulevard"],
+];
+/** An address with its street written out, or shortened. */
+const streetWays = (text: string): string[] => STREETS.flatMap(([from, to]) => (from.test(text) ? [text.replace(from, to)] : []));
+
+const MONTHS = "January February March April May June July August September October November December".split(" ");
+/** The other ways a date is written, as a spreadsheet does by itself: 12.03.1985 is shown as 1985-03-12. */
+function dateWays(text: string): string[] {
+  const iso = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(text);
+  const own = /^(\d{1,2})([-./])(\d{1,2})[-./](\d{4})$/.exec(text);
+  const [y, a, b] = iso ? [iso[1]!, Number(iso[2]), Number(iso[3])] : own ? [own[4]!, Number(own[3]), Number(own[1])] : ["", 0, 0];
+  if (!y) return [];
+  const two = (n: number) => String(n).padStart(2, "0");
+  const ways = (m: number, d: number) =>
+    m < 1 || m > 12 || d < 1 || d > 31 ? []
+    : [`${y}-${two(m)}-${two(d)}`, `${two(d)}.${two(m)}.${y}`, `${d}.${m}.${y}`, `${two(d)}/${two(m)}/${y}`, `${d}/${m}/${y}`, `${two(m)}/${two(d)}/${y}`, `${m}/${d}/${y}`, `${MONTHS[m - 1]} ${d}, ${y}`, `${d} ${MONTHS[m - 1]} ${y}`, `${MONTHS[m - 1]!.slice(0, 3)} ${d}, ${y}`, `${d} ${MONTHS[m - 1]!.slice(0, 3)} ${y}`];
+  // With slashes, either may be the month.
+  return [...new Set([...ways(a, b), ...(own && own[2] !== "." ? ways(b, a) : [])])].filter((w) => w !== text);
+}
+
+/** The other ways an amount is written: what shows as "$5,200.00" is 5200 in a spreadsheet. */
+function amountWays(text: string): string[] {
+  const n = /^(?:\p{Sc}|[A-Z]{3})?\s*(\d[\d.,'’ \u00a0\u202f]*)\s*(?:\p{Sc}|[A-Z]{3})?$/u.exec(text.trim())?.[1]?.trim();
+  if (!n || dateWays(text).length) return [];
+  const cents = /[.,](\d{1,2})$/.exec(n);
+  const whole = digitsOf(cents ? n.slice(0, cents.index) : n).replace(/^0+(?=\d)/, "");
+  if (whole.length < 3 || whole.length > 15) return [];
+  const rest = cents && Number(cents[1]) ? cents[1]!.padEnd(2, "0") : "";
+  const ends = rest ? [rest, ...(rest.endsWith("0") ? [rest[0]!] : [])].flatMap((r) => [`.${r}`, `,${r}`]) : ["", ".00", ",00"];
+  return [...new Set(["", ",", ".", "'", " "].flatMap((g) => ends.map((e) => whole.replace(/\B(?=(?:\d{3})+$)/g, g) + e)))].filter((w) => w !== n).sort((a, b) => b.length - a.length);
+}
+
+/** Codes of countries, to know a number that is written without its own. */
+const COUNTRY = /^(?:1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]|\d{3})/;
+
+/* ---- text with something in between ---- */
+
+/** A text without what stands between its letters, and where each piece of it was. */
+interface View {
+  text: string;
+  /** Where a match lies in the text it was made from. */
+  range(at: number, end: number): [number, number];
+}
+function viewOf(text: string, noise: RegExp, put: (m: RegExpMatchArray) => string): View | null {
+  /** For each piece: where it begins here and there, and how long it was there; -1 for one that was only copied. */
+  const pieces: { here: number; there: number; was: number }[] = [];
+  let out = "";
+  let done = 0;
+  for (const m of text.matchAll(noise)) {
+    if (m.index > done) {
+      pieces.push({ here: out.length, there: done, was: -1 });
+      out += text.slice(done, m.index);
+    }
+    const now = put(m);
+    if (now) {
+      pieces.push({ here: out.length, there: m.index, was: m[0].length });
+      out += now;
+    }
+    done = m.index + m[0].length;
+  }
+  if (!pieces.length && !done) return null;
+  if (done < text.length) {
+    pieces.push({ here: out.length, there: done, was: -1 });
+    out += text.slice(done);
+  }
+  const pieceAt = (i: number) => {
+    let [low, high] = [0, pieces.length - 1];
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (pieces[mid]!.here <= i) low = mid;
+      else high = mid - 1;
+    }
+    return pieces[low]!;
+  };
+  return {
+    text: out,
+    range(at, end) {
+      const [first, last] = [pieceAt(at), pieceAt(end - 1)];
+      return [first.was < 0 ? first.there + at - first.here : first.there, last.was < 0 ? last.there + end - last.here : last.there + last.was];
+    },
+  };
+}
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", shy: "" };
+/**
+ * What may stand inside a name without being part of it: the marks of Markdown and HTML, a line break as JSON writes
+ * it, a word that is divided at the end of a line, and characters nobody sees.
+ */
+const NOISE =
+  /(?<=\p{L})[-\u2010](?:\r?\n|\\+n)[ \t]*(?=\p{Ll})|\\+u([0-9a-fA-F]{4})|\\+([nrt])|\\+(?=[^\p{L}\p{N}\s\\])|<\/?(?:strong|em|b|i|u|s|a|span|code|mark|sub|sup|font|small|del|ins)(?:\s[^<>]{0,400})?>|<br\s*\/?>|&(amp|lt|gt|quot|apos|nbsp|shy|#\d{1,6});|\[(?=[^[\]\n]{1,200}\]\([^()\s]{1,500}\))|\]\([^()\s]{1,500}\)|[*~`]+|[\u00ad\u200b-\u200f\u2060\ufeff]/gu;
+const HAS_NOISE = /[\\<&*~`\u00ad\u200b-\u200f\u2060\ufeff]|\]\(|[-\u2010]\r?\n/;
+const INVISIBLE = /^[\u00ad\u200b-\u200f\u2060\ufeff]$/;
+const unmarked = (text: string): View | null =>
+  !HAS_NOISE.test(text) ? null
+  : viewOf(text, NOISE, (m) => {
+      const code = m[1] ? parseInt(m[1], 16) : m[3]?.startsWith("#") ? Number(m[3].slice(1)) : 0;
+      if (code) {
+        const c = code <= 0x10ffff ? String.fromCodePoint(code) : "";
+        return INVISIBLE.test(c) ? "" : c;
+      }
+      return m[2] || m[0].startsWith("<br") ? "\n" : m[3] ? (ENTITIES[m[3]] ?? "") : "";
+    });
+/** Words that were joined, as in the name of a file: "KellerLease2024". Not the ones that are names as they are: "McDonald". */
+const JOINED = /(?<=\p{Ll})(?<!(?<!\p{L})(?:Mc|Mac|De|Di|La|Le|Van|Von|Fitz))(?=\p{Lu})|(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu;
+const unjoined = (text: string): View | null => (/\p{Ll}\p{Lu}|\p{L}\p{N}|\p{N}\p{L}/u.test(text) ? viewOf(text, JOINED, () => " ") : null);
+
+/** A match together with the other half of the marks it holds one half of: all of "harbour **project**". */
+function withMarks(text: string, at: number, end: number): [number, number] {
+  const inner = text.slice(at, end);
+  if (((inner.match(/[*~`]+/g)?.length ?? 0) & 1) === 1) {
+    const after = /^[*~`]+/.exec(text.slice(end, end + 6))?.[0].length;
+    if (after) return [at, end + after];
+    return [at - (/[*~`]+$/.exec(text.slice(Math.max(0, at - 6), at))?.[0].length ?? 0), end];
+  }
+  const open = (inner.match(/<[a-z]/g)?.length ?? 0) - (inner.match(/<br/g)?.length ?? 0) - (inner.match(/<\//g)?.length ?? 0);
+  if (open > 0) end += /^(?:<\/[a-z]+>)+/.exec(text.slice(end, end + 60))?.[0].length ?? 0;
+  if (open < 0) at -= /<[a-z][^<>]{0,400}>$/.exec(text.slice(Math.max(0, at - 420), at))?.[0].length ?? 0;
+  return [at, end];
+}
+/** As it was before it was put into JSON. */
+const written = (text: string) => (text.includes("\\") ? text.replace(/\\+([nrt"])/g, (_, c: string) => ({ n: "\n", r: "\r", t: "\t" })[c] ?? c) : text);
+
 /** The parts of a name that stand for it on their own: "Maria" and "van Dyke" of Maria van Dyke. */
 function partsOf(word: HiddenWord): string[] {
   if (word.kind === "company") {
     const core = word.text.replace(FIRM_END, "").trim();
     return core && core !== word.text && core.length > 2 ? [core] : [];
   }
+  if (word.kind === "address") {
+    // The street without the town, and the other way round.
+    const each = word.text.split(",").map((p) => p.trim()).filter((p) => /\d/.test(p) && /\p{L}{3}/u.test(p));
+    return each.length && each[0] !== word.text ? each : [];
+  }
   if (word.kind !== "person") return [];
   const words = word.text.split(/[\s,]+/).filter(Boolean);
-  if (words.length < 2 || words.length > 7) return [];
+  if (words.length > 7) return [];
+  if (words.length < 2) return /\p{L}{3,}[-\u2010]\p{L}{3,}/u.test(word.text) ? word.text.split(/[-\u2010]/).filter((p) => /^\p{Lu}[\p{L}\p{M}]{2,}$/u.test(p)) : [];
   const parts: string[] = [];
   let small: string[] = [];
   for (const w of words) {
@@ -110,6 +255,8 @@ function partsOf(word: HiddenWord): string[] {
     }
     small = [];
   }
+  // "Müller" of Müller-Lüdenscheidt. After the others, whose letters stay as they are.
+  for (const w of words) if (/\p{L}{3,}[-\u2010]\p{L}{3,}/u.test(w)) parts.push(...w.split(/[-\u2010]/).filter((p) => /^\p{Lu}[\p{L}\p{M}]{2,}$/u.test(p)));
   return [...new Set(parts)].slice(0, 26);
 }
 
@@ -146,6 +293,18 @@ const BEFORE = 16;
 
 const PAGE = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"'`|]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/giu;
 
+interface Hit {
+  at: number;
+  end: number;
+  term: Term;
+}
+const between = ([at, end]: [number, number]) => ({ at, end });
+
+/** Numbers for words that are covered without being on anyone's list begin here. */
+export const LOOSE_FROM = 100_001;
+/** A word that was covered without asking. The answer it came back in keeps it, so it stays covered in what follows. */
+export type LooseWord = Pick<HiddenWord, "text" | "kind">;
+
 export interface HiddenHit {
   at: number;
   end: number;
@@ -163,6 +322,9 @@ export class Cover {
   private readonly sought = new Map<string, Sought[]>();
   /** Words in letters without spaces between them, which may begin anywhere. */
   private readonly joined: RegExp | null;
+  private readonly returned = new Set<string>();
+  /** Everything that is looked for, in the order of the alphabet, to know the beginning of a word that was cut off. */
+  private readonly keys: string[];
   /** Ways of writing that differ from the list, and addresses of pages, by their exact text. */
   private readonly ways = new Map<string, string>();
   private readonly counts = new Map<string, number>();
@@ -176,17 +338,24 @@ export class Cover {
     };
     const add = (term: Term) => {
       this.texts.set(term.label.slice(1, -1).toLowerCase(), term.text);
-      const digits = digitsOf(term.text);
+      const digits = numberOf(term.text);
       if (DIGITS.has(term.word.kind) && digits.length >= 5 && !/\p{L}/u.test(term.text)) {
-        if (this.terms.has(`#${digits}`)) return;
-        this.terms.set(`#${digits}`, term);
-        return seek(`#${digits[0]}`, `${[...digits].join(DIGIT_GAP)}(?!\\d)`, digits.length);
+        const abroad = /^\s*(?:\+|00)/.test(term.text) ? COUNTRY.exec(digits)?.[0].length : 0;
+        for (const own of [digits, ...(abroad && digits.length - abroad >= 7 ? [digits.slice(abroad)] : [])]) {
+          if (this.terms.has(`#${own}`)) continue;
+          this.terms.set(`#${own}`, term);
+          const source = `${[...own].join(DIGIT_GAP)}(?!\\d)`;
+          seek(`#${own[0]}`, source, own.length);
+          // With its zeros in front, and the way a spreadsheet shows a number.
+          seek("#0", `0(?:${DIGIT_GAP}0)*${DIGIT_GAP}${source}`, own.length + 1);
+          seek(`#${own[0]}`, `${own.replace(/\B(?=(?:\d{3})+$)/g, "[,'’]")}(?!\\d)`, own.length);
+        }
+        return;
       }
       const key = nameKey(term.text);
       if (!key || this.terms.has(key)) return;
       this.terms.set(key, term);
-      const gap = term.word.kind === "person" || term.word.kind === "company" ? GAP : "[\\s,]+";
-      const source = (text: string) => text.split(/[\s,]+/).filter(Boolean).map(letters).join(gap);
+      const source = (text: string) => patternOf(text, term.word.kind);
       if (NO_SPACES.test(term.text)) return void joined.push(source(term.text));
       const from = term.text.search(/[\p{L}\p{N}\p{M}]/u);
       if (from < 0) return void joined.push(source(term.text));
@@ -194,17 +363,104 @@ export class Cover {
       this.terms.set(nameKey(bare), term);
       seek(runKey(/^[\p{L}\p{N}\p{M}]+/u.exec(bare)![0]), `${source(bare)}${/[\p{L}\p{N}\p{M}]$/u.test(bare) ? `(?=s?(?!${LETTER}))` : ""}`, bare.length);
     };
+    /** What stands for the same without a label of its own; never in the place of a word of the list. */
+    const alike = (term: Term) => {
+      if (term.word.kind === "detail") for (const text of [...dateWays(term.text), ...amountWays(term.text)]) more.push({ term, text, capital: false });
+      if (!/\p{L}/u.test(term.text) || NO_SPACES.test(term.text) || term.word.kind === "email" || term.word.kind === "code") return;
+      const others = term.text.length > 2 ? spellings(term.text) : [];
+      if (term.word.kind === "address") for (const text of [term.text, ...others]) others.push(...streetWays(text));
+      for (const text of others) more.push({ term, text, capital: term.capital });
+      if ((term.word.kind !== "person" && term.word.kind !== "company") || term.capital) return;
+      // "@mariakeller", "keller-maria.pdf" and the like.
+      for (const text of [term.text, ...others]) {
+        const each = text.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
+        if (each.length < 2 || each.join("").length < 6) continue;
+        more.push({ term, text: each.join(""), capital: false });
+        if (each.length === 2 && term.word.kind === "person") for (const with_ of ["", " "]) more.push({ term, text: `${each[1]}${with_}${each[0]}`, capital: false });
+      }
+    };
+    const more: { term: Term; text: string; capital: boolean }[] = [];
     // Whole names first: "Keller" of one person must not take the place of another who is only called Keller.
     for (const word of words) add({ word, text: word.text, label: `[${HIDDEN_LABEL[word.kind]} ${word.n}]`, capital: (word.kind === "person" || word.kind === "company") && !/[\s\d]/.test(word.text) && isCapital(word.text) });
     for (const word of words) for (const [i, text] of partsOf(word).entries()) add({ word, text, label: `[${HIDDEN_LABEL[word.kind]} ${word.n}${String.fromCharCode(97 + i)}]`, capital: true });
+    for (const term of [...new Set(this.terms.values())]) alike(term);
+    for (const { term, text, capital } of more) {
+      const key = nameKey(text);
+      const first = /^[\p{L}\p{N}\p{M}]+/u.exec(text)?.[0];
+      const known = key ? this.terms.get(key) : undefined;
+      // "5,200.00" and "5.200,00" are one to look up, but two to look for.
+      if (!key || !first || (known && known.label !== term.label)) continue;
+      if (!known) this.terms.set(key, { ...term, capital });
+      seek(runKey(first), `${patternOf(text, term.word.kind)}(?=s?(?!${LETTER}))`, text.length);
+    }
+    this.keys = [...this.terms.keys()].sort();
     for (const list of this.sought.values()) list.sort((a, b) => b.length - a.length);
     this.joined = joined.length ? new RegExp(joined.sort((a, b) => b.length - a.length).join("|"), "giu") : null;
   }
 
-  /** Where the hidden words stand, from left to right, the longest first where several begin at one place. */
-  private find(text: string): { at: number; end: number; term: Term }[] {
-    const out: { at: number; end: number; term: Term }[] = [];
-    if (!this.terms.size || !text) return out;
+  /** Where the hidden words stand, from left to right, also with something in between, joined, or cut off. */
+  private find(text: string): Hit[] {
+    if (!this.terms.size || !text) return [];
+    const all = this.scan(text);
+    const plain = unmarked(text);
+    if (plain) for (const h of this.scan(plain.text)) all.push({ ...h, ...between(withMarks(text, ...plain.range(h.at, h.end))) });
+    const apart = unjoined(plain?.text ?? text);
+    if (apart) {
+      for (const h of this.scan(apart.text)) {
+        const [at, end] = apart.range(h.at, h.end);
+        all.push({ ...h, ...between(plain ? withMarks(text, ...plain.range(at, end)) : [at, end]) });
+      }
+    }
+    if (text.includes("…")) all.push(...this.cutOff(text));
+    all.sort((a, b) => a.at - b.at || b.end - a.end);
+    const out: Hit[] = [];
+    for (const h of all) {
+      const last = out.at(-1);
+      if (!last || h.at >= last.end) out.push(h);
+      else if (h.end > last.end) {
+        // Two that overlap go together, so that no piece of either is left.
+        if (h.end - h.at > last.end - last.at) last.term = h.term;
+        last.end = h.end;
+      }
+    }
+    return out;
+  }
+
+  /** The beginnings of hidden words before "…", where a text was shortened in the middle of one. */
+  private cutOff(text: string): Hit[] {
+    const out: Hit[] = [];
+    for (let dots = text.indexOf("…"); dots >= 0; dots = text.indexOf("…", dots + 1)) {
+      const from = Math.max(0, dots - MAX_HIDDEN_CHARS);
+      const before = text.slice(from, dots).replace(/\\+[nrt]|[*~`]/g, (m) => " ".repeat(m.length));
+      if (/\s$/.test(before)) continue;
+      for (const run of before.matchAll(RUN)) {
+        // Most words begin nothing that is hidden; no more is worked out for those.
+        if (!/^\d/.test(run[0]) && !this.beginning(runKey(run[0]))) continue;
+        const piece = before.slice(run.index);
+        const digits = numberOf(piece);
+        const key = /^[\d\s()./\-\u2010-\u2015]+$/.test(piece) && digits.length >= 5 ? `#${digits}` : nameKey(piece);
+        if (key.length < 4) break;
+        const term = this.beginning(key);
+        if (!term || ((term.word.kind === "person" || term.word.kind === "company") && !/[\s\d]/.test(key) && !isCapital(piece))) continue;
+        out.push({ at: from + run.index, end: dots, term });
+        break;
+      }
+    }
+    return out;
+  }
+  private beginning(key: string): Term | undefined {
+    let [low, high] = [0, this.keys.length];
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (this.keys[mid]! < key) low = mid + 1;
+      else high = mid;
+    }
+    return this.keys[low]?.startsWith(key) ? this.terms.get(this.keys[low]!) : undefined;
+  }
+
+  /** Where they stand just as they are written, the longest first where several begin at one place. */
+  private scan(text: string): Hit[] {
+    const out: Hit[] = [];
     let end = 0;
     const from = (key: string, start: number): boolean => {
       for (const s of this.sought.get(key) ?? []) {
@@ -246,12 +502,13 @@ export class Cover {
   }
 
   private termOf(text: string, digits = false): Term | undefined {
-    const term = this.terms.get(digits ? `#${digitsOf(text)}` : nameKey(text));
+    const term = this.terms.get(digits ? `#${numberOf(text)}` : nameKey(text));
     return term && (!term.capital || isCapital(text)) ? term : undefined;
   }
 
   /** The label for exactly this way of writing. */
-  private labelFor(term: Term, text: string): string {
+  private labelFor(term: Term, raw: string): string {
+    const text = written(raw);
     if (text === term.text) return term.label;
     const bare = term.label.slice(1, -1);
     return this.another(`${bare}\u0000${text}`, bare, text);
@@ -337,10 +594,19 @@ export class Cover {
         continue;
       }
       clear = m.index;
+      if (Number(m[2]) >= LOOSE_FROM) this.returned.add(keyOf(m[1]!, m[2]!));
       out += text.slice(at, m.index) + (json ? JSON.stringify(known).slice(1, -1) : known);
       at = m.index + m[0].length;
     }
     return out + text.slice(at);
+  }
+
+  /** The words that are on no list and came back in what the model wrote, each of them once. */
+  takeLoose(): LooseWord[] {
+    if (!this.returned.size) return [];
+    const out = this.words.filter((w) => this.returned.has(keyOf(HIDDEN_LABEL[w.kind], String(w.n)))).map(({ text, kind }) => ({ text, kind }));
+    this.returned.clear();
+    return out;
   }
 
   /** Puts the words back in everything the model hands to a tool. */
@@ -434,7 +700,7 @@ const BORN = /\b(?:born(?: on)?|date of birth|d\.?o\.?b\.?|birth ?da(?:y|te)|geb
 
 const CAP = "\\p{Lu}[\\p{L}\\p{M}'’.-]*";
 const STREET_EN = new RegExp(`(?<![\\p{L}\\p{N}])\\d{1,5}[a-zA-Z]?\\s(?:(?:N|S|E|W|North|South|East|West|NE|NW|SE|SW)\\.?\\s)?(?:(?:${CAP}|\\d{1,3}(?:st|nd|rd|th))\\s){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Square|Sq|Terrace|Way|Highway|Hwy|Parkway|Pkwy|Circle|Close|Crescent|Row|Walk|Quay|Mews)\\b\\.?(?:,?\\s(?:Apt|Apartment|Suite|Ste|Unit|Flat|Floor|#)\\.?\\s?[\\w-]+)?(?:,\\s${CAP}(?:\\s${CAP}){0,2})?(?:,?\\s[A-Z]{2})?(?:,?\\s(?:\\d{5}(?:-\\d{4})?|[A-Z]{1,2}\\d[A-Z\\d]?\\s?\\d[A-Z]{2})\\b)?`, "gu");
-const STREET_DE = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${CAP}\\s){0,3}(?:Straße|Strasse|Str\\.|Weg|Platz|Allee|Gasse|Ring|Ufer|Damm|Chaussee)|\\p{Lu}[\\p{L}.-]*(?:straße|strasse|str\\.|weg|platz|allee|gasse|ring|ufer|damm|straat|laan|plein|gracht|kade|dijk|steeg|gatan|vägen|gata|veien|vej|gade))\\s?\\d{1,4}\\s?[a-zA-Z]?(?!\\p{L}|\\d)(?:,?\\s+(?:[A-Z]{1,2}-)?\\d{4,5}(?:\\s?[A-Z]{2}(?!\\p{L}))?\\s${CAP}(?:\\s(?:am|an der|im|bei)\\s${CAP})?)?`, "gu");
+const STREET_DE = new RegExp(`(?<![\\p{L}\\p{N}-])(?:(?:(?:${CAP}\\s){0,3}|\\p{Lu}[\\p{L}.-]*-)(?:Straße|Strasse|Str\\.|Weg|Platz|Allee|Gasse|Ring|Ufer|Damm|Chaussee)|\\p{Lu}[\\p{L}.-]*(?:straße|strasse|str\\.|weg|platz|allee|gasse|ring|ufer|damm|straat|laan|plein|gracht|kade|dijk|steeg|gatan|vägen|gata|veien|vej|gade))\\s?\\d{1,4}\\s?[a-zA-Z]?(?!\\p{L}|\\d)(?:,?\\s+(?:[A-Z]{1,2}-)?\\d{4,5}(?:\\s?[A-Z]{2}(?!\\p{L}))?\\s${CAP}(?:\\s(?:am|an der|im|bei)\\s${CAP})?)?`, "gu");
 const STREET_FR = new RegExp(`(?<![\\p{L}\\p{N}])(?:\\d{1,4}(?:\\s?(?:bis|ter))?,?\\s(?:rue|avenue|boulevard|place|quai|impasse|allée|chemin|route)|(?:Calle|Avenida|Plaza|Paseo|Via|Viale|Piazza|Corso|Rua))\\s(?:(?:de|du|des|la|le|les|del|della|di|l['’]|d['’])\\s?){0,3}${CAP}(?:\\s(?:(?:de|la|le|du)\\s)?${CAP}){0,3}(?:,?\\s\\d{1,4}(?!\\d))?(?:,?\\s\\d{5}\\s${CAP})?`, "gu");
 const TOWN = new RegExp(`^\\s*(?:[A-Z]{1,2}-)?\\d{4,5}(?:\\s?[A-Z]{2})?\\s${CAP}(?:\\s${CAP}){0,2}\\s*$|^\\s*${CAP}(?:\\s${CAP}){0,2},\\s[A-Z]{2}\\s\\d{5}(?:-\\d{4})?\\s*$`, "u");
 const FIRM = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${CAP}|\\p{Lu}+|\\d{1,3}[A-Z]\\p{L}*)(?:\\s(?:&|and|und|et|y)\\s|\\s|,\\s)){1,5}(?:Inc|LLC|Ltd|Limited|GmbH(?:\\s&\\sCo\\.?\\sKG)?|mbH|AG|KG|KGaA|OHG|GbR|UG|SE|Corp|Corporation|PLC|LLP|SARL|SAS|SpA|S\\.p\\.A|S\\.r\\.l|Srl|B\\.V|BV|N\\.V|Oyj?|AB|ASA|A/S|ApS|Pty|e\\.K|e\\.V|S\\.A)(?!\\p{L})\\.?`, "gu");
@@ -473,6 +739,8 @@ const luhn = (card: string): boolean => {
 
 /** What may have to be hidden in a text, in its order and without overlap. `own` is the person's own name. */
 export function findPrivate(text: string, { own = "", sureOnly = false }: { own?: string; sureOnly?: boolean } = {}): Found[] {
+  // A line break as JSON writes it is one here too, or the word after it would begin with an "n".
+  if (text.includes("\\")) text = text.replace(/(\\+)([nrt])/g, (_, b: string, c: string) => `${" ".repeat(b.length)}${c === "n" ? "\n" : " "}`);
   const all: (Found & { rank: number })[] = [];
   const add = (kind: HiddenKind, sure: boolean, at: number, raw: string) => {
     if (all.length >= MAX_FOUND) return;

@@ -199,7 +199,7 @@ export function useTranslation(collab: Collab | null, editor: Editor | null): Tr
             size="sm"
             variant="primary"
             onClick={() => {
-              window.dispatchEvent(new CustomEvent("gs:ai-ask", { detail: { text: updateRequest(behind.diff, info.language!, info.source!.name), auto: true } }));
+              window.dispatchEvent(new CustomEvent("gs:ai-ask", { detail: { text: updateRequest(behind.diff, info.language!, info.source!.name), auto: true, carried: { uses: [info.source!.id] } } }));
               setHanded(true);
             }}
           >

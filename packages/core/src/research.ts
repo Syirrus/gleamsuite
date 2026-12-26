@@ -1,5 +1,6 @@
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
+import type { LooseWord } from "./anonymizer";
 import { searchTerms } from "./pdf-text";
 import { naming } from "./saved-sources";
 
@@ -98,6 +99,10 @@ export interface SavedTurn {
   with?: { id: string; title: string }[];
   /** The earlier answers it went back to, by the key of their exchange. */
   back?: string[];
+  /** Written with the anonymizer off and something of the person's files at hand; not known of older ones. */
+  open?: boolean;
+  /** Words in it that the anonymizer covered without asking. */
+  loose?: LooseWord[];
 }
 
 /** Research that goes with a file: what the file was made from, and what its own assistant looked up for it. */

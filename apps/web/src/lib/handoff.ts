@@ -1,5 +1,5 @@
 import { fileHref } from "@gleamsuite/core";
-import type { Handoff } from "@gleamsuite/core/agent";
+import type { Carried, Handoff } from "@gleamsuite/core/agent";
 
 export { handoffText, type Handoff } from "@gleamsuite/core/agent";
 
@@ -26,12 +26,12 @@ export function startHandoffs(list: Handoff[]): string | null {
 }
 
 /** The hand-off waiting for this file, taken off the list, and the file that comes after it. */
-export function takeHandoff(fileId: string): { text: string; next: { name: string; href: string } | null } | null {
+export function takeHandoff(fileId: string): { text: string; carried?: Carried; next: { name: string; href: string } | null } | null {
   const list = read();
   if (list[0]?.id !== fileId) return null;
   const [first, ...rest] = list;
   write(rest);
-  return { text: first!.text, next: rest[0] ? { name: rest[0].name, href: fileHref({ id: rest[0].id, kind: rest[0].kind }) } : null };
+  return { text: first!.text, ...(first!.carried ? { carried: first!.carried } : {}), next: rest[0] ? { name: rest[0].name, href: fileHref({ id: rest[0].id, kind: rest[0].kind }) } : null };
 }
 
 /** Every hand-off waiting, taken off the list: they start in the background instead of one file after another. */

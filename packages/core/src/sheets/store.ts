@@ -6,7 +6,7 @@ import {
 import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "../formula";
 import { ASSISTANT_ORIGIN } from "../sync";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "../formula";
-import { formatValue, matchesRule, type Display, type FormatDefaults, dateKind } from "./format";
+import { formatDefaults, formatValue, matchesRule, type Display, type FormatDefaults, dateKind } from "./format";
 import { MAX_ROW_H, MIN_ROW_H, RowFit, mayGrow, type FitCell } from "./rowFit";
 
 /** How a spreadsheet prints. */
@@ -341,14 +341,7 @@ export class SheetStore {
   defaults: FormatDefaults = {};
 
   private readDefaults(): void {
-    const currency = this.settings.get("currency");
-    const dateFormat = this.settings.get("dateFormat");
-    const numbers = this.settings.get("numbers");
-    this.defaults = {
-      ...(isCurrency(currency) ? { currency } : {}),
-      ...(isDateFormat(dateFormat) ? { dateFormat } : {}),
-      ...(numbers === "comma" || numbers === "point" ? { numbers } : {}),
-    };
+    this.defaults = formatDefaults(this.settings);
   }
 
   /** How the spreadsheet prints: the paper, whether the A, B, C and 1, 2, 3 headings show, and whether a wide sheet is shrunk to one page across. */

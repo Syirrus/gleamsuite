@@ -5,7 +5,7 @@ import type { Verdict } from "./evidence";
 import type { Brought, HeldChoice, HeldQuery, RunView } from "./host";
 import type { Patch } from "./patch";
 import type { QueuedMessage } from "./queue";
-import type { Turn } from "./turns";
+import type { Carried, Turn } from "./turns";
 
 /*
  * Runs that the server carries out, as whoever watches them sees them. A run belongs to the server: phones and
@@ -71,6 +71,8 @@ export interface RunRequest {
   verdicts: [string, Verdict][];
   allowed: string[];
   handed: "apply" | "review" | null;
+  /** What came along with the words of a request that was handed over. */
+  carried?: Carried;
   /** The person's setting to apply changes without asking; what must wait for them waits all the same. */
   autoApply: boolean;
   /** The research it belongs to, and whether the conversation is kept at all. */

@@ -163,3 +163,108 @@ it("is on by itself only where the AI service is outside", () => {
   expect([anonymizerOn("auto", true), anonymizerOn(undefined, false), anonymizerOn("on", false), anonymizerOn("off", true)]).toEqual([true, false, true, false]);
   expect(cleanHidden("  “Maria\n Keller”, ")).toBe("Maria Keller");
 });
+
+describe("what a hidden word may look like in what is sent", () => {
+  const list: HiddenWord[] = [
+    { id: "1", text: "Maria Keller", kind: "person", n: 1 },
+    { id: "2", text: "Lange Str. 12", kind: "address", n: 1 },
+    { id: "3", text: "030 1234567", kind: "phone", n: 1 },
+    { id: "4", text: "harbour project", kind: "detail", n: 1 },
+    { id: "5", text: "Acme Widgets GmbH", kind: "company", n: 1 },
+    { id: "6", text: "DE89 3704 0044 0532 0130 00", kind: "account", n: 1 },
+    { id: "7", text: "Hans-Peter Müller-Lüdenscheidt", kind: "person", n: 2 },
+    { id: "8", text: "12.03.1985", kind: "detail", n: 2 },
+    { id: "9", text: "0047112", kind: "account", n: 2 },
+    { id: "10", text: "Groß", kind: "person", n: 3 },
+    { id: "11", text: "P&A", kind: "company", n: 2 },
+    { id: "12", text: "+49 171 5550123", kind: "phone", n: 2 },
+  ];
+  const cover = () => new Cover(list);
+  const gone = (text: string, ...words: string[]) => {
+    const c = cover();
+    const out = c.cover(text);
+    for (const w of words) expect(out.toLowerCase(), `${text} → ${out}`).not.toContain(w.toLowerCase());
+    return { out, back: c.uncover(out) };
+  };
+
+  it("sees a line break as JSON writes it", () => {
+    const { out } = gone(`e1: ${JSON.stringify("Contact:\nMaria Keller\nLange Str. 12\n030 1234567")}`, "Maria", "Keller", "Lange", "1234567");
+    expect(out).toBe('e1: "Contact:\\n[Person 1]\\n[Address 1]\\n[Phone 1]"');
+    gone(JSON.stringify(JSON.stringify("a\nMaria\nKeller\tKeller")), "Maria", "Keller");
+    // What the model writes back is no JSON any more.
+    const c = cover();
+    const label = /\[[^\]]+\]/.exec(c.cover(JSON.stringify("Maria\nKeller")))![0];
+    expect(c.deep({ text: label })).toEqual({ text: "Maria\nKeller" });
+  });
+
+  it("sees through the marks of Markdown and HTML, and gives them back", () => {
+    for (const text of ["the harbour **project** now", "**harbour** project", "harbour <strong>project</strong> for <em>Acme</em> Widgets GmbH", "[Acme](https://x.org) Widgets GmbH", "P&amp;A and Maria&nbsp;Keller", "M<b>aria</b> Keller", "Maria\\_Keller"]) {
+      const { out, back } = gone(text, "harbour", "project", "acme", "keller", "p&amp;a");
+      expect(back, out).toBe(text);
+      expect((out.match(/\*\*/g) ?? []).length % 2).toBe(0);
+      expect((out.match(/<strong>/g) ?? []).length).toBe((out.match(/<\/strong>/g) ?? []).length);
+    }
+  });
+
+  it("covers the beginning of a word that was cut off", () => {
+    gone("IBAN: DE89 3704 0044 0532 0130…", "3704", "DE89");
+    gone("signed by Maria Kel… (shortened, 900 characters)", "Maria", "Kel…");
+    gone(`"the harb…"`, "harb");
+    gone("call 030 12345…", "12345");
+    expect(cover().cover("and so on… Mar. …")).toBe("and so on… Mar. …");
+  });
+
+  it("knows other spellings, joined and divided words", () => {
+    for (const [text, ...words] of [
+      ["Kel\u00adler and Mar\u200bia", "Kel", "Mar"], ["Frau Kel-\nler kommt", "Kel", "ler"], ["Keller2024.pdf", "Keller"], ["@mariakeller", "keller"], ["KellerMaria_Lease.pdf", "Keller", "Maria"],
+      ["Hans-Peter Mueller-Luedenscheidt", "Mueller", "Hans"], ["Hans Peter Muller Ludenscheidt", "Muller"], ["Herr Gross", "Gross"], ["Keller, Maria", "Keller", "Maria"],
+    ] as const) {
+      const { back } = gone(text, ...words);
+      expect(back).toBe(text);
+    }
+    gone("Frau Müller und Frau Lüdenscheidt", "Müller", "Lüdenscheidt");
+    const address = new Cover([{ id: "", text: "Karl-Marx-Straße 12, 10115 Berlin", kind: "address", n: 1 }, { id: "", text: "18 Quarry Lane", kind: "address", n: 2 }]);
+    expect(address.cover("Karl-Marx-Str. 12, Karl-Marx-Straße 12 (10115 Berlin), 18 Quarry Ln")).toBe("[Address 1a.1], [Address 1a] ([Address 1b]), [Address 2.1]");
+    // A name inside another word is another word.
+    expect(cover().cover("the grosser picture, McKeller, kellerei")).toBe("the grosser picture, McKeller, kellerei");
+  });
+
+  it("knows a number as a spreadsheet shows it", () => {
+    gone("301234567", "1234567");
+    gone("+49 30 1234567", "1234567");
+    gone("0171 5550123 and 0171/5550123", "5550123");
+    gone("47112", "47112");
+    gone("47,112", "47,112");
+    for (const text of ["1985-03-12", "12/03/1985", "3/12/1985", "12 March 1985", "Mar 12, 1985"]) gone(text, "1985");
+    expect(cover().cover("1,2,3,4,7,1,1,2 and 1985")).toBe("1,2,3,4,7,1,1,2 and 1985");
+  });
+
+  it("knows an amount without its currency, and with other marks", () => {
+    const c = new Cover([{ id: "", text: "$5,200.00", kind: "detail", n: 1 }, { id: "", text: "1.234,50 €", kind: "detail", n: 2 }]);
+    for (const text of ["5200", "5,200", "5.200,00", "5 200", "5200.00"]) expect(c.uncover(c.cover(`pays ${text} a month`))).toBe(`pays ${text} a month`);
+    expect(c.cover("5200, 5,200 and 5.200,00; 1234.5 and 1,234.50; 15200, 520 and 52")).not.toMatch(/\b5[.,]?200|1[.,]?234/);
+    expect(c.cover("15200, 520 and 52")).toBe("15200, 520 and 52");
+  });
+
+  it("takes words with hyphens", () => {
+    for (const text of ["Hans-Peter Müller", "K-2024-118", "12 Stoke-on-Trent Road", "Anna-Lena Schmidt", "1985-03-13", "C++ (x) [y] {z} ^$|?"]) {
+      const c = new Cover([{ id: "", text, kind: "detail", n: 1 }]);
+      expect(c.hits(`${text.split(/[-\s]/)[0]} birthday`)).toBeDefined();
+      expect(c.cover(`about ${text} now`)).toBe("about [Detail 1] now");
+      expect(c.strip(`about ${text} now`)).toBe("about now");
+    }
+  });
+
+  it("finds a street with hyphens, and what stands after a line break in JSON", () => {
+    expect(findPrivate("Wohnt Karl-Marx-Straße 12, 10115 Berlin.").map((f) => f.text)).toEqual(["Karl-Marx-Straße 12, 10115 Berlin"]);
+    expect(findPrivate(JSON.stringify("Ruf an:\n030 1234567")).map((f) => f.text)).toEqual(["030 1234567"]);
+  });
+
+  it("stays quick with a long list and a long text", () => {
+    const many = new Cover(Array.from({ length: 2000 }, (_, i): HiddenWord => ({ id: `${i}`, text: `Vorname${i} Nächname${i}`, kind: "person", n: i + 1 })));
+    const text = "Some **words** about\\nthe weather in May<br> and nothing… else 12345. ".repeat(6000);
+    const t = performance.now();
+    many.cover(text);
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+});

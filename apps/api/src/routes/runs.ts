@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
 import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
+import { looseWord } from "./ai";
 import { getCtx, holdLine, requireUser, stillSignedIn } from "../auth";
 import { db } from "../db";
 import { appOn, serverRunsOn } from "../jobs";
@@ -58,6 +59,7 @@ const request = z.object({
   verdicts: z.array(z.tuple([z.string().max(4_000), verdict])).max(2_000),
   allowed: z.array(someId).max(1_000),
   handed: z.enum(["apply", "review"]).nullable(),
+  carried: z.object({ open: z.boolean().optional(), loose: z.array(looseWord).max(400).optional(), uses: z.array(someId).max(20).optional() }).optional(),
   autoApply: z.boolean(),
   research: someId.nullable(),
   keep: z.boolean(),

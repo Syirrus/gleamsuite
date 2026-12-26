@@ -4,6 +4,7 @@ import {
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
 import type { AgentTools, CallApi } from "./host";
+import type { Carried } from "./turns";
 
 /*
  * The Drive assistant's tools: its folder tree, what it may read, and the steps its changes come down to. The same
@@ -550,6 +551,7 @@ export interface Handoff {
   name: string;
   /** The request, with the material it needs, as the file's assistant receives it. */
   text: string;
+  carried?: Carried;
 }
 
 /** The request and material as the file's assistant receives them. Material cannot close its own block. */

@@ -1,11 +1,11 @@
 import type {
-  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
 import type { AddedMessage, QueuedMessage } from "./queue";
 import type { AgentStep, StepWatch } from "./step";
-import type { Turn } from "./turns";
+import type { Carried, Turn } from "./turns";
 
 /*
  * What the assistant's loop works with. The loop knows neither the page nor the server: it reads its request from a
@@ -29,7 +29,7 @@ export interface AgentTools {
   /** Checks a proposed edit, which comes after the `earlier` ones, and describes it for the approval list. Throws when the arguments are wrong. */
   describe: (call: AIToolCall, earlier?: AIToolCall[]) => string;
   /** Applies approved edits in order, as one undo step. */
-  apply: (calls: AIToolCall[]) => void | Promise<void>;
+  apply: (calls: AIToolCall[], carried?: Carried) => void | Promise<void>;
   /** Changes are never applied without the user's review, whatever their own setting says. */
   alwaysReview?: boolean;
   /** These proposed changes are never applied without the user's review, whatever their own setting says. */
@@ -216,6 +216,8 @@ export interface RunInput {
   allowed: Set<string>;
   /** The request was handed over rather than typed. */
   handed: "apply" | "review" | null;
+  /** What came along with its words. */
+  carried?: Carried;
 }
 
 /** What one run gathered for the conversation and the checks after it. */
@@ -245,6 +247,10 @@ export interface RunRecord {
   media?: WebMedia[];
   /** Its places on a map; only here with the person's own position, which is never saved. */
   map?: MapView;
+  /** Something of the person's files went to a model while the anonymizer was off, or is in what went before. */
+  open?: boolean;
+  /** Words that the anonymizer covered without asking, and that came back in what the model wrote. */
+  loose?: LooseWord[];
 }
 
 /** What a task saves: before each step, where to pick up from; once ended, how it ended. */
@@ -285,6 +291,9 @@ export interface JobSnapshot {
   kept?: string[];
   /** Research that was brought in. */
   brought?: Brought[];
+  open?: boolean;
+  loose?: LooseWord[];
+  carried?: Carried;
 }
 
 /** What was changed lately in the file or in Drive, as the app wrote it down. */
@@ -371,4 +380,8 @@ export interface StepBody {
   /** The model the request began with, null for everybody's. */
   model?: string | null;
   messages: AIAgentMessage[];
+  /** For the anonymizer: something in this was written or read while it was off, the words it covered without asking until now, and the files it has text of. */
+  open?: boolean;
+  loose?: LooseWord[];
+  uses?: string[];
 }

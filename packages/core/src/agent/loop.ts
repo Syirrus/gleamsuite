@@ -4,13 +4,14 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  heldNote, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  CREATE_FILE_TOOL, findPrivate, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
 import type { AgentHost, HeldChoice, JobSnapshot, RunInput, RunRecord } from "./host";
+import type { StepWatch } from "./step";
 import { nowFirst } from "./queue";
-import { answerText, history, latestAnswer, planAsBefore, type Turn } from "./turns";
+import { answerText, heldTurn, history, latestAnswer, mayGoAgain, planAsBefore, type Turn } from "./turns";
 
 export const WHICH_RESEARCH = "Which research do you mean?";
 
@@ -99,6 +100,11 @@ const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.broug
 
 const MAX_AGENT_ROUNDS = 8;
 
+/** Tools whose results hold nothing of the person's own files. What is found in saved sources is looked at by itself. */
+const OF_NO_FILE: ReadonlySet<string> = new Set([ASK_USER_TOOL, CANNOT_DO_TOOL, CREATE_FILE_TOOL, FIND_SAVED_TOOL, LOOK_BACK_TOOL, SAVE_ANSWER_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL]);
+/** So many words that were covered without asking are remembered of one conversation. */
+const MAX_LOOSE = 300;
+
 /** Each message added on the way gives a request more steps, up to this many in all. */
 const MAX_ROUNDS_WITH_ADDED = 40;
 
@@ -133,7 +139,7 @@ export async function runLoop(host: AgentHost, o: RunInput, record: RunRecord, s
 
 async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: AbortSignal, held: Map<string, HeldFile>, from?: JobSnapshot): Promise<void> {
   const { show, tools: agent, keeper, brought } = host;
-  const { module, fileId, page, quick, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn, depth, verdicts, images: wantImages, allowed, handed } = o;
+  const { module, fileId, page, quick, instruction, answering, turns: all, used, alsoScans, web: webOn, webChoice, discover: discoverOn, depth, verdicts, images: wantImages, allowed, handed } = o;
   /** What a file's assistant looked up is kept; what it was asked about the file itself is not research. */
   const ofFile = !!keeper?.fileId;
   const studying = page && !quick;
@@ -166,6 +172,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
 
   /** Passages from saved sources join what was found: shown as cards, cited, and there for the fact check. */
   const useSaved = (record: RunRecord, pick: SavedPick) => {
+    if (pick.answers?.length || pick.found.some((s) => s.kind === "file")) ofFiles = true;
     const pages = keptResults(pick);
     show("evidence", (e) => gather(e, pick.found.map((s) => ({ title: s.title, text: s.text, ...(s.url ? { url: s.url } : {}), ...(s.fileId ? { fileId: s.fileId } : {}), ...(s.date ? { date: s.date } : {}) }))));
     if (!pages.length) return;
@@ -179,6 +186,43 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   const status = await host.status();
   /** Choosing another model counts from the next request on. */
   const model = status?.chosen !== undefined ? { model: status.chosen } : {};
+  /*
+   * What was written or read with the anonymizer off was never checked for private words. While it is on, answers like
+   * that stay here, and the server refuses a step that has something of the kind in it.
+   */
+  const guarded = !!status?.anonymizer?.on;
+  const again = (t: Turn) => mayGoAgain(t, !page && !o.chat);
+  const turns = guarded ? all.map((t) => (again(t) ? t : heldTurn(t))) : all;
+  const carried = from ? from.carried : o.carried;
+  /** A step went to a model without the anonymizer. */
+  let bare = !guarded;
+  /** Something of the person's own files is in the request. */
+  let ofFiles = module !== "drive" || !!handed || !!carried;
+  if (from?.open ?? (carried?.open || (!guarded && !all.every(again)))) record.open = true;
+  const loose = new Map<string, LooseWord>();
+  const cover = (words: LooseWord[] | undefined, own = false) => {
+    for (const w of words ?? []) {
+      loose.set(w.text.toLowerCase(), w);
+      if (own) record.loose = [...(record.loose ?? []).filter((r) => r.text !== w.text), { text: w.text, kind: w.kind }].slice(-MAX_LOOSE);
+    }
+  };
+  for (const t of all) cover(t.loose);
+  cover(carried?.loose);
+  cover(from?.loose, true);
+  const guard = () => {
+    if (refs.length) ofFiles = true;
+    if (bare && ofFiles) record.open = true;
+    return { ...(record.open ? { open: true } : {}), ...(loose.size ? { loose: [...loose.values()].slice(-MAX_LOOSE) } : {}), ...(carried?.uses?.length ? { uses: carried.uses } : {}) };
+  };
+  const onGuard: StepWatch["onGuard"] = (g) => {
+    if (g.on === false) {
+      bare = true;
+      guard();
+    }
+    cover(g.loose, true);
+  };
+  const stay = all.length - (guarded ? all.filter(again).length : all.length);
+  if (stay && !from) show("activity", (a) => [...a, { kind: "note", text: stay === 1 ? "Held back an earlier answer" : `Held back ${stay} earlier answers`, detail: "Written while the anonymizer was off, so they may hold something private. Ask again to go on from one of them" }]);
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
   // A task that moved to a background copy of the file waits for that copy to open.
@@ -227,6 +271,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   // What was changed lately, as the app wrote it down: "what did I change on the previous slide?" is answered from it.
   const told = from ? null : await host.tellChanges({ ask: splitRequest(instruction).request, contextTokens: status?.contextTokens ?? undefined, page });
   if (told?.about && told.shown) show("activity", (a) => [...a, { kind: "step", text: "Looked at what was changed", detail: `${plural(told.shown, "change")} the app wrote down` }]);
+  if (told?.shown) ofFiles = true;
   if (told?.own) {
     // The app's own record is what this answer goes by.
     record.read = true;
@@ -620,7 +665,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     // Saved before each step: a Resume runs this step again from here.
     await host.save({
       v: 1, phase: "running", instruction, answering, input, basis: host.madeFor.current, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
-      proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: host.now("activity"), turns, handed,
+      proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: host.now("activity"), turns: all, handed, ...guard(), ...(carried ? { carried } : {}),
       searched: !!record.searched, found: record.found ?? [], ...(record.kept ? { kept: record.kept } : {}), queue: host.now("queue"), added: host.now("added"),
     });
     show("liveUsed", startAt);
@@ -630,9 +675,10 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages },
+        { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages },
         {
           signal,
+          onGuard,
           onDelta: (t) => show("output", addStep(before, t)),
           onThinking: (t) => show("live", (l) => (l ? { ...l, thinking: t } : l)),
           onEditing: (name, text) => show("live", (l) => (l ? { ...l, edit: { name, text } } : l)),
@@ -678,6 +724,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     }
     said = addStep(before, step.text);
     record.said = said;
+    // The names of files went along in any case.
+    if (bare && !record.open && input.context) cover(findPrivate(said).filter((f) => input.context!.includes(f.text)), true);
     show("output", said);
     if (step.looped) {
       show("notices", (n) => [...n, { kind: "warn", text: "The model only repeated itself, so it was stopped. Ask again in other words. If it happens often, a larger model does better." }]);
@@ -697,7 +745,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
         const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-        const body = { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), messages: thread };
+        const body = { module, fileId, ...model, ...input, ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...guard(), messages: thread };
         record.askNext = async (s) => cleanSteps((await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
       }
       const open = gaps();
@@ -757,6 +805,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     if (host.madeFor.current && agent.basis?.() !== host.madeFor.current) agent.resume?.(host.madeFor.current);
     for (const call of step.toolCalls) {
       let result = "";
+      if (!OF_NO_FILE.has(call.name)) ofFiles = true;
       try {
         if ("__invalid" in call.arguments) throw new Error("The arguments were not valid JSON.");
         // Where the person is, is for the map to ask: it has a button for it, and keeps the answer private. Turned back once at most.
@@ -978,7 +1027,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           show("activity", (a) => [...a, { kind: "step", text: did }]);
         } else {
           // Saving the previous answer: the app puts in the answer as it was written, with its sources.
-          const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(turns) : undefined;
+          const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(all) : undefined;
           const filled = call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
           const summary = agent.describe(filled.call, proposed.map((p) => p.call));
           // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.

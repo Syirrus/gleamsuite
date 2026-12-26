@@ -1,4 +1,4 @@
-import type { AnonymizerSetting } from "./anonymizer";
+import type { AnonymizerSetting, LooseWord } from "./anonymizer";
 import { BORDER_PLACES, BORDER_STYLES } from "./borders";
 import { MERGE_WAYS } from "./merges";
 import { CURRENCY_CODES, DATE_FORMATS, FUNCTION_NAMES } from "./formula";
@@ -2458,6 +2458,8 @@ export type AIStreamEvent =
   | { type: "tool_call"; call: AIToolCall }
   | { type: "done"; usage: { inputTokens: number; outputTokens: number }; model: string; providerData?: unknown }
   | { type: "error"; message: string }
+  /** Whether the anonymizer is on, said first; then the words it covered without asking, as they come back in the answer. */
+  | { type: "guard"; on?: boolean; loose?: LooseWord[] }
   /** The model only repeated itself, so it was stopped: this many characters of its answer are worth keeping. */
   | { type: "looping"; keep: number };
 

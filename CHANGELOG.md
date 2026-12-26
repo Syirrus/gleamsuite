@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Not released yet
+## 0.9.11
 
 - **In the phone app, the options look and work like "add files":** a sheet with a handle that you pull down to close, or tap beside. The check mark in the corner is gone.
 - On the web, the options have their name and a small × at the top, in line with the switches, in place of the check mark.

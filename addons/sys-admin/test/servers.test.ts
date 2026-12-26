@@ -55,14 +55,14 @@ describe("the door", () => {
   it("wants to know who asks", async () => {
     expect((await ask("GET", "/servers", undefined, { "x-gleam-person": "" })).status).toBe(400);
   });
-  it("offers its tools over MCP, all of them reading", async () => {
+  it("offers its tools over MCP: those that read, and one that asks", async () => {
     const hello = await ask("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
     expect(hello.body.result).toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "Sys:Admin" } });
     expect((await ask("POST", "/mcp", { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
     const { tools } = (await ask("POST", "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result;
     const said = JSON.parse(readFileSync(new URL("../addon.json", import.meta.url), "utf8"));
-    expect(tools.map((t: any) => t.name)).toEqual(said.reads);
-    expect(tools.every((t: any) => t.annotations.readOnlyHint === true)).toBe(true);
+    expect(tools.filter((t: any) => t.annotations.readOnlyHint === true).map((t: any) => t.name)).toEqual(said.reads);
+    expect(tools.filter((t: any) => t.annotations.readOnlyHint !== true).map((t: any) => t.name)).toEqual(["run_command"]);
     // Adding and removing servers is no tool, so the AI has no way to it.
     expect((await use("remove_server", {})).error.message).toContain("no tool");
   });

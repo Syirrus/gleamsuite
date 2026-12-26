@@ -1,5 +1,5 @@
 import type {
-  AddonAnswer, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -378,6 +378,10 @@ export interface RunAddon {
   /** What the model is told of the servers. */
   rules: string;
   call: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<AddonAnswer>;
+  /** Asks the person whether these commands may run. Null when nobody answers. */
+  mayRun: (asks: AddonAsk[], signal: AbortSignal) => Promise<boolean | null>;
+  /** Runs one that they said yes to. */
+  run: (name: string, ask: AddonAsk, signal: AbortSignal) => Promise<AddonAnswer>;
 }
 
 /** Everything a run needs from where it runs. */

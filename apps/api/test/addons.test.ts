@@ -1,5 +1,5 @@
 import "./own-data";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -113,6 +113,9 @@ beforeAll(async () => {
   // Docker is there, and refuses this user.
   mkdirSync(path.join(dir, "bin"));
   writeFileSync(path.join(dir, "bin", "docker"), "#!/bin/sh\necho 'permission denied while trying to connect to the Docker daemon socket' >&2\nexit 1\n", { mode: 0o755 });
+  // Sudo takes one password, and "id" says that nobody is root here.
+  writeFileSync(path.join(dir, "bin", "sudo"), '#!/bin/sh\n[ "$1" = -n ] && exit 1\nIFS= read -r p; [ "$p" = "sudo-secret-77" ] || exit 1\n[ "$4" = -v ] && exit 0\nshift 4; AS_ROOT=1 exec "$@"\n', { mode: 0o755 });
+  writeFileSync(path.join(dir, "bin", "id"), '#!/bin/sh\n[ "$1" = -u ] && echo 1000 || echo maria\n', { mode: 0o755 });
   ssh = await fakeServer({ home: path.join(dir, "home"), password: "correct horse", env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } });
   servers = new Servers(new Vault(path.join(dir, "servers.json"), SECRET));
   door = openDoor(servers, SECRET) as Server;
@@ -343,6 +346,83 @@ describe("an answer about a server", () => {
   });
 });
 
+describe("a command on a server", () => {
+  beforeAll(() => person("finn"));
+  const cmd = (command: string, more: object = {}): [string, object] => ["run_command", { server: "web-1", command, why: "To see it", ...more }];
+  const waits = async (id: string): Promise<RunState> => {
+    for (const end = Date.now() + 6_000; ; await new Promise((r) => setTimeout(r, 20))) {
+      // A run that waits is written down as such a little later.
+      const view = app.runner["active"].get(id)?.state ?? (await app.runner.view(id))!.state;
+      if (view.asks || view.ended || Date.now() > end) return view;
+    }
+  };
+  const say = (id: string, asks: { id: string }[], yes: boolean, as = ann) => req("POST", `/ai/runs/${id}/say`, { say: "run", ids: asks.map((a) => a.id), yes }, as);
+  const home = (name: string) => path.join(dir, "home", name);
+
+  it("waits for a yes, runs then, and the model hears what it wrote", async () => {
+    answers = [() => ({ calls: [cmd("echo hi > one && cat one"), cmd("cat one; echo two")] }), done];
+    const id = await ask("Make a file", inIt({ autoApply: true, handed: "apply" }));
+    const { asks } = await waits(id);
+    expect(asks).toMatchObject([{ command: "echo hi > one && cat one", server: "web-1", user: "maria", admin: false }, { command: "cat one; echo two" }]);
+    expect(existsSync(home("one"))).toBe(false);
+    // Half a yes is none, and neither is one by somebody else.
+    expect((await say(id, asks!.slice(0, 1), true)).status).toBeLessThan(300);
+    expect((await say(id, asks!, true, bob)).status).toBe(404);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(existsSync(home("one"))).toBe(false);
+    await say(id, asks!, true);
+    const s = await ended(id);
+    expect(s).toMatchObject({ ended: "done", asks: null });
+    const heardBack = JSON.parse(heard[1]!).messages.filter((m: Message) => m.role === "tool").map((m: Message) => m.content);
+    expect(heardBack[0]).toMatch(/<server_output server="web-1">\nIt ended well \(exit code 0\)\.\nIt wrote:\nhi\n<\/server_output>/);
+    expect(heardBack[1]).toContain("hi\ntwo");
+    expect(heardBack.join()).not.toContain("maria");
+    expect(s.turn!.looks).toMatchObject([{ title: "Command", command: "echo hi > one && cat one", agreed: true }, { agreed: true }]);
+    expect(s.turn!.doubt).toBeUndefined();
+    const { ran } = (await req("GET", `${S}/${web.id}/ran`)).json;
+    expect(ran.map((r: any) => r.looks[0].command).sort()).toEqual(["cat one; echo two", "echo hi > one && cat one"]);
+  });
+
+  it("does not run after a no", async () => {
+    answers = [() => ({ calls: [cmd("touch never")] }), done];
+    const id = await ask("Make a file", inIt());
+    await say(id, (await waits(id)).asks!, false);
+    const s = await ended(id);
+    expect(existsSync(home("never"))).toBe(false);
+    expect(JSON.parse(heard[1]!).messages.at(-1).content).toContain("The user said no");
+    expect(s.activity.map((a) => a.text)).toContain("Did not run a command");
+    expect(s.turn!.looks).toBeUndefined();
+  });
+
+  it("stops at the first step that fails", async () => {
+    answers = [() => ({ calls: [cmd("echo oops; exit 4"), cmd("touch after")] }), done];
+    const id = await ask("Do two things", inIt());
+    await say(id, (await waits(id)).asks!, true);
+    const s = await ended(id);
+    expect(existsSync(home("after"))).toBe(false);
+    const said = JSON.parse(heard[1]!).messages.filter((m: Message) => m.role === "tool").map((m: Message) => m.content);
+    expect(said[0]).toContain("It failed (exit code 4)");
+    expect(said[0]).toContain("oops");
+    expect(said[1]).toContain("the step before it failed");
+    expect(s.activity.map((a) => a.text)).toEqual(expect.arrayContaining(["Ran on web-1, and failed", "Did not run a command"]));
+  });
+
+  it("takes the password for sudo on a way of its own, and it is kept nowhere", async () => {
+    answers = [() => ({ calls: [cmd("echo root=$AS_ROOT", { as_admin: true })] }), done];
+    const id = await ask("Look as administrator", inIt());
+    const { asks } = await waits(id);
+    expect(asks).toMatchObject([{ admin: true, password: true }]);
+    expect((await req("POST", `${S}/${web.id}/unlock`, { password: "wrong-one" })).status).toBe(422);
+    expect((await req("POST", `${S}/${web.id}/unlock`, { password: "sudo-secret-77" }, bob)).status).toBeGreaterThanOrEqual(400);
+    expect((await req("POST", `${S}/${web.id}/unlock`, { password: "sudo-secret-77" })).status).toBe(200);
+    await say(id, asks!, true);
+    await ended(id);
+    expect(JSON.parse(heard[1]!).messages.at(-1).content).toContain("root=1");
+    expect(heard.join() + notes.join()).not.toContain("sudo-secret-77");
+    for (const table of ["ai_runs", "addon_log", "research"]) expect(JSON.stringify(await db.query(`select * from ${table}`)), table).not.toContain("sudo-secret-77");
+  });
+});
+
 describe("numbers of a web server's log", () => {
   beforeAll(() => person("cleo"));
   const line = (day: number, page: string, took: string) => `203.0.113.${day} - - [${day}/Dec/2026:10:00:00 +0000] "GET ${page} HTTP/1.1" 200 512 "-" "Mozilla/5.0 (X11; rv:140.0) Gecko/20100101 Firefox/140.0" ${took}\n`;
@@ -449,6 +529,26 @@ describe("an AI service outside the network", () => {
     heard.length = 0;
     await ended(await ask("Why?", { research: s.research!.id }));
     expect(heard.join("\n")).not.toContain("2001:db8::7");
+  });
+
+  it("writes a command with labels: the person sees and runs the real one, and the output is labelled again", async () => {
+    const label = { now: "" };
+    answers = [
+      readIt,
+      (m) => ({ calls: [["run_command", { server: "web-1", command: `echo visitor ${(label.now = /client: (\[Host \d+\])/.exec(m.at(-1)!.content)![1]!)}`, why: `Look up ${label.now}` }]] }),
+      () => ({ text: "Done." }),
+    ];
+    const id = await ask("What went wrong? Then print the visitor.", inIt());
+    let asks: RunState["asks"] = null;
+    for (const end = Date.now() + 10_000; !asks && Date.now() < end; await new Promise((r) => setTimeout(r, 20))) asks = app.runner["active"].get(id)?.state.asks ?? null;
+    expect(asks).toMatchObject([{ command: "echo visitor 2001:db8::7", why: "Look up 2001:db8::7", user: "maria" }]);
+    await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: asks!.map((a) => a.id), yes: true });
+    const s = await ended(id);
+    expect(s.turn!.looks!.at(-1)).toMatchObject({ command: "echo visitor 2001:db8::7", agreed: true });
+    // Labels are numbered anew for each request; within one, the command and what it wrote have the same.
+    const last = JSON.parse(heard[2]!).messages as Message[];
+    expect(/visitor (\[Host \d+\])\n/.exec(last.at(-1)!.content)?.[1]).toBe(/client: (\[Host \d+\])/.exec(last.map((m) => m.content).join("\n"))![1]);
+    for (const secret of ["2001:db8::7", "maria"]) expect(heard.join("\n"), secret).not.toContain(secret);
   });
 
   it("gets nothing at all where files must stay in the network", async () => {

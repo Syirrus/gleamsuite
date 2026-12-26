@@ -85,6 +85,7 @@ const word = z.discriminatedUnion("say", [
   z.object({ say: z.literal("unqueue"), id: someId }),
   z.object({ say: z.literal("enough") }),
   z.object({ say: z.literal("open"), files: z.array(someId).min(1).max(1_000), yes: z.boolean() }),
+  z.object({ say: z.literal("run"), ids: z.array(someId).min(1).max(20), yes: z.boolean() }),
   z.object({ say: z.literal("search"), choice: z.enum(["with", "without", "skip"]) }),
   z.object({ say: z.literal("where"), point: z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) }).optional(), town: z.string().trim().min(1).max(120).optional() }),
 ]);

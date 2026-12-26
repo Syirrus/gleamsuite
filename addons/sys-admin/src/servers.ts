@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { Client } from "ssh2";
 import { ABOUT, type Look, apart, together } from "./look.ts";
-import { allowKey, askHostKey, fingerprintOf, keyFileOf, makeKey, type Ran, readKey, run, signIn, Trouble } from "./ssh.ts";
+import { allowKey, askHostKey, fingerprintOf, keyFileOf, makeKey, quote, type Ran, readKey, run, signIn, Trouble } from "./ssh.ts";
 import type { About, Server, ServerInfo, Vault } from "./vault.ts";
 
 /* Adding servers, and the open connections to them. */
@@ -10,6 +10,8 @@ import type { About, Server, ServerInfo, Vault } from "./vault.ts";
 const MOST_SERVERS = 100;
 /** A connection is kept this long after its last use, so a chat does not sign in for every look. */
 const IDLE = 120_000;
+/** The password for sudo is forgotten this long after its last use, as sudo itself does. */
+const SUDO_KEPT = 15 * 60_000;
 /** After the server refused the key it is left alone for a while. Many tries in a row get an address blocked. */
 const REFUSED = 60_000;
 /** At once on one server; SSH allows ten. */
@@ -65,6 +67,9 @@ export class Servers {
   private readonly refused = new Map<string, { until: number; why: Trouble }>();
   /** What a server showed when it was asked, until the person says that it is theirs. */
   private readonly shown = new Map<string, { host: string; port: number; user: string; key: Buffer; until: number }>();
+
+  /** Passwords for sudo, in memory and nowhere else. */
+  private readonly sudo = new Map<string, { password: string; timer: NodeJS.Timeout }>();
 
   constructor(vault: Vault) {
     this.vault = vault;
@@ -123,6 +128,7 @@ export class Servers {
     this.vault.remove(owner, id);
     this.refused.delete(id);
     this.shown.delete(id);
+    this.forget(id);
     this.hangUp(id);
   }
 
@@ -182,6 +188,39 @@ export class Servers {
     if (!server.ready) return infoOf(server);
     const ran = await this.run(server, ABOUT, { seconds: 25, bytes: 20_000 });
     return infoOf(this.vault.set(id, { about: readAbout(ran.out) }) ?? server);
+  }
+
+  /** The person types their password for sudo. It is tried at once, so that a wrong one is said where they type it. */
+  async unlock(owner: string, id: string, password: unknown): Promise<void> {
+    const server = this.get(owner, id);
+    if (!server.ready) throw new Trouble("This server is not connected yet.", 409);
+    // eslint-disable-next-line no-control-regex
+    if (typeof password !== "string" || !password || password.length > 1_000 || /[\u0000\n\r]/.test(password)) throw new Trouble("Type in the password.", 400);
+    const ran = await this.run(server, `PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"\nprintf '%s\\n' ${quote(password)} | sudo -S -p '' -v 2>&1`, { seconds: 20, bytes: 4_000 });
+    if (ran.code !== 0) {
+      const said = ran.out.replaceAll(password, "").trim();
+      if (ran.late) throw new Trouble("The server took too long to answer.");
+      if (/not in the sudoers|may not run sudo|not allowed/i.test(said)) throw new Trouble(`“${server.user}” may not use sudo on ${server.name}.`, 403);
+      if (/must have a tty/i.test(said)) throw new Trouble(`Sudo on ${server.name} takes a password only from a terminal (requiretty in its settings).`, 409);
+      throw new Trouble(`This is not the password of “${server.user}” on ${server.name}.`, 422);
+    }
+    this.keep(id, password);
+  }
+  private keep(id: string, password: string): void {
+    this.forget(id);
+    const timer = setTimeout(() => this.sudo.delete(id), SUDO_KEPT);
+    timer.unref();
+    this.sudo.set(id, { password, timer });
+  }
+  private forget(id: string): void {
+    clearTimeout(this.sudo.get(id)?.timer);
+    this.sudo.delete(id);
+  }
+  /** The password for sudo there, while it is known. */
+  sudoOf(server: Server): string | null {
+    const known = this.sudo.get(server.id);
+    if (known) this.keep(server.id, known.password);
+    return known?.password ?? null;
   }
 
   /** Runs a script over the connection of this server, which is made when there is none. */
@@ -245,6 +284,7 @@ export class Servers {
   }
   close(): void {
     for (const id of [...this.lines.keys()]) this.hangUp(id);
+    for (const id of [...this.sudo.keys()]) this.forget(id);
   }
 }
 

@@ -293,7 +293,7 @@ An addon gives the assistant something more to work with. Every addon is off unt
 
 | Addon | What it does |
 | --- | --- |
-| [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, and makes a spreadsheet with charts. It cannot change anything on a server yet. |
+| [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, makes a spreadsheet with charts, and runs commands once you say yes to exactly that command. |
 
 An addon runs in a container of its own. For Sys:Admin, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
 

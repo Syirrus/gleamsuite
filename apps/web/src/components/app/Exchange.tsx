@@ -19,6 +19,7 @@ import { VideoCards } from "@/components/editor/WebVideos";
 import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
+import { AskToRun } from "./AskToRun";
 import { Commands, Counts, NotSeen } from "./Looks";
 
 const LONG = 700;
@@ -100,7 +101,7 @@ function Steps({ steps }: { steps: StepLine[] }) {
 
 /** What it is doing at this moment, in words rather than numbers. */
 export function doing(run: RunState): string {
-  const phase = phaseOf(run, !!run.held || !!run.opening || !!run.where);
+  const phase = phaseOf(run, !!run.held || !!run.opening || !!run.asks || !!run.where);
   if (phase === "Thinking") {
     const thought = headline(run.live?.thinking ?? "");
     return thought && thought.length <= 70 ? thought : phase;
@@ -300,6 +301,9 @@ export function HeldSearch({ held, onPick }: { held: NonNullable<RunState["held"
   );
 }
 
+/** What was done on servers: commands that ran after a yes, and what was only looked at. */
+const didWhat = (all: number, ran: number) => [ran && `Ran ${plural(ran, "command")}`, all > ran && `${ran ? "looked" : "Looked"} at ${plural(all - ran, "thing")}`].filter(Boolean).join(", ");
+
 /** Before an AI outside the network looks into files that were not attached: which ones. */
 export function AskToOpen({ files, onPick }: { files: AskedFile[]; onPick: (yes: boolean) => void }) {
   const [picked, setPicked] = React.useState(false);
@@ -402,6 +406,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   // What ran on servers. While it works, the steps have it.
   const looks = done?.looks ?? [];
   const ran = Math.max(looks.length, lines.reduce((n, s) => n + (s.kind === "step" ? (s.code?.length ?? 0) : 0), 0));
+  const ranHere = Math.max(looks.filter((l) => l.agreed).length, lines.filter((l) => /^Ran on /.test(l.text)).length);
   const servers = [...new Set(looks.map((l) => l.server))];
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
   const asked = run?.asked.text ?? turn?.ask ?? "";
@@ -437,7 +442,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 </>
               ) : (
                 <span>
-                  {ran ? `Looked at ${plural(ran, "thing")}${servers.length === 1 ? ` on ${servers[0]}` : ""}` : looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
+                  {ran ? `${didWhat(ran, ranHere)}${servers.length === 1 ? ` on ${servers[0]}` : ""}` : looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
                   {!busy && seconds >= 1 ? ` in ${clock(seconds)}` : ""}
                 </span>
               )
@@ -460,6 +465,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         )}
         {run?.held && <HeldSearch key={run.held.query} held={run.held} onPick={chat.search} />}
         {run?.opening && <AskToOpen key={run.opening.map((f) => f.id).join()} files={run.opening} onPick={chat.open} />}
+        {run?.asks && <AskToRun key={run.asks.map((a) => a.id).join()} asks={run.asks} onPick={chat.run} />}
         {run?.where && (
           <div className="app-where">
             <WhereCard key={view.whereProblem ?? run.where.problem} what={run.where.what} exact={run.where.exact} problem={view.whereProblem ?? run.where.problem} onAnswer={(a) => void chat.where(a)} />

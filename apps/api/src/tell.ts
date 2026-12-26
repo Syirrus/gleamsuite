@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { newsWords, type NewsAbout, type NewsKind } from "@gleamsuite/core";
+import { askTitle, newsWords, type NewsAbout, type NewsKind } from "@gleamsuite/core";
 import { openQuestion, type RunState } from "@gleamsuite/core/agent";
 import { config } from "./config";
 import { db } from "./db";
@@ -39,7 +39,7 @@ const aboutOf = (s: RunState): NewsAbout => ({
   title: s.file?.name || s.research?.title || s.asked.text,
   answer: s.turn?.said ?? s.output,
   changes: s.staged.map((c) => c.summary),
-  question: s.question?.text ?? (s.held ? "May this be looked up on the web?" : s.opening ? openQuestion(s.opening) : s.where ? "Where are you? It is needed for the map." : undefined),
+  question: s.question?.text ?? (s.held ? "May this be looked up on the web?" : s.opening ? openQuestion(s.opening) : s.asks ? askTitle(s.asks) : s.where ? "Where are you? It is needed for the map." : undefined),
 });
 /** The chat it belongs to: work that a chat handed to a file shows there. */
 const chatOf = (s: RunState) => (s.from ? s.from.research : s.file ? null : s.research?.id) ?? null;
@@ -110,7 +110,7 @@ export function tellAsking(app: FastifyInstance, userId: string, state: () => Ru
   let over = false;
   const look = async () => {
     const s = state();
-    if (over || !(s.held || s.opening || s.where)) return;
+    if (over || !(s.held || s.opening || s.asks || s.where)) return;
     const { devices, here } = await devicesOf(userId);
     const away = devices.filter((d) => !d.front);
     if (over || !devices.length) return;

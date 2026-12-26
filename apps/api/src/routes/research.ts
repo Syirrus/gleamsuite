@@ -65,7 +65,7 @@ const savedTurn = z.object({
   back: z.array(z.string().max(64)).max(500).optional(),
   open: z.boolean().optional(),
   loose: z.array(looseWord).max(400).optional(),
-  looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000), unseen: z.string().max(200).optional() })).max(60).optional(),
+  looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000), unseen: z.string().max(200).optional(), agreed: z.boolean().optional() })).max(60).optional(),
   doubt: z.object({ unlooked: z.boolean().optional(), names: z.array(z.string().max(120)).max(12).optional() }).optional(),
   counts: z.array(addonCount).max(3).optional(),
   hid: z.array(labelledWord).max(200).optional(),

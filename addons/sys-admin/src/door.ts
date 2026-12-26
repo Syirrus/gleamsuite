@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { readFileSync } from "node:fs";
+import { Commands } from "./command.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
 import { call, TOOLS } from "./tools.ts";
@@ -38,6 +39,7 @@ const VERSIONS = ["2025-06-18", "2025-03-26"];
 
 export function openDoor(servers: Servers, secret: string, log: (line: string) => void = () => {}): HttpServer {
   const key = Buffer.from(`Bearer ${doorKey(secret)}`);
+  const commands = new Commands(servers);
   const allowed = (req: IncomingMessage) => {
     const shown = Buffer.from(req.headers.authorization ?? "");
     return shown.length === key.length && timingSafeEqual(shown, key);
@@ -61,7 +63,9 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
         const name = String(params.name ?? "");
         if (!TOOLS.some((t) => t.name === name)) return no(-32602, `There is no tool called ${name.slice(0, 60)}.`);
         try {
-          return answer(await call(servers, owner, name, (params.arguments ?? {}) as Record<string, unknown>, signal));
+          // The yes of the person stands beside what the AI wrote, not in it.
+          const { approved } = (params._meta ?? {}) as { approved?: unknown };
+          return answer(await call(servers, commands, owner, name, (params.arguments ?? {}) as Record<string, unknown>, signal, typeof approved === "string" ? approved : undefined));
         } catch (err) {
           if (!(err instanceof Trouble)) log(`${name} failed: ${(err as Error).stack ?? String(err)}`);
           return answer({ content: [{ type: "text", text: err instanceof Trouble ? err.message : "Something went wrong inside Sys:Admin." }], isError: true });
@@ -94,6 +98,7 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
         case "DELETE :id": return servers.remove(owner, id!), [200, { ok: true }];
         case "POST :id/connect": return [200, await servers.knock(owner, id!, body)];
         case "POST :id/confirm": return [200, { server: await servers.confirm(owner, id!, body) }];
+        case "POST :id/unlock": return await servers.unlock(owner, id!, body.password), [200, { ok: true }];
         case "POST :id/refresh": return [200, { server: await servers.refresh(owner, id!) }];
       }
     }
@@ -103,7 +108,16 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
   return createServer((req, res) => {
     // Whoever asked has gone: the look on the server is stopped too.
     const gone = new AbortController();
-    res.on("close", () => gone.abort());
+    // Whoever waits for a long command hears now and then that it still runs: empty space, which JSON allows.
+    const still = setInterval(() => {
+      if (!new URL(req.url ?? "/", "http://door").pathname.startsWith("/mcp") || !allowed(req)) return;
+      if (!res.headersSent) res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.write(" ");
+    }, 60_000);
+    res.on("close", () => {
+      clearInterval(still);
+      gone.abort();
+    });
     answer(req, gone.signal)
       .catch((err: unknown): [number, unknown] => {
         if (err instanceof Trouble) return [err.status, { error: err.message }];
@@ -111,8 +125,9 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
         return [500, { error: "Something went wrong inside Sys:Admin." }];
       })
       .then(([status, body]) => {
+        clearInterval(still);
         if (res.destroyed) return;
-        res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        if (!res.headersSent) res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         res.end(body === null ? undefined : JSON.stringify(body));
       });
   });

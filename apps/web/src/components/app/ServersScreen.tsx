@@ -60,7 +60,7 @@ export function ServersScreen() {
             <span className="text-accent">Sys:</span>Admin
           </h1>
           <p className="app-hint px-[22px] pb-5" style={{ fontSize: "0.9375rem" }}>
-            Ask about your servers. It looks by itself and changes nothing.
+            Ask about your servers. It looks by itself, and runs a command only after your yes.
           </p>
           {!servers ? (
             error ? <Failed what="Your servers" again={() => void load()} /> : <ListGhost />

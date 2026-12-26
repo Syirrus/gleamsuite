@@ -1,12 +1,14 @@
 import { createGunzip } from "node:zlib";
 import { BLIND, checked, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
+import type { Asking, Commands } from "./command.ts";
+import { MOST_COMMAND, MOST_MINUTES } from "./command.ts";
 import { mask } from "./mask.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
 import type { Server } from "./vault.ts";
 import { type Table, WebLog } from "./weblog.ts";
 
-/* What the AI is offered. All of it reads; nothing here changes a server. */
+/* What the AI is offered. What reads runs at once. A command of its own waits for the yes of the person. */
 
 export interface Tool {
   name: string;
@@ -17,11 +19,12 @@ export interface Tool {
 }
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string }[]; counted?: string; tables?: Table[] };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string }[]; counted?: string; tables?: Table[]; asks?: Asking };
   isError?: boolean;
 }
 
 const READS = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
+const ASKS = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
 const SERVER = { type: "string", description: "Name of the server, as the user calls it" };
 const SINCE = "How far back: 30m, 24h, 7d, or a day such as 2026-12-20";
 
@@ -62,6 +65,20 @@ export const TOOLS: Tool[] = [
     description: "See what is in a folder on a server, with sizes and dates.",
     inputSchema: { type: "object", properties: { server: SERVER, path: { type: "string", description: "Full path" } }, required: ["server", "path"] },
   },
+  {
+    name: "run_command", title: "Run a command", annotations: ASKS,
+    description:
+      `Run any shell command on a server, one that changes something or one that reads what the other tools cannot, such as a folder that only the administrator may see. It does not run when you call it: the app shows the user the exact command and asks them, and it runs after their yes. So call it right away instead of asking in your reply. For several steps call it several times in one turn, in order: the user sees them together, and it stops at the first that fails. Nobody can type anything while it runs: use options such as -y, and no editors or pagers. For another system that this server can reach: ssh -o BatchMode=yes -o ConnectTimeout=10 user@host 'command'.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        server: SERVER, command: { type: "string", description: `The command, as short and as plain as it can be, ${MOST_COMMAND} characters at most. Leave out sudo and set as_admin instead` },
+        as_admin: { type: "boolean", description: "Run all of it as administrator, through sudo. Only where it is needed" }, why: { type: "string", description: "One short sentence for the user: what it does, and what it changes, if anything" },
+        minutes: { type: "integer", description: `How long it may take at most, 2 unless said, ${MOST_MINUTES} at most` },
+      },
+      required: ["server", "command", "why"],
+    },
+  },
 ];
 
 /** What the AI gets to read of one call at most. */
@@ -101,7 +118,23 @@ const say = (server: Server, text: string, looks: Look[], tables?: Table[], each
 
 type Args = Record<string, unknown>;
 
-export async function call(servers: Servers, owner: string, name: string, args: Args, signal?: AbortSignal): Promise<Answer> {
+/** `approved`: the number of a command that the person said yes to. It comes from GleamSuite, never from the AI. */
+export async function call(servers: Servers, commands: Commands, owner: string, name: string, args: Args, signal?: AbortSignal, approved?: string): Promise<Answer> {
+  if (name === "run_command") {
+    if (approved === undefined) {
+      const server = servers.named(owner, args.server);
+      const asks = await commands.ask(owner, server, args, signal);
+      return { content: [{ type: "text", text: "This waits for the user's yes. Nothing ran yet." }], structuredContent: { server: server.name, serverId: server.id, ran: [], asks } };
+    }
+    const { server, asking, text, code, late, cut } = await commands.run(owner, approved, signal);
+    const end = late ? "It took too long, so nobody waits for it any more. It may still run on the server, or have stopped halfway." : cut ? "It wrote more than can be taken in and was stopped." : code === 0 ? "It ended well (exit code 0)." : `It failed (exit code ${code ?? "unknown"}).`;
+    const out = newest(mask(clean(text)).trim(), MOST);
+    return {
+      content: [{ type: "text", text: `${end}\n${out ? `It wrote:\n${out}` : "It wrote nothing."}` }],
+      structuredContent: { server: server.name, serverId: server.id, ran: [{ title: asking.admin ? "Command, as administrator" : "Command", command: asking.command }] },
+      ...(late || cut || code !== 0 ? { isError: true } : {}),
+    };
+  }
   const server = servers.named(owner, args.server);
   const one = async (look: Look, seconds = 30, most = MOST) => {
     const { parts, late } = await servers.look(server, [look], { seconds, bytes: most * 8, signal });

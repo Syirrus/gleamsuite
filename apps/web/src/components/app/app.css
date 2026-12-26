@@ -103,6 +103,13 @@
 .app-big { padding: 8px var(--side) 16px; font-size: 1.9rem; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
 .app-hint { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
 /* What the app knows to be missing under an answer about servers. */
+/* Before a command runs: the command whole, never cut off, since the yes is to all of it. */
+.app-run { position: relative; }
+.app-run-line { overflow: visible; padding: 11px 14px; border-radius: 13px; background: var(--surface-2); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.875rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+.app-run-warn { display: flex; gap: 7px; color: var(--danger); font-size: 0.875rem; line-height: 1.4; }
+.app-run-warn > svg { flex: none; margin-top: 2px; }
+.app-run-pass { display: grid; gap: 8px; padding: 4px 18px 9px; }
+.app-run-pass > span { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .app-unseen { margin-block: 2px 12px; overflow-wrap: anywhere; }
 .app-unseen > svg { flex: none; margin-top: 3px; color: var(--danger); }
 .app-unseen p + p { margin-top: 6px; }

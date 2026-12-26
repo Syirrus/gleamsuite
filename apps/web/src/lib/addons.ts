@@ -85,6 +85,8 @@ export async function removeServer(id: string): Promise<void> {
 export const connectServer = (id: string, o: { host: string; user: string }) => ask<{ fingerprint: string; file: string; known: boolean }>(`/${id}/connect`, o);
 export const confirmServer = (id: string, o: { fingerprint: string; password?: string }) => ask<{ server: AddonServer }>(`/${id}/confirm`, o).then((r) => put(r.server));
 export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id}/refresh`, {}).then((r) => put(r.server));
+/** The password for sudo, for the addon alone. It is tried on the server at once. */
+export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });
 export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);
 
 /* ---- in words ---- */

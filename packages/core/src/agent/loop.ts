@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  CREATE_FILE_TOOL, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, findPrivate, namesNotSaid, saidByNobody, type AddonAnswer, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  CREATE_FILE_TOOL, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, findPrivate, namesNotSaid, saidByNobody, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -928,6 +928,31 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         lookups.set(call, look);
       }
       if (lookups.size) show("looking", true);
+      // What wants to run waits for the person. They see all of a turn at once, and it runs in order.
+      const wants: [AIToolCall, AddonAsk][] = [];
+      for (const [call, look] of lookups) {
+        const got = await look.catch(() => null);
+        if (got?.asks) wants.push([call, got.asks]);
+      }
+      if (wants.length) {
+        show("looking", false);
+        const yes = await addon.mayRun(wants.map(([, a]) => a), signal);
+        signal.throwIfAborted();
+        let failed = false;
+        for (const [call, asks] of wants) {
+          const no = (text: string): Promise<AddonAnswer> => Promise.resolve({ server: asks.server, text, bad: true, looks: [], tables: [] });
+          if (!yes) lookups.set(call, no(yes === null ? "The user did not answer, so it did not run." : "The user said no, so it did not run. Do not try it in another way. Ask them in one sentence what they want instead."));
+          else if (failed) lookups.set(call, no("It did not run, because the step before it failed."));
+          else {
+            show("looking", true);
+            const ran = addon.run(call.name, asks, signal);
+            lookups.set(call, ran);
+            failed = await ran.then((r) => r.bad, () => true);
+            signal.throwIfAborted();
+          }
+        }
+        show("looking", true);
+      }
     }
     for (const call of step.toolCalls) {
       let result = "";
@@ -983,11 +1008,19 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           }
           const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, lookups.size)))) : MOST_LOOKED;
           result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
-          if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}`;
+          const agreed = got.looks.some((l) => l.agreed);
+          // What a command wrote counts also when it ended with an error.
+          if (got.bad && agreed) {
+            /* it says so itself */
+          } else if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}`;
           else result += blindNote(got.looks);
           serverSaid.push(got.text);
           const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
-          show("activity", (a) => [...a, got.bad
+          if (agreed || (got.bad && call.name === RUN_COMMAND)) {
+            show("activity", (a) => [...a, agreed
+              ? { kind: got.bad ? "note" : "step", text: got.bad ? `Ran on ${got.server}, and failed` : `Ran on ${got.server}`, detail: what, code: got.looks.map((l) => l.command) }
+              : { kind: "note", text: "Did not run a command", detail: got.text.split(". ")[0]!.slice(0, 200) }]);
+          } else show("activity", (a) => [...a, got.bad
             ? { kind: "note", text: got.server ? `Could not see this on ${got.server}` : "Could not look", detail: what || got.text.slice(0, 300), ...(got.looks.length ? { code: got.looks.map((l) => l.command) } : {}) }
             : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) },
             ...got.looks.flatMap((l) => (l.unseen && !got.bad ? [{ kind: "note" as const, text: `Not seen: ${l.title}`, detail: l.unseen }] : []))]);

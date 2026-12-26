@@ -1,4 +1,4 @@
-import { ADD_DRAWING_TOOL, type AddonChoice, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
+import { ADD_DRAWING_TOOL, type AddonAsk, type AddonChoice, type AIHeldReason, type AIJobStatus, type FileKind, type SearchDepth } from "../index";
 import type { TableRange } from "../slide-table";
 import type { DriveTree, Handoff } from "./drive";
 import type { Verdict } from "./evidence";
@@ -140,6 +140,8 @@ export interface RunState extends RunView {
   held: HeldQuery | null;
   /** The same for files that it wants to look into. */
   opening: AskedFile[] | null;
+  /** Commands of an addon that wait for a yes. */
+  asks: AddonAsk[] | null;
   where: { what: string; exact: boolean; problem?: string } | null;
   effects: RunEffect[];
   /** What was done with the proposed changes. */
@@ -160,6 +162,8 @@ export type RunWord =
   | { say: "search"; choice: HeldChoice }
   /** Whether it may look into the files it asked about; an answer to another question than the one it waits for does not count. */
   | { say: "open"; files: string[]; yes: boolean }
+  /** Whether these commands may run. A password never comes this way: it goes to the addon alone. */
+  | { say: "run"; ids: string[]; yes: boolean }
   /** Where the person is: a point from their browser, a town, or neither. */
   | { say: "where"; point?: { lat: number; lon: number }; town?: string };
 

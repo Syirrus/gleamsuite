@@ -169,8 +169,8 @@ export class Glide {
     const top = box.getBoundingClientRect().top - box.scrollTop;
     const to = (end: Element) => goalOf({ question: marks.question.getBoundingClientRect().top - top - this.cover, end: end.getBoundingClientRect().bottom - top, height: heightOf(box), max });
     // Whoever went on below it by hand is not taken back.
-    const rest = marks.rest ? to(marks.rest) : -1;
-    return rest >= box.scrollTop - 1 ? rest : to(marks.end);
+    const rest = marks.rest ? to(marks.rest) : null;
+    return rest !== null && rest >= box.scrollTop - 1 ? rest : to(marks.end);
   }
 
   private measure() {

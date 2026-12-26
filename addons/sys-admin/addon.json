@@ -2,9 +2,9 @@
   "id": "sys-admin",
   "name": "Sys:Admin",
   "version": "0.1.1",
-  "about": "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds.",
-  "can": [{ "what": "Look", "about": "Logs, services, disk, memory, updates, containers, settings files. Runs by itself." }],
-  "cannot": "It cannot change anything on a server yet.",
+  "about": "Ask about your servers. It looks at logs, services, disks and containers, explains what it finds, and runs commands after your yes.",
+  "can": [{ "what": "Look", "about": "Logs, services, disk, memory, updates, containers, settings files. Runs by itself." }, { "what": "Run commands", "about": "Any shell command, also as administrator with sudo. You see the exact command first, and it runs only after your yes, every time." }],
+  "cannot": "It runs no command of its own without your yes. It never gets your passwords or keys.",
   "needs": "A container of its own, and servers it can reach with SSH.",
   "reads": ["look_at_server", "read_server_log", "count_web_log", "read_server_file", "list_server_folder"]
 }

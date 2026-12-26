@@ -1,6 +1,6 @@
 # Sys:Admin
 
-**Status: step 1, looking, is built. It cannot change anything yet.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
+**Status: step 1, looking, is built. Of step 2, commands with a yes to each are built; confirming with Face ID, undo for settings files, live output and the guard against locking yourself out are not.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
 
 Ask about your servers the way you ask about your files. The assistant looks, explains, and proposes what to do. You say yes, and it does exactly that.
 
@@ -55,7 +55,7 @@ It is the preview you know from documents, for commands:
 
 What we add is the container, the list of servers, a fixed list of commands that read, the plan with its steps, and tools that count. **Numbers are worked out by a program, never by the model:** a web server's log can have millions of lines, and a chart has to be right.
 
-The first plan was to take over [ssh-mcp](https://github.com/tufantunc/ssh-mcp), which lets the AI write any command and then sorts it into reading or changing. For looking, that is not needed: a short list of commands written by us covers it, and a command that the AI cannot write is one that nobody can talk it into. Whether step 2 uses parts of it is decided then.
+The first plan was to take over [ssh-mcp](https://github.com/tufantunc/ssh-mcp), which lets the AI write any command and then sorts it into reading or changing. For looking, that is not needed: a short list of commands written by us covers it, and a command that the AI cannot write is one that nobody can talk it into. For changing, the AI does write the command, and nothing sorts it: every one waits for a yes. The container keeps it under a number that is good once, and runs what it kept, not what it is told later. The number comes back only from GleamSuite, after the person tapped Run; the AI has no field for it. The password for sudo goes from the browser to the container on a way of its own, so it is never part of a request to the AI.
 
 ## Order of work
 

@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, SAVE_COUNTS, SYS_ADMIN, sysAdminRules, type AddonChoice, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, RUN_COMMAND, SAVE_COUNTS, SYS_ADMIN, sysAdminRules, type AddonChoice, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { HttpError, id, rateLimiter, sha256 } from "./util";
@@ -205,12 +205,12 @@ export async function setAddon(user: User, addon: AddonId, o: { on?: boolean; wh
 /** Many looks in a row are normal; a model that goes round in circles is stopped. */
 const allowCall = rateLimiter(90, 60 * 1000);
 
-/** The tools the assistant may use: those that read, and that are still the ones an admin said yes to. */
+/** The tools the assistant may use, while they are still the ones an admin said yes to: those that read, and the one that waits for a yes each time. */
 export async function addonTools(user: User, addon: AddonId): Promise<AddonTool[]> {
   const { place, setting } = await gate(user, addon);
   const { tools } = await offerOf(addon, place);
   if (!asApproved(tools, setting)) throw new HttpError(409, `${NAMES[addon].name} offers other tools than when it was switched on. An admin has to look at them in Settings, under Addons, before it goes on.`);
-  return tools.filter((t) => t.reads);
+  return tools.filter((t) => t.reads || t.name === RUN_COMMAND);
 }
 
 const text = (most: number) => z.string().transform((s) => s.slice(0, most));
@@ -223,6 +223,12 @@ const answered = z.object({
       server: text(100),
       serverId: text(100),
       ran: z.array(z.object({ title: text(100), command: text(2_000), unseen: text(200).optional() })).max(20),
+      asks: z
+        .object({
+          id: z.string().max(64), server: text(100), serverId: text(100), user: text(100), command: z.string().min(1).max(2_000), admin: z.boolean(), password: z.boolean(), why: text(300),
+          warnings: z.array(text(200)).max(20),
+        })
+        .optional(),
       counted: text(80).optional(),
       tables: z
         .array(
@@ -241,7 +247,7 @@ const KEPT_DAYS = 90;
 let cleared = 0;
 
 /** Runs one tool, and writes down what ran. */
-export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal } = {}): Promise<AddonAnswer> {
+export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: string } = {}): Promise<AddonAnswer> {
   const { place } = await gate(user, addon);
   const tool = (await addonTools(user, addon)).find((t) => t.name === name);
   if (!tool) throw new HttpError(404, `There is no tool called ${name.slice(0, 60)} that may be used.`);
@@ -250,16 +256,23 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
   let server: string | null = null;
   let looks: AddonLook[] = [];
   let ok = false;
+  let waits = false;
   try {
-    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args }, { seconds: 180, signal: o.signal }));
+    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved } } : {}) }, { seconds: o.approved ? 640 : 180, signal: o.signal }));
     if (!got.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used.");
     const { content, structuredContent: more, isError } = got.data;
     server = more?.serverId ?? null;
-    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}) }));
+    // One that can change something has to come back with its question first.
+    if (!tool.reads && !o.approved && !isError && !more?.asks) throw new HttpError(502, "Sys:Admin did something without asking. Its version may not fit this GleamSuite.");
+    if (more?.asks && !o.approved) {
+      waits = true;
+      return { server: more.server, text: "", bad: false, looks: [], tables: [], asks: more.asks };
+    }
+    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}) }));
     ok = !isError;
     return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
   } finally {
-    await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))", [
+    if (!waits) await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))", [
       id(), user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null,
     ]);
     if (Date.now() - cleared > 24 * 3600_000) {

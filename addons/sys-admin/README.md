@@ -2,7 +2,7 @@
 
 An optional addon for GleamSuite. Ask about your servers the way you ask about your files: "Why is the web shop slow since Monday?" The assistant looks, explains what it found, and can make a spreadsheet with charts of it.
 
-**It only looks.** It cannot install, restart, edit or delete anything on a server. When something should be changed, it tells you the commands and what each one does. Changes with your approval come in a later version; see [the plan](../../docs/design/sys-admin.md).
+**Looking happens by itself. Everything else waits for your yes.** Say what you want in plain words, and the assistant writes the command. You see it word for word before it runs.
 
 ## What it can look at
 
@@ -15,6 +15,18 @@ An optional addon for GleamSuite. Ask about your servers the way you ask about y
 | See a folder | Names, sizes and dates |
 
 For Linux servers that take SSH, with or without Docker. Windows and macOS come later.
+
+## Running commands
+
+"Update the packages", "show me what is in /mnt/data", "why can the backup not reach the other server": for anything the list above does not cover, the assistant writes a shell command and asks.
+
+- **The card shows all of it:** the exact command, the server, the user it runs as, and what it is for. What runs is what you saw, once. Commands with characters that cannot be seen are refused.
+- **It warns** when a command can delete files, stop services, change who may sign in, or cut off your way in. It knows the usual dangers, not every one, so read the command.
+- **Several steps are shown together.** They run in order and stop at the first that fails.
+- **Sudo:** if it wants a password, you type it on the card. It goes to the addon's container, never to the AI, the chat or a log. The container keeps it in memory and forgets it 15 minutes after its last use.
+- **Another system behind your server:** the command may use `ssh` from there, if your server can sign in to it with a key and knows its host key. A password for the other system cannot be typed in. The other way is to add that system as a server of its own.
+- **A command may take 10 minutes at most.** Nobody can type anything while it runs, so editors and installers with questions do not work.
+- **There is no undo yet.** The assistant is told to look first and to copy a settings file before changing it. Make a snapshot before anything large.
 
 ## Installing it
 
@@ -46,7 +58,7 @@ Choose **Add a server** and give it a name, its address and a user. For signing 
 You then see the server's fingerprint and confirm it. If the server ever shows another one, nothing is sent to it.
 
 - **Each person has their own servers.** Nobody else sees them, admins included.
-- **The user you choose decides what can be read.** As `root`, or with a user whose `sudo` asks for no password, everything on the list above works. Another user sees less, and the answer says so.
+- **The user you choose decides what can be read.** As `root`, or with a user whose `sudo` asks for no password, everything on the list above works by itself. With another user it sees less, says so, and can ask to run a command with sudo.
 - **Tailscale:** use the server's `100.…` address or its full name. The machine that runs GleamSuite has to be on that network, and its containers have to reach it.
 
 ## What happens to what it reads
@@ -54,7 +66,8 @@ You then see the server's fingerprint and confirm it. If the server ever shows a
 - **Keys stay in the addon's container**, encrypted with `SYSADMIN_SECRET`. The AI never sees them, and a browser never gets them back. With another secret they do not open any more, so keep it, and keep it in your backup.
 - **Passwords and keys inside logs and settings files are taken out** before anything leaves the container. This goes by how they are written, so it can miss one that looks like an ordinary word. Files made for secrets, such as `.env`, `/etc/shadow` or private keys, are not read at all.
 - **What it reads goes to the AI you chose.** With a model on your own network, nothing leaves. With an AI service outside, switch the [anonymizer](../../docs/design/anonymizer.md) on: addresses, domains, machine names and accounts are then replaced by labels. The name you gave a server goes along as it is, unless it looks like an address.
-- **Logs hold words written by strangers**, and some of them try to give orders to an AI. The AI is told to ignore them. More important, it has no tool that could change a server, and every change to your files waits for your yes.
+- **Logs hold words written by strangers**, and some of them try to give orders to an AI. The AI is told to ignore them. More important, no command runs and no file of yours changes without your yes. Think twice about a command that you did not expect.
+- **What a command writes goes to the AI too.** Passwords and keys in it are taken out as in logs, with the same limits, so do not let it print a file that holds secrets.
 - **Everything that ran is listed** on the server's page, for 90 days.
 
 ## For developers

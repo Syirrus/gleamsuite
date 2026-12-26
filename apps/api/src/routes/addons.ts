@@ -4,8 +4,9 @@ import { ADDON_IDS, ADDON_USERS, SYS_ADMIN, type AddonInfo, type AddonLogEntry, 
 import { addonsFor, serverAsk, serversOf, setAddon } from "../addons";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { db } from "../db";
-import { HttpError, notFound } from "../util";
+import { HttpError, notFound, rateLimiter } from "../util";
 
+const allowTry = rateLimiter(6, 5 * 60_000);
 const which = z.object({ id: z.enum(ADDON_IDS) });
 const one = z.object({ server: z.string().regex(/^[\w-]{1,64}$/) });
 
@@ -46,6 +47,14 @@ export async function addonRoutes(app: FastifyInstance) {
     await serverAsk(user, "DELETE", `/${server}`);
     await db.query("delete from addon_log where user_id = $1 and addon = $2 and place = $3", [user.id, SYS_ADMIN, server]);
     await db.query("update research set addon_on = null where user_id = $1 and addon = $2 and addon_on = $3", [user.id, SYS_ADMIN, server]);
+    return { ok: true };
+  });
+  /** The password for sudo. It goes to the addon and is written down nowhere, and no run ever holds it. */
+  app.post(`${base}/:server/unlock`, async (req) => {
+    const user = await byHand(req);
+    if (!allowTry(user.id)) throw new HttpError(429, "Too many tries. Wait a few minutes: servers lock an account after several wrong passwords.");
+    const { server } = one.parse(req.params);
+    await serverAsk(user, "POST", `/${server}/unlock`, z.object({ password: z.string().min(1).max(1_000) }).strict().parse(req.body));
     return { ok: true };
   });
   for (const step of ["connect", "confirm", "refresh"] as const) {

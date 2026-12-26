@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEYBOARD, approveLabel, dayHeading, goalOf, greeting, heightAbove, shortWhen, spring, way } from "../src/phone";
+import { KEYBOARD, approveLabel, onceDecided, dayHeading, goalOf, greeting, heightAbove, shortWhen, spring, way } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -132,5 +132,15 @@ describe("the keyboard of a phone", () => {
       { height: 200, offset: 0, full: 380, above: 546 }, // on its side
       { height: 879, offset: 0, full: 879, above: 47 }, // no keyboard
     ]) expect(heightAbove(o)).toBe(o.height);
+  });
+});
+
+describe("an answer whose changes were decided on", () => {
+  it("does not ask for a yes any more", () => {
+    expect(onceDecided("I've proposed a document, \"Terra GPU check\", with the whole picture. Approve it and it's saved to your Drive.")).toBe("I've proposed a document, \"Terra GPU check\", with the whole picture.");
+    expect(onceDecided("Three files go to Photos. They move once you approve.")).toBe("Three files go to Photos.");
+  });
+  it("is left alone otherwise", () => {
+    for (const said of ["Approve it.", "The board has to approve the budget. It meets in May.", "It covers who may approve a request, and when.", "I made two folders. The invoices are in the first."]) expect(onceDecided(said)).toBe(said);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
-import { PICTURE_FILE, approveLabel, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
+import { PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
 import { LookButton, ShieldNote, useCovered, useUnderlined } from "@/components/editor/Shielded";
@@ -385,7 +385,8 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const toast = useToast();
   const app = useApp();
   const busy = working(run);
-  const said = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
+  const wrote = run ? run.output || run.turn?.said || "" : (turn?.said ?? "");
+  const said = !busy && (turn?.outcome === "applied" || turn?.outcome === "discarded") ? onceDecided(wrote) : wrote;
   const lines = run ? run.activity : (steps?.steps ?? []);
   const did = lines.some((s) => s.kind === "step");
   const done = run?.turn ?? turn;

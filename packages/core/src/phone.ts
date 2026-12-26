@@ -1,4 +1,5 @@
 import type { AIToolCall } from "./ai-tasks";
+import { sentenceRanges } from "./fact-check";
 
 /*
  * Small words the app on the phone needs: they name what a button does and when something was, so nobody has to work
@@ -16,6 +17,15 @@ const countOf = (call: AIToolCall) => {
   const { items, renames } = call.arguments;
   return Array.isArray(items) ? items.length : Array.isArray(renames) ? renames.length : 1;
 };
+
+const ASKS_YES = /^(?:(?:just |please |now )*(?:approve|confirm|accept)\b|(?:once|when|after|if) you (?:approve|confirm|accept)\b)|\b(?:once|when|after|until) you (?:approve|confirm|accept)\b|\b(?:awaits?|awaiting|waiting for|needs?|pending) your (?:approval|ok(?:ay)?|go-ahead)\b/i;
+
+/** An answer once its changes were decided on: without a last sentence such as "Approve it and it's saved to your Drive". */
+export function onceDecided(said: string): string {
+  const all = sentenceRanges(said);
+  const last = all.at(-1);
+  return all.length > 1 && last && ASKS_YES.test(said.slice(last.start, last.end)) ? said.slice(0, last.start).trimEnd() : said;
+}
 
 /** What the button that approves proposed changes says: the action itself where there is one, such as "Move them". */
 export function approveLabel(calls: AIToolCall[]): string {

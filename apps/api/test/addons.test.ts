@@ -334,6 +334,11 @@ describe("an answer about a server", () => {
     expect(turns[0].turn.doubt.names).toEqual(["jellyfin/jellyfin:latest", "linuxserver/swag:latest"]);
     answers = [() => ({ text: "All is well." })];
     expect((await ended(await ask("How is it?", inIt()))).turn!.doubt).toEqual({ unlooked: true });
+    // Saving what was said takes no look at a server.
+    answers = [() => ({ calls: [["create_document", { name: "Check", content: "# Check\n\nAll is well." }]] }), () => ({ text: "I've proposed a document with the whole picture." })];
+    const kept = await ended(await ask("Save this conversation as a doc", inIt()));
+    expect(kept.turn!.proposed).toHaveLength(1);
+    expect(kept.turn!.doubt).toBeUndefined();
   });
 
   it("knows nothing of the rest of the Drive, also with a model on the own network", async () => {

@@ -894,7 +894,9 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           continue;
         }
         const looked = messages.some((m) => m.role === "tool" && addon.tools.has(m.name));
-        if (names.length || written.length || !looked) record.doubt = { ...(looked ? {} : { unlooked: true }), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
+        // Saving what was said, or changing a file, is not about how a server is now.
+        const unlooked = !looked && !proposed.length;
+        if (names.length || written.length || unlooked) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
       }
       if (!proposed.length && said && !record.offered && !status?.simple && !quick) {
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request

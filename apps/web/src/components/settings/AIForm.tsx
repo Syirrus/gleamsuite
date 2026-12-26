@@ -4,9 +4,10 @@ import { AI_THINKING_LEVELS, type AIProviderId, type AIPublicConfig } from "@gle
 import { Button, Field, Input, Select, cn, useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
 import { AdminOnly } from "./SettingsNav";
+import { OtherModels, type ProviderText } from "./OtherModels";
 import { TasksPoolForm } from "./TasksPoolForm";
 
-const PROVIDERS: Record<AIProviderId, { label: string; modelHint: string; urlHint: string; needsKey: boolean; needsUrl: boolean }> = {
+const PROVIDERS: Record<AIProviderId, ProviderText> = {
   anthropic: { label: "Anthropic", modelHint: "Leave empty for claude-opus-5-5.", urlHint: "Optional. Only for a gateway in front of the Anthropic API.", needsKey: true, needsUrl: false },
   openai: { label: "OpenAI", modelHint: "The model id from your OpenAI account.", urlHint: "Optional. Defaults to https://api.openai.com/v1.", needsKey: true, needsUrl: false },
   ollama: { label: "Ollama (local models)", modelHint: "A model you have pulled, for example llama3.2.", urlHint: "Defaults to http://localhost:11434/v1. From Docker use http://host.docker.internal:11434/v1.", needsKey: false, needsUrl: false },
@@ -348,6 +349,7 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           </div>
         </form>
       )}
+      {isAdmin && status.configured && <OtherModels providers={PROVIDERS} />}
     </div>
   );
 }

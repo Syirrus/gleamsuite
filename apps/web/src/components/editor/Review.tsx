@@ -320,7 +320,7 @@ function Paper({ look, onReady, last }: { look: FileLook; onReady: (kept: string
     <>
       <div ref={body} className="gs-look-body" tabIndex={0} aria-label="The text of the file">
         {look.state === "changed" && fresh >= 0 && <p className="gs-look-tip">This file changed since you looked. What is new has a line beside it.</p>}
-        {look.unread && <p className="gs-look-tip">{look.unread}</p>}
+        {look.unread && <p className="gs-look-tip">{/^\d+$/.test(look.unread) ? `Page ${look.unread} is a picture or empty. The AI does not see it.` : `Pages ${look.unread} are pictures or empty. The AI does not see them.`}</p>}
         <div ref={paper} className="gs-look-paper" data-ai={ai || undefined}>
           {look.blocks.slice(0, upTo).map((b, i) => (
             <Block key={i} block={b} i={i} cover={cover} asks={asks} now={now?.key ?? null} />

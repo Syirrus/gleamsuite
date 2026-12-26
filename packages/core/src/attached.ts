@@ -45,12 +45,15 @@ export function photoNote(names: string[], web: boolean): string {
     .join(" ");
 }
 
+/** The largest PDF that is read, in megabytes. */
+export const MAX_PDF_MB = 100;
+
 /** Why a PDF gives no text, as a short reason for the model. */
 export const PDF_TROUBLE = {
   scan: "the PDF has hardly any text in it; its pages are probably scans, which are pictures",
   locked: "the PDF is locked with a password",
   broken: "the PDF is damaged or is not really a PDF",
-  large: "the PDF is too large to read",
+  large: `the PDF is too large to read: the most is ${MAX_PDF_MB} MB`,
   slow: "the PDF took too long to read",
 } as const;
 export type PdfTrouble = keyof typeof PDF_TROUBLE;

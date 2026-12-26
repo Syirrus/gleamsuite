@@ -154,6 +154,13 @@ export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unrea
   return { blocks: lookAtPages((stored?.pdf ?? file.pdf).pages), ...(unread.length ? { unread: pageRanges(unread) } : {}) };
 }
 
+/** What is wrong with a PDF that has nothing to look at. */
+async function troubleOf(row: FileRow): Promise<PdfTrouble | undefined> {
+  if (!row.blob_key || !isPdfFile(row)) return undefined;
+  const file = await openPdf(row.blob_key, Number(row.size));
+  return typeof file === "string" ? file : file.scan ? "scan" : undefined;
+}
+
 /** What the model may tell the user about a scan that was not read. */
 const scanNote = (scan?: ScanProgress): string =>
   !scan ? "" : scan.problem ? `. Reading them stopped: ${SCAN_PROBLEM[scan.problem]}` : scan.state === "idle" ? "" : ". They are being read now, which takes a while, so the user can ask again later";
@@ -1543,7 +1550,10 @@ export async function aiRoutes(app: FastifyInstance) {
     const { file } = await requireAccess(await getCtx(req), fileId, "viewer");
     const about = { id: file.id, name: file.name, kind: file.kind, own: user.name };
     const look = file.kind === "folder" ? null : await lookOf(file);
-    if (!look) return { ...about, blocks: [], mark: "", state: "cannot", kept: [], words: await hiddenWords(user.id) };
+    if (!look) {
+      const why = await troubleOf(file);
+      return { ...about, blocks: [], mark: "", state: "cannot", kept: [], words: await hiddenWords(user.id), ...(why ? { why } : {}) };
+    }
     const seen = await lookThrough(user, file.id, withName(file.name, look.blocks));
     // The person sees what formulas give as well. That has no part in whether the file changed: it may do so by itself.
     const shown = seen.blocks.length && look.blocks.some((b) => b.cells?.some((c) => c.startsWith("="))) ? await look.results?.() : undefined;

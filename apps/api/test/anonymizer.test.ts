@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import * as Y from "yjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DOC_FRAGMENT, type AnonymizerState, type FileLook } from "@gleamsuite/core";
+import { DOC_FRAGMENT, MAX_PDF_MB, type AnonymizerState, type FileLook } from "@gleamsuite/core";
 import { handoffText, type DrawingStore, type RunState } from "@gleamsuite/core/agent";
 import { DocCopy, docTools, readPageSetup } from "@gleamsuite/core/docs";
 import { SheetStore, sheetInput, sheetTools } from "@gleamsuite/core/sheets";
@@ -262,6 +262,22 @@ describe("files", () => {
     await looked(id, ["Olga Petrova"]);
     expect((await ask()).status).toBe(200);
     expect((await req("POST", "/ai/complete", { task: "docs.rewrite", fileId: await makeDoc("Other", "Text"), input: { instruction: "Shorter", selection: "Text" } })).status).toBe(409);
+  });
+  it("say what is wrong with a PDF that cannot be looked through", async () => {
+    // One empty page: hardly any text, as in a scan.
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\ntrailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF");
+    const add = async (name: string, bytes: Buffer) => {
+      const { uploadId } = (await req("POST", "/uploads", { name, size: bytes.length, mime: "application/pdf" })).json;
+      await app.inject({ method: "PUT", url: `/api/uploads/${uploadId}/chunks/0`, headers: { cookie, "content-type": "application/octet-stream" }, payload: bytes });
+      return (await req("POST", `/uploads/${uploadId}/complete`)).json.file.id as string;
+    };
+    const [scan, large, broken] = [await add("Scan.pdf", pdf), await add("Large.pdf", pdf), await add("Broken.pdf", Buffer.from("not a PDF"))];
+    await db.query("update files set size = $2 where id = $1", [large, MAX_PDF_MB * 1024 * 1024 + 1]);
+    for (const [id, why] of [[scan, "scan"], [large, "large"], [broken, "broken"]] as const) expect(await look(id)).toMatchObject({ state: "cannot", why, blocks: [] });
+    // The AI service hears that it was left out, and why.
+    await step({ references: [large] });
+    expect(all()).toMatch(new RegExp(`Large\\.pdf[^)]*\\(the PDF is too large to read: the most is ${MAX_PDF_MB} MB\\)`));
+    await db.query("update files set size = $2 where id = $1", [large, pdf.length]);
   });
   it("keep their pictures, comments and what they record inside to themselves", async () => {
     const id = await makeDoc("Annual", "Text");

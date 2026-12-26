@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { EyeOff, Pencil, X } from "lucide-react";
-import { Cover, HIDDEN_KINDS, HIDDEN_LABEL, MAX_HIDDEN_CHARS, cleanHidden, findInBlocks, guessKind, leftKey, type FileLook, type HiddenKind, type HiddenWord, type LookBlock } from "@gleamsuite/core";
+import { Cover, HIDDEN_KINDS, HIDDEN_LABEL, MAX_HIDDEN_CHARS, MAX_PDF_MB, cleanHidden, findInBlocks, guessKind, leftKey, type FileLook, type HiddenKind, type HiddenWord, type LookBlock, type PdfTrouble } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
 import { coverNow, hideWords, lookAt, lookedAt, showWord, useAnonymizer } from "@/lib/anonymizer";
 import { ApiError, errorMessage } from "@/lib/api";
@@ -64,6 +64,20 @@ const Piece = React.memo(function Piece({ text, as: As = "p", cover, asks, now, 
     </As>
   );
 });
+
+const LEFT_OUT = "The AI is told that it did not see this file.";
+/** What to say of a PDF that has no text to look through: a title, and what can be done about it. */
+const NO_TEXT: Record<PdfTrouble, [string, string]> = {
+  scan: ["This PDF is a scan", `Its pages are pictures, and the anonymizer cannot hide anything in pictures yet. ${LEFT_OUT} To have it read as it is, switch the anonymizer off.`],
+  large: ["This PDF is too large", `GleamSuite reads PDFs of up to ${MAX_PDF_MB} MB. ${LEFT_OUT} Save it in a smaller size or in parts to have it read.`],
+  locked: ["This PDF has a password", `It cannot be opened without it. ${LEFT_OUT} Save a copy without the password to have it read.`],
+  broken: ["This PDF cannot be opened", `It is damaged, or not really a PDF. ${LEFT_OUT}`],
+  slow: ["This PDF took too long to open", `${LEFT_OUT} Try again in a moment, or save it in parts.`],
+};
+const OTHER: [string, string] = [
+  "This cannot be looked through yet",
+  `The anonymizer can hide things in documents, spreadsheets, presentations, text files and PDFs with text, but not in this kind of file. ${LEFT_OUT} To send it as it is, switch the anonymizer off.`,
+];
 
 const AS: Record<LookBlock["as"], React.ElementType> = { title: "h2", h1: "h3", h2: "h4", h3: "h5", p: "p", li: "p", row: "div", part: "h3", note: "p" };
 const NONE: Mark[] = [];
@@ -519,7 +533,7 @@ export default function Review({ files, done }: Asked) {
           </button>
           <div tabIndex={-1} data-about="">
             <b>{look && "name" in look ? look.name : file.name}</b>
-            <small>{files.length > 1 ? `${at + 1} of ${files.length}: h` : "H"}ighlight what the AI must not see</small>
+            <small>{blocked ? (files.length > 1 ? `${at + 1} of ${files.length}` : "Not sent to the AI") : `${files.length > 1 ? `${at + 1} of ${files.length}: h` : "H"}ighlight what the AI must not see`}</small>
           </div>
         </header>
         {!look ? (
@@ -533,12 +547,8 @@ export default function Review({ files, done }: Asked) {
         ) : blocked ? (
           <div className={cn("gs-look-body", "gs-look-cannot")}>
             <EyeOff size={34} strokeWidth={1.5} />
-            <b>{"failed" in look ? "This file could not be opened" : "This cannot be looked through yet"}</b>
-            <p>
-              {"failed" in look
-                ? look.failed
-                : "GleamSuite can hide things in documents, spreadsheets, presentations, text files and PDFs with text. Photos and scans come next. Until then this file stays here, and the AI is told that it did not see it. To send it as it is, switch the anonymizer off."}
-            </p>
+            <b>{"failed" in look ? "This file could not be opened" : (look.why ? NO_TEXT[look.why] : OTHER)[0]}</b>
+            <p>{"failed" in look ? look.failed : (look.why ? NO_TEXT[look.why] : OTHER)[1]}</p>
             <button type="button" className="gs-look-pill" data-go onClick={next}>
               {at + 1 < files.length ? "Next file" : "OK"}
             </button>

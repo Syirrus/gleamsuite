@@ -1,8 +1,8 @@
 import { Worker } from "node:worker_threads";
-import { PDF_TROUBLE, pdfHasText, pdfParagraphs, pdfPiece, type PdfPiece, type PdfText, type PdfTrouble } from "@gleamsuite/core";
+import { MAX_PDF_MB, PDF_TROUBLE, pdfHasText, pdfParagraphs, pdfPiece, type PdfPiece, type PdfText, type PdfTrouble } from "@gleamsuite/core";
 
 /** The largest PDF that is read, and how much of it: a report of many hundreds of pages. */
-export const MAX_PDF_BYTES = 40 * 1024 * 1024;
+export const MAX_PDF_BYTES = MAX_PDF_MB * 1024 * 1024;
 const MAX_PAGES = 1200;
 const MAX_CHARS = 3_000_000;
 const MAX_PIECES = 600_000;
@@ -12,6 +12,8 @@ const MEMORY_MB = 512;
 const GROWTH = 900 * 1024 * 1024;
 /** How many PDFs are read at the same time; the rest wait, so a search with four of them does not fill the processor. */
 const AT_ONCE = 2;
+/** From this size on they are read one at a time: each takes several times its size in memory. */
+const LARGE = 40 * 1024 * 1024;
 
 /** Why a PDF gives no text. The message is a short reason for the model or the user. */
 export class PdfError extends Error {
@@ -36,19 +38,27 @@ async function inTurn<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+let last: Promise<unknown> = Promise.resolve();
+function alone<T>(work: () => Promise<T>): Promise<T> {
+  const mine = last.then(work);
+  last = mine.catch(() => {});
+  return mine;
+}
+
 type Message = { total: number } | { texts: string[]; places: Float64Array } | { done: true } | { failed: string };
 
 const workerFile = new URL(import.meta.url.endsWith(".ts") ? "./pdfWorker.ts" : "./pdfWorker.js", import.meta.url);
 
-function extract(bytes: Uint8Array, timeoutMs: number): Promise<{ pages: PdfPiece[][]; total: number }> {
+/** `ours`: nobody else needs the bytes, so they are handed over instead of copied. */
+function extract(bytes: Uint8Array, timeoutMs: number, ours: boolean): Promise<{ pages: PdfPiece[][]; total: number }> {
   return new Promise((resolve, reject) => {
     const pages: PdfPiece[][] = [];
     let total = 0;
     let chars = 0;
     let pieces = 0;
     let settled = false;
-    // Its own copy goes along, and none of the server's settings and passwords.
-    const own = new Uint8Array(bytes);
+    // The file goes along, and none of the server's settings and passwords.
+    const own = ours && bytes.buffer instanceof ArrayBuffer && bytes.byteLength === bytes.buffer.byteLength ? new Uint8Array(bytes.buffer) : new Uint8Array(bytes);
     const worker = new Worker(workerFile, {
       workerData: { bytes: own, maxPages: MAX_PAGES },
       transferList: [own.buffer],
@@ -86,14 +96,18 @@ function extract(bytes: Uint8Array, timeoutMs: number): Promise<{ pages: PdfPiec
   });
 }
 
-/** The text of a PDF, or a `PdfError` that says why there is none. One that is still to be loaded is loaded in its turn. */
+/**
+ * The text of a PDF, or a `PdfError` that says why there is none. One that is still to be loaded is loaded in its
+ * turn, and what was loaded for this is used up by it.
+ */
 export async function readPdf(source: Uint8Array | (() => Promise<Uint8Array>), timeoutMs = 20_000): Promise<PdfText> {
   const { pages, total } = await inTurn(async () => {
     const bytes = typeof source === "function" ? await source() : source;
     if (bytes.length > MAX_PDF_BYTES) throw new PdfError("large");
     // Some files have a few bytes of something else before they begin.
     if (!Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.length, 1024)).includes("%PDF-")) throw new PdfError("broken");
-    return extract(bytes, timeoutMs);
+    const read = () => extract(bytes, timeoutMs, typeof source === "function");
+    return bytes.length > LARGE ? alone(read) : read();
   });
   const text: PdfText = { pages: pdfParagraphs(pages), total };
   if (!pdfHasText(text)) throw new PdfError("scan", text);

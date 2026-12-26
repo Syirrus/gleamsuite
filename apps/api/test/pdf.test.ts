@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PdfError, readPdf, storedPdf } from "../src/pdf";
+import { MAX_PDF_BYTES, PdfError, readPdf, storedPdf } from "../src/pdf";
 import { isPdf } from "../src/webpage";
 
 /** A small PDF with the given lines on each page. */
@@ -47,10 +47,21 @@ describe("reading PDFs", () => {
       trouble(readPdf(makePdf([[], [], []]))),
       trouble(readPdf(Buffer.from("<html>Not a PDF at all</html>"))),
       trouble(readPdf(Buffer.from("%PDF-1.7\nnothing that follows makes sense"))),
-      trouble(readPdf(Buffer.alloc(41 * 1024 * 1024))),
+      trouble(readPdf(Buffer.alloc(MAX_PDF_BYTES + 1))),
     ]);
     expect(found).toEqual(["scan", "broken", "broken", "large"]);
   });
+
+  it("reads files with large pictures in them, two at once, and leaves the caller's bytes alone", async () => {
+    const [head, tail] = [makePdf([["The pump costs 1,250 euros and is checked every year."]]).toString("latin1"), "\nendstream\nendobj\n"].map((s) => Buffer.from(s, "latin1"));
+    // Something of 44 MB that no page shows, before the list of what stands where.
+    const at = head!.lastIndexOf("xref\n0");
+    const size = 44 * 1024 * 1024;
+    const large = Buffer.concat([head!.subarray(0, at), Buffer.from(`9 0 obj\n<< /Length ${size} >>\nstream\n`), Buffer.alloc(size, 7), tail!, head!.subarray(at)]);
+    const all = await Promise.all([readPdf(large), readPdf(async () => Buffer.from(large)), readPdf(large)]);
+    for (const pdf of all) expect(pdf.pages).toEqual([["The pump costs 1,250 euros and is checked every year."]]);
+    expect(large.length).toBeGreaterThan(size);
+  }, 30_000);
 
   it("stops a file that takes too long", async () => {
     const big = makePdf(Array.from({ length: 300 }, (_, i) => Array.from({ length: 40 }, (_x, n) => `Line ${n} of page ${i} with a few words on it`)));

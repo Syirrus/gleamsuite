@@ -4,6 +4,7 @@
  * screens use the same code to show what is hidden. `findPrivate` finds what may have to be hidden in a text.
  * See docs/design/anonymizer.md.
  */
+import type { PdfTrouble } from "./attached";
 import { EVERYDAY_WORDS } from "./everyday-words";
 import { FIRST_NAMES, WORDY_NAMES } from "./first-names";
 
@@ -864,6 +865,8 @@ export interface FileLook {
   state: HeldBack | "ready";
   /** What was marked before and the person let stand, as `leftKey` writes it. */
   kept: string[];
+  /** For a PDF that cannot be looked through: what is wrong with it. */
+  why?: PdfTrouble;
   /** Pages that are pictures: they are not in the text, and stay here. */
   unread?: string;
   /** The name of the person who looks, which is found by itself. */

@@ -7,6 +7,8 @@ What changed in each version, newest first. The version an install runs is shown
 - **In the phone app, the options look and work like "add files":** a sheet with a handle that you pull down to close, or tap beside. The check mark in the corner is gone.
 - On the web, the options have their name and a small × at the top, in line with the switches, in place of the check mark.
 - In the phone app, a swipe to the side on a sheet no longer opens the menu behind it, and a list inside a sheet can be scrolled back up without pulling the sheet down.
+- **PDFs of up to 100 MB can be read.** It was 40 MB.
+- When a PDF cannot be looked through for the anonymizer, the screen says why: it is a scan, it is too large, it has a password or it is damaged. Before, it spoke of photos and scans whatever the reason was.
 - Looking through a PDF in which some pages are pictures says so in words. It only showed the page numbers.
 - When something goes wrong while a dialog or a sheet is open, the message is shown over it. Before, it was behind it.
 

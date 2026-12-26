@@ -1,5 +1,5 @@
 "use client";
-import { KEYBOARD, way } from "@gleamsuite/core";
+import { KEYBOARD, heightAbove, way } from "@gleamsuite/core";
 import { rideAlong, spare } from "./glide";
 import { calm, comeFrom } from "./motion";
 
@@ -17,6 +17,9 @@ const TRUST_MS = 450;
 const wayOf = ({ from, speed }: { from: number; speed: number }) => way(from, 0, speed, KEYBOARD.pull);
 const [UP, DOWN] = [wayOf(KEYBOARD.up), wayOf(KEYBOARD.down)];
 const writes = (el: Element | null) => el instanceof HTMLElement && (el.isContentEditable || el.matches("textarea, input"));
+
+/** The phone's own bar above an app on an iPhone's home screen. Elsewhere, and in a browser, 0. */
+const barAbove = (full: number) => ((navigator as { standalone?: boolean }).standalone && window.screen.width < 500 ? window.screen.height - full : 0);
 
 /** Keeps the app as high as what can be seen of it. */
 export function followKeyboard(root: HTMLElement): () => void {
@@ -70,7 +73,7 @@ export function followKeyboard(root: HTMLElement): () => void {
     else if (seen.height > full.height) full.height = seen.height;
     if (full.height - seen.height <= KEYBOARD_PX) trusted = 0;
     else if (performance.now() < trusted) return;
-    take(seen.height, seen.offsetTop);
+    take(heightAbove({ height: seen.height, offset: seen.offsetTop, full: full.height, above: barAbove(full.height) }), seen.offsetTop);
   };
   /* The field lost the cursor, so the keyboard is about to go. The phone says so a little later, which can be seen. */
   let check: ReturnType<typeof setTimeout> | undefined;

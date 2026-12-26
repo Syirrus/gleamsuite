@@ -104,6 +104,20 @@ export function spring(from: number, speed: number, t: number, pull = PULL): { a
  */
 export const KEYBOARD = { pull: 23.6, up: { from: 0.88, speed: -16 }, down: { from: 1, speed: -10 } };
 
+/** The most a phone's keyboard takes up together with the bar on it: 346 and 57 pixels on a large iPhone, and some to spare. */
+const KEYBOARD_MOST = 425;
+
+/**
+ * How much of an app on the home screen can really be seen above an iPhone's keyboard. iOS 26 takes the phone's own bar
+ * at the top (`above`) off twice, which leaves an empty strip as high as that over the keyboard. That is only put right
+ * where the phone says more is covered than a keyboard can cover: once it counts correctly, so does this.
+ * `offset`: so far the phone moved the page up to show the cursor. The strip is given back for that, or it would go on.
+ */
+export function heightAbove(o: { height: number; offset: number; full: number; above: number }): number {
+  const twice = o.above >= 20 && o.above <= 70 && o.full - o.height > KEYBOARD_MOST;
+  return twice ? o.height + Math.max(0, o.above - o.offset) : o.height;
+}
+
 /**
  * The way from one place to another, in even steps, and its milliseconds; `near` is when it is as good as there. It
  * ends at the goal and never goes past it.

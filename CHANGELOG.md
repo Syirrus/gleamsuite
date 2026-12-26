@@ -5,6 +5,7 @@ What changed in each version, newest first. The version an install runs is shown
 ## Not released yet
 
 - In the app, the message box now moves together with the phone's keyboard, up and down, and the text behind it goes along. Before, both jumped to their new place at once.
+- On an iPhone, the empty strip between the message box and the keyboard is gone.
 - Tapping the counter no longer shows it again for a moment after the message box has come back.
 
 ## 0.9.8

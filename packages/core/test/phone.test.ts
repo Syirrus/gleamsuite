@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEYBOARD, approveLabel, dayHeading, goalOf, greeting, shortWhen, spring, way } from "../src/phone";
+import { KEYBOARD, approveLabel, dayHeading, goalOf, greeting, heightAbove, shortWhen, spring, way } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -116,5 +116,21 @@ describe("the keyboard of a phone", () => {
       // From 25 ms on it is never more than a twelfth of the way off.
       steps.slice(3).forEach((at, i) => expect(Math.abs(at - spring(1, 0, late + (i + 3) / 120, KEYBOARD.pull).at)).toBeLessThan(0.08));
     }
+  });
+  it("leaves no empty strip above it where the phone counts its own bar twice", () => {
+    // From the recording: 879 high below a bar of 47, and only 430 of it said to be seen.
+    expect(heightAbove({ height: 430, offset: 0, full: 879, above: 47 })).toBe(477);
+    // Smaller, with a larger bar.
+    expect(heightAbove({ height: 793 - 336 - 56 - 59, offset: 0, full: 793, above: 59 })).toBe(793 - 336 - 56);
+    // Moved up for the cursor, the app ends where it did.
+    for (const offset of [0, 20, 47, 90]) expect(offset + heightAbove({ height: 430, offset, full: 879, above: 47 })).toBe(Math.max(477, 430 + offset));
+  });
+  it("is believed everywhere else", () => {
+    for (const o of [
+      { height: 879 - 402, offset: 0, full: 879, above: 47 }, // counted correctly
+      { height: 477, offset: 0, full: 926, above: 0 }, // the app goes up to the edge
+      { height: 200, offset: 0, full: 380, above: 546 }, // on its side
+      { height: 879, offset: 0, full: 879, above: 47 }, // no keyboard
+    ]) expect(heightAbove(o)).toBe(o.height);
   });
 });

@@ -24,6 +24,8 @@ export interface AgentTools {
   read: (call: AIToolCall, request?: string, untilRead?: (files: string[]) => Promise<void>) => string | Promise<string>;
   /** Files whose text the tools have read, by id. */
   opened?: () => string[];
+  /** Something was read while the anonymizer was off, so it was never checked for private words. */
+  open?: () => boolean;
   /** Files the tools were not given, because the anonymizer keeps them back. */
   held?: () => HeldFile[];
   /** Checks a proposed edit, which comes after the `earlier` ones, and describes it for the approval list. Throws when the arguments are wrong. */

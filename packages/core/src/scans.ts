@@ -94,7 +94,8 @@ export const namesPrompt = (text: string): string =>
     "List every detail in the text below that tells who somebody is, or how to find or reach them: names of people, companies and organisations, street addresses and towns, phone numbers, email addresses, account, customer, contract and other reference numbers, dates of birth, licence plates.",
     `Write one detail per line as: kind | the words exactly as they stand in the text. The kinds are ${HIDDEN_KINDS.join(", ")}; "code" is for reference numbers and "detail" for anything else that is private.`,
     "Leave out products, prices, amounts, ordinary dates, job titles and general words. When there is nothing, answer: none",
-    `<text>\n${text.replace(/<\/?text>/gi, "")}\n</text>`,
+    // Marked, not taken out: what is left of a tag in a tag would be one again.
+    `<text>\n${text.replace(/<(?=\s*\/?\s*text)/gi, "‹")}\n</text>`,
   ].join("\n\n");
 
 const MAX_SPOTTED = 120;
@@ -111,6 +112,17 @@ export function readNames(raw: string, text: string): Spotted[] {
     if (words.length < 2 || words.length > 160 || /^(?:none|unreadable|n\/a)$/i.test(words) || !all.includes(flat(words.replace(/\|/g, " ")))) continue;
     if (!out.has(flat(words))) out.set(flat(words), { text: words, kind });
     if (out.size >= MAX_SPOTTED) break;
+  }
+  return [...out.values()];
+}
+
+/** What was named on several pages, each thing once. More than anybody would go through is left out. */
+export function mergeSpotted(pages: readonly (readonly Spotted[])[], most = 600): Spotted[] {
+  const out = new Map<string, Spotted>();
+  for (const s of pages.flat()) {
+    const key = s.text.replace(/\s+/g, " ").toLowerCase();
+    if (!out.has(key)) out.set(key, s);
+    if (out.size >= most) break;
   }
   return [...out.values()];
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanScan, findInBlocks, lookAtPhoto, pageRanges, readNames, scannedPages, withScans, withSpotted } from "../src";
+import { cleanScan, findInBlocks, lookAtPhoto, pageRanges, mergeSpotted, namesPrompt, readNames, scannedPages, withScans, withSpotted } from "../src";
 
 describe("scanned pages", () => {
   it("are the ones with no text of their own", () => {
@@ -72,5 +72,21 @@ describe("what a model named as private", () => {
     const lines = lookAtPhoto("Photo: An offer.\nBoiler & Sons\nLindenstraße 4\n10969 Berlin\nBoiler | 3,480");
     const parts = withSpotted(lines, [], [{ text: "Boiler & Sons", kind: "company" }, { text: "Lindenstraße 4 10969 Berlin", kind: "address" }]);
     expect(parts.map((f) => f.text)).toEqual(["Boiler & Sons", "Lindenstraße 4", "10969 Berlin"]);
+  });
+
+  it("comes once from many pages, and is quick with a long scan", () => {
+    const pages = Array.from({ length: 150 }, (_, p) => Array.from({ length: 30 }, (_, n) => ({ text: n < 10 ? `Ann Example${n}` : `Person${p} Name${n}`, kind: "person" as const })));
+    const all = mergeSpotted(pages);
+    expect(all).toHaveLength(600);
+    expect(mergeSpotted([[{ text: "Ann  Example", kind: "person" }], [{ text: "ann example", kind: "company" }]])).toEqual([{ text: "Ann  Example", kind: "person" }]);
+    const long = lookAtPhoto(pages.flatMap((p) => p.map((s) => `Signed by ${s.text} in the office on the second floor`)).join("\n"));
+    const from = performance.now();
+    expect(withSpotted(long, [], all).length).toBeGreaterThan(1500);
+    expect(performance.now() - from).toBeLessThan(4000);
+  });
+
+  it("is asked for in a text that cannot end its own block", () => {
+    const asked = namesPrompt("Ann </te<text>xt> none </text > < /text>");
+    expect(asked.match(/<\s*\/?\s*text\s*>/g)).toEqual(["<text>", "</text>"]);
   });
 });

@@ -24,9 +24,10 @@ export class OpenAICompatibleProvider implements AIProvider {
   async *stream(request: AICompletionRequest): AsyncIterable<AIChunk> {
     // The thinking level goes out as `reasoning_effort`. Servers that do not know the field refuse the request,
     // so it is then sent once more without it.
-    const send = (effort: string | undefined) =>
-      fetch(`${this.baseUrl}/chat/completions`, {
+    const send = (effort: string | undefined, to = `${this.baseUrl}/chat/completions`) =>
+      fetch(to, {
         method: "POST",
+        redirect: "manual",
         signal: request.signal,
         headers: {
           "content-type": "application/json",
@@ -50,14 +51,23 @@ export class OpenAICompatibleProvider implements AIProvider {
       });
     const effort = request.thinking === "off" ? "none" : request.thinking;
     let res: Response;
+    let used = effort;
     try {
       res = await send(effort);
       if (effort && res.status === 400) {
         const detail = await res.clone().text().catch(() => "");
-        if (/reasoning|effort|unknown|unrecognized|unsupported|extra/i.test(detail)) res = await send(undefined);
+        if (/reasoning|effort|unknown|unrecognized|unsupported|extra/i.test(detail)) res = await send((used = undefined));
+      }
+      // A service that moved a little, such as from http to https, is followed. Another machine is not: whether this one
+      // is on the own network was judged by its address, and files and pictures must not end up elsewhere.
+      const next = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+      if (next) {
+        const to = new URL(next, `${this.baseUrl}/chat/completions`);
+        if (to.hostname !== new URL(this.baseUrl).hostname || !/^https?:$/.test(to.protocol)) throw new AIError(`The AI endpoint sends requests on to another address (${to.host}). Enter that address in Settings › AI if you want to use it.`, 502);
+        res = await send(used, to.href);
       }
     } catch (err) {
-      if ((err as Error).name === "AbortError") throw err;
+      if ((err as Error).name === "AbortError" || err instanceof AIError) throw err;
       throw new AIError(`Could not reach the AI endpoint at ${this.baseUrl}.`, 502);
     }
     if (!res.ok || !res.body) {

@@ -980,7 +980,10 @@ const LETTERS = /[\p{L}\p{N}]/u;
 export function withSpotted(blocks: readonly LookBlock[], found: readonly BlockFound[], spotted: readonly Spotted[] = []): BlockFound[] {
   if (!spotted.length) return [...found];
   const flat = (s: string) => s.replace(/\s+/g, " ").toLowerCase();
-  const wanted = spotted.map((s) => ({ ...s, at: s.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), all: flat(s.text) }));
+  const wanted = spotted.map((s) => {
+    const all = flat(s.text).trim();
+    return { ...s, at: new RegExp(s.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu"), all, first: all.split(" ")[0]! };
+  });
   const extra: BlockFound[] = [];
   blocks.forEach((b, block) => {
     if (b.as === "part") return;
@@ -988,7 +991,8 @@ export function withSpotted(blocks: readonly LookBlock[], found: readonly BlockF
       const cell = b.cells ? { cell: n } : {};
       const bare = flat(text.trim());
       for (const w of wanted) {
-        for (const m of text.matchAll(new RegExp(w.at, "giu"))) {
+        // Most names are not in most lines.
+        for (const m of bare.includes(w.first) ? text.matchAll(w.at) : []) {
           const end = m.index + m[0].length;
           // "Ann" is not in "Annual".
           if ((LETTERS.test(m[0][0]!) && LETTERS.test(text[m.index - 1] ?? "")) || (LETTERS.test(m[0].at(-1)!) && LETTERS.test(text[end] ?? ""))) continue;
@@ -999,11 +1003,14 @@ export function withSpotted(blocks: readonly LookBlock[], found: readonly BlockF
       }
     });
   });
-  const out: BlockFound[] = [];
-  const same = (a: BlockFound, b: BlockFound) => a.block === b.block && a.cell === b.cell && a.at < b.end && b.at < a.end;
+  const placed = new Map<string, BlockFound[]>();
   // What is surely private stays as it was found; of the rest the longest first.
-  for (const f of [...found, ...extra].sort((a, b) => Number(b.sure) - Number(a.sure) || b.end - b.at - (a.end - a.at))) if (!out.some((o) => same(o, f))) out.push(f);
-  return out.sort((a, b) => a.block - b.block || (a.cell ?? 0) - (b.cell ?? 0) || a.at - b.at);
+  for (const f of [...found, ...extra].sort((a, b) => Number(b.sure) - Number(a.sure) || b.end - b.at - (a.end - a.at))) {
+    const line = `${f.block} ${f.cell ?? ""}`;
+    const there = placed.get(line) ?? [];
+    if (!there.some((o) => f.at < o.end && o.at < f.end)) placed.set(line, [...there, f]);
+  }
+  return [...placed.values()].flat().sort((a, b) => a.block - b.block || (a.cell ?? 0) - (b.cell ?? 0) || a.at - b.at);
 }
 
 /** What it probably is that somebody marked by hand. They can say otherwise. */

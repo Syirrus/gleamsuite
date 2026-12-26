@@ -117,8 +117,7 @@ export async function drivePicture(fileId: string, side = PICTURE_SIDE, most?: n
 }
 
 /** Asks the model what a picture in Drive shows, or with `transcribe` to write out its text; `question` adds something to check. */
-export async function describePicture(fileId: string, question?: string, transcribe = false): Promise<string> {
+export async function describePicture(fileId: string, question?: string, transcribe = false): Promise<{ text: string; open?: boolean }> {
   const image = await drivePicture(fileId, transcribe ? TEXT_SIDE : PICTURE_SIDE);
-  const { text } = await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } });
-  return text;
+  return api<{ text: string; open?: boolean }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } });
 }

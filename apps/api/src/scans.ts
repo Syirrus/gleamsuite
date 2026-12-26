@@ -90,7 +90,10 @@ interface Work {
 
 /** Files being read, the next one first. They take turns page by page, so a letter does not wait for a whole book. */
 const works = new Map<string, Work>();
-const problems = new Map<string, ScanProblem>();
+/** The most files one person can have in line, so that they do not keep everybody else waiting. */
+const MAX_IN_LINE = 24;
+/** Why it stopped, for each person who waited: what stops one, such as their choice of model, need not stop another. */
+const problems = new Map<string, Map<string, ScanProblem>>();
 /** The file whose page is being read now, and its bytes, which the next page needs again. */
 let current: string | null = null;
 let held: { key: string; bytes: Uint8Array } | null = null;
@@ -157,7 +160,8 @@ async function run(): Promise<void> {
       } catch (err) {
         // Whoever stopped it, and perhaps began anew, is not told of trouble with the page before that.
         if (works.get(work.key) === work) {
-          problems.set(work.key, err instanceof ScanStop ? err.problem : "away");
+          const problem = err instanceof ScanStop ? err.problem : "away";
+          problems.set(work.key, new Map([...(problems.get(work.key) ?? []), ...[...work.wanted].map((who) => [who, problem] as const)]));
           if (problems.size > 200) problems.delete(problems.keys().next().value!);
           works.delete(work.key);
         }
@@ -179,20 +183,24 @@ async function run(): Promise<void> {
 
 /**
  * Has these pages read, for this user. Asking again for a file that is being read changes nothing, only what is
- * private in it may be wanted now as well.
+ * private in it may be wanted now as well. False when this person has too many files in line already.
  */
-export function startScan(key: string, pages: number[], userId: string, load: Work["load"], read: PageReader, more: { draw?: Work["draw"]; names?: NameFinder } = {}): void {
-  if (!pages.length) return;
-  problems.delete(key);
+export function startScan(key: string, pages: number[], userId: string, load: Work["load"], read: PageReader, more: { draw?: Work["draw"]; names?: NameFinder } = {}): boolean {
+  if (!pages.length) return true;
   const work = works.get(key);
+  if (!work?.wanted.has(userId) && [...works.values()].filter((w) => w.wanted.has(userId)).length >= MAX_IN_LINE) return false;
+  problems.get(key)?.delete(userId);
   if (work) {
     work.wanted.add(userId);
     if (more.names && !work.names) {
+      // Somebody with the anonymizer on was promised that no page leaves the network: from here on their reader does it.
+      work.read = read;
       work.names = more.names;
       work.pages = [...new Set([...work.pages, ...pages])].sort((a, b) => a - b);
     }
   } else works.set(key, { key, pages: [...pages], load, read, draw: more.draw ?? drawPage, names: more.names, wanted: new Set([userId]) });
   void run();
+  return true;
 }
 
 /**
@@ -206,8 +214,8 @@ export function stopScan(key: string, userId: string, now = false): void {
   works.delete(key);
 }
 
-/** Why the reading of a file stopped by itself, until it is asked for again. */
-export const scanProblem = (key: string): ScanProblem | undefined => problems.get(key);
+/** Why the reading of a file stopped by itself for this person, until they ask for it again. */
+export const scanProblem = (key: string, userId: string): ScanProblem | undefined => problems.get(key)?.get(userId);
 
 /** The pages of a stored file that were read. */
 export async function scanTexts(key: string): Promise<Map<number, string>> {
@@ -219,12 +227,12 @@ export async function scanPages(key: string): Promise<{ read: Map<number, string
   return { read: new Map(rows.map((r) => [Number(r.page), r.text])), named: new Map(rows.flatMap((r) => (r.found ? [[Number(r.page), r.found]] : []))) };
 }
 
-/** How far a file is, of whose pages these are pictures. */
-export function scanProgress(key: string, pages: number[], read: ReadonlyMap<number, unknown>): ScanProgress {
+/** How far a file is, of whose pages these are pictures, as this person is told it. */
+export function scanProgress(key: string, pages: number[], read: ReadonlyMap<number, unknown>, userId: string): ScanProgress {
   const done = pages.filter((p) => read.has(p)).length;
   if (done >= pages.length) return { total: pages.length, done, state: "done" };
   const work = works.get(key);
-  const problem = problems.get(key);
+  const problem = scanProblem(key, userId);
   if (!work) return { total: pages.length, done, state: "idle", ...(problem ? { problem } : {}) };
   // Files take turns, so each of the others adds at most as many pages as this one still has.
   const mine = pages.length - done;

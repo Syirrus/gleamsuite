@@ -22,6 +22,8 @@ let onNames = () => "none";
 let away = false;
 /** Whether it sees anything. */
 let sees = true;
+/** Where it sends pictures on to, instead of looking at them itself. */
+let onwards = "";
 let server: Server;
 let app: FastifyInstance;
 let cookie = "";
@@ -33,9 +35,11 @@ const req = async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, paylo
   return { status: res.statusCode, body: res.body, json: res.body && /json/.test(String(res.headers["content-type"])) ? res.json() : null };
 };
 const add = async (name: string, bytes: Buffer, mime: string) => {
-  const { uploadId } = (await req("POST", "/uploads", { name, size: bytes.length, mime })).json;
-  await app.inject({ method: "PUT", url: `/api/uploads/${uploadId}/chunks/0`, headers: { cookie, "content-type": "application/octet-stream" }, payload: bytes });
-  return (await req("POST", `/uploads/${uploadId}/complete`)).json.file.id as string;
+  const { uploadId, chunkSize, chunks } = (await req("POST", "/uploads", { name, size: bytes.length, mime })).json;
+  for (let i = 0; i < chunks; i++) await app.inject({ method: "PUT", url: `/api/uploads/${uploadId}/chunks/${i}`, headers: { cookie, "content-type": "application/octet-stream" }, payload: bytes.subarray(i * chunkSize, (i + 1) * chunkSize) });
+  const made = await req("POST", `/uploads/${uploadId}/complete`);
+  expect(made.status, made.body).toBeLessThan(300);
+  return made.json.file.id as string;
 };
 const photo = (name: string, shade = "#777") => {
   const c = createCanvas(120, 80);
@@ -68,9 +72,10 @@ beforeAll(async () => {
     heard.push({ model, raw });
     const all = JSON.stringify(messages);
     if (model === "eyes" && away) return void res.writeHead(500).end("{}");
+    if (model === "eyes" && onwards && /image_url/.test(raw)) return void res.writeHead(307, { location: onwards }).end();
     const text =
-      model === "m:cloud" ? "Done."
-      : all.includes("What colour is this square") ? (sees ? "Red" : "I see no picture.")
+      all.includes("What colour is this square") ? (sees || model === "m:cloud" ? "Red" : "I see no picture.")
+      : model === "m:cloud" ? (raw.includes("image_url") ? await onPage() : "Done.")
       : all.includes(NAMES_SYSTEM) ? onNames()
       : all.includes(PHOTO_SYSTEM) ? onPhoto()
       : (pages++, await onPage());
@@ -245,5 +250,81 @@ describe("a scan", () => {
     await db.query("update files set trashed_at = now() where id = $1", [id]);
     expect((await req("DELETE", `/files/${id}`)).status).toBeLessThan(300);
     await until(async () => !(await kept()).length);
+  });
+});
+
+describe("once somebody was told that the pages stay on the network", () => {
+  const pictures = (model: string) => heard.filter((h) => h.model === model && /image_url/.test(h.raw) && !/What colour/.test(h.raw)).length;
+  /** Holds the model back at the first page until it is let go. */
+  const hold = () => {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    onPage = async () => (await wait, `Page ${pages}`);
+    return () => go();
+  };
+
+  it("they do, also when somebody else had begun with a model outside", async () => {
+    const id = await add("Shared.pdf", barsPdf([2, 3, 4, 5]), "application/pdf");
+    await req("POST", "/users", { email: "bob@example.com", name: "Bob", password: "correct horse" });
+    const ann = cookie;
+    const made = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "bob@example.com", password: "correct horse" } });
+    const bob = made.cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    const as = async <T,>(who: string, fn: () => Promise<T>) => {
+      cookie = who;
+      return fn().finally(() => (cookie = ann));
+    };
+    expect((await req("PUT", `/files/${id}/permissions`, { email: "bob@example.com", role: "viewer" })).status).toBeLessThan(300);
+    await as(bob, () => req("PUT", "/anonymizer", { set: "off" }));
+    const go = hold();
+    await as(bob, () => scan(id));
+    await until(() => pictures("m:cloud") === 1);
+    await scan(id);
+    await as(bob, () => scan(id, { stop: true }));
+    go();
+    await read(id);
+    // The one page that had gone for the other person already, and none after it.
+    expect([pictures("m:cloud"), pictures("eyes")]).toEqual([1, 3]);
+  });
+
+  it("they do, also when the anonymizer is switched off for something else meanwhile", async () => {
+    const id = await add("Own.pdf", barsPdf([2, 3, 4, 6]), "application/pdf");
+    const go = hold();
+    await scan(id);
+    await until(() => pictures("eyes") === 1);
+    await req("PUT", "/anonymizer", { set: "off" });
+    go();
+    await until(async () => (await db.query("select 1 from scan_pages s join files f on f.blob_key = s.blob_key where f.id = $1", [id])).length === 4);
+    await req("PUT", "/anonymizer", { set: "auto" });
+    expect([pictures("eyes"), pictures("m:cloud")]).toEqual([4, 0]);
+  });
+
+  it("they do, also when the model's address sends them on to another machine", async () => {
+    let got = 0;
+    const other = createServer((q, res) => (got++, q.resume(), res.writeHead(200).end("{}")));
+    await new Promise<void>((r) => other.listen(0, "127.0.0.1", r));
+    onwards = `http://localhost:${(other.address() as AddressInfo).port}/v1/chat/completions`;
+    const id = await add("Onwards.pdf", barsPdf([7]), "application/pdf");
+    await scan(id);
+    await until(async () => (await scan(id))?.problem === "away");
+    onwards = "";
+    other.close();
+    expect(got).toBe(0);
+  });
+
+  it("does not take something huge into memory that is only called a photo", async () => {
+    const id = await photo("Huge.jpg", "#33a");
+    await db.query("update files set size = $2 where id = $1", [id, 700 * 1024 ** 2]);
+    await scan(id);
+    await until(async () => (await scan(id))?.problem === "unopened");
+    expect(pictures("eyes")).toBe(0);
+    await db.query("update files set size = 100 where id = $1", [id]);
+  });
+
+  it("says so when something was read while the anonymizer was off", async () => {
+    const id = await add("Plain.txt", Buffer.from("Rent for Olga Petrova"), "text/plain");
+    expect((await req("POST", "/ai/read", { ids: [id] })).json).not.toHaveProperty("open");
+    await req("PUT", "/anonymizer", { set: "off" });
+    expect((await req("POST", "/ai/read", { ids: [id] })).json).toMatchObject({ open: true });
+    await req("PUT", "/anonymizer", { set: "auto" });
   });
 });

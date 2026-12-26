@@ -12,12 +12,11 @@ export const errorMessage = (err: unknown) => (err instanceof Error ? err.messag
 export const HISTORY_TOOLS = ["read_comments", "list_versions", "read_version"];
 
 /** Answers one of `HISTORY_TOOLS` for a file, as the text the assistant reads. */
-export async function readHistory(api: CallApi, fileId: string, call: AIToolCall): Promise<string> {
+export async function readHistory(api: CallApi, fileId: string, call: AIToolCall): Promise<{ text: string; open?: boolean }> {
   const what = call.name === "read_comments" ? "comments" : call.name === "list_versions" ? "versions" : "version";
   const version = Number(call.arguments.version);
   if (what === "version" && !(Number.isInteger(version) && version >= 1)) throw new Error("version must be a number from list_versions.");
-  const { text } = await api<{ text: string }>("/ai/history", { body: { id: fileId, what, ...(what === "version" ? { version } : {}) } });
-  return text;
+  return api<{ text: string; open?: boolean }>("/ai/history", { body: { id: fileId, what, ...(what === "version" ? { version } : {}) } });
 }
 
 /** How often the server is asked how far it is. A page takes some twenty seconds, so this is soon enough. */

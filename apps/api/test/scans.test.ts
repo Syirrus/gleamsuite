@@ -8,7 +8,7 @@ import { ScanStop, copyScans, drawArgs, drawPage, dropScans, scanPages, scanProg
 const until = async (done: () => Promise<boolean> | boolean) => {
   for (let i = 0; i < 200 && !(await done()); i++) await new Promise((r) => setTimeout(r, 50));
 };
-const settled = (key: string, pages: number[]) => async () => ["done", "idle"].includes(scanProgress(key, pages, await scanTexts(key)).state);
+const settled = (key: string, pages: number[]) => async () => ["done", "idle"].includes(scanProgress(key, pages, await scanTexts(key), "ada").state);
 
 beforeAll(initDb);
 afterAll(() => db.query("delete from scan_pages"));
@@ -37,8 +37,8 @@ describe("reading scans", () => {
     const read: PageReader = async () => `Page read ${++asked}`;
     startScan("blobs/a/1", pages, "ada", async () => barsPdf([2, 0, 4]), read);
     startScan("blobs/a/1", pages, "bob", async () => barsPdf([1]), read);
-    expect(scanProgress("blobs/a/1", pages, new Map())).toMatchObject({ total: 3, done: 0 });
-    expect(scanProgress("blobs/a/1", pages, new Map()).left).toBeGreaterThan(0);
+    expect(scanProgress("blobs/a/1", pages, new Map(), "ada")).toMatchObject({ total: 3, done: 0 });
+    expect(scanProgress("blobs/a/1", pages, new Map(), "ada").left).toBeGreaterThan(0);
     await until(settled("blobs/a/1", pages));
     const { pdf } = await withStoredScans("blobs/a/1", { pages: [[], [], []], total: 3 });
     expect(pdf.pages).toEqual([["Page read 1"], [], ["Page read 2"]]);
@@ -68,7 +68,7 @@ describe("reading scans", () => {
     });
     await until(settled("blobs/s/1", [1, 2, 3]));
     await until(async () => (await scanTexts("blobs/s/1")).size === 2);
-    expect(scanProgress("blobs/s/1", [1, 2, 3], await scanTexts("blobs/s/1"))).toEqual({ total: 3, done: 2, state: "idle" });
+    expect(scanProgress("blobs/s/1", [1, 2, 3], await scanTexts("blobs/s/1"), "ada")).toEqual({ total: 3, done: 2, state: "idle" });
   });
 
   it("leaves the text as somebody saw it when they go on with the pages so far", async () => {
@@ -105,10 +105,27 @@ describe("reading scans", () => {
   it("says why it cannot go on, and tries again when asked", async () => {
     startScan("blobs/p/1", [1], "ada", async () => barsPdf([1]), () => Promise.reject(new ScanStop("blind")));
     await until(settled("blobs/p/1", [1]));
-    expect(scanProgress("blobs/p/1", [1], new Map())).toEqual({ total: 1, done: 0, state: "idle", problem: "blind" });
+    expect(scanProgress("blobs/p/1", [1], new Map(), "ada")).toEqual({ total: 1, done: 0, state: "idle", problem: "blind" });
+    // What stops one person, such as their choice of model, is not said to another.
+    expect(scanProgress("blobs/p/1", [1], new Map(), "bob")).toEqual({ total: 1, done: 0, state: "idle" });
     // Nothing useful came back: that page is marked, so the file is finished all the same.
     startScan("blobs/p/1", [1], "ada", async () => barsPdf([1]), async () => null);
     await until(settled("blobs/p/1", [1]));
     expect(await scanTexts("blobs/p/1")).toEqual(new Map([[1, "[unreadable]"]]));
+  });
+
+  it("takes only so many files of one person at once, and the others still get their turn", async () => {
+    let go = () => {};
+    const wait = new Promise<void>((r) => (go = r));
+    const begin = (n: number, who: string) => startScan(`blobs/m/${n}`, [1], who, async () => barsPdf([1]), async () => (await wait, "Text"), { draw: async () => Buffer.from("x") });
+    const took = Array.from({ length: 30 }, (_, n) => begin(n, "ada"));
+    expect(took.filter(Boolean)).toHaveLength(24);
+    // Asking again for one in line is no other file.
+    expect(begin(3, "ada")).toBe(true);
+    expect(begin(29, "bob")).toBe(true);
+    go();
+    await until(async () => (await scanTexts("blobs/m/23")).size === 1 && (await scanTexts("blobs/m/29")).size === 1);
+    expect(begin(25, "ada")).toBe(true);
+    await until(async () => (await scanTexts("blobs/m/25")).size === 1);
   });
 });

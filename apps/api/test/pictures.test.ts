@@ -28,6 +28,9 @@ it("reads a picture's size without opening it", () => {
   const c = picture(300, 200);
   for (const b of [c.toBuffer("image/png"), c.toBuffer("image/jpeg"), c.toBuffer("image/webp")]) expect(pictureSize(b)).toEqual({ width: 300, height: 200 });
   expect(pictureSize(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'></svg>"))).toBeNull();
+  // A mark that has no length, put in front to make a small size be read where a large one follows.
+  const small = Buffer.from([0xff, 0xc0, 0, 17, 8, 0, 100, 0, 100, 3]);
+  expect(pictureSize(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0x01, 0, 4, 0, 0]), small, Buffer.alloc(40)]))).toBeNull();
 });
 
 it("makes pictures smaller, and upright however the camera was held", async () => {

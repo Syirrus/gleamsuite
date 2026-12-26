@@ -2,14 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import {
   CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, TEXT_SIDE, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
-  type FileKind, type FileRead, type MapAsk, type MapView, type User,
+  type FileKind, type MapAsk, type MapView, type User,
 } from "@gleamsuite/core";
 import {
   EMPTY_VIEW, diff, driveTools, findPlace, headline, leftSomething, madeBy, mustWait, newKey, nowFirst, phaseOf, researchByName, runDriveOps, runLoop, scanUnfinished, setWallpaperFrom, stepReader, tellDriveChanges,
   turnOf, wordingChanged, MAX_QUEUED, type AgentHost, type Brought, type CallApi, type DriveTree, type HeldChoice, type JobSnapshot, type OpLog, type QueuedMessage, type RunEvent, type RunRecord, type RunRequest, type RunState,
   type RunView, type RunWord, type Turn,
 } from "@gleamsuite/core/agent";
-import { ChangeKeeper, SERVER_KINDS, carriedOf, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile } from "@gleamsuite/core/agent";
+import { ChangeKeeper, SERVER_KINDS, carriedOf, isFileStep, tellFileChanges, type AgentTools, type DrawingStore, type FileRun, type Handoff, type MadeFile, type ReadAnswer } from "@gleamsuite/core/agent";
 import { requireAccess, type FileRow } from "./access";
 import { RUN_HEADER, actAs, toUser, type Ctx } from "./auth";
 import { db } from "./db";
@@ -410,19 +410,19 @@ class Run {
         this.state = this.told = { ...this.state, effects: [] };
       },
       readText: async (ids, about, untilRead) => {
-        if (!ids.length) return [];
+        if (!ids.length) return { files: [] };
         for (const one of ids) this.reading.add(one);
-        const read = async () => (await api<{ files: FileRead[] }>("/ai/read", { body: { ids, ...(about ? { about } : {}) } })).files;
-        const files = await read();
-        const scans = files.filter((f) => !f.held && f.scan?.whole && scanUnfinished(f)).map((f) => f.id);
-        if (!scans.length || !untilRead) return files;
+        const read = () => api<ReadAnswer>("/ai/read", { body: { ids, ...(about ? { about } : {}) } });
+        const first = await read();
+        const scans = first.files.filter((f) => !f.held && f.scan?.whole && scanUnfinished(f)).map((f) => f.id);
+        if (!scans.length || !untilRead) return first;
         await untilRead(scans);
         return read();
       },
       search: async (text) => (await api<{ files: { id: string }[] }>(`/files?q=${encodeURIComponent(text)}`)).files.map((f) => f.id),
       look: async (fileId, question, transcribe) => {
         const image = await shrinkPicture(await this.picture(fileId), transcribe ? TEXT_SIDE : PICTURE_SIDE, 1_900_000);
-        return (await api<{ text: string }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } })).text;
+        return api<{ text: string; open?: boolean }>("/ai/look", { body: { id: fileId, image, ...(question ? { question } : {}), ...(transcribe ? { transcribe } : {}) } });
       },
       setWallpaper: async (args, numbered) => {
         const said = await setWallpaperFrom(

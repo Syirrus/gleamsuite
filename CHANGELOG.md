@@ -18,6 +18,7 @@ What changed in each version, newest first. The version an install runs is shown
 - **Adding a name to the hidden list with the plus works on the web.** The page loaded anew and nothing was added.
 - When several files are attached on the web, each one opens to be looked through. A file that took longer could push away the one before it.
 - The label of an attached file says when it has not been looked through yet, or has changed since. It said "not readable".
+- If the address of an AI model passes requests on to another machine, GleamSuite no longer follows. It names the other address, so that you can enter it if you want to use it.
 - When the AI model cannot read a scan, the reading stops and says why. Before, it was tried again every two seconds for as long as the file was attached.
 
 ## 0.9.10

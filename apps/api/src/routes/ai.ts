@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -23,7 +23,7 @@ import { ownResearch, researchOn, saveSource } from "../research";
 import { MAX_PDF_BYTES, PdfError, storedPdf } from "../pdf";
 import { serverRunsOn, stepEnded, stepStarted } from "../jobs";
 import { ScanStop, scanPages, scanProblem, scanProgress, scanTexts, scansYieldTo, startScan, stopScan, withStoredScans, type NameFinder, type PageReader } from "../scans";
-import { photoJpeg } from "../pictures";
+import { MAX_PICTURE_BYTES, photoJpeg } from "../pictures";
 
 const squeeze = promisify(gzip);
 const providerId = z.enum(["anthropic", "openai", "ollama", "custom"]);
@@ -93,7 +93,7 @@ async function openPdf(key: string, size: number): Promise<{ pdf: PdfText; pictu
  * The text of a stored PDF, with what was read from its scanned pages so far. Of a long one come its opening and the
  * parts that have the most to do with `about`.
  */
-async function pdfFileText(key: string, size: number, cap: number, about: string, shield?: { of: Shield; row: FileRow } | null): Promise<FileText> {
+async function pdfFileText(key: string, size: number, cap: number, about: string, userId: string, shield?: { of: Shield; row: FileRow } | null): Promise<FileText> {
   const file = await openPdf(key, size);
   if (typeof file === "string") return { text: "", truncated: false, readable: false, why: file };
   let pdf = file.pdf;
@@ -101,7 +101,7 @@ async function pdfFileText(key: string, size: number, cap: number, about: string
   if (file.pictures.length) {
     const stored = await withStoredScans(key, pdf);
     pdf = stored.pdf;
-    more.scan = { ...scanProgress(key, file.pictures, stored.read), ...(file.scan ? { whole: true } : {}) };
+    more.scan = { ...scanProgress(key, file.pictures, stored.read, userId), ...(file.scan ? { whole: true } : {}) };
     const unread = file.pictures.filter((p) => !stored.read.has(p));
     if (unread.length) more.unread = pageRanges(unread);
   }
@@ -129,7 +129,7 @@ async function photoText(row: FileRow, cap: number, shield: Shield): Promise<Fil
  * The text inside one file, cut to `cap` characters. Of the uploads, plain text and PDFs can be read. With a `shield`
  * only what the person looked through, which is checked against the very text that is given.
  */
-async function fileText(row: FileRow, cap: number, about = "", shield: Shield | null = null): Promise<FileText> {
+async function fileText(row: FileRow, cap: number, about: string, userId: string, shield: Shield | null = null): Promise<FileText> {
   if (isEditorKind(row.kind as FileKind)) {
     const state = await currentState(row.id);
     const held = shield && (await shield.holds(row, blocksOfState(row.kind as FileKind, state)));
@@ -147,7 +147,7 @@ async function fileText(row: FileRow, cap: number, about = "", shield: Shield | 
     if (held) return heldBack(held);
     return { text: all.slice(0, cap), truncated: all.length > cap, readable: true };
   }
-  if (row.blob_key && isPdfFile(row)) return pdfFileText(row.blob_key, Number(row.size), cap, about, shield && { of: shield, row });
+  if (row.blob_key && isPdfFile(row)) return pdfFileText(row.blob_key, Number(row.size), cap, about, userId, shield && { of: shield, row });
   if (shield && isPicture(row)) return photoText(row, cap, shield);
   return { text: "", truncated: false, readable: false };
 }
@@ -171,17 +171,24 @@ export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unrea
   const stored = file.pictures.length ? await withStoredScans(row.blob_key, file.pdf) : null;
   if (file.scan && !stored?.read.size) return null;
   const unread = file.pictures.filter((p) => !stored?.read.has(p));
-  return { blocks: lookAtPages((stored?.pdf ?? file.pdf).pages), ...(unread.length ? { unread: pageRanges(unread) } : {}), ...(stored?.named.size ? { spotted: [...stored.named.values()].flat() } : {}) };
+  return { blocks: lookAtPages((stored?.pdf ?? file.pdf).pages), ...(unread.length ? { unread: pageRanges(unread) } : {}), ...(stored?.named.size ? { spotted: mergeSpotted([...stored.named.values()]) } : {}) };
 }
 
 /** What of a file a model has to look at: the pages of a PDF that are pictures, or a photo as its only page. Null when there is nothing of the kind. */
-async function toRead(row: FileRow, shielded: boolean): Promise<{ key: string; pages: number[]; whole: boolean; photo: boolean } | null> {
+async function toRead(row: FileRow, shielded: boolean): Promise<{ key: string; pages: number[]; whole: boolean; photo: boolean; load: () => Promise<Buffer> } | null> {
   if (row.kind !== "blob" || !row.blob_key) return null;
+  const key = row.blob_key;
   if (isPdfFile(row)) {
-    const file = await openPdf(row.blob_key, Number(row.size));
-    return typeof file === "string" || !file.pictures.length ? null : { key: row.blob_key, pages: file.pictures, whole: file.scan, photo: false };
+    const file = await openPdf(key, Number(row.size));
+    return typeof file === "string" || !file.pictures.length ? null : { key, pages: file.pictures, whole: file.scan, photo: false, load: () => readAll(key) };
   }
-  return shielded && READABLE_PICTURE.test(row.name) ? { key: row.blob_key, pages: [1], whole: true, photo: true } : null;
+  if (!shielded || !READABLE_PICTURE.test(row.name)) return null;
+  // Something huge that is only called a photo is not even taken into memory.
+  const load = async () => {
+    if (Number(row.size) > MAX_PICTURE_BYTES) throw new ScanStop("unopened");
+    return readAll(key);
+  };
+  return { key, pages: [1], whole: true, photo: true, load };
 }
 
 /** What is wrong with a PDF that has nothing to look at. */
@@ -239,7 +246,7 @@ async function readReferences(
   // A file attached by itself and with its folder counts once.
   const each = files.filter((f, i) => files.findIndex((o) => o.row.id === f.row.id) === i).slice(0, REF_FILES);
   // Several PDFs are read side by side.
-  const reads = await Promise.all(each.map((f) => fileText(f.row, REF_CHARS_EACH, about, shield)));
+  const reads = await Promise.all(each.map((f) => fileText(f.row, REF_CHARS_EACH, about ?? "", ctx.user?.id ?? "", shield)));
   for (const [i, { row, attached }] of each.entries()) {
     const folder = folders.find((f) => f.id === row.parent_id);
     if (folder) folder.used++;
@@ -327,11 +334,14 @@ async function eyesHere(who: { prefs?: UserPrefs }): Promise<ChosenModel[]> {
 export const readsHere = async (who: { prefs?: UserPrefs }): Promise<boolean> => (await eyesHere(who)).length > 0;
 const readsFor = (shield: Shield) => (shield.reads ??= readsHere(shield));
 
-/** The model that looks at a picture of this person's. With the anonymizer on, only one on their own network. */
-async function eyesOf(user: Pick<User, "id" | "prefs">): Promise<ChosenModel> {
+/**
+ * The model that looks at a picture of this person's. With the anonymizer on, only one on their own network. What was
+ * begun like that (`covered`) also ends like that, when they switch it off for something else meanwhile.
+ */
+async function eyesOf(user: Pick<User, "id" | "prefs">, covered: boolean): Promise<ChosenModel> {
   const { config } = await resolveConfig(user);
   if (!config) throw new ScanStop("none");
-  if (await Shield.of(user, config)) {
+  if (covered || (await Shield.of(user, config))) {
     let away = false;
     for (const c of await eyesHere(user)) {
       const can = await canSee(c).catch(() => null);
@@ -368,10 +378,10 @@ const orStop = (err: unknown): never => {
 
 /** Has an AI model write out the picture of a page, or put a photo into words. */
 const pageReader =
-  (user: Pick<User, "id" | "prefs">, photo = false): PageReader =>
+  (user: Pick<User, "id" | "prefs">, covered: boolean, photo = false): PageReader =>
   async (jpeg) => {
     const read = async () => {
-      const config = await eyesOf(user);
+      const config = await eyesOf(user, covered);
       const images = [`data:image/jpeg;base64,${jpeg.toString("base64")}`];
       for (let attempt = 0; attempt < 2; attempt++) {
         const out = await askForScan(user, config, photo ? { system: PHOTO_SYSTEM, content: PHOTO_PROMPT, images } : { system: SCAN_SYSTEM, content: SCAN_PROMPT, images });
@@ -1410,11 +1420,11 @@ export async function aiRoutes(app: FastifyInstance) {
       const { file } = await requireAccess(ctx, fileId, "viewer");
       if (file.kind === "folder") files.push({ id: file.id, readable: false, text: "", truncated: false });
       else {
-        const { text, truncated, readable, pages, why, scan, unread, held, photo } = await fileText(file, READ_CHARS_EACH, body.about, shield);
+        const { text, truncated, readable, pages, why, scan, unread, held, photo } = await fileText(file, READ_CHARS_EACH, body.about ?? "", user.id, shield);
         files.push({ id: file.id, text, truncated, readable, ...(pages ? { pages } : {}), ...(scan ? { scan } : {}), ...(unread ? { unread } : {}), ...(why ? { why } : {}), ...(held ? { held } : {}), ...(photo ? { photo } : {}) });
       }
     }
-    return { files };
+    return { files, ...(shield ? {} : { open: true }) };
   });
 
   /**
@@ -1441,11 +1451,13 @@ export async function aiRoutes(app: FastifyInstance) {
       const { key } = it;
       const { read, named } = await scanPages(key);
       const done = covered ? named : read;
+      // With too many of their files in line already, this one gets its place once there is room.
+      let waits = false;
       if (body.stop) stopScan(key, user.id, covered);
-      else if (body.again || !scanProblem(key)) {
-        startScan(key, it.pages.filter((p) => !done.has(p)), user.id, () => readAll(key), pageReader(user, it.photo), { ...(it.photo ? { draw: openPhoto } : {}), ...(covered ? { names: nameFinder(user) } : {}) });
+      else if (body.again || !scanProblem(key, user.id)) {
+        waits = !startScan(key, it.pages.filter((p) => !done.has(p)), user.id, it.load, pageReader(user, covered, it.photo), { ...(it.photo ? { draw: openPhoto } : {}), ...(covered ? { names: nameFinder(user) } : {}) });
       }
-      files.push({ id: file.id, scan: { ...scanProgress(key, it.pages, done), ...(it.whole ? { whole: true } : {}) } });
+      files.push({ id: file.id, scan: { ...scanProgress(key, it.pages, done, user.id), ...(waits ? { state: "waiting" as const } : {}), ...(it.whole ? { whole: true } : {}) } });
     }
     return { files };
   });
@@ -1460,14 +1472,15 @@ export async function aiRoutes(app: FastifyInstance) {
     const ctx = await getCtx(req);
     const body = z.object({ ids: z.array(z.string().max(64)).min(1).max(20) }).parse(req.body);
     // What a file records inside, such as its author, is not part of what is looked through, so the anonymizer keeps it back.
-    const inside = (await filesMayGo(user)) && !(await Shield.of(user, (await resolveConfig(user)).config));
+    const shield = await Shield.of(user, (await resolveConfig(user)).config);
+    const inside = !shield && (await filesMayGo(user));
     const location = (await getSetting<boolean>("ai_photo_location")) === true;
     const files = [];
     for (const fileId of body.ids) {
       const { file } = await requireAccess(ctx, fileId, "viewer");
       files.push({ id: file.id, text: await fileDetails(file, { inside, location }) });
     }
-    return { files };
+    return { files, ...(shield ? {} : { open: true }) };
   });
 
   /**
@@ -1497,7 +1510,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const shield = await Shield.of(user, config);
     if (shield) {
       // The picture itself stays here. What was read in it may go once they looked through that.
-      const { text, held } = await fileText(file, READ_CHARS_EACH, "", shield);
+      const { text, held } = await fileText(file, READ_CHARS_EACH, "", user.id, shield);
       if (held) throw new HttpError(403, `this picture was ${HELD_BACK[held]}.${held === "cannot" ? "" : " Ask for it with read_items, so that the app shows the user how to look through it."}`);
       return { text: `${text}\n(This is ${PHOTO_CARE}.)` };
     }
@@ -1541,7 +1554,7 @@ export async function aiRoutes(app: FastifyInstance) {
         text = out.text.trim();
         if (text && !NO_LOOK.test(text)) break;
       }
-      return { text: text || "The model gave no description." };
+      return { text: text || "The model gave no description.", open: true };
     } catch (err) {
       if (err instanceof AIError) throw new HttpError(502, aiErrorFor(user, err.message));
       throw err;
@@ -1549,6 +1562,8 @@ export async function aiRoutes(app: FastifyInstance) {
   });
 
   /**
+   * The answers of these tools say `open` when they were given without the anonymizer, so that the request remembers it.
+   *
    * A file's comments, its saved versions, or the text of one saved version, as text for an assistant. Comments are
    * other people's words and old versions hold text that may have been taken out, so both follow the rule that keeps
    * file contents away from AI services outside this network.
@@ -1593,6 +1608,7 @@ export async function aiRoutes(app: FastifyInstance) {
       const open = threads.filter((t) => !t.resolved).length;
       return {
         text: `"${file.name}" has ${threads.length} comment ${threads.length === 1 ? "thread" : "threads"}, ${open} open${truncated ? " (only the first part is shown)" : ""}. Times are UTC.\n<file_comments>\n${safe(text)}\n</file_comments>`,
+        open: true,
       };
     }
 
@@ -1623,13 +1639,14 @@ export async function aiRoutes(app: FastifyInstance) {
       const all = (await readAll(v.blob_key)).toString("utf8");
       out = { text: all.slice(0, cap), truncated: all.length > cap };
     } else if (v.blob_key && isPdfFile(file)) {
-      const pdf = await pdfFileText(v.blob_key, Number(v.size), cap, "");
+      const pdf = await pdfFileText(v.blob_key, Number(v.size), cap, "", user.id);
       if (pdf.why) throw new HttpError(400, `This version cannot be read: ${PDF_TROUBLE[pdf.why]}.`);
       out = pdf;
     }
     if (!out) throw new HttpError(400, "This kind of file cannot be read; only documents, spreadsheets, presentations, PDFs and text files can.");
     return {
       text: `Version ${body.version} of "${file.name}", saved ${when(v.created_at)}${v.created_by_name ? ` by ${v.created_by_name}` : ""}${out.truncated ? " (only the first part)" : ""}:\n<file_version>\n${safe(out.text)}\n</file_version>`,
+      open: true,
     };
   });
 
@@ -1647,7 +1664,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const look = file.kind === "folder" ? null : await lookOf(file);
     // Pages that are pictures, and photos: how far a model on the own network is with them.
     const it = (await readsHere(user)) ? await toRead(file, true) : null;
-    const scan = it && { ...scanProgress(it.key, it.pages, (await scanPages(it.key)).named), ...(it.whole ? { whole: true } : {}) };
+    const scan = it && { ...scanProgress(it.key, it.pages, (await scanPages(it.key)).named, user.id), ...(it.whole ? { whole: true } : {}) };
     const photo = isPicture(file) ? { photo: true } : {};
     if (!look) {
       const why = await troubleOf(file);

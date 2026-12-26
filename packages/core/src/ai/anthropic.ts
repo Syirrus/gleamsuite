@@ -21,7 +21,8 @@ export class AnthropicProvider implements AIProvider {
     // another address never gets them.
     this.client = new Anthropic({
       ...(opts.apiKey ? { apiKey: opts.apiKey } : opts.baseUrl ? { apiKey: "", authToken: null } : {}),
-      ...(opts.baseUrl ? { baseURL: opts.baseUrl } : {}),
+      // One that sends requests on to another machine is not followed: whether it is on the own network was judged by its address.
+      ...(opts.baseUrl ? { baseURL: opts.baseUrl, fetchOptions: { redirect: "error" as const } } : {}),
     });
     // The fallback beta is a first-party API feature; skip it behind custom gateways.
     this.useFallbacks = !opts.baseUrl && FALLBACK_MODELS.test(opts.model);

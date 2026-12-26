@@ -213,7 +213,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   cover(from?.loose, true);
   const guard = () => {
     if (refs.length) ofFiles = true;
-    if (bare && ofFiles) record.open = true;
+    // It may have been off only for the moment in which a tool read something.
+    if ((bare && ofFiles) || agent.open?.()) record.open = true;
     return { open: !!record.open, ...(loose.size ? { loose: [...loose.values()].slice(-MAX_LOOSE) } : {}), ...(carried?.uses?.length ? { uses: carried.uses } : {}) };
   };
   const onGuard: StepWatch["onGuard"] = (g) => {
@@ -1010,7 +1011,11 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           show("activity", (a) => [...a, { kind: "step", text: "Checked the result of its changes" }]);
         } else if (isReadTool(call.name)) {
           // In an editor the comments and versions are the open file's; the Drive assistant names a file itself.
-          result = HISTORY_TOOLS.includes(call.name) && module !== "drive" ? await readHistory(host.api, fileId, call) : await agent.read(call, instruction, (files) => untilRead(files, signal));
+          if (HISTORY_TOOLS.includes(call.name) && module !== "drive") {
+            const past = await readHistory(host.api, fileId, call);
+            if (past.open) record.open = true;
+            result = past.text;
+          } else result = await agent.read(call, instruction, (files) => untilRead(files, signal));
           record.read = true;
           if (/^(?:read_items|look_at_images)$/.test(call.name) && (result.includes(SCAN_CARE) || result.includes(PHOTO_CARE))) show("fromScan", true);
           if (call.name === "read_items") show("evidence", (e) => gather(e, fileSources(result)));

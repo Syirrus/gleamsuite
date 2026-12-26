@@ -36,7 +36,8 @@ export function pictureSize(b: Buffer): { width: number; height: number } | null
       continue;
     }
     if (mark >= 0xc0 && mark <= 0xcf && mark !== 0xc4 && mark !== 0xc8 && mark !== 0xcc) return { width: b.readUInt16BE(at + 7), height: b.readUInt16BE(at + 5) };
-    if (mark === 0xd9 || mark === 0xda) return null;
+    // Marks without a length do not stand before the size; reading on as if they had one could be led to a wrong size.
+    if (mark < 0xc0 || (mark >= 0xd0 && mark <= 0xda)) return null;
     at += 2 + b.readUInt16BE(at + 2);
   }
   return null;

@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { fileHref, type FileRead, type Research } from "@gleamsuite/core";
+import { fileHref, type Research } from "@gleamsuite/core";
+import type { ReadAnswer } from "@gleamsuite/core/agent";
 import { cn, useToast } from "@gleamsuite/ui";
 import { createDriveAgent, type TreeItem } from "@/components/drive/agent";
 import { AIPanel, type Branch, type PanelControls, type PanelStatus, type Seed, type ServerSide } from "@/components/editor/AIPanel";
@@ -166,12 +167,12 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
       },
       onOpen: openItem,
       readText: async (ids, about, untilRead) => {
-        if (!ids.length) return [];
+        if (!ids.length) return { files: [] };
         keeperRef.current?.read(ids);
-        const read = async () => (await api<{ files: FileRead[] }>("/ai/read", { body: { ids, ...(about ? { about } : {}) } })).files;
-        const files = await read();
-        const scans = files.filter((f) => !f.held && f.scan?.whole && unfinished(f)).map((f) => f.id);
-        if (!scans.length || !untilRead) return files;
+        const read = () => api<ReadAnswer>("/ai/read", { body: { ids, ...(about ? { about } : {}) } });
+        const first = await read();
+        const scans = first.files.filter((f) => !f.held && f.scan?.whole && unfinished(f)).map((f) => f.id);
+        if (!scans.length || !untilRead) return first;
         await untilRead(scans);
         return read();
       },

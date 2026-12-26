@@ -5,10 +5,6 @@
 .gs-place[data-pane] > .gs-pane-room > .gs-pane { pointer-events: auto; }
 .gs-place:not([data-pane]) > .gs-pane-room > .gs-pane { transform: translateY(var(--far, 100%)); }
 
-/* The heading over the box on Re:Search makes room, instead of being cut in half. */
-.gs-pane-over { transition: opacity 0.24s; }
-:has(.gs-place[data-pane]) > .gs-pane-over { opacity: 0; transition-duration: 0.12s; }
-
 /* As high as what can be chosen. With few rows it grows for a page behind one of them, which needs the room. */
 .gs-opts-views { --page: 15.5rem; position: relative; overflow: hidden; min-height: 0; transition: min-height 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
 .gs-opts-views[data-sub] { min-height: var(--page); }
@@ -128,13 +124,13 @@
 
 /* The box on the web: one line at rest. The row of buttons and the words are laid out as one then. */
 .gs-face-panel { --slim: 50px; --round: 16px; --face: var(--bg); --edge: var(--border); }
-.gs-face-page { --slim: 58px; --round: 24px; --face: var(--surface); --edge: var(--border); }
+.gs-face-page { --slim: 58px; --round: 28px; --face: var(--surface); --edge: var(--border); }
 .gs-place:has(.gs-face-panel) { --slim: 50px; }
 .gs-place:has(.gs-face-page) { --slim: 58px; }
 :is(.gs-face-panel, .gs-face-page):focus-within { --edge: color-mix(in srgb, var(--accent) 70%, transparent); }
 .gs-wall :is(.gs-face-panel, .gs-face-page) { --face: color-mix(in srgb, var(--surface) 82%, transparent); --edge: color-mix(in srgb, var(--border) 65%, transparent); }
 .gs-searchbox[data-slim] { display: flex; align-items: center; gap: 6px; height: var(--slim); padding-inline: 8px; }
-.gs-searchbox.gs-face-page[data-slim] { padding-inline: 12px 10px; }
+.gs-searchbox.gs-face-page[data-slim] { padding-inline: 8px; }
 .gs-searchbox[data-slim] > textarea { flex: 1; order: 3; min-width: 0; height: 32px; padding: 6px 4px; overflow: hidden; white-space: nowrap; }
 .gs-searchbox.gs-face-page[data-slim] > textarea { height: 36px; }
 .gs-searchbox[data-slim] > .gs-box-row { display: contents; }
@@ -144,6 +140,7 @@
 .gs-searchbox[data-slim] > .gs-box-row > [data-chip], .gs-searchbox[data-slim] .gs-opts-count { display: none; }
 .gs-searchbox[data-slim] > :not(textarea, .gs-box-row) { order: 9; }
 .gs-web-options { gap: 8px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--muted); font-size: 0.75rem; transition: background 0.15s, color 0.15s; }
+.gs-face-page .gs-web-options { justify-content: center; min-width: 40px; height: 40px; border-radius: 20px; color: var(--text); }
 .gs-web-options:hover { background: var(--surface-2); color: var(--text); }
 .gs-web-options .gs-opts-badge { right: -5px; bottom: -4px; width: 11px; height: 11px; }
 

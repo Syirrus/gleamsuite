@@ -3,7 +3,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpenText, Download, Ellipsis, Pencil, ScrollText, Search, SearchCheck, Trash2 } from "lucide-react";
 import { formatBytes, type ResearchInfo } from "@gleamsuite/core";
-import { Button, Dialog, IconButton, Input, Menu, useToast } from "@gleamsuite/ui";
+import { Button, Dialog, Input, Menu, useToast } from "@gleamsuite/ui";
 import { useAssistant } from "@/components/assistant/context";
 import { ago } from "@/components/assistant/recentSearches";
 import { errorMessage } from "@/lib/api";
@@ -68,7 +68,7 @@ export function RenameDialog({ research, onClose, onDone }: { research: { id: st
 /** So many topics show at once; the rest are a click away. */
 const FEW = 8;
 
-/** Every topic there is, under the search box: a click goes on where it was left. */
+/** Every topic there is, on the start page: a click goes on where it was left. */
 export function Topics() {
   const { list, on, failed, reload } = useResearch();
   const { openResearch } = useAssistant();
@@ -94,51 +94,46 @@ export function Topics() {
   const bytes = list.reduce((n, r) => n + r.bytes, 0);
 
   return (
-    <section aria-label="Your topics" className="@container mt-10">
+    <section aria-label="Your topics" className="@container">
       {list.length > 0 ? (
         <div className="gs-rise">
-          <div className="mb-2 flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2 px-1">
-            <h2 className="flex items-center gap-2 text-sm font-medium">
-              Your topics <span className="font-normal tabular-nums text-muted">{list.length}</span>
+          <div className="rs-head">
+            <h2>
+              Your topics <span className="tabular-nums">{list.length}</span>
             </h2>
             {list.length > FEW && (
-              <div className="relative order-last min-w-0 flex-1 basis-full @md:order-none @md:basis-40">
-                <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-                <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a topic" aria-label="Find a topic" className="h-8 pl-8 text-xs" />
-              </div>
+              <label className="rs-find">
+                <Search size={15} className="shrink-0" />
+                <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a topic" aria-label="Find a topic" />
+              </label>
             )}
-            <Button size="sm" variant="ghost" className="ml-auto text-muted hover:text-text" title={`One zip with everything, ${formatBytes(bytes)}. It opens without GleamSuite.`} onClick={() => (window.location.href = "/api/research/zip")}>
-              <Download size={14} /> Download all
-            </Button>
+            <button type="button" aria-label="Download all topics" className="rs-round text-muted hover:text-text" title={`Download all: one zip with everything, ${formatBytes(bytes)}. It opens without GleamSuite.`} onClick={() => (window.location.href = "/api/research/zip")}>
+              <Download size={18} />
+            </button>
           </div>
           {!on && <p className="mb-2 px-1 text-xs text-muted">An admin switched saving research off. What was saved before stays until you delete it.</p>}
           {rows.length === 0 && <p className="px-1 py-4 text-sm text-muted">No topic is called that.</p>}
-          <ul className="gs-glass divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/70 backdrop-blur-sm empty:hidden">
+          <ul className="rs-group gs-glass empty:hidden">
             {rows.map((r) => (
-              <li key={r.id} className="flex items-center gap-1 transition-colors hover:bg-surface-2">
-                <button type="button" onClick={() => openResearch(r.id, r.title)} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-3.5 pr-1 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/10 text-accent">
-                    <BookOpenText size={15} />
+              <li key={r.id}>
+                <button type="button" onClick={() => openResearch(r.id, r.title)} className="rs-row">
+                  <span className="rs-tile">
+                    <BookOpenText size={19} />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{r.title}</span>
-                    <span className="block truncate text-xs text-muted">
+                  <span>
+                    <b>{r.title}</b>
+                    <small>
                       {plural(r.questions, "question")}
-                      {r.sources > 0 && ` · ${plural(r.sources, "source")}`} · {ago(Date.parse(r.updatedAt))}
-                    </span>
+                      {r.sources > 0 && `, ${plural(r.sources, "source")}`}, {ago(Date.parse(r.updatedAt))}
+                    </small>
                   </span>
                 </button>
-                {r.sources > 0 && (
-                  <IconButton label={`Check the facts of "${r.title}"`} className="text-accent" onClick={() => setChecking(r.id)}>
-                    <SearchCheck size={17} />
-                  </IconButton>
-                )}
                 <Menu
                   align="end"
                   trigger={
-                    <IconButton label={`More for "${r.title}"`} className="mr-1.5 text-muted hover:text-text">
-                      <Ellipsis size={16} />
-                    </IconButton>
+                    <button type="button" aria-label={`More for "${r.title}"`} title="More" className="rs-round text-muted hover:text-text">
+                      <Ellipsis size={19} />
+                    </button>
                   }
                   items={[
                     { label: "Continue", icon: <ArrowRight size={15} />, onSelect: () => openResearch(r.id, r.title) },
@@ -153,13 +148,13 @@ export function Topics() {
             ))}
           </ul>
           {!all && !words.length && list.length > FEW && (
-            <button type="button" onClick={() => setAll(true)} className="mt-2 px-1 text-xs font-medium text-muted transition-colors hover:text-text">
+            <button type="button" onClick={() => setAll(true)} className="mt-1 min-h-11 px-1.5 text-sm font-medium text-muted transition-colors hover:text-text">
               Show all {list.length} topics
             </button>
           )}
         </div>
       ) : (
-        on && <p className="text-center text-xs text-muted">Topics you research are listed here, with their sources.</p>
+        on && <p className="text-sm text-muted">Topics you research are listed here, with their sources.</p>
       )}
       {on && <FromThisBrowser onDone={reload} />}
       {checking && <CheckResearch id={checking} onClose={() => setChecking(null)} />}

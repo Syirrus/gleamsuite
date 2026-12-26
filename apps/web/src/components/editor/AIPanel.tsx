@@ -2,12 +2,13 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, CircleCheck, CircleExclamationPoint, Clock, Compass, Copy, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, RotateCcw, ScanText, Search, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
+  ArrowDown, ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleExclamationPoint, Clock, Compass, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason } from "@gleamsuite/core";
+import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason, researchTitle } from "@gleamsuite/core";
 import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, openMeans, openQuestion, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type AskedFile, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
-import { glideToEnd } from "@/lib/glide";
+import { Glide, glideToEnd, heightOf } from "@/lib/glide";
+import { comeFrom } from "@/lib/motion";
 import { askAIStatus, useAIStatus } from "@/lib/aiStatus";
 import { hideWords, useTyped } from "@/lib/anonymizer";
 import { lookThrough, mayGo, useLookAtNew } from "@/lib/review";
@@ -21,21 +22,25 @@ import { applyLogged, tellChanges } from "@/lib/changeLog";
 import type { Collab } from "@/lib/collab";
 import type { AIConfig } from "./EditorChrome";
 import { StreamedMarkdown } from "./StreamedMarkdown";
-import { BareNote, PILL, CheckFactsButton, FactCheckButton, FactCheckDialog, webSources, type Verdict } from "./FactCheck";
+import { BareNote, FactCheckButton, FactCheckDialog, webSources, type Verdict } from "./FactCheck";
 import { PhotoStrip } from "./WebMediaView";
 import { LeadVideo, VideoCards, videoPlaying } from "./WebVideos";
 import { answerText, splitRequest, type Turn } from "./contextFit";
 import { HintLine } from "./HintLine";
 import { WorkedFrom, type Given } from "./WorkedFrom";
 import { EarlierTurns } from "./EarlierTurns";
+import { BranchButton, CopyButton, Fold, FromSites, PageTurns, Question, madeFrom, sourceAt } from "./PageTurns";
 import { PlaceMap, WhereCard, type WhereAnswer } from "./PlaceMap";
 import { keepWhereabouts, locate, pageLanguage, startOf, usesMiles, whereabouts } from "@/lib/whereabouts";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
+import { useAssistant } from "@/components/assistant/context";
+import "@/components/assistant/search.css";
 import { ago, clearRecent, readRecent, removeRecent, saveRecent, type RecentSearch } from "@/components/assistant/recentSearches";
 import { CheckResearch } from "@/components/research/CheckResearch";
-import { ReadForThis, ResearchSources, useSavedResearch } from "@/components/research/ResearchSources";
+import { ReadForThis, ResearchSources, listed, useSavedResearch } from "@/components/research/ResearchSources";
 import { Topics } from "@/components/research/ResearchList";
-import { TopicTools } from "@/components/research/TopicTools";
+import { OpenNow } from "@/components/research/OpenNow";
+import { TitleMenu } from "@/components/research/TitleMenu";
 import { SavingChoice } from "@/components/research/RecentResearch";
 import { RESEARCH_CHECKED, fetchResearch, linkResearch, listResearch, markSentence, newKey, researchSources, saveChecked, type Checked, type Keeper } from "@/lib/research";
 import { inOrder, useBrought } from "./useBrought";
@@ -45,7 +50,6 @@ import { CounterPlace, useCounter } from "./Counter";
 import { OptionSwitch, Options, OptionsButton } from "./Options";
 import { LookButton, ShieldNote, useCovered, useUnderlined } from "./Shielded";
 import { useSlim, useWriting } from "./useSlim";
-import { FlipNumber } from "./FlipNumber";
 import { AddedMessages, MAX_QUEUED, QueueTray, newMessage, nowFirst, type AddedMessage, type QueueHold, type QueuedMessage } from "./MessageQueue";
 import { SearchDepthButton } from "./SearchDepth";
 import { DeepButton, SearchModeSwitch, depthOf } from "./SearchMode";
@@ -56,8 +60,9 @@ import { mod } from "./Shortcuts";
 const IMAGES_KEY = "gleamsuite.ai.images";
 
 /** A token count in full, so it can be watched climbing: 7,712. */
+/** "38 s", or "1 min 12 s". */
+const lasted = (s: number) => (s < 60 ? `${Math.max(1, s)} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`);
 const exact = (n: number) => Math.round(n).toLocaleString("en-US");
-const compact = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, "")}k` : String(n));
 
 /** The model's reasoning as it arrives: one sliding headline while closed, the full text streaming in on a click. */
 function Thinking({ text, active }: { text: string; active: boolean }) {
@@ -130,6 +135,12 @@ const AUTO_KEY = "gleamsuite.ai.autoApply";
 const WEB_KEY = "gleamsuite.ai.web";
 const DISCOVER_KEY = "gleamsuite.search.discover";
 const DEPTH_KEY = "gleamsuite.search.depth";
+const BESIDE_KEY = "gleamsuite.search.sources";
+/** So wide is the page before the sources stand beside the conversation; the stylesheet says the same. */
+const BESIDE_FROM = 896;
+
+/** The same page, however its address is written. */
+const plainUrl = (url: string) => url.replace(/#.*$/, "").replace(/\/$/, "");
 
 const host = (url: string) => {
   try {
@@ -221,24 +232,6 @@ function SourceCards({ results, reply, max = 6, maxFound = max }: { results: Web
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** How fast the model writes, in tokens per second, on flip tiles. */
-function SpeedBadge({ rate, settled }: { rate: number; settled: boolean }) {
-  return (
-    <span
-      className={cn("gs-rise inline-flex shrink-0 items-center gap-1 transition-opacity duration-500", settled && "opacity-60")}
-      title={
-        settled
-          ? "How fast the model wrote the last answer, in tokens per second"
-          : "How fast the model writes, in tokens per second: estimated while it writes, then counted at the end of each step"
-      }
-    >
-      <FlipNumber value={rate} />
-      <span className="text-[10px] tracking-wide @max-[17rem]:sr-only">tok/s</span>
-      <span className="sr-only">{Math.round(rate)} tokens per second</span>
-    </span>
-  );
-}
-
 /** A request put in the box from elsewhere. `auto` sends it too; `typed` treats it as if the person had typed it. */
 export interface Seed {
   text: string;
@@ -251,13 +244,13 @@ export interface Seed {
 /** Sent once, however often the panel is drawn anew. */
 const sentSeeds = new WeakSet<Seed>();
 
-/** Re:Search shows the question as the page's heading, the way a results page does. */
-function RequestHeading({ text, answering, small }: { text: string; answering: string | null; small?: boolean }) {
+/** The request in front, as a heading. On Re:Search it is that of its article: see PageTurns.tsx. */
+function RequestHeading({ text, answering }: { text: string; answering: string | null }) {
   const { request, material } = splitRequest(text);
   return (
     <div className="gs-rise">
-      {answering && <p className={cn("mb-1 line-clamp-2 text-muted", small ? "text-xs" : "text-sm")}>Your answer to “{answering}”</p>}
-      <h1 className={cn("line-clamp-4 whitespace-pre-wrap break-words font-semibold leading-snug tracking-tight", small ? "text-lg" : "text-2xl")}>{request || "Work handed over from Drive"}</h1>
+      {answering && <p className="mb-1 line-clamp-2 text-xs text-muted">Your answer to “{answering}”</p>}
+      <h1 className="line-clamp-4 whitespace-pre-wrap break-words text-lg font-semibold leading-snug tracking-tight">{request || "Work handed over from Drive"}</h1>
       {material && <p className="mt-1 text-xs text-muted">With material handed over from Drive</p>}
     </div>
   );
@@ -268,7 +261,7 @@ function RequestHeading({ text, answering, small }: { text: string; answering: s
  * afterwards it folds to one line, such as "Done in 0:41 · 7 steps", that opens again on a click.
  */
 function StepList({
-  steps, running, ended, clock, now, edit, drawing,
+  steps, running, ended, clock, now, edit, drawing, done, page = false, children,
 }: {
   steps: StepLine[];
   running: boolean;
@@ -279,12 +272,18 @@ function StepList({
   edit: string | null;
   /** What is being written is a drawing, so it is shown as one. */
   drawing: boolean;
+  /** What to say once it is done, instead of how long it took. */
+  done?: string;
+  /** On Re:Search: a quiet line, without a box around it. */
+  page?: boolean;
+  /** More to read about it, under its steps. */
+  children?: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
   const shown = running || open;
   const count = steps.filter((s) => s.kind === "step").length;
-  const title = running ? "Working" : ended === "stopped" ? `Stopped after ${clock}` : ended === "failed" ? `Failed after ${clock}` : `Done in ${clock}`;
-  const body = steps.length > 0 || (running && !!now);
+  const title = running ? "Working" : ended === "stopped" ? `Stopped after ${clock}` : ended === "failed" ? `Failed after ${clock}` : (done ?? `Done in ${clock}`);
+  const body = steps.length > 0 || (running && !!now) || (!running && !!children);
   return (
     <div className="text-xs text-muted">
       <button
@@ -292,26 +291,26 @@ function StepList({
         aria-expanded={body ? shown : undefined}
         disabled={running || !body}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors enabled:hover:text-text disabled:cursor-default"
+        className={page ? "rs-line" : "flex w-full items-center gap-2 px-2.5 py-1.5 text-left transition-colors enabled:hover:text-text disabled:cursor-default"}
       >
-        {running ? (
+        {page && !running && ended === "done" ? null : running ? (
           <span className="gs-pulse size-1.5 shrink-0 rounded-full bg-accent" />
         ) : ended === "done" ? (
           <Check size={13} strokeWidth={2.5} className="gs-pop -mx-px shrink-0 text-accent" />
         ) : (
           <span className={cn("size-1.5 shrink-0 rounded-full", ended === "failed" ? "bg-danger" : "bg-muted")} />
         )}
-        <span className="shrink-0 font-medium text-text">{title}</span>
-        <span className="min-w-0 flex-1 truncate tabular-nums">{running ? clock : count ? `· ${plural(count, "step")}` : ""}</span>
-        {!running && body && <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />}
+        <span className={cn("shrink-0", !page && "font-medium text-text", page && running && "gs-shimmer")}>{title}</span>
+        {(!page || running) && <span className="min-w-0 flex-1 truncate tabular-nums">{running ? clock : count ? `· ${plural(count, "step")}` : ""}</span>}
+        {!running && body && (page ? <ChevronRight size={15} /> : <ChevronDown size={14} className={cn("shrink-0 transition-transform duration-200", open && "rotate-180")} />)}
       </button>
       {body && (
         <div className={cn("gs-collapse", shown && "gs-open")}>
           <div>
-            <ol className="relative space-y-1.5 px-2.5 pb-2.5 pt-0.5 before:absolute before:top-2 before:bottom-3 before:left-[1.03rem] before:w-px before:bg-border">
+            <ol className="relative space-y-1.5 px-2.5 pb-2.5 pt-0.5 empty:hidden before:absolute before:top-2 before:bottom-3 before:left-[1.03rem] before:w-px before:bg-border">
               {steps.map((s, i) => (
                 <li key={i} className="gs-rise relative flex gap-2.5">
-                  <span className="relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center bg-surface-2">
+                  <span className={cn("relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center", page ? "bg-bg" : "bg-surface-2")}>
                     {s.kind === "retry" ? (
                       <RotateCcw size={10} strokeWidth={2.5} />
                     ) : s.kind === "note" ? (
@@ -328,7 +327,7 @@ function StepList({
               ))}
               {running && now && (
                 <li key={`now-${now}`} className="gs-rise relative flex gap-2.5">
-                  <span className="relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center bg-surface-2">
+                  <span className={cn("relative flex h-[1.125rem] w-3 shrink-0 items-center justify-center", page ? "bg-bg" : "bg-surface-2")}>
                     <span className="gs-pulse size-2 rounded-full border-[1.5px] border-accent" />
                   </span>
                   <span className="min-w-0 flex-1 leading-[1.125rem]">
@@ -343,6 +342,7 @@ function StepList({
                 </li>
               )}
             </ol>
+            {!running && children && <div className="space-y-2.5 px-2.5 pb-3">{children}</div>}
           </div>
         </div>
       )}
@@ -484,8 +484,18 @@ function ChoiceButton({ label, delay, picked, faded, disabled, onPick, className
 }
 
 /** What the assistant offered to do next, under its reply: a tap sends it as the next request. */
-function NextSteps({ items, disabled, onPick }: { items: string[]; disabled: boolean; onPick: (text: string) => void }) {
+function NextSteps({ items, disabled, page, onPick }: { items: string[]; disabled: boolean; page: boolean; onPick: (text: string) => void }) {
   const [picked, setPicked] = React.useState<string | null>(null);
+  if (page)
+    return (
+      <section aria-label="Suggested next steps" className="rs-next">
+        {items.map((o, i) => (
+          <button key={o} type="button" className="rs-pill gs-rise" data-picked={picked === o || undefined} disabled={disabled || picked !== null} style={{ animationDelay: `${160 + i * 70}ms` }} onClick={() => (setPicked(o), onPick(o))}>
+            {o}
+          </button>
+        ))}
+      </section>
+    );
   return (
     <section aria-label="Suggested next steps" className="flex flex-wrap gap-1.5">
       {items.map((o, i) => (
@@ -751,6 +761,8 @@ export interface PanelStatus {
   ended: "done" | "stopped" | "failed" | null;
   /** A conversation is going: something was asked, or one was reopened. */
   talking: boolean;
+  /** Something is written in the box that was not sent. */
+  draft: boolean;
   /** Waiting for room in the server's context pool before the first step. */
   waiting: boolean;
   /** Tokens per second: live while a step streams, then the run's average. */
@@ -779,7 +791,7 @@ export interface PanelControls {
   brought: () => { id: string; title: string }[];
 }
 
-/** How a question goes to a tab of its own: with its own sources or all of them as a copy, or moved there. */
+/** How a question goes to a conversation of its own: with its own sources or all of them as a copy, or moved there. */
 export type Branch = "own" | "all" | "move";
 
 /** How the panel takes part in background tasks: it waits for room before it starts, and saves as it goes. */
@@ -846,17 +858,19 @@ const VIEW_KEYS = Object.keys(EMPTY_VIEW) as (keyof RunView)[];
 
 /** Side panel that runs module-specific AI tasks and hands the result back to the editor. */
 export function AIPanel({
-  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind, server,
+  collab, config, onClose, seed, onStatus, controls, next, layout = "panel", job, restore, undo, keeper: given, start, onNew, onBranch, saving, kind, server, focus = 0,
 }: {
+  /** When the person asked to write here, as a time. */
+  focus?: number;
   /** Set where the server can work on requests by itself. */
   server?: ServerSide;
   /** Saves this conversation in Research; null keeps nothing. A file's assistant has one of its own. */
   keeper?: Keeper | null;
   /** Research opened again: its conversation so far, and what was marked while checking it. */
   start?: { turns: Turn[]; checks: ReadonlyMap<string, Verdict> } | null;
-  /** Starts another conversation beside this one, where the page has tabs for that. */
+  /** Starts another conversation beside this one, where there can be several. */
   onNew?: () => void;
-  /** Goes on from one question in a tab of its own. */
+  /** Goes on from one question in a conversation of its own. */
   onBranch?: (key: string, how: Branch) => Promise<void>;
   /** Before the first question: whether this one is kept, and the choice not to. */
   saving?: { on: boolean; choose: (on: boolean) => void } | null;
@@ -940,6 +954,9 @@ export function AIPanel({
   /** Waiting for room in the server's context pool. */
   const [waiting, setWaiting] = React.useState(false);
   const [sendImages, setSendImages] = React.useState(true);
+  React.useEffect(() => {
+    if (focus) box.current?.focus({ preventScroll: true });
+  }, [focus]);
   /** What the model is doing right now, so a long step never looks frozen. */
   /** How fast the model writes, in tokens per second: live while a step streams, then the run's average. */
   const [rate, setRate] = React.useState<number | null>(null);
@@ -1037,13 +1054,36 @@ export function AIPanel({
   const [depth, setDepth] = React.useState<SearchDepth>(DEFAULT_SEARCH_DEPTH);
   const quickly = page && !!kind?.quick;
   const studying = page && !quickly;
+  /** In a topic, one question at a time may be a quick one. */
+  const [fast, setFast] = React.useState(false);
+  const brief = quickly || (page && fast);
   /** The run after which a quick question was made research, for a word about it. */
   const [promoted, setPromoted] = React.useState<number | null>(null);
   /** The topic as it is saved: its sources stand beside the conversation, or open over it. */
   const topic = useSavedResearch(studying ? (keeper?.id ?? null) : null);
+  const { home } = useAssistant();
   const [sourcesOpen, setSourcesOpen] = React.useState(false);
+  /** The sources stand beside the conversation, where there is room. Kept in this browser. */
+  const [beside, setBeside] = React.useState(false);
+  React.useEffect(() => {
+    try {
+      setBeside(page && localStorage.getItem(BESIDE_KEY) === "1");
+    } catch {
+      // Not kept: they come when they are asked for.
+    }
+  }, [page]);
   const [source, setSource] = React.useState<{ id: string } | null>(null);
-  const aside = React.useRef<HTMLElement>(null);
+  const wide = React.useRef<HTMLDivElement>(null);
+  const showSources = (on: boolean, id?: string) => {
+    setSource(id ? { id } : null);
+    if ((wide.current?.clientWidth ?? 0) < BESIDE_FROM) return setSourcesOpen(on);
+    setBeside(on);
+    try {
+      localStorage.setItem(BESIDE_KEY, on ? "1" : "0");
+    } catch {
+      // It still applies to this visit.
+    }
+  };
   const chooseDepth = (d: SearchDepth) => {
     setDepth(d);
     try {
@@ -1406,10 +1446,66 @@ export function AIPanel({
   };
   const feedInner = React.useRef<HTMLDivElement>(null);
   const follow = React.useRef(true);
+  /** On the page a new question goes to the top and its answer fills the space below it, as in the app on the phone. */
+  const newest = React.useRef<HTMLElement>(null);
+  const boxed = React.useRef<HTMLDivElement>(null);
+  const newestEnd = React.useRef<HTMLSpanElement>(null);
+  const flow = React.useRef<Glide | null>(null);
+  const letGo = React.useCallback(() => {
+    follow.current = false;
+    flow.current?.letGo();
+  }, []);
+  const [far, setFar] = React.useState(false);
+  const works = React.useRef(running);
+  works.current = running;
+  /** Asked just now, its article is as high as the page, so that it can go all the way up. */
+  const makeRoom = React.useRef(() => {});
+  makeRoom.current = () => {
+    const [el, item] = [feed.current, newest.current];
+    if (!page || !el || !item) return;
+    item.style.minHeight = reopened ? "" : `${Math.max(0, heightOf(el) - parseFloat(getComputedStyle(el).paddingTop) - 30)}px`;
+  };
+  React.useLayoutEffect(() => {
+    const el = feedThere;
+    if (!page || !el || !feedInner.current) return;
+    const g = (flow.current = new Glide(el, {
+      marks: () => (newest.current && newestEnd.current ? { question: newest.current, end: newestEnd.current } : null),
+      busy: () => works.current && !videoPlaying(),
+      onAway: setFar,
+      onRide: () => makeRoom.current(),
+    }));
+    makeRoom.current();
+    g.jump();
+    const watch = new ResizeObserver(() => {
+      makeRoom.current();
+      g.kick();
+      edges(el);
+    });
+    watch.observe(el);
+    watch.observe(feedInner.current);
+    return () => {
+      watch.disconnect();
+      g.destroy();
+      flow.current = null;
+      setFar(false);
+    };
+  }, [feedThere, page]);
+  const ranBefore = React.useRef(runId);
+  React.useLayoutEffect(() => {
+    const again = ranBefore.current !== runId;
+    ranBefore.current = runId;
+    if (!page) return;
+    makeRoom.current();
+    if (!again) return void flow.current?.jump();
+    const [item, below] = [newest.current, boxed.current];
+    // It rises from the box it was written in.
+    if (item?.firstElementChild && below && turns.length) comeFrom(item.firstElementChild, Math.max(14, Math.min(320, below.getBoundingClientRect().top - item.getBoundingClientRect().top - 60)), true);
+    flow.current?.follow();
+  }, [runId, reopened, page]);
   React.useEffect(() => {
     const el = feedThere;
     const content = feedInner.current;
-    if (!el || !content) return;
+    if (page || !el || !content) return;
     const glide = glideToEnd(el, () => follow.current && !videoPlaying());
     const watch = new ResizeObserver(() => {
       glide.kick();
@@ -1422,7 +1518,7 @@ export function AIPanel({
       watch.disconnect();
       glide.stop();
     };
-  }, [feedThere]);
+  }, [feedThere, page]);
 
   React.useEffect(() => {
     void askAIStatus();
@@ -1457,6 +1553,7 @@ export function AIPanel({
     workedFrom: setWorkedFrom, shownLinks: setShownLinks,
     still: (next) => {
       follow.current = !(typeof next === "function" ? next(!follow.current) : next);
+      if (!follow.current) flow.current?.letGo();
     },
     queue: (next) => changeQueue((now) => (typeof next === "function" ? next(now) : next)),
     added: (next) => changeAdded((now) => (typeof next === "function" ? next(now) : next)),
@@ -1531,8 +1628,8 @@ export function AIPanel({
       save: saveJob,
     };
     const input: RunInput = {
-      module: config.module, fileId: collab.fileId, page, quick: quickly, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
-      depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, opens: opens.current, handed: handedRef.current, carried: carriedRef.current,
+      module: config.module, fileId: collab.fileId, page, quick: brief, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
+      depth: page && kind ? depthOf(brief, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, opens: opens.current, handed: handedRef.current, carried: carriedRef.current,
     };
     await runLoop(host, input, record, signal, from);
   };
@@ -1712,8 +1809,8 @@ export function AIPanel({
       const { id } = await askServer({
         // The same message or answer sent from two places is one request.
         key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
-        folderId: server.folderId, ...file, title: server.title, page, quick: quickly, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
-        depth: page && kind ? depthOf(kind.quick, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], opens: [...opens.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
+        folderId: server.folderId, ...file, title: server.title, page, quick: brief, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
+        depth: page && kind ? depthOf(brief, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], opens: [...opens.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
         brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
         ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
       });
@@ -1979,11 +2076,11 @@ export function AIPanel({
   const usedNow = running && liveUsed !== null ? liveUsed : used;
   React.useEffect(() => {
     onStatus?.({
-      running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked,
+      running, phase: shortPhase, clock, staged: stagedCount, question: asking, ended: mode === "agent" ? ended : null, talking: turns.length > 0 || !!asked, draft: !!instruction.trim(),
       waiting, rate, used: usedNow, window: status?.contextTokens ?? null, thought, ask: question, request: asked?.text ?? "",
       held: stagedCount ? waitsWhy : null, queued: queue.length,
     });
-  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy, queue.length]);
+  }, [onStatus, running, shortPhase, clock, stagedCount, asking, ended, mode, turns.length, asked, !instruction.trim(), waiting, rate, usedNow, status?.contextTokens, thought, question, waitsWhy, queue.length]);
   const haltNow = React.useRef(halt);
   haltNow.current = halt;
   React.useEffect(() => {
@@ -2195,11 +2292,10 @@ export function AIPanel({
   // The counter stands where the box is while it works. Something typed, or a click on it, brings the box back.
   const counter = useCounter({ on: running, asks: !!question || staged.length > 0 || !!held || !!opening || !!where, empty: !instruction.trim() && spoken.state === "off", field: box });
   sentNow.current = counter.sent;
-  /* One line at rest, on Re:Search as soon as there is a conversation; what stands on its first screen is always open. */
-  const boxed = React.useRef<HTMLDivElement>(null);
+  /* One line at rest. */
   const atWriting = useWriting(box, boxed);
   const starts = page && !asked && !output && !running && turns.length === 0;
-  const slim = starts ? null : counter.shown || (!atWriting && !instruction && spoken.state === "off" && !picking);
+  const slim = counter.shown || (!atWriting && !instruction && spoken.state === "off" && !picking);
   useSlim(boxed, feed, slim);
   const [choosing, setChoosing] = React.useState(false);
   const [hidHere] = React.useState(() => new Set<string>());
@@ -2225,12 +2321,11 @@ export function AIPanel({
   const [peeks, setPeeks] = React.useState(false);
   const answerBox = React.useRef<HTMLDivElement>(null);
   useUnderlined(answerBox, !running && !peeks && !!covered, hid, output);
-  const full = status?.contextTokens ? Math.min(100, Math.round((shownUsed / status.contextTokens) * 100)) : 0;
   /** The connection test found the model cannot see pictures, so none are sent. */
   const blind = status?.caps?.vision === false;
 
   const placeholder = (hero: boolean) => slim
-    ? asked || turns.length ? "Ask a follow-up" : mode !== "agent" ? task.label : config.module === "drive" ? "Ask for anything" : "Ask for a change"
+    ? asked || turns.length ? "Ask a follow-up" : page ? "Ask anything" : mode !== "agent" ? task.label : config.module === "drive" ? "Ask for anything" : "Ask for a change"
     : running && mode === "agent"
     ? `Add a message: Enter queues it, ${mod("Enter")} sends it now`
     : hero
@@ -2312,34 +2407,30 @@ export function AIPanel({
   const mentionsOn = mode === "agent" && status?.refsAllowed !== false;
   // Hidden while nothing matches, so a stray @ in a sentence costs nothing.
   const mentionOpen = mentionsOn && mention !== null && !!mentionFiles?.length;
-  const stopButton =
-    page ? (
-      <Button
-        key="stop"
-        type="button"
-        className="rounded-full!"
-        onClick={(e) => {
-          e.preventDefault();
-          halt();
-        }}
-      >
-        <Square size={13} /> Stop
-      </Button>
-    ) : (
-      <button
-        key="stop"
-        type="button"
-        aria-label="Stop"
-        title="Stop"
-        className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2"
-        onClick={(e) => {
-          e.preventDefault();
-          halt();
-        }}
-      >
-        <Square size={12} className="fill-current" />
-      </button>
-    );
+  const stopButton = (
+    <button
+      key="stop"
+      type="button"
+      aria-label="Stop"
+      title="Stop"
+      className={cn("flex shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text transition-colors hover:bg-surface-2", page ? "size-10" : "size-8")}
+      onClick={(e) => {
+        e.preventDefault();
+        halt();
+      }}
+    >
+      <Square size={page ? 14 : 12} className="fill-current" />
+    </button>
+  );
+  /** Quick or research: for the whole conversation before its first question, and then for the questions to come. */
+  const choosePace = (quick: boolean) => {
+    if (!kind) return;
+    if (!asked && !turns.length) return void (setFast(false), kind.choose(quick));
+    // A topic stays one, whatever is asked in it.
+    if (!quickly) return setFast(quick);
+    if (!quick) keepIt();
+  };
+  const keepIt = () => void kind?.choose(false).then((done) => done && setPromoted(runId));
   const composer = (hero: boolean) => (
     // Above what follows it, so the @ list can open over it.
     <form ref={form} onSubmit={submit} className="relative z-20 w-full">
@@ -2369,7 +2460,7 @@ export function AIPanel({
       />
       <CounterPlace
         counter={counter} figures={{ rate, used: shownUsed, window: status?.contextTokens ?? null, compacted, texts: () => [...turns.flatMap((t) => [t.ask, t.said]), asked?.text] }} look={page ? "line" : "strip"} tall={page ? "page" : "panel"} hint={mode === "agent" ? "Type to add a message" : null}
-        className={cn("gs-glass border border-border shadow-sm", page ? "gs-face-page rounded-3xl bg-surface" : "gs-face-panel rounded-2xl bg-bg")} stop={stopButton}
+        className={cn("gs-glass border border-border shadow-sm", page ? "gs-face-page rounded-[28px] bg-surface" : "gs-face-panel rounded-2xl bg-bg")} stop={stopButton}
         pane={{
           open: choosing, label: "Options", close: () => setChoosing(false),
           children: (
@@ -2394,7 +2485,7 @@ export function AIPanel({
         {...spoken.boxProps}
         className={cn(
           "gs-searchbox gs-glass border border-border shadow-sm transition-[border-color,box-shadow] duration-200 focus-within:border-accent/70 focus-within:ring-4 focus-within:ring-accent/15",
-          page ? "gs-face-page rounded-3xl bg-surface" : "gs-face-panel rounded-2xl bg-bg",
+          page ? "gs-face-page rounded-[28px] bg-surface" : "gs-face-panel rounded-2xl bg-bg",
         )}
       >
         {pills && (
@@ -2496,7 +2587,7 @@ export function AIPanel({
           <div
             className={cn(
               "gs-mention absolute left-2 right-2 z-30 overflow-hidden rounded-xl border border-border bg-surface p-1 text-text shadow-xl",
-              hero ? "top-full mt-2" : "bottom-full mb-2",
+              "bottom-full mb-2",
               page && "max-w-md",
             )}
           >
@@ -2537,13 +2628,13 @@ export function AIPanel({
           </div>
         )}
         {/* The row sizes itself: where it is narrow, the chips keep only their icons, so the send button stays inside. */}
-        <div data-speaking={(spoken.state !== "off" && spoken.state !== "starting") || undefined} className={cn("gs-box-row @container flex items-center gap-1.5 pt-1", page ? "px-3 pb-2.5" : "px-2 pb-2")}>
+        <div data-speaking={(spoken.state !== "off" && spoken.state !== "starting") || undefined} className={cn("gs-box-row @container flex items-center gap-1.5 pt-1", page ? "px-2.5 pb-2" : "px-2 pb-2")}>
           {mode === "agent" && status?.refsAllowed !== false && (
-            <IconButton data-first label="Attach reference files (or type @)" onClick={() => setPicking(true)} className="text-muted hover:text-text">
-              <Paperclip size={15} />
+            <IconButton data-first label="Attach reference files (or type @)" onClick={() => setPicking(true)} className={page ? "size-10! rounded-full! text-text" : "text-muted hover:text-text"}>
+              {page ? <Plus size={20} /> : <Paperclip size={15} />}
             </IconButton>
           )}
-          <OptionsButton on={safe} hidden={typed.hidden} size={15} className="gs-web-options" onClick={() => setChoosing(true)} />
+          <OptionsButton on={safe} hidden={typed.hidden} size={page ? 18 : 15} className="gs-web-options" onClick={() => setChoosing(true)} />
           {!page && mode === "task" && modes.length > 0 && (
             <Menu
               items={modes}
@@ -2570,19 +2661,19 @@ export function AIPanel({
             </button>
           )}
           <span data-chip className="contents">
-          {hero && kind && <SearchModeSwitch quick={kind.quick} disabled={running} onChange={(quick) => void kind.choose(quick)} />}
-          {status?.discover && (studying || (webChoice && webOn)) && (
+          {status?.discover && ((studying && !fast) || (webChoice && webOn)) && (
             <button type="button" aria-pressed={discoverOn} onClick={toggleDiscover} title="Discover: also show independent sites that big search engines tend to miss" className={cn(chip(discoverOn), "gs-aside")}>
               <Compass size={13} className={cn("shrink-0 transition-transform duration-500", discoverOn && "rotate-45")} /> <span className="@max-[22rem]:sr-only">Discover</span>
             </button>
           )}
-          {studying && kind && !status?.simple && <DeepButton depth={depth} contextTokens={status?.contextTokens} disabled={running} className={cn(chip(depth === "deep"), "gs-aside")} onChange={chooseDepth} />}
+          {studying && !fast && kind && !status?.simple && <DeepButton depth={depth} contextTokens={status?.contextTokens} disabled={running} className={cn(chip(depth === "deep"), "gs-aside")} onChange={chooseDepth} />}
           {((page && !kind) || (webChoice && webOn)) && !status?.simple && (
             <SearchDepthButton depth={depth} contextTokens={status?.contextTokens} disabled={running} page={page} onChange={chooseDepth} />
           )}
           {page && status?.model && <span className="min-w-0 truncate px-1 text-xs text-muted @max-[24rem]:hidden">{status.model}</span>}
-          <span className="ml-auto" />
           </span>
+          <span className="ml-auto" />
+          {page && kind && !running && !!status?.webSearch && !status.simple && <SearchModeSwitch quick={brief} disabled={running} onChange={choosePace} />}
           {status?.voice && (!running || spoken.state !== "off") && (
             <SpeakButton spoken={spoken} label="Speak your request" />
           )}
@@ -2601,20 +2692,16 @@ export function AIPanel({
             // The key keeps this from being the same element as the send button: otherwise the click that stops a
             // run can land on it as the buttons swap, and start the request again.
             stopButton
-          ) : page ? (
-            <Button key="ask" type="submit" variant="primary" className="gs-aside rounded-full!" disabled={!instruction.trim() || writing} title="Send (Enter)">
-              {hero ? <Search size={14} /> : <ArrowUp size={14} />} {hero ? "Search" : "Ask"}
-            </Button>
           ) : (
             <button
               key="ask"
               type="submit"
               disabled={!instruction.trim() || writing}
-              aria-label={mode === "agent" ? "Ask" : "Generate"}
+              aria-label={page && !asked && !turns.length ? "Search" : mode === "agent" ? "Ask" : "Generate"}
               title="Send (Enter)"
-              className="gs-aside flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105"
+              className={cn("gs-aside flex shrink-0 items-center justify-center rounded-full bg-accent text-accent-fg transition duration-200 hover:opacity-90 disabled:opacity-40 enabled:hover:scale-105", page ? "size-10" : "size-8")}
             >
-              <ArrowUp size={15} strokeWidth={2.5} />
+              <ArrowUp size={page ? 19 : 15} strokeWidth={2.5} />
             </button>
           )}
         </div>
@@ -2651,7 +2738,7 @@ export function AIPanel({
   const lastKey = turns.at(-1)?.key;
   const otherSubject = React.useMemo(() => !!onBranch && newSubject(turns), [onBranch, turns]);
   const goOn = page ? "Start a new search" : "Start new";
-  const startNew = { label: goOn, go: newConversation };
+  const startNew = { label: goOn, go: page ? () => home(true) : newConversation };
   const hints: { id: string; text: string; actions: { label: string; go: () => void | Promise<void> }[] }[] =
     mode !== "agent" || running || !asked || question || staged.length || held || opening || queue.length
       ? []
@@ -2661,55 +2748,25 @@ export function AIPanel({
             ? [{ id: "promoted", text: keeper ? "This is research now, saved in your topics." : "This is research now.", actions: [{ label: "Look further into it", go: () => sendNow(lookFurther(asked.text)) }] }]
             : []),
           ...(page && next && output ? [{ id: "saved", text: "Saved to Drive.", actions: [startNew] }] : []),
-          ...(otherSubject && lastKey && keeper?.id ? [{ id: "subject", text: "New subject?", actions: [{ label: "Open in a new tab", go: () => onBranch!(lastKey, "move") }] }] : []),
+          ...(otherSubject && lastKey && keeper?.id ? [{ id: "subject", text: "New subject?", actions: [{ label: "Go on in a topic of its own", go: () => onBranch!(lastKey, "move") }] }] : []),
           ...(workedFrom && !otherSubject ? [{ id: "long", text: page ? "This is a long conversation. Your sources are kept when you" : "This is a long conversation. Your sources and changes are kept when you", actions: [{ ...startNew, label: "start new" }] }] : []),
         ];
   const hint = hints.find((h) => !closedHints.has(h.id));
   const hintLine = hint && <HintLine key={`${hint.id}-${runId}`} text={hint.text} actions={hint.actions} onClose={() => setClosedHints((c) => new Set([...c, hint.id]))} />;
 
-  /** On the page for Re:Search: how full the model's context is, under the box; it follows a run live. */
-  const meter = (end: React.ReactNode) => (
-    <div className={"gs-under-box @container flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2 text-xs text-muted"}>
-      {shownUsed === 0 ? (
-        <span />
-      ) : (
-        <span
-          // Said by the counter already, while that shows.
-          className={cn("flex shrink-0 items-center gap-2 tabular-nums transition-opacity duration-200", counter.shown && "opacity-0")}
-          title="How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves."
-        >
-          {status?.contextTokens ? (
-            <span className={"h-1 w-24 shrink-0 overflow-hidden rounded-full bg-surface-2"} aria-hidden>
-              <span className="block h-full rounded-full bg-accent transition-[width] duration-500 ease-out" style={{ width: `${Math.max(2, full)}%` }} />
-            </span>
-          ) : null}
-          <span className="truncate tabular-nums">
-            {/* Where the line is narrow, as in a small window, the figures shorten so the speed tiles fit beside them. */}
-            <span className="@max-[24rem]:hidden">
-              {status?.contextTokens
-                ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens`
-                : `${exact(shownUsed)} tokens used`}
-            </span>
-            <span className="@min-[24rem]:hidden">
-              {status?.contextTokens
-                ? `${compact(shownUsed)} of ${compact(status.contextTokens)} tokens`
-                : `${compact(shownUsed)} tokens used`}
-            </span>
-          </span>
-          {rate !== null && rate > 0 && (
-            <>
-              <span aria-hidden className="opacity-50">·</span>
-              <SpeedBadge rate={rate} settled={!running} />
-            </>
-          )}
-        </span>
-      )}
-      {workedFrom && !running && <WorkedFrom given={workedFrom} file={false} />}
-      {end}
-    </div>
-  );
-
   const savedSources = React.useMemo(() => new Map((topic?.sources ?? []).map((x) => [x.id, x])), [topic]);
+  /** The sources by their address, and the number each has in the list beside the answers. */
+  const byUrl = React.useMemo(() => new Map(listed(topic).flatMap((x, i) => (x.url ? [[plainUrl(x.url), { id: x.id, n: i + 1 }] as const] : []))), [topic]);
+  const numberOf = React.useCallback((url: string) => byUrl.get(plainUrl(url))?.n, [byUrl]);
+  const showSourcesNow = React.useRef(showSources);
+  showSourcesNow.current = showSources;
+  const toSource = React.useCallback(
+    (which: { url: string } | { id: string }) => {
+      const id = "id" in which ? which.id : byUrl.get(plainUrl(which.url))?.id;
+      if (id) showSourcesNow.current(true, id);
+    },
+    [byUrl],
+  );
   const sendNow = (text: string) => {
     // What was being typed stays in the box.
     const draft = instruction;
@@ -2726,7 +2783,7 @@ export function AIPanel({
     [keeper, broughtIds],
   );
   const checkButton = mode === "agent" && !running && !!output && (goesIn ? true : !question && ((!staged.length && !settled) || found.length > 0)) && (readSoFar.length > 0 || answeredFrom.length > 0 || (reopened && !!keeper?.id)) && (
-    <FactCheckButton short={page} answer={toCheck} sources={evidence} files={answeredFrom.length > 0} load={keeper?.id || brought.list.length ? loadKept : undefined} verdicts={verdicts} onClick={() => setChecking(toCheck)} />
+    <FactCheckButton page={page} answer={toCheck} sources={evidence} files={answeredFrom.length > 0} load={keeper?.id || brought.list.length ? loadKept : undefined} verdicts={verdicts} onClick={() => setChecking(toCheck)} />
   );
   const factCheck = checking !== null && (
     <FactCheckDialog
@@ -2754,9 +2811,21 @@ export function AIPanel({
     />
   );
 
+  const readForThis = topic && turns.length > 0 && <ReadForThis turn={turns.at(-1)!} sources={savedSources} onSource={(id) => toSource({ id })} />;
+  /** On the page the request in front is an article like those before it, and its end is known, so that the view can follow it. */
+  const around = (inside: React.ReactNode) =>
+    !page ? (
+      inside
+    ) : (
+      <article key={`now-${runId}`} ref={newest} className="rs-turn">
+        {inside}
+        <span ref={newestEnd} aria-hidden className="mt-0! block h-px" />
+      </article>
+    );
+
   /** The conversation, scrolling with soft edges; it follows new text until the reader scrolls up. */
   const feedBox = (inner: string) => (
-          <div className="gs-edges flex min-h-0 flex-1 flex-col">
+          <div className={cn("flex min-h-0 flex-1 flex-col", !page && "gs-edges")}>
           {factCheck}
           <div
             ref={feedRef}
@@ -2773,36 +2842,51 @@ export function AIPanel({
             onTouchMove={() => {
               follow.current = false;
             }}
-            onPointerDown={() => {
-              follow.current = false;
-            }}
+            onPointerDown={letGo}
             onKeyDown={(e) => {
               if (["ArrowUp", "PageUp", "Home"].includes(e.key)) follow.current = false;
             }}
-            className="gs-edges-scroll min-h-0 flex-1 overflow-y-auto"
+            className={page ? "rs-scroll" : "gs-edges-scroll min-h-0 flex-1 overflow-y-auto"}
           >
             <div ref={feedInner} className={cn("gs-feed-inner", inner)}>
               <span className="sr-only" role="status">
                 {running ? phase : ""}
               </span>
-              {mode === "agent" && earlier.length > 0 && (
+              {mode === "agent" && earlier.length > 0 && !page && (
                 <EarlierTurns
                   // A new request starts with a clear page: what was opened folds away again.
                   key={`earlier-${runId}`}
                   turns={earlier}
-                  page={page}
-                  onLook={() => {
-                    follow.current = false;
-                  }}
+                  onLook={letGo}
                   onCheck={keeper?.id ? setChecking : undefined}
-                  onBranch={!running && keeper?.id ? onBranch : undefined}
                 />
               )}
-              {mode === "agent" && asked && <RequestHeading key={`ask-${runId}`} text={(peeks && covered?.[0]) || asked.text} answering={asked.answering} small={!page} />}
+              {page && earlier.length > 0 && (
+                <PageTurns turns={earlier} sources={savedSources} number={topic ? numberOf : undefined} onSource={toSource} onLook={letGo} onCheck={studying && keeper?.id ? setChecking : undefined} onBranch={!running && keeper?.id ? onBranch : undefined} />
+              )}
+              {around(<>
+              {mode === "agent" && asked && (page ? <Question key={`ask-${runId}`} text={(peeks && covered?.[0]) || asked.text} answering={asked.answering} first={!earlier.length} /> : <RequestHeading key={`ask-${runId}`} text={(peeks && covered?.[0]) || asked.text} answering={asked.answering} />)}
+              {page && reopened && madeFrom(turns.at(-1), savedSources) && <Fold label={madeFrom(turns.at(-1), savedSources)!}>{readForThis}</Fold>}
               {mode === "agent" && asked && (running || ended) && !reopened && (
-                <div key={`work-${runId}`} className="gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2">
+                <div key={`work-${runId}`} className={page ? "rs-work" : "gs-rise divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface-2"}>
                   {live?.thinking && <Thinking text={live.thinking} active={running && phase === "Thinking"} />}
-                  <StepList steps={activity} running={running} ended={ended} clock={clock} now={now} edit={where || held || opening || scanning ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL} />
+                  <StepList
+                    steps={activity} running={running} ended={ended} clock={clock} now={page && !output && (searching || !live?.edit || live.edit.name === "search_web") ? null : now} edit={where || held || opening || scanning ? null : (live?.edit?.text ?? null)} drawing={live?.edit?.name === ADD_DRAWING_TOOL}
+                    page={page}
+                    done={page && question ? "It has a question for you" : page ? `${madeFrom(turns.at(-1), savedSources) ?? (searched ? "Searched the web" : "Answered")} in ${lasted(elapsed)}` : undefined}
+                  >
+                    {page && (
+                      <>
+                        {readForThis}
+                        {shownUsed > 0 && (
+                          <p className="tabular-nums" title="How much of what the model can hold the last question used: your requests, the pages it read and its answers. When it gets too much, older answers are shortened by themselves.">
+                            {status?.contextTokens ? `${exact(shownUsed)} of ${exact(status.contextTokens)} tokens` : `${exact(shownUsed)} tokens`}
+                            {rate !== null && rate > 0 && `, ${Math.round(rate)} tokens a second`}
+                          </p>
+                        )}
+                      </>
+                    )}
+                  </StepList>
                 </div>
               )}
               {mode === "agent" && !reopened && <AddedMessages items={added} running={running} />}
@@ -2814,7 +2898,8 @@ export function AIPanel({
               )}
               {map && <PlaceMap key={`map-${runId}-${map.title}-${map.route ? "way" : ""}`} map={map} page={page} />}
               {lead ? <LeadVideo key={`lead-${runId}`} media={media} /> : !map && media.length > 0 && <PhotoStrip key={`photos-${runId}`} media={media} max={page ? 5 : 3} />}
-              {!quickly && found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
+              {/* A topic has its sources beside it. Here are only those the big search engines did not show. */}
+              {!brief && found.length > 0 && <SourceCards key={`src-${runId}`} results={found} reply={running ? "" : output} max={page && keeper ? 0 : map ? (page ? 3 : 2) : page ? 6 : 4} maxFound={page ? 6 : 2} />}
               {mode === "agent" && running && !output && !held && !opening && !where && (
                 <AnswerComing key={`coming-${runId}`} label={reading ? `${reading}${scanning?.left ? `, ${aboutTime(scanning.left)}` : ""}` : searching ? phase : live?.edit?.name === "search_web" ? "Choosing what to search for" : found.length ? (live?.thinking ? "Thinking it through" : "Reading what it found") : phase} page={page} />
               )}
@@ -2831,8 +2916,17 @@ export function AIPanel({
               )}
               {mode === "agent" && output && <ShieldNote className="gs-rise" hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
               {output && (
-                <div ref={answerBox} className="gs-rise">
-                  <StreamedMarkdown lively text={output} instead={peeks ? covered?.[1] : null} streaming={running} className={cn("gs-answer text-text", page ? "text-[15px] leading-7" : "text-sm leading-6")} />
+                <div
+                  ref={answerBox}
+                  className="gs-rise"
+                  onClickCapture={(e) => {
+                    const url = topic && sourceAt(e);
+                    if (!url) return;
+                    e.preventDefault();
+                    toSource({ url });
+                  }}
+                >
+                  <StreamedMarkdown lively text={output} instead={peeks ? covered?.[1] : null} streaming={running} number={topic ? numberOf : undefined} className={cn("gs-answer text-text", page ? "rs-said" : "text-sm leading-6")} />
                 </div>
               )}
               {mode === "agent" && !running && output && bare && (
@@ -2855,31 +2949,6 @@ export function AIPanel({
                 </p>
               )}
               {!page && !staged.length && !settled && checkButton}
-              {page && mode === "agent" && !running && output && !question && (
-                <div className="gs-rise space-y-3">
-                  {topic && turns.length > 0 && (
-                    <ReadForThis
-                      turn={turns.at(-1)!}
-                      sources={savedSources}
-                      onSource={(id) => {
-                        setSource({ id });
-                        if (!aside.current?.getClientRects().length) setSourcesOpen(true);
-                      }}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const last = turns.at(-1);
-                      const done = await copyText(last ? answerText(last) : output);
-                      toast(done ? "Copied" : "Could not copy", done ? undefined : "error");
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs text-muted transition-colors hover:text-text"
-                  >
-                    <Copy size={13} /> Copy
-                  </button>
-                </div>
-              )}
               {mode === "agent" && !running && keeper?.problem && (
                 <p className="gs-rise flex items-center gap-1.5 text-xs text-danger">
                   <CircleExclamationPoint size={13} className="shrink-0" /> {keeper.problem}
@@ -2953,9 +3022,35 @@ export function AIPanel({
                   <CircleExclamationPoint size={13} className="shrink-0 text-danger" /> Whatever the answer says: nothing was made, changed or deleted in Drive.
                 </p>
               )}
+              {page && mode === "agent" && !running && output && !question && (
+                <>
+                  {!madeFrom(turns.at(-1), savedSources) && <FromSites turn={turns.at(-1)} />}
+                  <div className="rs-acts gs-rise">
+                    <CopyButton text={() => (turns.length ? answerText(turns.at(-1)!) : output)} />
+                    {asked && !staged.length && !settled && (
+                      <button type="button" className="rs-round hover:text-text" aria-label="Ask again" title="Ask again" onClick={() => sendNow(asked.text)}>
+                        <RefreshCw size={18} />
+                      </button>
+                    )}
+                    {earlier.length > 0 && keeper?.id && onBranch && turns.at(-1)?.key && <BranchButton turnKey={turns.at(-1)!.key!} onBranch={onBranch} />}
+                    {studying && checkButton}
+                    {quickly && kind && !staged.length && (
+                      <button type="button" className="rs-pill" title="Keeps this in your topics with its sources, and lets you check the facts" onClick={keepIt}>
+                        <BookOpenText size={17} className="text-accent" /> Research this
+                      </button>
+                    )}
+                  </div>
+                  {workedFrom && (
+                    <div className="flex text-sm text-muted">
+                      <WorkedFrom given={workedFrom} file={false} />
+                    </div>
+                  )}
+                </>
+              )}
               {mode === "agent" && !running && nextSteps.length > 0 && !question && (
                 <NextSteps
                   key={`next-${runId}`}
+                  page={page}
                   items={nextSteps}
                   disabled={running}
                   onPick={(text) => {
@@ -2981,6 +3076,7 @@ export function AIPanel({
                   </span>
                 </p>
               ))}
+              </>)}
               {!page && !running && !output && !asked && (
                 <div className="gs-arrive flex flex-col items-center px-4 pt-10 text-center">
                   <span className="gs-orb flex size-11 items-center justify-center rounded-2xl bg-accent/10 text-accent">
@@ -3002,9 +3098,13 @@ export function AIPanel({
   );
 
   if (page) {
-    const fresh = !asked && !output && !running && turns.length === 0;
+    const web = !!status?.webSearch && !status.simple;
+    const name = topic?.info.title ?? keeper?.title ?? researchTitle(turns[0]?.ask ?? asked?.text ?? "");
+    const count = listed(topic).length;
+    const about = saving && !saving.on ? "Not saved" : quickly ? "Quick question" : `Re:Search${count ? `, ${plural(count, "source")}` : ""}`;
+    const pressed = beside && studying;
     return (
-      <section className="gs-clear relative flex h-full w-full flex-col overflow-hidden bg-bg text-text" aria-label="Re:Search">
+      <section className="rs gs-clear relative flex h-full w-full flex-col bg-bg text-text" aria-label="Re:Search">
         {unavailable ? (
           <div className="m-auto max-w-md p-6 text-center text-sm text-muted">
             <p className="font-medium text-text">No AI provider is configured for this workspace.</p>
@@ -3016,161 +3116,141 @@ export function AIPanel({
               .
             </p>
           </div>
-        ) : fresh ? (
-          <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-16">
-            <div className="gs-aurora" aria-hidden />
-            <div className="gs-arrive relative w-full max-w-2xl pt-[clamp(1.5rem,9vh,6rem)]">
-              <div className="gs-pane-over mb-6 flex flex-col items-center text-center">
-                <h1 className="text-4xl font-semibold tracking-tight">
-                  <span className="text-accent">Re:</span>Search
-                </h1>
-                <p className="mt-2 max-w-md text-sm leading-relaxed text-muted">
-                  {status?.webSearch && !status.simple ? "Ask once, or search again and again until you are sure." : "The assistant answers from what the model knows and from your files."}
-                </p>
-              </div>
-              {composer(true)}
-              <p className="mt-4 text-center text-xs text-muted">
-                {status?.webSearch && !status.simple ? (
-                  quickly ? "Quick: a short answer from a page or two. You can turn it into research afterwards." : "Research: reads more pages, keeps every source beside the answer, and lets you check the facts."
-                ) : (
-                  <>
-                    Web search is not connected. An admin can connect a SearXNG instance in{" "}
-                    <Link href="/settings/ai" className="font-medium text-accent hover:underline">
-                      Settings &gt; AI
-                    </Link>
-                    .
-                  </>
-                )}
-              </p>
-              {saving && status?.research && <SavingChoice saving={saving} quick={quickly} />}
-              {status && <Topics />}
-              {inBrowser && recent.length > 0 && (
-                <section aria-label="Recent searches" className="gs-rise mt-10">
-                  <div className="mb-2 flex items-center justify-between px-1 text-xs text-muted">
-                    <span className="font-medium">Recent searches</span>
-                    <button
-                      type="button"
-                      className="transition-colors hover:text-text"
-                      onClick={() => {
-                        clearRecent();
-                        setRecent([]);
-                      }}
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                  <ul className="gs-glass divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface/70 backdrop-blur-sm">
-                    {recent.slice(0, 6).map((r) => (
-                      <li key={r.id} className="group flex items-center">
-                        <button type="button" onClick={() => reopen(r)} className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors hover:bg-surface-2">
-                          <Clock size={14} className="shrink-0 text-muted" />
-                          <span className="min-w-0 truncate">{r.title}</span>
-                          <span className="ml-auto shrink-0 pl-2 text-xs text-muted">{ago(r.at)}</span>
-                        </button>
-                        <IconButton
-                          label={`Remove "${r.title}" from recent searches`}
-                          onClick={() => setRecent(removeRecent(r.id))}
-                          className="mr-1.5 shrink-0 text-muted opacity-0 transition-opacity hover:text-text focus-visible:opacity-100 group-hover:opacity-100"
-                        >
-                          <X size={13} />
-                        </IconButton>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className="mt-2 px-1 text-[11px] text-muted">Kept in this browser only, and cleared when you sign out.</p>
-                </section>
-              )}
-            </div>
-          </div>
         ) : (
-          <div className="@container flex min-h-0 flex-1">
-            <div data-lift className="flex min-w-0 flex-1 flex-col">
-            {feedBox("@container mx-auto w-full max-w-3xl space-y-5 px-5 pb-10 pt-8")}
-            <div className="relative">
-              <span aria-hidden className="gs-dock-back gs-glass border-t border-border bg-bg" />
-              <div data-dock className="relative mx-auto w-full max-w-3xl space-y-2 px-5 pb-4 pt-3">
-                {mode === "agent" && staged.length > 0 && !running && agent && (
-                  <div className="gs-rise flex flex-wrap items-center gap-2">
-                    <Button variant="primary" disabled={making} onClick={applyStaged}>
-                      <Check size={14} /> {making ? "Making the changes…" : `Apply ${plural(staged.length, "change")}`}
-                    </Button>
-                    <Button variant="ghost" disabled={making} className="px-2.5 text-muted hover:text-text" onClick={discardStaged}>
-                      Discard
-                    </Button>
-                  </div>
-                )}
-                {next && !running && staged.length === 0 && output && (
-                  <Button variant="primary" onClick={next.go} className="gs-rise max-w-full">
-                    <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={14} className="shrink-0" />
-                  </Button>
-                )}
-                {hintLine}
-                {quickly && kind && !running && output && !question && !staged.length && (
-                  <div className="flex min-w-0 items-center gap-3 text-xs text-muted">
-                    <button
-                      type="button"
-                      title="Keeps this in your topics with its sources, and lets you check the facts"
-                      onClick={() => void kind.choose(false).then((done) => done && setPromoted(runId))}
-                      className={PILL}
-                    >
-                      <BookOpenText size={14} className="text-accent" /> Research this
+          <div ref={wide} className="@container flex min-h-0 flex-1">
+            <div data-lift className="relative flex min-w-0 flex-1 flex-col">
+              {!starts && (
+                <header className="rs-bar">
+                  <div>
+                    <button type="button" className="rs-round" aria-label="Back to your topics" title="Back to your topics" onClick={() => home()}>
+                      <ChevronLeft size={21} />
                     </button>
-                    {!!turns.at(-1)?.sources?.length && (
-                      <span className="min-w-0 truncate">
-                        From{" "}
-                        {turns.at(-1)!.sources!.slice(0, 3).map((s, i) => (
-                          <React.Fragment key={s.url}>
-                            {i > 0 && ", "}
-                            <a href={s.url} target="_blank" rel="noreferrer noopener" title={s.title} className="text-text underline-offset-2 hover:underline">
-                              {host(s.url)}
-                            </a>
-                          </React.Fragment>
-                        ))}
-                      </span>
+                  </div>
+                  <div>
+                    <TitleMenu title={name} about={about} data={topic?.turns.length ? topic : null} onCheck={turns.some((t) => t.from?.length) ? () => setCheckingAll(true) : null} onKeep={quickly && kind && !running && keeper ? keepIt : null} />
+                  </div>
+                  <div>
+                    {count > 0 && (
+                      <button type="button" className="rs-pill" aria-pressed={pressed} title={pressed ? "Hide the sources" : "Show the sources"} onClick={() => showSources((wide.current?.clientWidth ?? 0) < BESIDE_FROM || !beside)}>
+                        <Library size={17} /> <span className="@max-[40rem]:sr-only">Sources</span>
+                        <span className="tabular-nums @min-[40rem]:hidden">{count}</span>
+                      </button>
+                    )}
+                    <button type="button" className="rs-round" aria-label="New question" title="New question" onClick={() => home(true)}>
+                      <SquarePen size={18} />
+                    </button>
+                  </div>
+                </header>
+              )}
+              {starts ? (
+                <div className="rs-scroll rs-start">
+                  <div className="rs-column">
+                    <h1 className="rs-big">
+                      <span className="text-accent">Re:</span>Search
+                    </h1>
+                    <p>{web || !status ? "Ask once, or search again and again until you are sure." : "The assistant answers from what the model knows and from your files."}</p>
+                    {status && !web && (
+                      <p className="mt-2 text-sm text-muted">
+                        Web search is not connected. An admin can connect a SearXNG instance in{" "}
+                        <Link href="/settings/ai" className="font-medium text-accent hover:underline">
+                          Settings &gt; AI
+                        </Link>
+                        .
+                      </p>
+                    )}
+                    <OpenNow />
+                    {status && <Topics />}
+                    {inBrowser && recent.length > 0 && (
+                      <section aria-label="Recent searches" className="gs-rise">
+                        <div className="rs-head">
+                          <h2>Recent searches</h2>
+                          <button
+                            type="button"
+                            className="min-h-11 px-3 text-sm text-muted transition-colors hover:text-text"
+                            onClick={() => {
+                              clearRecent();
+                              setRecent([]);
+                            }}
+                          >
+                            Clear all
+                          </button>
+                        </div>
+                        <ul className="rs-group gs-glass">
+                          {recent.slice(0, 6).map((r) => (
+                            <li key={r.id}>
+                              <button type="button" onClick={() => reopen(r)} className="rs-row">
+                                <span className="rs-tile">
+                                  <Clock size={19} />
+                                </span>
+                                <span>
+                                  <b>{r.title}</b>
+                                  <small>{ago(r.at)}</small>
+                                </span>
+                              </button>
+                              <button type="button" aria-label={`Remove "${r.title}" from recent searches`} title="Remove" onClick={() => setRecent(removeRecent(r.id))} className="rs-round text-muted hover:text-text">
+                                <X size={17} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-2 px-1.5 text-sm text-muted">Kept in this browser only, and cleared when you sign out.</p>
+                      </section>
                     )}
                   </div>
-                )}
-                {/* Always at hand here: a conversation is checked when the person thinks it has arrived, not only after its last answer. */}
-                {studying && (
-                  <div className="flex flex-wrap items-center gap-2 empty:hidden">
-                    {checkButton || (keeper?.id && turns.some((t) => t.from?.length) && <CheckFactsButton onClick={() => setCheckingAll(true)} />)}
-                    {topic && topic.turns.length > 0 && (
-                      <TopicTools
-                        data={topic}
-                        onSources={() => {
-                          setSource(null);
-                          setSourcesOpen(true);
-                        }}
-                      />
-                    )}
-                  </div>
-                )}
-                {checkingAll && keeper?.id && <CheckResearch id={keeper.id} onClose={() => setCheckingAll(false)} />}
-                {composer(false)}
-                {meter(
-                  !running && !onNew && (
-                    <button type="button" onClick={newConversation} className="inline-flex shrink-0 items-center gap-1 transition-colors hover:text-text">
-                      <SquarePen size={12} /> New search
+                </div>
+              ) : (
+                feedBox("@container rs-column")
+              )}
+              <div className="rs-foot">
+                <span aria-hidden className="gs-dock-back" />
+                <div data-dock className="rs-dock @container">
+                  {!starts && (
+                    <button type="button" className="rs-end" data-on={far || undefined} tabIndex={far ? 0 : -1} aria-label="Go to the end" title="Go to the end" onClick={() => flow.current?.follow()}>
+                      <ArrowDown size={18} />
                     </button>
-                  ),
-                )}
+                  )}
+                  {starts && (web || status?.research) && <SavingChoice saving={(status?.research && saving) || null} quick={quickly} web={web} />}
+                  {mode === "agent" && staged.length > 0 && !running && agent && (
+                    <div className="gs-rise flex flex-wrap items-center gap-2">
+                      <Button variant="primary" className="h-11 rounded-full! px-5" disabled={making} onClick={applyStaged}>
+                        <Check size={15} /> {making ? "Making the changes…" : `Apply ${plural(staged.length, "change")}`}
+                      </Button>
+                      <Button variant="ghost" className="h-11 rounded-full! px-4 text-muted hover:text-text" disabled={making} onClick={discardStaged}>
+                        Discard
+                      </Button>
+                    </div>
+                  )}
+                  {next && !running && staged.length === 0 && output && (
+                    <Button variant="primary" onClick={next.go} className="gs-rise h-11 max-w-full rounded-full! px-5">
+                      <span className="truncate">{next.label ?? "Continue in"} {next.name}</span> <ArrowRight size={15} className="shrink-0" />
+                    </Button>
+                  )}
+                  {hintLine}
+                  {composer(starts)}
+                </div>
               </div>
             </div>
-            </div>
-            {topic && topic.turns.length > 0 && (
-              <aside ref={aside} aria-label="Sources of this topic" className="gs-glass hidden w-80 shrink-0 overflow-y-auto border-l border-border px-4 pb-10 pt-6 @4xl:block">
-                <ResearchSources data={topic} show={source} />
+            {pressed && !starts && (
+              <aside aria-label="Sources of this topic" className="rs-sources gs-glass hidden @4xl:flex">
+                <header>
+                  Sources
+                  <button type="button" className="rs-round text-muted hover:text-text" aria-label="Hide the sources" title="Hide the sources" onClick={() => showSources(false)}>
+                    <X size={18} />
+                  </button>
+                </header>
+                <div>{count || topic?.made.length ? <ResearchSources data={topic!} show={source} numbered /> : <p className="px-1.5 text-sm leading-relaxed text-muted">What is read for an answer is listed here once the answer is there.</p>}</div>
               </aside>
             )}
             {topic && sourcesOpen && (
               <Dialog open onClose={() => setSourcesOpen(false)} title="Sources of this topic" width="max-w-xl">
                 <div className="max-h-[70vh] overflow-y-auto">
-                  <ResearchSources data={topic} show={source} />
+                  <ResearchSources data={topic} show={source} numbered />
                 </div>
               </Dialog>
             )}
           </div>
         )}
+        {checkingAll && keeper?.id && <CheckResearch id={keeper.id} onClose={() => setCheckingAll(false)} />}
         {picking && (
           <ReferencePicker
             exclude={collab.fileId}

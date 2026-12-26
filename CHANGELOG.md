@@ -12,6 +12,11 @@ What changed in each version, newest first. The version an install runs is shown
   - It knows the processor, memory, disks, graphics card and temperatures, and the health of ZFS pools and arrays.
   - A chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
+- **Re:Search on the web looks like Sys:Admin and is one page to read.** Each question is a heading with its answer below it, and earlier answers stay open instead of folding away.
+  - The tabs are gone. Topics are on the start page and under Re:Search in the side menu, with a dot on those still at work. Each has its own address, so Back and a reload bring you where you were.
+  - Links to sources carry a number. Click it to see that source in the list at the side.
+  - The message box is always at the bottom. A new question moves to the top and its answer fills the page below it.
+  - Quick or Research can be chosen for every question, also in the middle of a topic.
 - On Re:Search, the Stop button ran over the edge of the message box.
 
 ## 0.9.12

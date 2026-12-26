@@ -1,6 +1,5 @@
 "use client";
 import * as React from "react";
-import { BookOpenText, Clock, EyeOff } from "lucide-react";
 import { QUICK_DAYS, type ResearchInfo } from "@gleamsuite/core";
 import { Button, useToast } from "@gleamsuite/ui";
 import { clearRecent, readRecent, removeRecent, type RecentSearch } from "@/components/assistant/recentSearches";
@@ -24,17 +23,19 @@ export function useResearch(trash = false): { list: ResearchInfo[] | null; on: b
   return { ...state, reload };
 }
 
-/** Under the search box, before the first question: what becomes of it, and the choice to keep nothing. */
-export function SavingChoice({ saving, quick }: { saving: { on: boolean; choose: (on: boolean) => void }; quick: boolean }) {
+/** Over the box, before the first question: what kind of answer it gets, what becomes of it, and the choice to keep nothing. */
+export function SavingChoice({ saving, quick, web }: { saving: { on: boolean; choose: (on: boolean) => void } | null; quick: boolean; /** It can search the web. */ web: boolean }) {
+  const how = !web ? "" : quick ? "A short answer from a page or two" : "Reads more pages and keeps every source";
+  const kept = !saving ? "" : !saving.on ? "Not saved, and gone when you close the page" : quick ? `Kept for ${QUICK_DAYS} days, only for you` : "Saved in your topics, only for you";
+  if (!how && !kept) return null;
   return (
-    <p className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center text-xs text-muted">
-      <span className="inline-flex items-center gap-1.5">
-        {!saving.on ? <EyeOff size={13} className="shrink-0" /> : quick ? <Clock size={13} className="shrink-0" /> : <BookOpenText size={13} className="shrink-0" />}
-        {!saving.on ? "Not saved. It is gone when you close the tab." : quick ? `Kept for ${QUICK_DAYS} days, not in your topics. Only you can see it.` : "Saved in your topics as you go. Only you can see it."}
-      </span>
-      <button type="button" onClick={() => saving.choose(!saving.on)} className="font-medium text-text underline-offset-2 hover:underline">
-        {saving.on ? "Don\u2019t save this one" : "Save it"}
-      </button>
+    <p className="rs-say">
+      <span>{[how, kept].filter(Boolean).join(". ")}.</span>
+      {saving && (
+        <button type="button" onClick={() => saving.choose(!saving.on)}>
+          {saving.on ? "Don\u2019t save this one" : "Save it"}
+        </button>
+      )}
     </p>
   );
 }
@@ -67,7 +68,7 @@ export function FromThisBrowser({ onDone }: { onDone: () => void }) {
     }
   };
   return (
-    <div className="gs-glass mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-border bg-surface/70 px-4 py-3 text-xs text-muted">
+    <div className="gs-glass mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[22px] border border-border bg-surface px-4 py-3 text-sm text-muted">
       <p className="min-w-0 flex-1 basis-60">
         {old.length === 1 ? "1 earlier search is" : `${old.length} earlier searches are`} kept in this browser only, without the pages they used.
       </p>

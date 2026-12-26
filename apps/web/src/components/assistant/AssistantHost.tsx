@@ -7,22 +7,27 @@ import { cn, useToast } from "@gleamsuite/ui";
 import { useJobs } from "@/components/jobs/JobsHost";
 import { usePanelPresence } from "@/components/editor/usePanelPresence";
 import { ApiError, errorMessage } from "@/lib/api";
-import { Keeper, RESEARCH_CHANGED, branchResearch, fetchResearch, keepAsResearch, readTabs, renameResearch, trashResearch, writeTabs, type OpenTabs } from "@/lib/research";
+import { Keeper, RESEARCH_CHANGED, branchResearch, fetchResearch, keepAsResearch, readTabs, writeTabs, type OpenTabs } from "@/lib/research";
 import { aboutRun, openRunOf } from "@/lib/serverRun";
 import type { Branch } from "@/components/editor/AIPanel";
-import { HostContext, type Host } from "./context";
-import { SearchTabs, type TabLook } from "./SearchTabs";
+import { HostContext, OpenContext, type Host, type OpenTalks } from "./context";
 import { QUIET, Talk, type Brief, type TabInfo, type TalkHandle } from "./Talk";
 
 export { DRIVE_CHANGED } from "./Talk";
 
 /** Pages of a file, where there is no sidebar to get back to Re:Search. */
 const FILE_PAGE = /^\/(docs|sheets|slides|md|page)\//;
+/** Re:Search, and the address of one conversation in it. */
+const SEARCH_PAGE = /^\/search(?:\/([^/]+))?\/?$/;
+/** So many conversations stay as they were left while another is in front. An older one is fetched again when it is opened. */
+const AWAKE = 5;
+/** So many quick questions are listed; they stand in no other list. */
+const QUICK_LISTED = 6;
 
 /**
  * Keeps the Drive assistant alive at the root of the app, so it goes on working while the user opens a file or moves
- * to another screen. Out of sight, its requests show in the task list like any other background task. Each tab of My
- * Search is a conversation of its own; the one in front is also what Drive's side panel shows.
+ * to another screen. Out of sight, its requests show in the task list like any other background task. There can be several
+ * conversations, each on its own; the one in front is also what Drive's side panel shows.
  */
 export function AssistantHost({ children }: { children: React.ReactNode }) {
   // The app on the phone is an assistant of its own, on the same runs.
@@ -45,9 +50,9 @@ function Conversations({ children }: { children: React.ReactNode }) {
   const briefsRef = React.useRef(briefs);
   const talks = React.useRef(new Map<number, TalkHandle>());
   const runs = React.useRef(0);
-  /** Tabs that finish something before they go, out of sight. */
+  /** Those that finish something before they go, out of sight. */
   const [closing, setClosing] = React.useState<ReadonlySet<number>>(new Set());
-  /** The names of saved tabs live in their keepers; this makes a change of one show. */
+  /** The names of saved conversations live in their keepers; this makes a change of one show. */
   const [, setNamed] = React.useState(0);
   const named = React.useCallback(() => setNamed((n) => n + 1), []);
 
@@ -62,7 +67,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
     (part: Partial<TabInfo> = {}): TabInfo => {
       // Every new conversation starts as a quick question.
       const quick = part.quick ?? (part.start ? !!part.start.info.quick : true);
-      return { run: ++runs.current, folderId: null, keeper: new Keeper(part.start ?? null, named, null, quick), unsaved: false, start: null, asleep: null, follow: null, ask: null, ...part, quick };
+      return { run: ++runs.current, folderId: null, keeper: new Keeper(part.start ?? null, named, null, quick), unsaved: false, start: null, asleep: null, follow: null, ask: null, focus: 0, ...part, quick };
     },
     [named],
   );
@@ -86,18 +91,24 @@ function Conversations({ children }: { children: React.ReactNode }) {
       const at = list.findIndex((t) => t.run === run);
       if (at < 0) return;
       const rest = list.filter((t) => t.run !== run);
-      if (!rest.length) rest.push(make());
-      const front = activeRef.current === run ? rest[Math.min(at, rest.length - 1)]!.run : activeRef.current;
+      // With the one in front gone, the start page is what comes next.
+      let front = activeRef.current;
+      if (front === run) {
+        const start = rest.find((t) => t.folderId === null && untouched(t)) ?? make();
+        if (!rest.includes(start)) rest.push(start);
+        front = start.run;
+      }
       change(rest, front);
-      return front;
     },
     [change, make],
   );
 
-  /** Research from the server in place of a tab that is only known by name. */
+  /** The address of a conversation that turned out to be gone is not one to come back to. */
+  const replaces = React.useRef(false);
+  /** Research from the server in place of a conversation that is only known by name. */
   const wake = React.useCallback(
     async (run: number, id: string) => {
-      // A reload during the very first question left nothing to show: that tab is a new one.
+      // A reload during the very first question left nothing to show: that is a new one.
       const fill = (start: Research) => change(tabsRef.current.map((t) => (t.run === run ? { ...make({ ...(start.turns.length ? { start } : {}), quick: !!start.info.quick }), run, ask: t.ask, follow: open ?? t.follow } : t)));
       let open: string | null = null;
       try {
@@ -110,6 +121,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
         const quick = tabsRef.current.find((t) => t.run === run)?.quick;
         toast(quick ? `Quick answers are kept for ${QUICK_DAYS} days, so that one is gone` : "That research was deleted");
       }
+      replaces.current = true;
       // A question brought along for it is not lost with it.
       const ask = tabsRef.current.find((t) => t.run === run)?.ask;
       if (ask) return change(tabsRef.current.map((t) => (t.run === run ? { ...make({ ask }), run } : t)));
@@ -117,7 +129,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
     },
     [change, make, remove, toast],
   );
-  // A tab known by name is fetched when it comes to the front, and one asleep never costs anything.
+  // One known by name is fetched when it comes to the front, and one asleep never costs anything.
   const waking = React.useRef(new Set<number>());
   React.useEffect(() => {
     const tab = tabs.find((t) => t.run === active);
@@ -129,7 +141,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
   const idOf = (t: TabInfo) => t.asleep?.id ?? t.keeper?.id ?? null;
   const titleOf = (t: TabInfo) => t.asleep?.title ?? t.keeper?.title ?? (briefs[t.run]?.first ? researchTitle(briefs[t.run]!.first) : "New");
 
-  // Renamed here or on its own page: every tab with it shows the new name.
+  // Renamed here or on its own page: every conversation with it shows the new name.
   React.useEffect(() => {
     const onChanged = (e: Event) => {
       const renamed = (e as CustomEvent<{ id: string; title: string } | undefined>).detail;
@@ -174,12 +186,12 @@ function Conversations({ children }: { children: React.ReactNode }) {
     };
   }, [slotEl]);
 
-  /** The tabs this browser had open, or one new one. Read once, the first time the assistant is needed. */
+  /** What this browser had in front, its quick questions, or a new one. Read once, the first time the assistant is needed. */
   const begin = React.useCallback(
     (folderId: string | null = null) => {
       if (tabsRef.current.length) return;
       const kept = readTabs();
-      const list = kept.open.map((t) => make({ keeper: null, asleep: t, quick: !!t.quick }));
+      const list = kept.open.filter((t) => t.quick || t.id === kept.active).map((t) => make({ keeper: null, asleep: t, quick: !!t.quick }));
       const front = list.find((t) => t.asleep!.id === kept.active);
       if (front && folderId === null) return change(list, front.run);
       const fresh = make({ folderId });
@@ -192,8 +204,8 @@ function Conversations({ children }: { children: React.ReactNode }) {
   }, [slotEl, begin]);
   // Which research is open survives a reload; what is in it comes from the server.
   const kept = JSON.stringify(tabs.flatMap((t) => (idOf(t) && !closing.has(t.run) ? [{ id: idOf(t)!, title: titleOf(t), ...(t.quick ? { quick: true } : {}) }] : [])));
-  const frontId = tabs.find((t) => t.run === active);
-  const keptActive = frontId ? idOf(frontId) : null;
+  const inFront = tabs.find((t) => t.run === active);
+  const keptActive = inFront ? idOf(inFront) : null;
   React.useEffect(() => {
     if (tabsRef.current.length) writeTabs({ open: JSON.parse(kept) as OpenTabs["open"], active: keptActive });
   }, [kept, keptActive]);
@@ -214,21 +226,25 @@ function Conversations({ children }: { children: React.ReactNode }) {
   );
 
   const newTab = React.useCallback(
-    (folderId: string | null = null) => {
+    (folderId: string | null = null, write = false) => {
+      const focus = write ? Date.now() : 0;
       // One that nothing was asked in yet will do.
       const free = tabsRef.current.find((t) => t.folderId === folderId && untouched(t));
-      if (free) return change(tabsRef.current, free.run);
-      const fresh = make({ folderId });
+      if (free) return change(write ? tabsRef.current.map((t) => (t === free ? { ...t, focus } : t)) : tabsRef.current, free.run);
+      const fresh = make({ folderId, focus });
       change([...tabsRef.current, fresh], fresh.run);
     },
     [change, make],
   );
 
-  /** The search box with all topics under it. */
-  const home = React.useCallback(() => {
-    begin();
-    newTab();
-  }, [begin, newTab]);
+  /** The start page, with all topics. */
+  const home = React.useCallback(
+    (write = false) => {
+      begin();
+      newTab(null, write);
+    },
+    [begin, newTab],
+  );
 
   const openResearch = React.useCallback(
     (id: string, title: string, ask?: string, send?: boolean) => {
@@ -238,17 +254,69 @@ function Conversations({ children }: { children: React.ReactNode }) {
       if (there) change(tabsRef.current.map((t) => (t === there && text ? { ...t, ask: text } : t)), there.run);
       else {
         const tab = make({ keeper: null, asleep: { id, title }, ask: text, quick: false });
-        // The empty tab the person came from makes room for it.
+        // The start page the person came from makes room for it.
         change([...tabsRef.current.filter((t) => t.run !== activeRef.current || !untouched(t)), tab], tab.run);
       }
-      router.push("/search");
+      // On the page itself the address follows by itself.
+      if (!SEARCH_PAGE.test(window.location.pathname)) router.push(`/search/${id}`);
     },
     [begin, change, make, router],
   );
 
+  /* ---------------- the address ---------------- */
+
+  // Each saved conversation has one, so a reload, a bookmark and the browser's Back all lead to it. What is in front
+  // decides, and the address follows; only a link or Back changes it the other way round.
+  const front = tabs.find((t) => t.run === active);
+  const place = front && idOf(front) ? `/search/${idOf(front)}` : "/search";
+  /** The address the page and what is in front last agreed on; null while another page is open. */
+  const agreed = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!slotEl) agreed.current = null;
+    // Until Next has caught up with the last change there is nothing to compare.
+    if (!slotEl || !tabs.length || window.location.pathname !== pathname) return;
+    const m = SEARCH_PAGE.exec(pathname);
+    if (!m) return;
+    let arrived = false;
+    if (agreed.current !== pathname) {
+      arrived = agreed.current === null;
+      agreed.current = pathname;
+      if (m[1] && pathname !== place) return openResearch(m[1], "your search");
+      if (!m[1] && !arrived) return home();
+    }
+    if (place === pathname) return void (replaces.current = false);
+    agreed.current = place;
+    // Come back to Re:Search, it opens where it was left, and that is no step of its own.
+    if (arrived || replaces.current) window.history.replaceState(null, "", place);
+    else window.history.pushState(null, "", place);
+    replaces.current = false;
+  }, [slotEl, tabs, pathname, place, home, openResearch]);
+
+  /* ---------------- tidying up ---------------- */
+
+  /** When each was last in front. */
+  const looked = React.useRef(new Map<number, number>());
+  const step = React.useRef(0);
+  React.useEffect(() => {
+    looked.current.set(active, ++step.current);
+    const age = (t: TabInfo) => looked.current.get(t.run) ?? 0;
+    const idle = tabs
+      .filter((t) => {
+        const b = briefs[t.run] ?? QUIET;
+        return t.run !== active && idOf(t) && !t.unsaved && !t.ask && !t.follow && !closing.has(t.run) && !b.running && !b.needs && !b.staged && !b.draft;
+      })
+      .sort((a, b) => age(b) - age(a));
+    const rest = [...idle.filter((t) => !t.asleep).slice(AWAKE), ...idle.filter((t) => t.asleep && !t.quick)];
+    const old = new Set([...rest.filter((t) => !t.quick), ...idle.filter((t) => t.quick).slice(QUICK_LISTED)].map((t) => t.run));
+    const sleepy = new Set(rest.filter((t) => t.quick && !old.has(t.run)).map((t) => t.run));
+    if (!old.size && !sleepy.size) return;
+    for (const run of [...old, ...sleepy]) forget(run);
+    change(tabsRef.current.filter((t) => !old.has(t.run)).map((t) => (sleepy.has(t.run) ? make({ keeper: null, folderId: t.folderId, asleep: { id: idOf(t)!, title: t.keeper?.title ?? "Quick question" }, quick: true }) : t)));
+  }, [tabs, active, briefs, closing, change, forget, make]);
+
   /* ---------------- closing ---------------- */
 
-  // A tab that was still working goes once it has stopped, so what it had is saved.
+  // One that was still working goes once it has stopped, so what it had is saved.
   React.useEffect(() => {
     for (const run of closing) {
       if (briefs[run]?.running) continue;
@@ -270,9 +338,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
     if (brief.running) {
       talks.current.get(run)?.stop();
       if (run === activeRef.current) {
-        const next = tabsRef.current.find((t) => t.run !== run && !closing.has(t.run));
-        if (next) change(tabsRef.current, next.run);
-        else newTab();
+        newTab();
       }
       setClosing((c) => new Set([...c, run]));
     } else {
@@ -290,13 +356,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
         },
       });
     }
-    toast("Closed. Saved in your topics", "info", {
-      label: "Delete instead",
-      onClick: () => {
-        const gone = keeper?.id ?? id;
-        if (gone) trashResearch(gone, true).then(() => toast("Moved to the trash"), (err) => toast(errorMessage(err), "error"));
-      },
-    });
+    toast("Closed. Saved in your topics");
   };
 
   const dropResearch = React.useCallback(
@@ -323,7 +383,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
         else talks.current.delete(run);
       },
       hide: () => setVisible(false),
-      /** A new conversation from the side panel: what is saved stays open as a tab, anything else makes way. */
+      /** A new conversation: what is saved, or was chosen not to be, stays open; anything else makes way. */
       startNew: (run: number) => {
         const tab = tabsRef.current.find((t) => t.run === run);
         if (tab && !tab.keeper?.id && !tab.unsaved) {
@@ -390,7 +450,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
     },
     [begin, change, make, openResearch],
   );
-  /** A request the server has, in the conversation it was asked in: the open tab, or one of its own. */
+  /** A request the server has, in the conversation it was asked in, whether that is open or not. */
   const follow = React.useCallback(
     async (id: string) => {
       begin();
@@ -435,17 +495,33 @@ function Conversations({ children }: { children: React.ReactNode }) {
     document.documentElement.toggleAttribute("data-search-page", page);
   }, [page]);
 
-  const looks: TabLook[] = tabs
-    // One nothing was asked in is the start page, which has a place of its own in the bar.
-    .filter((t) => !closing.has(t.run) && !(t.folderId === null && untouched(t)))
-    .map((t) => {
-      const b = briefs[t.run] ?? QUIET;
-      return { run: t.run, title: titleOf(t), unsaved: t.unsaved, state: b.running ? "running" : b.needs ? "needs" : null, canRename: !!idOf(t), quick: t.quick };
-    });
-  const front = tabs.find((t) => t.run === active);
+  const list = JSON.stringify(
+    tabs
+      // One nothing was asked in is the start page.
+      .filter((t) => !closing.has(t.run) && !untouched(t))
+      .map((t) => {
+        const b = briefs[t.run] ?? QUIET;
+        return { run: t.run, id: idOf(t), title: titleOf(t), unsaved: t.unsaved, quick: t.quick, state: b.running ? "running" : b.needs ? "needs" : null };
+      }),
+  );
+  const closeNow = React.useRef(close);
+  closeNow.current = close;
+  const openTalks = React.useMemo<OpenTalks>(
+    () => ({
+      list: JSON.parse(list) as OpenTalks["list"],
+      front: active,
+      go: (run) => {
+        change(tabsRef.current, run);
+        if (!SEARCH_PAGE.test(window.location.pathname)) router.push("/search");
+      },
+      close: (run) => closeNow.current(run),
+    }),
+    [list, active, change, router],
+  );
 
   return (
     <HostContext.Provider value={host}>
+      <OpenContext.Provider value={openTalks}>
       {children}
       {tabs.length > 0 && (
         // One element in one place for both looks, so the conversation is the same one on Re:Search and in Drive.
@@ -454,21 +530,6 @@ function Conversations({ children }: { children: React.ReactNode }) {
           style={page ? rect! : undefined}
           data-state={page ? undefined : shown.state}
         >
-          {/* A first visit starts with the question alone; the tabs come with the first answer. */}
-          {page && looks.length > 0 && (
-            <SearchTabs
-              tabs={looks}
-              active={active}
-              onPick={(run) => change(tabsRef.current, run)}
-              onClose={close}
-              home={!!front && front.folderId === null && untouched(front)}
-              onHome={home}
-              onRename={(run, title) => {
-                const id = tabsRef.current.filter((t) => t.run === run).map(idOf)[0];
-                if (id) renameResearch(id, title).catch((err) => toast(errorMessage(err), "error"));
-              }}
-            />
-          )}
           {front?.asleep && (
             <div className={cn("flex flex-1 items-center justify-center bg-bg text-sm text-muted", !page && "w-[22rem] border-l border-border")} role="status">
               <span className="gs-shimmer font-medium">Opening {front.asleep.title}</span>
@@ -488,6 +549,7 @@ function Conversations({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       )}
+      </OpenContext.Provider>
     </HostContext.Provider>
   );
 }

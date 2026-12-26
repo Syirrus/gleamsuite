@@ -27,7 +27,7 @@ interface Tree {
   items: TreeItem[];
 }
 
-/** One conversation: a tab in Re:Search, and what Drive's side panel shows while it is in front. */
+/** One conversation, on Re:Search and in Drive's side panel while it is in front. */
 export interface TabInfo {
   run: number;
   /** The folder it is about: null is the top of My Drive. */
@@ -46,6 +46,8 @@ export interface TabInfo {
   follow: string | null;
   /** Waits in the box, to be sent or changed. */
   ask: Seed | null;
+  /** When the person asked to write in it; 0 for never. */
+  focus: number;
 }
 
 /** What the host needs to know of a conversation; the rest changes many times a second. */
@@ -54,9 +56,11 @@ export interface Brief {
   needs: boolean;
   staged: boolean;
   talking: boolean;
+  /** Something is written in its box that was not sent. */
+  draft: boolean;
   first: string;
 }
-export const QUIET: Brief = { running: false, needs: false, staged: false, talking: false, first: "" };
+export const QUIET: Brief = { running: false, needs: false, staged: false, talking: false, draft: false, first: "" };
 
 /** How the host works a conversation from outside. */
 export interface TalkHandle {
@@ -71,7 +75,7 @@ interface TalkHost {
   /** Closes the side panel, so it does not cover what was just opened. */
   hide: () => void;
   startNew: (run: number) => void;
-  /** Goes on from one question in a tab of its own. */
+  /** Goes on from one question in a conversation of its own. */
   branch: (run: number, key: string, how: Branch) => Promise<void>;
   save: (run: number, on: boolean) => void;
   setQuick: (run: number, quick: boolean) => Promise<boolean>;
@@ -83,7 +87,7 @@ interface TalkHost {
  */
 export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: {
   tab: TabInfo;
-  /** The tab in front. */
+  /** The one in front. */
   front: boolean;
   page: boolean;
   /** Its panel is on screen. */
@@ -218,7 +222,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         return next.running;
       });
       if (!first.current && next.talking) first.current = next.request;
-      const brief: Brief = { running: next.running, needs: !next.running && (next.staged > 0 || !!next.ask), staged: next.staged > 0, talking: next.talking, first: first.current };
+      const brief: Brief = { running: next.running, needs: !next.running && (next.staged > 0 || !!next.ask), staged: next.staged > 0, talking: next.talking, draft: next.draft, first: first.current };
       const text = JSON.stringify(brief);
       if (text === last.current) return;
       last.current = text;
@@ -291,6 +295,7 @@ export const Talk = React.memo(function Talk({ tab, front, page, shown, host }: 
         keeper={keeper}
         start={start}
         seed={tab.ask}
+        focus={tab.focus}
         onNew={onNew}
         onBranch={page && keeper ? onBranch : undefined}
         saving={saving}

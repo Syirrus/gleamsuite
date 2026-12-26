@@ -1,0 +1,133 @@
+/*
+ * Re:Search as a page, in the same look as Sys:Admin: a bar of glass with round buttons, the questions as headings with
+ * their answers under them in one column, cards with large corners, and the box at the lower edge. See AIPanel.tsx.
+ */
+/* Cut off, not merely hidden: what lies under the box reaches below the page, and nothing may scroll there. */
+.rs { --rs-bar: 68px; --rs-side: 20px; overflow: hidden; overflow: clip; }
+
+/* ---------------- the bar ---------------- */
+.rs-bar { position: absolute; inset: 0 0 auto; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: 10px; height: var(--rs-bar); padding: 0 14px; pointer-events: none; }
+.rs-bar::before { position: absolute; inset: 0 0 -14px; z-index: -1; background: linear-gradient(var(--bg) 62%, color-mix(in srgb, var(--bg) 82%, transparent) 80%, transparent); content: ""; }
+.rs-bar > * { display: flex; align-items: center; gap: 8px; }
+.rs-bar > :nth-child(2) { min-width: 0; }
+.rs-bar > * > span { min-width: 0; max-width: 100%; }
+.rs-bar > :last-child { justify-content: flex-end; }
+.rs-bar :is(button, a) { pointer-events: auto; }
+.rs-round { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 50%; transition: background 0.2s, color 0.2s; }
+.rs-pill { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid var(--border); border-radius: 22px; font-size: 0.9375rem; font-weight: 500; transition: background 0.2s, border-color 0.2s, color 0.2s; }
+.rs-pill > svg { flex: none; }
+.rs-bar :is(.rs-round, .rs-pill), .rs-end { border: 1px solid var(--border); background: var(--surface); }
+.rs-bar .rs-pill[aria-pressed="true"] { border-color: color-mix(in srgb, var(--accent) 65%, transparent); color: var(--accent); }
+.rs-title { display: block; min-width: 0; max-width: 100%; padding: 4px 10px; border-radius: 14px; font-size: 0.9375rem; font-weight: 600; line-height: 1.25; text-align: center; transition: background 0.2s; }
+.rs-title > span { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.rs-title > span > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-title small { display: block; overflow: hidden; color: var(--muted); font-size: 0.8125rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.rs :is(.rs-round, .rs-pill, button.rs-title):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .rs :is(.rs-round, .rs-pill, button.rs-title):hover:not(:disabled) { background: var(--surface-2); } }
+
+/* ---------------- the column ---------------- */
+.rs-scroll { flex: 1; min-height: 0; padding-top: var(--rs-bar); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.rs-scroll:focus-visible { outline: none; }
+.rs-column { width: 100%; max-width: 46rem; margin-inline: auto; padding-inline: var(--rs-side); }
+.rs-turn { padding: 8px 0 44px; }
+.rs-turn > * + * { margin-top: 16px; }
+/* The line about the work belongs to the question. */
+.rs-turn > .rs-ask + :is(.rs-work, .rs-fold) { margin-top: 2px; }
+.rs-ask :is(h1, h2) { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; font-size: 1.3125rem; font-weight: 650; letter-spacing: -0.015em; line-height: 1.28; overflow-wrap: anywhere; text-wrap: balance; white-space: pre-wrap; }
+.rs-ask h1 { font-size: 1.5625rem; }
+/* A whole paragraph as a question reads better as text than as a heading. */
+.rs-ask[data-long] :is(h1, h2) { font-size: 1.0625rem; font-weight: 600; letter-spacing: 0; line-height: 1.5; text-wrap: wrap; }
+.rs-ask p { margin: 0 0 4px; color: var(--muted); font-size: 0.875rem; }
+.rs-ask :is(h1, h2) + p { margin: 6px 0 0; }
+
+/* What was done for an answer: one quiet line, that opens. */
+.rs-line { display: flex; align-items: center; gap: 7px; min-height: 40px; color: var(--muted); font-size: 0.9375rem; text-align: left; transition: color 0.2s; }
+.rs-line svg { flex: none; transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1); }
+.rs-line[aria-expanded="true"] > svg:last-child { transform: rotate(90deg); }
+.rs-line:not(:disabled):hover { color: var(--text); }
+.rs-line:focus-visible { border-radius: 8px; outline: 2px solid var(--accent); }
+.rs-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-inside { display: grid; gap: 10px; margin-left: 4px; padding: 2px 0 10px 16px; border-left: 1px solid var(--border); }
+.rs-inside > * { min-width: 0; }
+
+.rs-said { font-size: 1rem; line-height: 1.7; }
+.rs-said > :first-child { margin-top: 0; }
+.rs-said > :last-child { margin-bottom: 0; }
+.rs-said li { margin: 0.4em 0; }
+/* The number of a source, as in the list beside it. Its words lead to the page, the number to the list: see sourceAt. */
+/* Part of the line, so that it never stands alone at the start of the next one. */
+.rs-said a[data-n]::after { margin: 0 1px 0 4px; padding: 3px 7px; border-radius: 11px; background: var(--surface-2); color: var(--accent); content: attr(data-n); font-size: 0.78rem; font-weight: 600; vertical-align: 1px; }
+.rs-said a[data-n] { text-decoration: none; }
+.rs-said a[data-n]:hover { text-decoration: underline; }
+
+.rs-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: -12px; color: var(--muted); }
+.rs-acts > .rs-pill { margin-left: 8px; color: var(--text); }
+.rs-next { display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-next > .rs-pill { max-width: 100%; padding-block: 9px; text-align: left; line-height: 1.35; }
+.rs-next > .rs-pill[data-picked] { border-color: var(--accent); color: var(--accent); }
+.rs-from { color: var(--muted); font-size: 0.875rem; }
+.rs-from a { color: var(--text); text-underline-offset: 2px; }
+.rs-from a:hover { text-decoration: underline; }
+
+/* ---------------- the box ---------------- */
+.rs-dock { position: relative; z-index: 4; width: 100%; max-width: 48rem; margin-inline: auto; padding: 4px 14px 14px; }
+.rs-dock > * + form, .rs-dock > :not(.gs-dock-back, form) + :not(form) { margin-top: 8px; }
+.rs-foot { position: relative; z-index: 4; }
+.rs-foot > .gs-dock-back { background: var(--bg); }
+.rs-foot > .gs-dock-back::before { position: absolute; inset: -20px 0 auto; height: 20px; background: linear-gradient(transparent, var(--bg)); content: ""; }
+.rs-dock { container-name: dock; }
+.rs-say { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 0 8px; min-height: 26px; color: var(--muted); font-size: 0.84375rem; line-height: 1.5; text-align: center; }
+.rs-say button { color: var(--text); font-weight: 500; text-underline-offset: 2px; }
+.rs-say button:hover { text-decoration: underline; }
+.rs-dock > [role="note"] { padding: 7px 8px 7px 16px; border-radius: 20px; font-size: 0.84375rem; }
+.rs-end { position: absolute; bottom: calc(100% + 10px); left: 50%; z-index: 3; margin-left: -20px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.4); opacity: 0; transform: translateY(8px); visibility: hidden; transition: opacity 0.2s, transform 0.25s, visibility 0s 0.25s; }
+.rs-end[data-on] { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+@container dock (max-width: 28rem) { .rs-dock .gs-mode > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+
+/* ---------------- the start page ---------------- */
+.rs-big { margin: 0; padding-top: 18px; font-size: 1.6rem; font-weight: 650; letter-spacing: -0.03em; line-height: 1.15; }
+.rs-big + p { margin: 6px 0 0; color: var(--muted); font-size: 0.9375rem; line-height: 1.5; }
+.rs-start { padding-top: 0; }
+.rs-start > .rs-column { padding-bottom: 40px; }
+.rs-start section { margin-top: 26px; }
+.rs-head { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 8px; padding-left: 6px; }
+.rs-head > h2 { margin: 0 auto 0 0; font-size: 0.9375rem; font-weight: 600; white-space: nowrap; }
+.rs-head > h2 > span { margin-left: 4px; color: var(--muted); font-weight: 400; }
+.rs-find { display: flex; flex: 0 1 220px; align-items: center; gap: 8px; min-width: 0; height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 20px; color: var(--muted); transition: border-color 0.2s; }
+.rs-find:focus-within { border-color: var(--accent); }
+.rs-find > input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font-size: 0.9375rem; }
+.rs-group { overflow: hidden; border: 1px solid var(--border); border-radius: 22px; background: var(--surface); }
+.rs-group > li { display: flex; align-items: center; padding-right: 8px; transition: background 0.2s; }
+.rs-group > li + li { border-top: 1px solid var(--border); }
+@media (hover: hover) { .rs-group > li:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); } }
+.rs-row { display: flex; flex: 1; align-items: center; gap: 14px; min-width: 0; min-height: 64px; padding: 9px 6px 9px 16px; text-align: left; }
+.rs-row:focus-visible { border-radius: 22px; outline: 2px solid var(--accent); outline-offset: -2px; }
+.rs-row > span:last-child { flex: 1; min-width: 0; line-height: 1.35; }
+.rs-row b, .rs-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-row b { font-size: 0.96875rem; font-weight: 560; }
+.rs-row small { margin-top: 1px; color: var(--muted); font-size: 0.84375rem; }
+.rs-tile { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 13px; background: var(--surface-2); color: var(--accent); }
+
+/* ---------------- the sources ---------------- */
+.rs-sources { display: flex; flex: none; flex-direction: column; width: 20rem; border-left: 1px solid var(--border); background: var(--surface); animation: rs-in 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes rs-in { from { opacity: 0; transform: translateX(24px); } }
+.rs-sources > header { display: flex; flex: none; align-items: center; justify-content: space-between; height: var(--rs-bar); padding: 0 10px 0 20px; font-weight: 600; }
+.rs-sources > div { flex: 1; min-height: 0; padding: 0 14px 24px; overflow-y: auto; scrollbar-width: thin; }
+
+/* ---------------- over a wallpaper ---------------- */
+.gs-wall .rs-bar::before { background: color-mix(in srgb, var(--bg) 50%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.gs-wall .rs-foot > .gs-dock-back { background: color-mix(in srgb, var(--bg) 62%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); -webkit-mask-image: linear-gradient(transparent, #000 26px); mask-image: linear-gradient(transparent, #000 26px); }
+.gs-wall :is(.rs-line, .rs-acts, .rs-from, .rs-say, .rs-title small, .rs-start > .rs-column > p) { color: color-mix(in srgb, var(--text) 72%, var(--muted)); }
+.gs-wall .rs-acts > .rs-pill { color: var(--text); }
+.gs-wall .rs-foot > .gs-dock-back::before { display: none; }
+
+@media (max-width: 767.98px) {
+  .rs { --rs-side: 16px; --rs-bar: 60px; }
+  .rs-bar { gap: 6px; padding: 0 10px; }
+  .rs-dock { padding: 4px 10px 10px; }
+  .rs-ask h1 { font-size: 1.4rem; }
+}
+@media (prefers-reduced-motion: reduce) { .rs-sources { animation: none; } .rs-end, .rs-line svg { transition: none; } }
+
+/* Messages come from above here, clear of the box and of the title. */
+html[data-search-page] .gs-toasts { top: 128px; bottom: auto; }

@@ -66,7 +66,7 @@ interface Session {
 interface DriveControls {
   /** Shows the assistant; with a task, the conversation that ran it. */
   show: (task?: string) => void;
-  /** Turns to the tab of Re:Search that ran a task. False when it is not open here. */
+  /** Turns to the conversation of Re:Search that ran a task. False when it is not open here. */
   pick: (task: string) => boolean;
   /** Shows a run of the server's in its conversation, opened anew when it is not open here. */
   follow: (run: string) => Promise<void>;
@@ -530,7 +530,8 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           if (SEARCH_TITLES.includes(row.title)) {
             if (!drive.current?.pick(row.id) && run) void drive.current?.follow(run).catch((err) => toast(errorMessage(err), "error"));
             else if (!run && row.status === "paused") void askAgainRef.current(row);
-            return void router.push("/search");
+            // On the page already, what is in front is enough: the address follows it.
+            return window.location.pathname.startsWith("/search") ? undefined : void router.push("/search");
           }
           if (run && !drive.current?.pick(row.id)) void drive.current?.follow(run).catch((err) => toast(errorMessage(err), "error"));
           return drive.current?.show(row.id);

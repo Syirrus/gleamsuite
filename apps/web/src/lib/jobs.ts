@@ -32,7 +32,7 @@ export const KIND_OF: Record<AIModule, FileKind | null> = { docs: "doc", sheets:
 export const MODULE_OF: Partial<Record<FileKind, AIModule>> = { doc: "docs", sheet: "sheets", slides: "slides" };
 
 export const IDLE_STATUS: PanelStatus = {
-  running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false,
+  running: false, phase: "", clock: "0:00", staged: 0, question: false, ended: null, talking: false, draft: false,
   waiting: false, rate: null, used: 0, window: null, thought: "", ask: null, request: "", held: null, queued: 0,
 };
 

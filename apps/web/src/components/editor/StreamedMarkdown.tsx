@@ -192,6 +192,16 @@ export function StreamedMarkdown({ text, streaming, className, keep, lively = fa
     renderedLength.current = total;
   }, [html, animating, effect, lively, atOnce]);
 
+  // The numbers may only be known once the answer is saved.
+  React.useLayoutEffect(() => {
+    if (!number) return;
+    for (const a of box.current?.querySelectorAll<HTMLAnchorElement>("a[href^='http']") ?? []) {
+      const n = number(a.getAttribute("href")!);
+      if (n) a.dataset.n = String(n);
+      else delete a.dataset.n;
+    }
+  }, [number]);
+
   React.useEffect(
     () => () => {
       show.current?.destroy();

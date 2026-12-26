@@ -10,6 +10,7 @@ import { useServers, useSysAdmin } from "@/lib/addons";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
+import { SearchList } from "./SearchList";
 import { WallpaperLayer } from "./Wallpaper";
 import { TasksSection } from "@/components/jobs/TaskList";
 import { SpeakButton, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
@@ -56,6 +57,12 @@ function ServerList({ pathname, onCount }: { pathname: string; onCount: (shown: 
 
 /** Searching and what came of it: one place in the menu, for the search page and the record of each topic. */
 const atSearch = (pathname: string) => pathname.startsWith("/search") || pathname.startsWith("/research");
+/** On the search page a click on its entry goes back to the start page, at once. From elsewhere it opens where it was left. */
+const toStart = (e: React.MouseEvent, href: string, pathname: string, home: () => void) => {
+  if (href !== "/search" || !pathname.startsWith("/search") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  home();
+};
 
 export const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
@@ -83,7 +90,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
     window.addEventListener(WALLPAPER_CHANGED, onChange);
     return () => window.removeEventListener(WALLPAPER_CHANGED, onChange);
   }, []);
-  const walled = !!wallpaperFill(wall) && (pathname.startsWith("/drive") || pathname === "/search" || pathname.startsWith("/research"));
+  const walled = !!wallpaperFill(wall) && (pathname.startsWith("/drive") || atSearch(pathname));
   // On the page itself, so panels drawn outside the shell (the assistant, Re:Search) turn to glass too.
   React.useEffect(() => {
     document.documentElement.classList.toggle("gs-wall", walled);
@@ -206,8 +213,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
-                      // Already there: back to the search box and the topics. From elsewhere it opens where it was left.
-                      onClick={() => item.href === "/search" && pathname === "/search" && home()}
+                      onClick={(e) => toStart(e, item.href, pathname, home)}
                       onDragOver={(e) => {
                         if (!bin || !e.dataTransfer.types.includes("application/x-gleamsuite-files")) return;
                         e.preventDefault();
@@ -228,6 +234,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
                     >
                       <item.icon size={17} /> {item.label}
                     </Link>
+                    {item.href === "/search" && atSearch(pathname) && <SearchList pathname={pathname} onCount={setListed} />}
                     {item === SERVERS && atServers && <ServerList pathname={pathname} onCount={setListed} />}
                   </li>
                 );
@@ -260,7 +267,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
                 key={item.label}
                 href={item.href}
                 aria-current={active ? "page" : undefined}
-                onClick={() => item.href === "/search" && pathname === "/search" && home()}
+                onClick={(e) => toStart(e, item.href, pathname, home)}
                 className={cn("flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[11px] font-medium", active ? "text-accent" : "text-muted")}
               >
                 <item.icon size={19} />

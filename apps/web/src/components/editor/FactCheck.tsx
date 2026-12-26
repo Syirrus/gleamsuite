@@ -607,21 +607,21 @@ export function FactCheckDialog({
 export const PILL = "gs-rise inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-text transition-colors hover:border-accent/60 hover:text-accent";
 
 /** The way to the check looks the same wherever it is. */
-export function CheckFactsButton({ onClick, children }: { onClick: () => void; children?: React.ReactNode }) {
+export function CheckFactsButton({ page, onClick, children }: { /** On Re:Search, whose buttons are larger. */ page?: boolean; onClick: () => void; children?: React.ReactNode }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={PILL}
+      className={page ? "rs-pill" : PILL}
     >
-      <SearchCheck size={14} className="text-accent" /> Check the facts
+      <SearchCheck size={page ? 17 : 14} className="text-accent" /> Check the facts
       {children}
     </button>
   );
 }
 
 /** The way in, under an answer. It says how much stood out, so nobody has to open it to find out. */
-export function FactCheckButton({ answer, sources, files, load, verdicts, short, onClick }: { answer: string; /** On the search page, where a narrow screen shows the number alone. */ short?: boolean; sources: FactSource[]; files: boolean; /** As for the check itself: the assistant had parts of these, and the rest counts too. */ load?: () => Promise<FactSource[]>; verdicts: ReadonlyMap<string, Verdict>; onClick: () => void }) {
+export function FactCheckButton({ answer, sources, files, load, verdicts, page, onClick }: { answer: string; /** On the search page, where a narrow screen shows the number alone. */ page?: boolean; sources: FactSource[]; files: boolean; /** As for the check itself: the assistant had parts of these, and the rest counts too. */ load?: () => Promise<FactSource[]>; verdicts: ReadonlyMap<string, Verdict>; onClick: () => void }) {
   const [flagged, setFlagged] = React.useState<string[] | null>(null);
   const now = React.useRef(verdicts);
   now.current = verdicts;
@@ -642,11 +642,11 @@ export function FactCheckButton({ answer, sources, files, load, verdicts, short,
   }, [answer, sources, files, load]);
   const left = flagged?.filter((s) => !verdicts.has(s)).length ?? 0;
   return (
-    <CheckFactsButton onClick={onClick}>
+    <CheckFactsButton page={page} onClick={onClick}>
       {left > 0 && (
         <span className="font-normal text-danger">
           {left}
-          <span className={short ? "@max-[30rem]:sr-only" : undefined}> {left === 1 ? "needs" : "need"} a look</span>
+          <span className={page ? "@max-[30rem]:sr-only" : undefined}> {left === 1 ? "needs" : "need"} a look</span>
         </span>
       )}
       {flagged && !flagged.length && <span className="font-normal text-muted">nothing stood out</span>}

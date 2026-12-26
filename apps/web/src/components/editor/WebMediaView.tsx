@@ -27,6 +27,9 @@ function useLoadable(items: WebMedia[]) {
   return [ok, drop] as const;
 }
 
+/** With fewer than five, the others grow so that no place stays empty. */
+const FILLS: Record<number, string> = { 2: "col-span-2 row-span-2", 3: "@lg:row-span-2", 4: "last:col-span-2" };
+
 /** One large photo and four small ones; a sixth or more shows as "+N" on the last, opening the viewer there. */
 export function PhotoStrip({ media, max = 5 }: { media: WebMedia[]; max?: number }) {
   const [photos, drop] = useLoadable(media.filter((m) => m.kind === "photo"));
@@ -38,7 +41,7 @@ export function PhotoStrip({ media, max = 5 }: { media: WebMedia[]; max?: number
     <section aria-label="Photos">
       <ul className={cn("grid auto-rows-[84px] gap-2 @lg:auto-rows-[96px]", shown.length === 1 ? "grid-cols-2" : "grid-cols-2 @lg:grid-cols-4")}>
         {shown.map((m, i) => (
-          <li key={m.thumb} className={cn("gs-card-in min-w-0", i === 0 && "col-span-2 row-span-2")} style={{ animationDelay: `${i * 60}ms` }}>
+          <li key={m.thumb} className={cn("gs-card-in min-w-0", i === 0 && "col-span-2 row-span-2", i > 0 && FILLS[shown.length])} style={{ animationDelay: `${i * 60}ms` }}>
             <button
               type="button"
               onClick={() => setOpen(i)}

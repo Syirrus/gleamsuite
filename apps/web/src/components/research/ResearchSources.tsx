@@ -81,13 +81,13 @@ function SourceText({ id, source, onClose }: { id: string; source: ResearchSourc
   );
 }
 
-function SourceRow({ id, source, used, onRead, onDelete }: { id: string; source: ResearchSource; used: number[]; onRead: () => void; onDelete: () => void }) {
+function SourceRow({ id, n, source, used, onRead, onDelete }: { id: string; /** Its number in the answers, where they show one. */ n: number | null; source: ResearchSource; used: number[]; onRead: () => void; onDelete: () => void }) {
   const Icon = KIND[source.kind];
   const link = web(source.url);
   return (
     <li id={`source-${source.id}`} className="scroll-mt-4 px-3.5 py-3 transition-colors target:bg-accent/10">
       <div className="flex items-start gap-2.5">
-        <Icon size={15} className="mt-0.5 shrink-0 text-muted" />
+        {n === null ? <Icon size={15} className="mt-0.5 shrink-0 text-muted" /> : <span className="mt-px inline-grid h-[22px] min-w-[22px] shrink-0 place-items-center rounded-full bg-surface-2 px-1.5 text-xs font-semibold tabular-nums text-accent">{n}</span>}
         <div className="min-w-0 flex-1">
           <p className={cn("line-clamp-2 text-sm font-medium leading-snug", source.deleted && "text-muted line-through")}>{source.title}</p>
           <p className="mt-0.5 text-xs text-muted">
@@ -172,8 +172,11 @@ export function ReadForThis({ turn, sources, onSource }: { turn: SavedTurn; sour
   );
 }
 
+/** The sources of a topic in the order they are listed in, which is their number. */
+export const listed = (data: Research | null): ResearchSource[] => (data?.sources ?? []).filter((s) => s.kind !== "picture");
+
 /** Everything a research was answered from, and the files made from it. `show` brings one source into view. */
-export function ResearchSources({ data, show }: { data: Research; show?: { id: string } | null }) {
+export function ResearchSources({ data, show, numbered }: { data: Research; show?: { id: string } | null; /** With the numbers that stand in the answers. */ numbered?: boolean }) {
   const toast = useToast();
   const [reading, setReading] = React.useState<ResearchSource | null>(null);
   const list = React.useRef<HTMLDivElement>(null);
@@ -185,7 +188,7 @@ export function ResearchSources({ data, show }: { data: Research; show?: { id: s
     row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     row?.animate([{ backgroundColor: "color-mix(in srgb, var(--color-accent) 22%, transparent)" }, { backgroundColor: "transparent" }], { duration: 1600, easing: "ease-out" });
   }, [show]);
-  const sources = data.sources.filter((s) => s.kind !== "picture");
+  const sources = listed(data);
   const usedFor = (s: ResearchSource) => turns.filter((t) => t.turn.from?.includes(s.id)).map((t) => t.n);
   const remove = async (s: ResearchSource) => {
     if (!window.confirm(`Delete what was saved of “${s.title}”? Answers that used it keep their words and say it was deleted. This cannot be undone.`)) return;
@@ -202,7 +205,7 @@ export function ResearchSources({ data, show }: { data: Research; show?: { id: s
       {made.length > 0 && (
         <section aria-label="Made from this">
           <h2 className="mb-2 px-1 text-xs font-medium text-muted">Made from this</h2>
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+          <ul className="divide-y divide-border overflow-hidden rounded-[18px] border border-border bg-surface">
             {made.map((m) => (
               <li key={m.id}>
                 <Link href={m.trashed ? "/drive?view=trash" : fileHref({ id: m.id, kind: m.kind as FileKind })} className="flex items-center gap-2.5 px-3.5 py-2.5 text-sm transition-colors hover:bg-surface-2">
@@ -216,11 +219,11 @@ export function ResearchSources({ data, show }: { data: Research; show?: { id: s
         </section>
       )}
       <section aria-label="Sources">
-        <h2 className="mb-2 px-1 text-xs font-medium text-muted">Sources</h2>
+        {!numbered && <h2 className="mb-2 px-1 text-xs font-medium text-muted">Sources</h2>}
         {sources.length ? (
-          <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
-            {sources.map((s) => (
-              <SourceRow key={s.id} id={id} source={s} used={usedFor(s)} onRead={() => setReading(s)} onDelete={() => void remove(s)} />
+          <ul className="divide-y divide-border overflow-hidden rounded-[18px] border border-border bg-surface">
+            {sources.map((s, i) => (
+              <SourceRow key={s.id} n={numbered ? i + 1 : null} id={id} source={s} used={usedFor(s)} onRead={() => setReading(s)} onDelete={() => void remove(s)} />
             ))}
           </ul>
         ) : (

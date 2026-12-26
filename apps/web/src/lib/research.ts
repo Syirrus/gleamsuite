@@ -282,7 +282,7 @@ export class Keeper {
   readonly sources = async (): Promise<FactSource[]> => (this.id ? researchSources(await fetchResearch(this.id)) : []);
 }
 
-/** The tabs open in this browser: only which research, never what is in it. */
+/** What is open in this browser: only which research, never what is in it. */
 export interface OpenTabs {
   open: { id: string; title: string; quick?: boolean }[];
   active: string | null;
@@ -301,7 +301,7 @@ export function writeTabs(tabs: OpenTabs): void {
     if (tabs.open.length) localStorage.setItem(TABS_KEY, JSON.stringify(tabs));
     else localStorage.removeItem(TABS_KEY);
   } catch {
-    // Not kept: the tabs are gone after a reload, and still in Research.
+    // Not kept: nothing is open after a reload, and all of it still in Research.
   }
 }
 export const clearTabs = () => writeTabs({ open: [], active: null });

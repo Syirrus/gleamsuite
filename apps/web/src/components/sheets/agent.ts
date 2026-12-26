@@ -36,7 +36,7 @@ export function createSheetAgent(fileId: string, store: SheetStore, getInput: Ag
       const image = await sheetImage(store);
       return image ? [image] : [];
     },
-    imagesLabel: "Show the model a picture of the visible cells",
+    imagesLabel: "Show it the visible cells",
     preview: (calls) => {
       const { text, changes } = tools.preview(calls);
       return { text, view: React.createElement(SheetAgentPreview, changes) };

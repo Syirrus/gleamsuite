@@ -68,7 +68,7 @@ function Chip({ icon, name, href, note, more, shield, label, title, onRemove }: 
  * its own ✕ takes off all of them, a file's ✕ only that file.
  */
 export function AttachedFiles({
-  refs, blind, research, goesTo, reading, onRead, onRemoveFile, onRemoveFolder, onRemoveResearch, onClear,
+  refs, blind, research, goesTo, covered, reading, onRead, onRemoveFile, onRemoveFolder, onRemoveResearch, onClear,
 }: {
   /** Saved research that goes along. */
   research: { id: string; title: string; sources: number }[];
@@ -78,6 +78,8 @@ export function AttachedFiles({
   blind: boolean;
   /** The model their text is sent to. */
   goesTo: string;
+  /** The anonymizer is on. */
+  covered: boolean;
   /** The files whose scanned pages are being read now. */
   reading: string[];
   /** Reads the scanned pages of a file that is mostly text, or tries again. */
@@ -157,7 +159,9 @@ export function AttachedFiles({
       ))}
       {chips(refs.files.filter((f) => !refs.folders.some((folder) => folder.id === f.folderId)))}
       <p>
-        {refs.files.length > 0 ? `${refs.files.some((f) => f.picture && !blind) ? (refs.files.length === 1 ? "The photo goes" : refs.files.every((f) => f.picture) ? "The photos go" : "Their text, and the photos, go") : "Their text goes"} to ${goesTo} with each request. ` : research.length > 0 && `The parts of it that fit a request go to ${goesTo}. `}
+        {covered && refs.files.length > 0
+          ? refs.files.every((f) => f.picture) ? "Pictures are held back by the anonymizer. " : `Their text goes to ${goesTo} with each request, with labels for what is hidden.${refs.files.some((f) => f.picture) ? " The pictures are held back." : ""} `
+          : refs.files.length > 0 ? `${refs.files.some((f) => f.picture && !blind) ? (refs.files.length === 1 ? "The photo goes" : refs.files.every((f) => f.picture) ? "The photos go" : "Their text, and the photos, go") : "Their text goes"} to ${goesTo} with each request. ` : research.length > 0 && `The parts of it that fit a request go to ${goesTo}. `}
         {refs.files.some((f) => f.scan?.done && f.words > 0) && "Text from a scan can have a wrong letter or digit. "}
         {refs.files.length + refs.folders.length + research.length > 1 && (
           <button type="button" onClick={onClear} className="text-text underline underline-offset-2 hover:text-accent">

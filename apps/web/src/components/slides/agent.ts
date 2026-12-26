@@ -26,7 +26,7 @@ export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideA
       then.getInput();
       return then.preview!(calls).view;
     },
-    imagesLabel: "Show the model a picture of this slide",
+    imagesLabel: "Show it this slide",
     preview: (calls) => {
       const { text, image, changes, master, masterAfter, moved } = tools.preview(calls);
       return { text, image, view: React.createElement(SlideAgentPreview, { changes, master, masterAfter, moved }) };

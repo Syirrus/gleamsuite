@@ -142,7 +142,7 @@ export function createDocAgent(collab: Collab, editor: Editor): AgentConfig {
       }
       return out;
     },
-    imagesLabel: "Show the model the pictures in this document",
+    imagesLabel: "Show it the pictures",
     preview: (calls) => {
       const { text, before, after } = tools.preview(calls);
       return { text, view: previewed(before, after) };

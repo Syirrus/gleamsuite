@@ -2195,13 +2195,12 @@ export function AIPanel({
         })),
       ]
     : [];
-  const toggles: MenuItem[] = [
+  const toggles: { label: string; picture: boolean; on: boolean; set: () => void }[] = [
     ...(mode === "agent" && agent?.getImages && !blind
       ? [
           {
-            label: `${agent.imagesLabel ?? "Show the model a picture"} (needs a vision model)`,
-            checked: sendImages,
-            onSelect: () => {
+            label: agent.imagesLabel ?? "Show it a picture", picture: true, on: sendImages,
+            set: () => {
               localStorage.setItem(IMAGES_KEY, sendImages ? "off" : "on");
               setSendImages(!sendImages);
             },
@@ -2211,9 +2210,8 @@ export function AIPanel({
     ...(mode === "agent" && !agent?.alwaysReview
       ? [
           {
-            label: "Apply changes without asking",
-            checked: autoApply,
-            onSelect: () => {
+            label: "Apply changes without asking", picture: false, on: autoApply,
+            set: () => {
               localStorage.setItem(AUTO_KEY, autoApply ? "off" : "on");
               setAutoApply(!autoApply);
             },
@@ -2300,7 +2298,13 @@ export function AIPanel({
               status={status} onDone={() => setChoosing(false)}
               web={webChoice ? { on: webOn, set: (on) => (localStorage.setItem(WEB_KEY, on ? "on" : "off"), setWebOn(on)) } : null}
               jobs={page || running || modes.length < 2 ? undefined : { now: mode === "task" ? task.label : (modes.find((m) => m.checked)?.label ?? ""), items: modes }}
-              more={!page && toggles.map((t, i) => <OptionSwitch key={t.label} on={!!t.checked} set={() => t.onSelect?.()} disabled={running} icon={i < toggles.length - 1 ? <ImageIcon size={18} strokeWidth={1.75} /> : <CheckCheck size={18} strokeWidth={1.75} />} label={t.label} />)}
+              more={!page && toggles.map(({ picture, label, set, on }) => (
+                <OptionSwitch
+                  key={label} label={label} on={on && !(picture && safe)} set={set} disabled={running || (picture && safe)}
+                  icon={picture ? <ImageIcon size={18} strokeWidth={1.75} /> : <CheckCheck size={18} strokeWidth={1.75} />}
+                  about={!picture ? undefined : safe ? "Held back by the anonymizer" : "For models that see pictures"}
+                />
+              ))}
             />
           ),
         }}
@@ -2541,6 +2545,7 @@ export function AIPanel({
         onRemoveResearch={brought.drop}
         refs={refInfos}
         blind={blind}
+        covered={safe}
         goesTo={`${status?.model ?? "the model"}${status?.baseUrl ? ` at ${status.baseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "")}` : status?.provider ? ` (${status.provider})` : ""}`}
         onRemoveFile={(id) => detach(withoutFile(refIds, refInfos, id), { file: id })}
         onRemoveFolder={(id) => detach(refIds.filter((x) => x !== id), { folder: id })}

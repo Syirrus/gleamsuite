@@ -364,7 +364,7 @@ export interface TaskRow extends AIJob {
 
 type Listener = () => void;
 
-/** The request of each chat that is on screen in the phone app or in sys:admin: whoever reads it needs no word that it is answered. */
+/** The request of each chat that is on screen in the phone app or in Sys:Admin: whoever reads it needs no word that it is answered. */
 export const chatsOnScreen = new Map<object, string>();
 
 /** What the task list shows, shared by the sidebar, the pill and the editor's assistant button. */

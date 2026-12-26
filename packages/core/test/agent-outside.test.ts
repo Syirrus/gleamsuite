@@ -209,7 +209,7 @@ describe("the names in Drive and an AI outside the network", () => {
     expect(rules(true)).toContain("typing @ and its name");
     expect(rules(true)).not.toContain("The folder is given below");
     expect(rules(false)).toContain("The folder is given below");
-    expect(rules(false)).not.toContain("outside their own network");
+    expect(rules(false)).not.toContain("you know only what they added");
     expect(agentTools("drive")!.some((t) => t.name === "list_items")).toBe(false);
   });
 });

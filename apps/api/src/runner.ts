@@ -641,6 +641,7 @@ class Run {
       choice,
       tools: new Set(tools.filter((t) => t.name !== SAVE_COUNTS_TOOL).map((t) => t.name)),
       tokens: tokensOf(JSON.stringify(tools) + rules),
+      rules,
       call: async (name, args, signal) => callAddon((await this.person()).user!, choice.id, name, args, { chat: await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction), signal: AbortSignal.any([signal, this.abort.signal]) }),
     };
   }
@@ -1232,7 +1233,7 @@ export class Runner {
     if (row) q = { ...q, addon: row.addon ? { id: row.addon, on: q.addon?.id === row.addon ? q.addon.on : row.addon_on } : undefined };
     if (q.addon) {
       const { user } = await this.whoIs(userId);
-      if (!(await mayUse(user, q.addon.id))) throw new HttpError(403, "sys:admin is switched off, or you may not use it any more. Ask an admin of this workspace.");
+      if (!(await mayUse(user, q.addon.id))) throw new HttpError(403, "Sys:Admin is switched off, or you may not use it any more. Ask an admin of this workspace.");
       // What a server says was partly written by strangers, so nothing in such a chat is applied unseen.
       q = { ...q, page: false, quick: false, autoApply: false, handed: null };
       if (row && q.addon!.on !== row.addon_on) await db.query("update research set addon_on = $2 where id = $1", [q.research, q.addon!.on]);

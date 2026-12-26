@@ -22,14 +22,14 @@ const placeOf = (addon: AddonId): Place | null =>
   addon === SYS_ADMIN && config.sysAdmin
     ? { url: config.sysAdmin.url, key: doorKey(config.sysAdmin.secret) }
     : null;
-const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]: { name: "sys:admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } };
+const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]: { name: "Sys:Admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } };
 
 /* ---- asking the container ---- */
 
 const MOST_ANSWER = 4 * 1024 * 1024;
 class Away extends HttpError {
   constructor(readonly state: "away" | "refused") {
-    super(502, state === "refused" ? "sys:admin has another secret than GleamSuite. An admin has to set the same SYSADMIN_SECRET for both." : "sys:admin does not answer. Its container may not be running.");
+    super(502, state === "refused" ? "Sys:Admin has another secret than GleamSuite. An admin has to set the same SYSADMIN_SECRET for both." : "Sys:Admin does not answer. Its container may not be running.");
   }
 }
 
@@ -57,8 +57,8 @@ async function ask(place: Place, method: string, path: string, o: { person?: str
     }
   } catch (err) {
     if (o.signal?.aborted) throw o.signal.reason;
-    if (late.aborted) throw new HttpError(504, "sys:admin took too long to answer.");
-    if ((err as Error).message === "too long") throw new HttpError(502, "sys:admin answered with more than can be taken in.");
+    if (late.aborted) throw new HttpError(504, "Sys:Admin took too long to answer.");
+    if ((err as Error).message === "too long") throw new HttpError(502, "Sys:Admin answered with more than can be taken in.");
     throw new Away("away");
   }
   if (res.status === 401) throw new Away("refused");
@@ -84,7 +84,7 @@ const mcpTools = z.object({
 });
 async function rpc(place: Place, person: string, method: string, params: unknown, o: { seconds?: number; signal?: AbortSignal } = {}): Promise<unknown> {
   const { status, body } = await ask(place, "POST", "/mcp", { person, body: { jsonrpc: "2.0", id: 1, method, params }, ...o });
-  if (status !== 200 || !body || body.error || !body.result) throw new HttpError(502, typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : typeof body?.error === "string" ? body.error.slice(0, 300) : "sys:admin gave no answer that can be used.");
+  if (status !== 200 || !body || body.error || !body.result) throw new HttpError(502, typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : typeof body?.error === "string" ? body.error.slice(0, 300) : "Sys:Admin gave no answer that can be used.");
   return body.result;
 }
 
@@ -112,7 +112,7 @@ async function offerOf(addon: AddonId, place: Place, now = false): Promise<Offer
     const [about, list] = await Promise.all([ask(place, "GET", "/addon", { seconds: 5 }), rpc(place, "gleamsuite", "tools/list", {}, { seconds: 5 })]);
     const told = aboutIt.safeParse(about.body);
     const tools = mcpTools.safeParse(list);
-    if (!told.success || !tools.success) throw new HttpError(502, "sys:admin gave no answer that can be used. Its version may not fit this GleamSuite.");
+    if (!told.success || !tools.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used. Its version may not fit this GleamSuite.");
     return { ...told.data, tools: tools.data.tools.map((t) => ({ name: t.name, title: t.title ?? t.name, description: t.description, parameters: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
   })();
   offers.set(addon, { at: Date.now(), key, offer });
@@ -222,7 +222,7 @@ const answered = z.object({
     .object({
       server: text(100),
       serverId: text(100),
-      ran: z.array(z.object({ title: text(100), command: text(2_000) })).max(20),
+      ran: z.array(z.object({ title: text(100), command: text(2_000), unseen: text(200).optional() })).max(20),
       counted: text(80).optional(),
       tables: z
         .array(
@@ -252,10 +252,10 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
   let ok = false;
   try {
     const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args }, { seconds: 180, signal: o.signal }));
-    if (!got.success) throw new HttpError(502, "sys:admin gave no answer that can be used.");
+    if (!got.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used.");
     const { content, structuredContent: more, isError } = got.data;
     server = more?.serverId ?? null;
-    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command }));
+    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}) }));
     ok = !isError;
     return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
   } finally {
@@ -275,12 +275,12 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
 export async function serverAsk(user: User, method: string, path: string, body?: unknown): Promise<any> {
   const { place } = await gate(user, SYS_ADMIN);
   const { status, body: said } = await ask(place, method, `/servers${path}`, { person: user.id, body, seconds: 60 });
-  if (status >= 400) throw new HttpError(status, typeof said?.error === "string" ? said.error.slice(0, 500) : "sys:admin could not do that.");
+  if (status >= 400) throw new HttpError(status, typeof said?.error === "string" ? said.error.slice(0, 500) : "Sys:Admin could not do that.");
   return said;
 }
 export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
 
-/** What a step of the model is given in a chat of sys:admin: the tools, the rules with the list of servers, and what of the servers has to be hidden. */
+/** What a step of the model is given in a chat of Sys:Admin: the tools, the rules with the list of servers, and what of the servers has to be hidden. */
 export async function addonStep(user: User, choice: AddonChoice): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[] }> {
   const [tools, servers] = await Promise.all([addonTools(user, choice.id), serversOf(user)]);
   return {

@@ -27,7 +27,7 @@ const NAV = [
   { href: "/drive?view=trash", view: "trash", label: "Trash", short: "Trash", icon: Trash2 },
 ];
 
-const SERVERS = { href: "/sys-admin", view: null, label: "sys:admin", short: "Servers", icon: Server };
+const SERVERS = { href: "/sys-admin", view: null, label: "Sys:Admin", short: "Servers", icon: Server };
 /** The servers, under their entry in the menu while one is there. */
 function ServerList({ pathname, onCount }: { pathname: string; onCount: (shown: number) => void }) {
   const { servers } = useServers();
@@ -61,7 +61,7 @@ export const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
 
 /** Header with the workspace logo, search and account menu, plus the Drive sidebar. */
-export function AppShell({ user, branding, sysAdmin, children }: { user: User; branding: Branding; /** This person may use sys:admin. */ sysAdmin: boolean; children: React.ReactNode }) {
+export function AppShell({ user, branding, sysAdmin, children }: { user: User; branding: Branding; /** This person may use Sys:Admin. */ sysAdmin: boolean; children: React.ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();

@@ -1,13 +1,13 @@
 # Addons
 
-**Status: the base is built, with [sys:admin](sys-admin.md) as the first addon. Only tools that read are run so far.**
+**Status: the base is built, with [Sys:Admin](sys-admin.md) as the first addon. Only tools that read are run so far.**
 
 GleamSuite is an office first: Drive, Docs, Sheets, Slides and Re:Search. An addon gives the assistant something more to work with, for the people who want it. Nobody else sees a difference.
 
 ## What people see
 
 - **Settings › Addons** lists what is there. Every addon is off until an admin switches it on, and the admin chooses who may use it.
-- An addon that is on has its own entry in the side menu, such as **sys:admin**, and its own chats. Its tools are there and nowhere else, so an ordinary chat never reaches a server.
+- An addon that is on has its own entry in the side menu, such as **Sys:Admin**, and its own chats. Its tools are there and nowhere else, so an ordinary chat never reaches a server.
 - The list of addons is on the GitHub page too, in the folder `addons/`, with what each one can do and what it needs.
 
 ## What an addon is
@@ -44,6 +44,6 @@ An addon and GleamSuite share a secret. It is never sent: both make the same key
 
 ## Order of work
 
-1. The first addon, [sys:admin](sys-admin.md), and only as much of this page as it needs.
+1. The first addon, [Sys:Admin](sys-admin.md), and only as much of this page as it needs.
 2. The list of addons on GitHub and on the website.
 3. Addons made by other people, once two or three of our own have shown what the rules have to cover.

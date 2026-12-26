@@ -40,7 +40,7 @@ echo "Restoring uploaded files..."
 docker compose run --rm -T --no-deps --entrypoint sh api -c "find /data -mindepth 1 -delete && tar -C /data -xzf -" < "$src/files.tar.gz"
 
 if [ -f "$src/sysadmin.tar.gz" ]; then
-  echo "Restoring the servers of sys:admin..."
+  echo "Restoring the servers of Sys:Admin..."
   docker compose --profile sysadmin stop sysadmin
   docker compose --profile sysadmin run --rm -T --no-deps --entrypoint sh sysadmin -c "find /data -mindepth 1 -delete && tar -C /data -xzf -" < "$src/sysadmin.tar.gz"
   docker compose --profile sysadmin up -d sysadmin

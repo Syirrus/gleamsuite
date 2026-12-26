@@ -92,7 +92,7 @@ const onLine = (fn: () => void) => {
   };
 };
 
-export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: Branding; /** This person may use sys:admin. */ sysAdmin: boolean }) {
+export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: Branding; /** This person may use Sys:Admin. */ sysAdmin: boolean }) {
   const router = useRouter();
   const stack = useStack();
   const status = useAIStatus();

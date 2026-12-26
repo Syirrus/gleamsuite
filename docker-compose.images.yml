@@ -75,7 +75,7 @@ services:
       STT_BASE_URL: ""
       STT_MODEL: ""
       STT_API_KEY: ""
-      # Optional addon: sys:admin, which looks at your servers. Remove the # from the sysadmin service at the bottom
+      # Optional addon: Sys:Admin, which looks at your servers. Remove the # from the sysadmin service at the bottom
       # of this file, set this to http://sysadmin:8080, and give both the same long random secret (40 letters and
       # digits or more). Then switch it on in Settings > Addons.
       SYSADMIN_URL: ""
@@ -123,7 +123,7 @@ services:
   #   mem_limit: 1g
   #   networks: [speech]
 
-  # Optional addon: looks at the servers you add in sys:admin, over SSH. It keeps their keys, encrypted with this
+  # Optional addon: looks at the servers you add in Sys:Admin, over SSH. It keeps their keys, encrypted with this
   # secret: keep it the same, or the keys do not open any more. It reaches your servers, but not the database.
   # sysadmin:
   #   image: ghcr.io/syirrus/gleamsuite-sys-admin:latest

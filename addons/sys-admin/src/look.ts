@@ -19,6 +19,23 @@ export interface Look {
 const ADMIN = `PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"; A=''; [ "$(id -u)" = 0 ] || { command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && A='sudo -n'; }`;
 /** Whether this user sees the system's log. Without that it looks empty, which must not pass for "nothing happened". */
 const SEES = `{ [ "$(id -u)" = 0 ] || [ -n "$A" ] || id -nG | tr ' ' '\\n' | grep -qxE 'adm|systemd-journal|wheel|admin'; }`;
+/**
+ * What a look says when it could not see. The app shows these to the person and tells the AI that it knows nothing
+ * here. Only these sentences count, word for word, so a stranger's line in a log cannot put words into the app.
+ */
+export const BLIND = {
+  docker: "Docker is there, but it is switched off or this user may not use it.",
+  dockerNone: "Neither Docker nor Podman can be used by this user.",
+  pools: "ZFS is there, but this user may not see its pools.",
+  logins: "Tries that were refused are not known: this user may not read the log they are in.",
+  ownLines: "This user sees only their own lines of the system's log, so what is missing here may still be in it.",
+  log: "This user may not read the system's log, or it is kept elsewhere.",
+  firewall: "The firewall cannot be read by this user, or there is none.",
+  noFile: "There is no such file, or this user may not see it.",
+  file: "This user may not read this file.",
+  folder: "There is no such folder, or this user may not see it.",
+} as const;
+const blind = (what: keyof typeof BLIND) => `echo "${BLIND[what]}"`;
 /** The name of the processor, as it calls itself. */
 const CPU = `{ awk -F': *' '/^(model name|Model|Hardware)[ \\t]*:/ {print $2; exit}' /proc/cpuinfo 2>/dev/null | grep . || lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -n 1 | grep . || sysctl -n machdep.cpu.brand_string 2>/dev/null || echo "unknown model"; }`;
 const has = (name: string) => `command -v ${name} >/dev/null 2>&1`;
@@ -53,7 +70,7 @@ for d in /sys/class/hwmon/hwmon*; do for t in "$d"/temp*_input; do [ -r "$t" ] |
   storage: {
     title: "Storage: pools and arrays, and whether they are healthy",
     shown: "zpool list; zpool status; cat /proc/mdstat; btrfs filesystem show",
-    script: `S=''; if ${has("zpool")}; then P=$($A zpool list -o name,size,alloc,free,cap,frag,health 2>/dev/null); if [ -n "$P" ]; then S=1; echo "ZFS pools:"; printf '%s\\n' "$P"; $A zpool status 2>/dev/null | head -n 160; else echo "ZFS is there, but this user sees no pools."; S=1; fi; fi
+    script: `S=''; if ${has("zpool")}; then P=$($A zpool list -o name,size,alloc,free,cap,frag,health 2>/dev/null); if [ -n "$P" ]; then S=1; echo "ZFS pools:"; printf '%s\\n' "$P"; $A zpool status 2>/dev/null | head -n 160; else ${blind("pools")}; S=1; fi; fi
 if grep -q '^md' /proc/mdstat 2>/dev/null; then S=1; cat /proc/mdstat; fi
 if ${has("btrfs")} && B=$($A btrfs filesystem show 2>/dev/null) && [ -n "$B" ]; then S=1; echo "Btrfs:"; printf '%s\\n' "$B"; fi
 [ -n "$S" ] || echo "No pools or arrays: the disks are used one by one."`,
@@ -78,7 +95,7 @@ elif ${has("rc-status")}; then rc-status -a; elif ${has("service")}; then servic
     title: "Containers",
     shown: "docker ps -a; docker stats --no-stream",
     script: `D=''; for c in docker podman; do ${has('"$c"')} || continue; if "$c" ps >/dev/null 2>&1; then D="$c"; elif [ -n "$A" ] && $A "$c" ps >/dev/null 2>&1; then D="$A $c"; else D=no; fi; break; done
-if [ -z "$D" ]; then echo "Neither Docker nor Podman is there."; elif [ "$D" = no ]; then echo "Docker is there, but it is switched off or this user may not use it."
+if [ -z "$D" ]; then echo "Neither Docker nor Podman is there."; elif [ "$D" = no ]; then ${blind("docker")}
 else $D ps -a --format '{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}' | head -n 80; echo; echo "In use:"; $D stats --no-stream --format '{{.Name}} | processor {{.CPUPerc}} | memory {{.MemUsage}}' | head -n 80; fi`,
   },
   updates: {
@@ -92,7 +109,7 @@ elif ${has("dnf")}; then dnf -q -C check-update 2>/dev/null | head -n 120; elif 
     title: "Who signed in",
     shown: "last -n 15; who; journalctl -t sshd --since -24h",
     script: `echo "Now:"; who; echo "Lately:"; last -n 15 -w 2>/dev/null || last -n 15 2>/dev/null
-if ! ${SEES}; then echo "Tries that were refused: this user may not read the log they are in."; else
+if ! ${SEES}; then ${blind("logins")}; else
 T=$(if ${has("journalctl")}; then $A journalctl -q --no-pager -t sshd -t sshd-session --since -24h 2>/dev/null; fi); [ -n "$T" ] || T=$($A tail -n 20000 /var/log/auth.log 2>/dev/null || $A tail -n 20000 /var/log/secure 2>/dev/null)
 echo "Refused over SSH lately: $(printf '%s\\n' "$T" | grep -cE 'Failed |Invalid user|Connection closed by (authenticating|invalid) user')"
 echo "Most often from:"; printf '%s\\n' "$T" | grep -E 'Failed |Invalid user' | grep -oE 'from [0-9a-fA-F.:]+' | sort | uniq -c | sort -rn | head -n 8; fi`,
@@ -105,7 +122,7 @@ echo "Most often from:"; printf '%s\\n' "$T" | grep -E 'Failed |Invalid user' | 
   firewall: {
     title: "Firewall",
     shown: "ufw status verbose (or firewall-cmd, nft, iptables)",
-    script: `if ${has("ufw")} && $A ufw status verbose 2>/dev/null; then :; elif ${has("firewall-cmd")} && $A firewall-cmd --list-all 2>/dev/null; then :; elif ${has("nft")} && $A nft list ruleset 2>/dev/null | head -n 120 | grep .; then :; elif ${has("iptables")} && $A iptables -S 2>/dev/null | head -n 120 | grep .; then :; else echo "It cannot be read by this user, or there is none."; fi`,
+    script: `if ${has("ufw")} && $A ufw status verbose 2>/dev/null; then :; elif ${has("firewall-cmd")} && $A firewall-cmd --list-all 2>/dev/null; then :; elif ${has("nft")} && $A nft list ruleset 2>/dev/null | head -n 120 | grep .; then :; elif ${has("iptables")} && $A iptables -S 2>/dev/null | head -n 120 | grep .; then :; else ${blind("firewall")}; fi`,
   },
   disk_use: {
     title: "What fills the disk",
@@ -182,7 +199,7 @@ const NEVER: RegExp[] = [
   /\/terraform\.tfstate/,
 ];
 export const neverRead = (path: string): boolean => !TELLS.test(path) && NEVER.some((n) => n.test(path));
-const refuse = (path: string) => wrong(/^\/(?:dev|proc|sys)(?:\/|$)/.test(path) ? `${path} is not a file on a disk, so sys:admin does not read it. For the processor, memory, disks and temperature use look_at_server with the part hardware.` : `${path} may hold keys or passwords, so sys:admin does not read it.`);
+const refuse = (path: string) => wrong(/^\/(?:dev|proc|sys)(?:\/|$)/.test(path) ? `${path} is not a file on a disk, so Sys:Admin does not read it. For the processor, memory, disks and temperature use look_at_server with the part hardware.` : `${path} may hold keys or passwords, so Sys:Admin does not read it.`);
 
 /** How far back: "30m", "24h", "7d", a day, or a day and time. In the words of each program that is asked. */
 export function sinceOf(value: unknown): { journal: string; docker: string; from: (now: number) => number } | null {
@@ -217,7 +234,7 @@ const grepShown = (words: string) => (words ? ` | grep -i "${words}"` : "");
 
 /** `D` is how Docker or Podman is called there. */
 const DOCKER = `D=''; for c in docker podman; do ${has('"$c"')} || continue; if "$c" ps >/dev/null 2>&1; then D="$c"; elif [ -n "$A" ]; then D="$A $c"; fi; break; done
-[ -n "$D" ] || { echo "Neither Docker nor Podman can be used by this user."; exit 0; }`;
+[ -n "$D" ] || { ${blind("dockerNone")}; exit 0; }`;
 
 export interface LogAsk {
   service?: unknown;
@@ -257,8 +274,8 @@ export function logLook(o: LogAsk, real?: string): Look {
   const more = `${which}${since ? ` --since ${quote(since.journal)}` : ""}${errors ? " -p err" : ""}`;
   return {
     title: service || (named === "kernel" ? "Kernel" : "System log"), shown: `journalctl${more.replaceAll("'", "")} -n ${n}${grepShown(words)}`,
-    script: `if ${has("journalctl")} && $A journalctl -q -n 1 >/dev/null 2>&1; then $A journalctl -q --no-pager -o short-iso${more}${words ? "" : ` -n ${n}`} 2>&1${grep(words)}${tail}; ${SEES} || echo "This user sees only their own lines of the system's log, so what is missing here may still be in it."
-else for f in /var/log/syslog /var/log/messages; do [ -r "$f" ] || [ -n "$A" ] || continue; $A cat "$f" 2>/dev/null${service ? ` | grep -iF -e ${quote(service.replace(/\.service$/, ""))}` : ""}${grep(words)}${tail}; exit 0; done; echo "This user may not read the system's log, or it is kept elsewhere."; fi`,
+    script: `if ${has("journalctl")} && $A journalctl -q -n 1 >/dev/null 2>&1; then $A journalctl -q --no-pager -o short-iso${more}${words ? "" : ` -n ${n}`} 2>&1${grep(words)}${tail}; ${SEES} || ${blind("ownLines")}
+else for f in /var/log/syslog /var/log/messages; do [ -r "$f" ] || [ -n "$A" ] || continue; $A cat "$f" 2>/dev/null${service ? ` | grep -iF -e ${quote(service.replace(/\.service$/, ""))}` : ""}${grep(words)}${tail}; exit 0; done; ${blind("log")}; fi`,
   };
 }
 
@@ -272,7 +289,7 @@ export function checked(real: string): string {
 }
 /** Sets F to the file and R to how it may be read. As administrator only what is under /etc and /var/log is read. */
 const reading = (real: string) => `F=${quote(real)}; R=''; if [ ! -r "$F" ]; then case "$F" in /etc/*|/var/log/*) R="$A";; esac; fi`;
-const THERE = `$R test -e "$F" || { echo "There is no such file, or this user may not see it."; exit 0; }; $R test -r "$F" || { echo "This user may not read this file."; exit 0; }`;
+const THERE = `$R test -e "$F" || { ${blind("noFile")}; exit 0; }; $R test -r "$F" || { ${blind("file")}; exit 0; }`;
 
 export function fileLook(o: { path?: unknown; from?: unknown; lines?: unknown; contains?: unknown }, real?: string): Look {
   const path = pathOf(o.path);
@@ -298,6 +315,7 @@ export function folderLook(o: { path?: unknown }): Look {
     title: path, shown: `ls -la ${path}`,
     script: `R=''; [ -r ${quote(path)} ] || case ${quote(path)} in /etc|/etc/*|/var/log|/var/log/*) R="$A";; esac
 T=''; ls -d --time-style=long-iso / >/dev/null 2>&1 && T='--time-style=long-iso'
+$R test -d ${quote(path)} && $R test -r ${quote(path)} || { ${blind("folder")}; exit 0; }
 $R ls -lA $T -- ${quote(path)} 2>&1 | head -n 300`,
   };
 }

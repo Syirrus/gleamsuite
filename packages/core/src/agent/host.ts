@@ -1,5 +1,5 @@
 import type {
-  AddonAnswer, AddonChoice, AddonCount, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -264,6 +264,7 @@ export interface RunRecord {
   /** What an addon ran for it, and what it counted. */
   looks?: AddonLook[];
   counts?: AddonCount[];
+  doubt?: AddonDoubt;
   /** What its searches found, so the answer keeps its sources. */
   found?: WebResult[];
   /** The saved sources it was given passages from, by id; set (perhaps empty) when there are any. */
@@ -374,6 +375,8 @@ export interface RunAddon {
   /** The names of its tools, and what they and the rules take of the context. */
   tools: ReadonlySet<string>;
   tokens: number;
+  /** What the model is told of the servers. */
+  rules: string;
   call: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<AddonAnswer>;
 }
 

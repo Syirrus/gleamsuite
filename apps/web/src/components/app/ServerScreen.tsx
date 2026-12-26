@@ -76,9 +76,9 @@ function Manage({ server, onClose }: { server: AddonServer; onClose: () => void 
         ) : doing === "key" ? (
           <div className="app-form">
             <h2>The key of {server.name}</h2>
-            <p className="px-1.5">sys:admin signs in with this key. The secret half is encrypted, and the AI never sees it. This is the public half:</p>
+            <p className="px-1.5">Sys:Admin signs in with this key. The secret half is encrypted, and the AI never sees it. This is the public half:</p>
             <Line text={server.publicKey} label="Copy the key" />
-            <p className="px-1.5">The server is known by this fingerprint. If it ever shows another one, sys:admin stops and says so.</p>
+            <p className="px-1.5">The server is known by this fingerprint. If it ever shows another one, Sys:Admin stops and says so.</p>
             <div className="app-code" data-wrap>
               <code>{server.fingerprint}</code>
             </div>
@@ -86,7 +86,7 @@ function Manage({ server, onClose }: { server: AddonServer; onClose: () => void 
         ) : doing === "remove" ? (
           <div className="app-form">
             <h2>Remove {server.name}?</h2>
-            <p className="px-1.5">sys:admin forgets it: its key, its address and the list of what ran there. Your chats stay, and nothing changes on the server.</p>
+            <p className="px-1.5">Sys:Admin forgets it: its key, its address and the list of what ran there. Your chats stay, and nothing changes on the server.</p>
             <p className="px-1.5">
               {server.way === "own" ? "Your key still opens the server." : "The public half stays on the server, where it opens nothing any more. To take it out, delete the line that ends in “sys-admin” from ~/.ssh/authorized_keys."}
             </p>
@@ -197,7 +197,7 @@ export function ServerScreen({ id }: { id: string }) {
               ))}
             </div>
           ) : (
-            <p className="app-hint px-[22px]">Nothing yet. Every command that sys:admin runs is listed here for 90 days.</p>
+            <p className="app-hint px-[22px]">Nothing yet. Every command that Sys:Admin runs is listed here for 90 days.</p>
           )}
         </div>
       </div>

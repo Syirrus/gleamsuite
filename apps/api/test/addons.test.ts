@@ -18,7 +18,7 @@ import { config } from "../src/config";
 import { db } from "../src/db";
 
 /*
- * Addons, with the real sys:admin container's code behind its door and an SSH server in this process. The stand-in for
+ * Addons, with the real Sys:Admin container's code behind its door and an SSH server in this process. The stand-in for
  * the AI service writes down every byte it gets.
  */
 
@@ -47,7 +47,7 @@ const req = async (method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: str
 };
 let keys = 0;
 const request = (instruction: string, more: object = {}) => ({
-  key: `addons-${++keys}`, folderId: null, title: "sys:admin", page: false, chat: true, quick: false, instruction, answering: null, turns: [], used: 0, refs: [], alsoScans: [], web: false, webChoice: false, discover: false,
+  key: `addons-${++keys}`, folderId: null, title: "Sys:Admin", page: false, chat: true, quick: false, instruction, answering: null, turns: [], used: 0, refs: [], alsoScans: [], web: false, webChoice: false, discover: false,
   depth: "quick", verdicts: [], allowed: [], handed: null, autoApply: false, research: null, keep: true, brought: [], person: { language: "en", zone: "Europe/Berlin", miles: false }, ...more,
 });
 const ask = async (instruction: string, more: object = {}, as = ann) => {
@@ -110,7 +110,10 @@ beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), "addons-"));
   mkdirSync(path.join(dir, "home"));
   log = path.join(dir, "home", "access.log");
-  ssh = await fakeServer({ home: path.join(dir, "home"), password: "correct horse" });
+  // Docker is there, and refuses this user.
+  mkdirSync(path.join(dir, "bin"));
+  writeFileSync(path.join(dir, "bin", "docker"), "#!/bin/sh\necho 'permission denied while trying to connect to the Docker daemon socket' >&2\nexit 1\n", { mode: 0o755 });
+  ssh = await fakeServer({ home: path.join(dir, "home"), password: "correct horse", env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } });
   servers = new Servers(new Vault(path.join(dir, "servers.json"), SECRET));
   door = openDoor(servers, SECRET) as Server;
   await new Promise<void>((r) => door.listen(0, "127.0.0.1", r));
@@ -209,7 +212,7 @@ describe("servers", () => {
   });
 });
 
-describe("a chat of sys:admin", () => {
+describe("a chat of Sys:Admin", () => {
   let chat = "";
   it("looks by itself, several things at once, and keeps what ran with the answer", async () => {
     answers = [() => ({ calls: [["look_at_server", { server: "web-1", parts: ["overview", "disk_use"] }], ["list_server_folder", { server: "web-1", path: "/etc" }]] }), () => ({ text: "Your server is fine." })];
@@ -237,7 +240,7 @@ describe("a chat of sys:admin", () => {
     expect(ran.flatMap((r: any) => r.looks.map((l: any) => l.command)).join("\n")).toContain("df -h");
   });
 
-  it("is in the list of chats, marked, and stays one of sys:admin", async () => {
+  it("is in the list of chats, marked, and stays one of Sys:Admin", async () => {
     const { chats } = (await req("GET", "/chats")).json;
     expect(chats).toMatchObject([{ id: chat, addon: "sys-admin" }]);
     await ended(await ask("A thought about lunch"));
@@ -297,6 +300,46 @@ describe("a chat of sys:admin", () => {
     expect(s.activity.map((a) => a.text)).toEqual(expect.arrayContaining(["Could not look"]));
     expect(s.turn!.looks).toBeUndefined();
     expect(heard.at(-1)).toContain("may hold keys or passwords");
+  });
+});
+
+describe("an answer about a server", () => {
+  beforeAll(() => person("eve"));
+  const invented = "Two running:\n\n* jellyfin — running, image `jellyfin/jellyfin:latest`\n* swag — stopped, image `linuxserver/swag:latest`";
+  it("throws an answer away that names what no server said, and says itself what was not seen", async () => {
+    answers = [() => look(["overview", "containers"]), () => ({ text: invented }), () => ({ text: "I could not see the containers: this user may not use Docker." })];
+    const s = await ended(await ask("What docker containers are running?", inIt()));
+    const told = JSON.parse(heard[1]!).messages.at(-1).content as string;
+    expect(told).toMatch(/<\/server_output>[\s\S]*NOT SEEN: Containers \(Docker is there, but it is switched off or this user may not use it\.\)/);
+    const back = JSON.parse(heard[2]!).messages.at(-1).content as string;
+    expect(back).toContain('"jellyfin/jellyfin:latest"');
+    expect(s.output).toBe("I could not see the containers: this user may not use Docker.");
+    expect(s.activity.map((a) => a.text)).toEqual(expect.arrayContaining(["Not seen: Containers", "Threw an answer away"]));
+    const { turns } = (await req("GET", `/research/${s.research!.id}`)).json;
+    expect(turns[0].turn.said).not.toContain("jellyfin");
+    expect(turns[0].turn.doubt).toBeUndefined();
+    const saw = turns[0].turn.looks;
+    expect(saw.find((l: any) => l.title === "Containers").unseen).toContain("this user may not use it");
+    expect(saw.find((l: any) => l.title === "Overview").unseen).toBeUndefined();
+  });
+
+  it("warns when the model insists, and when nothing was looked at", async () => {
+    answers = [() => look(["containers"]), () => ({ text: invented }), () => ({ text: invented })];
+    const s = await ended(await ask("What docker containers are running?", inIt()));
+    expect(s.output).toBe(invented);
+    const { turns } = (await req("GET", `/research/${s.research!.id}`)).json;
+    expect(turns[0].turn.doubt.names).toEqual(["jellyfin/jellyfin:latest", "linuxserver/swag:latest"]);
+    answers = [() => ({ text: "All is well." })];
+    expect((await ended(await ask("How is it?", inIt()))).turn!.doubt).toEqual({ unlooked: true });
+  });
+
+  it("knows nothing of the rest of the Drive, also with a model on the own network", async () => {
+    await req("POST", "/files", { kind: "doc", name: "Jellyfin notes with a 5950X" });
+    await ended(await ask("What CPU does it have?", inIt()));
+    expect(heard[0]).not.toContain("5950X");
+    heard.length = 0;
+    await ended(await ask("What do I have on Jellyfin?"));
+    expect(heard[0]).toContain("5950X");
   });
 });
 

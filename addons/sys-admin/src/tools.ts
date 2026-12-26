@@ -1,5 +1,5 @@
 import { createGunzip } from "node:zlib";
-import { checked, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
+import { BLIND, checked, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
 import { mask } from "./mask.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
@@ -17,7 +17,7 @@ export interface Tool {
 }
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; serverId: string; ran: { title: string; command: string }[]; counted?: string; tables?: Table[] };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string }[]; counted?: string; tables?: Table[] };
   isError?: boolean;
 }
 
@@ -86,9 +86,17 @@ function newest(text: string, most: number): string {
 }
 const oldest = (text: string, most: number): string => (text.length <= most ? text : `${text.slice(0, text.lastIndexOf("\n", most) > 0 ? text.lastIndexOf("\n", most) : most)}\n(Too long. The rest was left out.)`);
 
-const say = (server: Server, text: string, looks: Look[], tables?: Table[]): Answer => ({
+const SENTENCES: ReadonlySet<string> = new Set(Object.values(BLIND));
+/** Why a look saw nothing, or not all, when it says so. */
+const unseenIn = (text: string | null | undefined): string | undefined => (text === null || text === undefined ? "Nothing came back." : text.split("\n").find((l) => SENTENCES.has(l.trim()))?.trim());
+
+/** `each`: what each look brought, when there are several. */
+const say = (server: Server, text: string, looks: Look[], tables?: Table[], each?: (string | null | undefined)[]): Answer => ({
   content: [{ type: "text", text }],
-  structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l) => ({ title: l.title, command: l.shown })), ...(tables?.length ? { counted: "Web requests", tables } : {}) },
+  structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l, i) => {
+      const unseen = unseenIn(each ? each[i] : text);
+      return { title: l.title, command: l.shown, ...(unseen ? { unseen } : {}) };
+    }), ...(tables?.length ? { counted: "Web requests", tables } : {}) },
 });
 
 type Args = Record<string, unknown>;
@@ -115,7 +123,7 @@ export async function call(servers: Servers, owner: string, name: string, args: 
       const { parts, late } = await servers.look(server, looks, { seconds: ids.includes("disk_use") ? 90 : 40, bytes: 600_000, signal });
       const each = Math.floor(MOST / ids.length);
       const text = looks.map((l, i) => `## ${l.title}\n${parts[i] === null ? (late ? "This took too long and was stopped." : "Nothing came back.") : oldest(mask(clean(parts[i])), each) || "Nothing."}`).join("\n\n");
-      return say(server, text, looks);
+      return say(server, text, looks, undefined, looks.map((_, i) => (parts[i] === null && late ? "This took too long and was stopped." : parts[i])));
     }
     case "read_server_log": {
       const look = logLook(args, args.path ? await real(args.path) : undefined);

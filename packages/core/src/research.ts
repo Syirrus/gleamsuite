@@ -1,4 +1,4 @@
-import type { AddonChoice, AddonCount, AddonId, AddonLook } from "./addons";
+import type { AddonChoice, AddonCount, AddonDoubt, AddonId, AddonLook } from "./addons";
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
 import type { LabelledWord, LooseWord } from "./anonymizer";
@@ -83,6 +83,7 @@ export interface ResearchTurn {
 export interface SavedTurn {
   /** What an addon ran for the answer, and what it counted. */
   looks?: AddonLook[];
+  doubt?: AddonDoubt;
   counts?: AddonCount[];
   ask: string;
   said: string;

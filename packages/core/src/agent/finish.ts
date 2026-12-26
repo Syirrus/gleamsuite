@@ -101,6 +101,7 @@ export function turnOf(record: RunRecord, o: {
     ...(record.media?.length ? { media: record.media } : {}),
     ...(record.looks?.length ? { looks: record.looks } : {}),
     ...(record.counts?.length ? { counts: record.counts } : {}),
+    ...(record.doubt ? { doubt: record.doubt } : {}),
     ...(record.map ? { map: mapToKeep(record.map) } : {}),
     open: !!record.open,
     ...(record.loose?.length ? { loose: record.loose } : {}),

@@ -57,7 +57,7 @@ describe("the door", () => {
   });
   it("offers its tools over MCP, all of them reading", async () => {
     const hello = await ask("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
-    expect(hello.body.result).toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "sys:admin" } });
+    expect(hello.body.result).toMatchObject({ protocolVersion: "2025-06-18", serverInfo: { name: "Sys:Admin" } });
     expect((await ask("POST", "/mcp", { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
     const { tools } = (await ask("POST", "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/list" })).body.result;
     const said = JSON.parse(readFileSync(new URL("../addon.json", import.meta.url), "utf8"));
@@ -174,7 +174,7 @@ describe("looking", () => {
     for (const p of ["/etc/shadow", "/etc/../etc/shadow", "/etc//shadow-", "/root/.ssh/id_ed25519", "/srv/app/.env", "/srv/app/.env.production", "/proc/1/environ", "/dev/sda", "/root/.bash_history", "/etc/ssh/ssh_host_rsa_key", "/etc/letsencrypt/live/x/privkey.pem", "/root/.aws/credentials", path.join(home, "notes.txt"), path.join(home, "folder/id_x"), path.join(home, "./x/../server.pem")]) {
       for (const [tool, args] of [["read_server_file", { path: p }], ["read_server_log", { path: p }], ["count_web_log", { path: p }]] as const) {
         const r = await use(tool, { server: "web-01", ...args });
-        expect(r, `${tool} ${p}`).toMatchObject({ bad: true, text: expect.stringMatching(/^\/\S+ (?:may hold keys or passwords|is not a file on a disk), so sys:admin does not read it/) });
+        expect(r, `${tool} ${p}`).toMatchObject({ bad: true, text: expect.stringMatching(/^\/\S+ (?:may hold keys or passwords|is not a file on a disk), so Sys:Admin does not read it/) });
       }
     }
     for (const p of ["/etc/ssh/sshd_config", "/etc/nginx/nginx.conf", "/root/.ssh/authorized_keys", "/var/log/auth.log", "/etc/environment"]) expect((await use("read_server_file", { server: "web-01", path: p })).text).not.toContain("may hold keys");

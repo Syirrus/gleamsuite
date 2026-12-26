@@ -1,6 +1,6 @@
 {
   "id": "sys-admin",
-  "name": "sys:admin",
+  "name": "Sys:Admin",
   "version": "0.1.1",
   "about": "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds.",
   "can": [{ "what": "Look", "about": "Logs, services, disk, memory, updates, containers, settings files. Runs by itself." }],

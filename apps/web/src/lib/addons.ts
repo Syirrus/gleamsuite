@@ -4,7 +4,7 @@ import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type A
 import { api, errorMessage } from "./api";
 
 /*
- * Addons, and the servers of sys:admin. One copy of each for the whole page, so that a server added in one place shows
+ * Addons, and the servers of Sys:Admin. One copy of each for the whole page, so that a server added in one place shows
  * in every other.
  */
 
@@ -43,7 +43,7 @@ const EMPTY = { data: null, error: null };
 /* ---- which addons this person has ---- */
 
 const addons = shared(() => api<{ addons: AddonInfo[] }>("/addons").then((r) => r.addons));
-/** Whether this person may use sys:admin. `first` is what the page came with, so that the menu is right at once. */
+/** Whether this person may use Sys:Admin. `first` is what the page came with, so that the menu is right at once. */
 export function useSysAdmin(first: boolean): boolean {
   const { data } = React.useSyncExternalStore(addons.subscribe, addons.now, () => EMPTY);
   return data ? data.some((a) => a.id === SYS_ADMIN) : first;
@@ -105,7 +105,7 @@ export const ADDON_WHO: Record<AddonUsers, string> = { me: "Only me", admins: "A
 /** What is in the way, for an admin. */
 export const ADDON_STATE: Record<NonNullable<AddonInfo["admin"]>["state"], string | null> = {
   ready: null,
-  missing: "Not installed yet. It runs in a container of its own: the README says how to add it, under “sys:admin”.",
+  missing: "Not installed yet. It runs in a container of its own: the README says how to add it, under “Sys:Admin”.",
   away: "Installed, but its container does not answer. Check that it runs.",
   refused: "Its container answers, but with another SYSADMIN_SECRET than this server. Give both the same.",
   changed: "It offers other tools than when you switched it on, so it stands still until you agree.",

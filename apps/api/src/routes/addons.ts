@@ -34,7 +34,7 @@ export async function addonRoutes(app: FastifyInstance) {
 
   // The tools have no address of their own: only a request that this server works on uses them, from inside.
 
-  /* ---- sys:admin: a person's own servers ---- */
+  /* ---- Sys:Admin: a person's own servers ---- */
 
   const base = `/addons/${SYS_ADMIN}/servers`;
   app.get(base, async (req): Promise<{ servers: AddonServer[] }> => ({ servers: await serversOf(await byHand(req)) }));

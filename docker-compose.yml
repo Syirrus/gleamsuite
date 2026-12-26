@@ -123,7 +123,7 @@ services:
     # It hears what people say, so it sits alone too: nothing can leave it but the answer to GleamSuite.
     networks: [speech]
 
-  # Optional addon: sys:admin, which looks at the servers you add, over SSH. Set SYSADMIN_SECRET and
+  # Optional addon: Sys:Admin, which looks at the servers you add, over SSH. Set SYSADMIN_SECRET and
   # SYSADMIN_URL=http://sysadmin:8080 in .env, then start it with
   #   docker compose --profile sysadmin up -d --build
   # and switch it on in Settings > Addons.

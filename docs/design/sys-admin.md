@@ -1,4 +1,4 @@
-# sys:admin
+# Sys:Admin
 
 **Status: step 1, looking, is built. It cannot change anything yet.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
 
@@ -6,11 +6,11 @@ Ask about your servers the way you ask about your files. The assistant looks, ex
 
 ## Three examples
 
-**A new web server.** You made a server at a hosting company. In sys:admin you add it, call it "Web shop", and ask for Nginx, MariaDB and PHP. The assistant looks at what is on it and comes back with a plan: 9 steps, each with its command. You read them, approve, and watch them run.
+**A new web server.** You made a server at a hosting company. In Sys:Admin you add it, call it "Web shop", and ask for Nginx, MariaDB and PHP. The assistant looks at what is on it and comes back with a plan: 9 steps, each with its command. You read them, approve, and watch them run.
 
 **A slow web server.** "Why is the web shop slow since Monday?" It reads the logs, the memory, the disk and the running programs, says what it found, and makes a spreadsheet with charts: requests per hour, the slowest pages, errors.
 
-**After a meeting.** Your notes in Docs say that people cannot log in to a server. From the notes, you ask sys:admin to look into it. It says what is wrong and what would fix it. Once that is done, it writes the report, or slides for people who do not read logs.
+**After a meeting.** Your notes in Docs say that people cannot log in to a server. From the notes, you ask Sys:Admin to look into it. It says what is wrong and what would fix it. Once that is done, it writes the report, or slides for people who do not read logs.
 
 ## Adding a server
 
@@ -18,7 +18,7 @@ A name, an address, a user, and one of these:
 
 | Way | What happens |
 | --- | --- |
-| **Make a key for me** (recommended) | sys:admin makes a key pair. You copy the public half to the hosting company or the server. The private half never leaves sys:admin. |
+| **Make a key for me** (recommended) | Sys:Admin makes a key pair. You copy the public half to the hosting company or the server. The private half never leaves Sys:Admin. |
 | **Use my own key** | Paste or upload it, with its passphrase if it has one. |
 | **User and password** | Used once, to put a key on the server. Then it is forgotten. |
 

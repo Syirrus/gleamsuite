@@ -293,9 +293,9 @@ An addon gives the assistant something more to work with. Every addon is off unt
 
 | Addon | What it does |
 | --- | --- |
-| [sys:admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, and makes a spreadsheet with charts. It cannot change anything on a server yet. |
+| [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, and makes a spreadsheet with charts. It cannot change anything on a server yet. |
 
-An addon runs in a container of its own. For sys:admin, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
+An addon runs in a container of its own. For Sys:Admin, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
 
 ```bash
 docker compose --profile sysadmin up -d --build
@@ -303,7 +303,7 @@ docker compose --profile sysadmin up -d --build
 
 ## Backing up
 
-Everything lives in two places: the database (all Docs, Sheets and Slides content, names, folders, sharing, accounts) and the file volume (uploads and pictures). One command saves both, plus your `.env` and the servers of sys:admin if you use it, while the app keeps running:
+Everything lives in two places: the database (all Docs, Sheets and Slides content, names, folders, sharing, accounts) and the file volume (uploads and pictures). One command saves both, plus your `.env` and the servers of Sys:Admin if you use it, while the app keeps running:
 
 ```bash
 ./scripts/backup.sh                 # writes to ./backups/<date-time>/
@@ -360,7 +360,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY`, `AI_BASE_URL` | Optional AI provider; see below. |
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional [dictation](#dictation). Set `STT_BASE_URL` to `http://speech:8080` for the speech service that comes with GleamSuite, or to another OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`) with its model and key. Empty hides the microphone. |
 | `SPEECH_THREADS` | How many processor cores the speech service uses. Empty = as many as there are, up to 8. |
-| `SYSADMIN_URL`, `SYSADMIN_SECRET` | Optional [sys:admin addon](addons/sys-admin/README.md): `http://sysadmin:8080`, and a long random text that encrypts the servers' keys. Keep it the same. |
+| `SYSADMIN_URL`, `SYSADMIN_SECRET` | Optional [Sys:Admin addon](addons/sys-admin/README.md): `http://sysadmin:8080`, and a long random text that encrypts the servers' keys. Keep it the same. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
 | `MAP_PLACES_URL`, `MAP_ROUTES_URL`, `MAP_TILES_URL` | Other servers for [maps in searches](#my-search), such as your own: Nominatim for places, Valhalla for routes, OpenFreeMap for the map. Empty = the free public ones. |
 | `CONVERT_URL` | Optional converter for old Office formats and Download as PDF. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
@@ -475,7 +475,7 @@ What an installer should know:
 - **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.
 - **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
 - **So is the optional speech service.** It hears what people say, so it has no route to the database or the internet either, keeps no recordings and never logs what was said.
-- **The optional sys:admin addon holds keys to your servers.** They are encrypted, and it has no route to the database. Whoever has both its volume and `SYSADMIN_SECRET` can sign in to those servers, so keep backups of the two private.
+- **The optional Sys:Admin addon holds keys to your servers.** They are encrypted, and it has no route to the database. Whoever has both its volume and `SYSADMIN_SECRET` can sign in to those servers, so keep backups of the two private.
 
 ## Supporting GleamSuite
 

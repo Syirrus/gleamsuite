@@ -2,7 +2,7 @@
 # Backs up a Docker install of GleamSuite into one folder:
 #   database.sql.gz  everything typed into Docs, Sheets and Slides, plus names, folders, sharing and accounts
 #   files.tar.gz     uploaded files and pictures
-#   sysadmin.tar.gz  the servers of the sys:admin addon with their encrypted keys, when it is running
+#   sysadmin.tar.gz  the servers of the Sys:Admin addon with their encrypted keys, when it is running
 #   env              a copy of .env (holds APP_SECRET, which is needed to read stored API keys, and SYSADMIN_SECRET)
 #
 #   ./scripts/backup.sh                 writes to ./backups/<date-time>/
@@ -29,7 +29,7 @@ echo "Backing up uploaded files..."
 docker compose exec -T api tar -C /data -czf - . > "$dest/files.tar.gz"
 
 if [ -n "$(docker compose --profile sysadmin ps -q sysadmin 2>/dev/null)" ]; then
-  echo "Backing up the servers of sys:admin..."
+  echo "Backing up the servers of Sys:Admin..."
   docker compose --profile sysadmin exec -T sysadmin tar -C /data -czf - . > "$dest/sysadmin.tar.gz"
 fi
 

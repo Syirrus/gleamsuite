@@ -12,7 +12,7 @@ type Way = "made" | "own" | "password";
 type Step = "who" | "key" | "where" | "sure" | "done";
 
 const WAYS: { way: Way; label: string; about: string }[] = [
-  { way: "made", label: "Make a key for me", about: "Safest. The secret half never leaves sys:admin." },
+  { way: "made", label: "Make a key for me", about: "Safest. The secret half never leaves Sys:Admin." },
   { way: "own", label: "Use my own key", about: "Paste it or choose the file." },
   { way: "password", label: "Use a password", about: "Used once, to put a key on the server." },
 ];
@@ -113,8 +113,8 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
                 <input className="app-field" value={name} maxLength={60} placeholder="web-01" autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />
                 <small>For you and the AI. How to reach it comes later, and the AI is not told.</small>
               </label>
-              <div role="radiogroup" aria-label="How sys:admin signs in" className="grid gap-2.5">
-                <span className="px-1.5 font-semibold">How sys:admin signs in</span>
+              <div role="radiogroup" aria-label="How Sys:Admin signs in" className="grid gap-2.5">
+                <span className="px-1.5 font-semibold">How Sys:Admin signs in</span>
                 {WAYS.map((w) => (
                   <button key={w.way} type="button" role="radio" aria-checked={way === w.way} className="app-pick" onClick={() => setWay(w.way)}>
                     <span>
@@ -164,7 +164,7 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
               <label>
                 <span>Passphrase, if the key has one</span>
                 <input className="app-field" type="password" value={phrase} autoComplete="off" onChange={(e) => setPhrase(e.target.value)} />
-                <small>Both are kept encrypted in sys:admin. The AI never sees them.</small>
+                <small>Both are kept encrypted in Sys:Admin. The AI never sees them.</small>
               </label>
               {trouble}
               {go("Next", !!key.trim())}
@@ -183,7 +183,7 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
               </div>
               {there ? (
                 <>
-                  <p className="px-1.5">Sign in to the server as you always do, and run this line as the user that sys:admin should sign in as:</p>
+                  <p className="px-1.5">Sign in to the server as you always do, and run this line as the user that Sys:Admin should sign in as:</p>
                   <Line text={running!} label="Copy the line" />
                 </>
               ) : (
@@ -192,7 +192,7 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
                   <Line text={server.publicKey} label="Copy the key" />
                 </>
               )}
-              <p className="app-hint px-1.5">This is the public half, which may be seen by anyone. The secret half stays encrypted in sys:admin.</p>
+              <p className="app-hint px-1.5">This is the public half, which may be seen by anyone. The secret half stays encrypted in Sys:Admin.</p>
               {go("It is there")}
             </form>
           ) : step === "where" && server ? (
@@ -214,7 +214,7 @@ export function AddServer({ begun, onClose, onAsk }: { begun?: AddonServer; onCl
               <label>
                 <span>User</span>
                 <input className="app-field" value={user} maxLength={64} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => setUser(e.target.value)} />
-                <small>On a new droplet this is root. It decides what sys:admin may see.</small>
+                <small>On a new droplet this is root. It decides what Sys:Admin may see.</small>
               </label>
               {way === "password" && (
                 <label>

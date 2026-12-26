@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  CREATE_FILE_TOOL, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, findPrivate, type AddonAnswer, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  CREATE_FILE_TOOL, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, findPrivate, namesNotSaid, saidByNobody, type AddonAnswer, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -210,7 +210,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
    * name as well: of the rest of their Drive it does not hear.
    */
   const outside = module === "drive" && !status?.local;
-  const onlyAdded = outside || !!from?.onlyAdded;
+  // A chat about servers has no need of the rest of the Drive either, and a model takes what it finds there for the server.
+  const onlyAdded = outside || !!addon || !!from?.onlyAdded;
   if (from && outside && !from.onlyAdded) throw new Error("The AI in use is outside your network, so it may only see files that you add. This request had seen more than that, so nothing further was sent. Ask again.");
   /*
    * What was written or read with the anonymizer off was never checked for private words. While it is on, answers like
@@ -537,6 +538,10 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   let verified = from?.verified ?? false;
   /** Told once what its changes leave unfinished; if it stays so, the person is told. */
   let gapsTold = false;
+  /** What servers said in this request, whole, also when the conversation keeps only a part of it. */
+  const serverSaid: string[] = [];
+  /** The app's own note on names that no server said. It repeats them, so it does not count as somebody having said them. */
+  let namesTold = "";
   const gaps = () => {
     try {
       return (proposed.length && agent.gaps?.(proposed.map((p) => p.call))) || null;
@@ -831,6 +836,25 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         await takeAdded(step.text.trim() || "The changes so far are proposed.", round);
         continue;
       }
+      if (addon && said) {
+        // Its earlier answers count only where the app had nothing to say against them.
+        const given = [
+          ...serverSaid, JSON.stringify(input), ...messages.flatMap((m) => (m.role === "assistant" || m.content === namesTold ? [] : [m.content])),
+          ...turns.flatMap((t) => (t.doubt || !t.looks?.length || t.looks.some((l) => l.unseen) ? [t.ask] : [t.ask, t.said])), addon.rules,
+        ];
+        const names = namesNotSaid(said, given);
+        if (names.length && !namesTold && round + 1 < MAX_AGENT_ROUNDS) {
+          namesTold = saidByNobody(names);
+          limit = Math.max(limit, round + 5);
+          messages.push({ role: "assistant", content: step.text.trim() }, { role: "user", content: namesTold });
+          show("activity", (a) => [...a, { kind: "note", text: "Threw an answer away", detail: `It named things that no server said: ${names.join(", ")}` }]);
+          said = record.said = "";
+          show("output", "");
+          continue;
+        }
+        const looked = messages.some((m) => m.role === "tool" && addon.tools.has(m.name));
+        if (names.length || !looked) record.doubt = { ...(looked ? {} : { unlooked: true }), ...(names.length ? { names } : {}) };
+      }
       if (!proposed.length && said && !record.offered && !status?.simple && !quick) {
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
@@ -959,11 +983,14 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           }
           const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, lookups.size)))) : MOST_LOOKED;
           result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
-          if (got.bad) result = `This did not work. ${result}`;
+          if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}`;
+          else result += blindNote(got.looks);
+          serverSaid.push(got.text);
           const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
           show("activity", (a) => [...a, got.bad
             ? { kind: "note", text: got.server ? `Could not see this on ${got.server}` : "Could not look", detail: what || got.text.slice(0, 300), ...(got.looks.length ? { code: got.looks.map((l) => l.command) } : {}) }
-            : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) }]);
+            : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) },
+            ...got.looks.flatMap((l) => (l.unseen && !got.bad ? [{ kind: "note" as const, text: `Not seen: ${l.title}`, detail: l.unseen }] : []))]);
           if (!got.bad && got.server) show("evidence", (e) => gather(e, [{ title: `${got.server}: ${what}`, text: got.text }]));
         } else if (call.name === LOOK_BACK_TOOL) {
           const n = Number(call.arguments.request);

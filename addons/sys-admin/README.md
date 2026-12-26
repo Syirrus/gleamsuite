@@ -1,4 +1,4 @@
-# sys:admin
+# Sys:Admin
 
 An optional addon for GleamSuite. Ask about your servers the way you ask about your files: "Why is the web shop slow since Monday?" The assistant looks, explains what it found, and can make a spreadsheet with charts of it.
 
@@ -33,7 +33,7 @@ docker compose --profile sysadmin up -d --build
 
 **With the ready-made images:** in `docker-compose.images.yml`, remove the `#` from the `sysadmin` service at the bottom, and set `SYSADMIN_URL` and `SYSADMIN_SECRET` as described there. Both places need the same secret.
 
-Then an admin switches it on in **Settings > Addons** and chooses who may use it: only themselves, all admins, or the people they pick. **sys:admin** appears in the side menu for them, and for nobody else.
+Then an admin switches it on in **Settings > Addons** and chooses who may use it: only themselves, all admins, or the people they pick. **Sys:Admin** appears in the side menu for them, and for nobody else.
 
 ## Adding a server
 

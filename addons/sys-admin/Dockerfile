@@ -1,4 +1,4 @@
-# sys:admin, an optional addon: looks at the servers its users add, over SSH. See README.md in this folder.
+# Sys:Admin, an optional addon: looks at the servers its users add, over SSH. See README.md in this folder.
 # Build from the repository root:  docker build -f addons/sys-admin/Dockerfile .
 FROM node:24-alpine AS deps
 WORKDIR /repo

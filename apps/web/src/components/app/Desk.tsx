@@ -13,7 +13,7 @@ import { ServersScreen } from "./ServersScreen";
 import "./app.css";
 
 /*
- * sys:admin in the web version: the screens of the phone app beside the menu of the page. Going from one to another
+ * Sys:Admin in the web version: the screens of the phone app beside the menu of the page. Going from one to another
  * changes the address and asks the server for nothing, so a chat at work stays as it is.
  */
 

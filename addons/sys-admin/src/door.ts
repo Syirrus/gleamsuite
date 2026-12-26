@@ -64,7 +64,7 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
           return answer(await call(servers, owner, name, (params.arguments ?? {}) as Record<string, unknown>, signal));
         } catch (err) {
           if (!(err instanceof Trouble)) log(`${name} failed: ${(err as Error).stack ?? String(err)}`);
-          return answer({ content: [{ type: "text", text: err instanceof Trouble ? err.message : "Something went wrong inside sys:admin." }], isError: true });
+          return answer({ content: [{ type: "text", text: err instanceof Trouble ? err.message : "Something went wrong inside Sys:Admin." }], isError: true });
         }
       }
     }
@@ -74,7 +74,7 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
   async function answer(req: IncomingMessage, signal: AbortSignal): Promise<[number, unknown]> {
     const path = new URL(req.url ?? "/", "http://door").pathname;
     if (path === "/health") return [200, { ok: true }];
-    if (!allowed(req)) throw new Trouble("GleamSuite and sys:admin have different secrets. Set the same SYSADMIN_SECRET for both.", 401);
+    if (!allowed(req)) throw new Trouble("GleamSuite and Sys:Admin have different secrets. Set the same SYSADMIN_SECRET for both.", 401);
     if (path === "/addon") return [200, ADDON];
     const owner = String(req.headers["x-gleam-person"] ?? "");
     if (!/^[\w-]{1,100}$/.test(owner)) throw new Trouble("Nobody is said to be asking.", 400);
@@ -108,7 +108,7 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
       .catch((err: unknown): [number, unknown] => {
         if (err instanceof Trouble) return [err.status, { error: err.message }];
         log(`${req.method} ${req.url} failed: ${(err as Error).stack ?? String(err)}`);
-        return [500, { error: "Something went wrong inside sys:admin." }];
+        return [500, { error: "Something went wrong inside Sys:Admin." }];
       })
       .then(([status, body]) => {
         if (res.destroyed) return;

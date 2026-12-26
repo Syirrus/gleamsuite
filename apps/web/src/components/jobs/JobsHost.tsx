@@ -26,8 +26,8 @@ import { openBackground, type BackgroundAgent } from "./background";
 
 /** What a request on the search page is called in the task list, now and up to version 0.8. */
 const SEARCH_TITLES = ["Re:Search", "My Search"];
-/** And in sys:admin, which has a page of its own for its chats. */
-const SERVERS_TITLE = "sys:admin";
+/** And in Sys:Admin, which has a page of its own for its chats. */
+const SERVERS_TITLE = "Sys:Admin";
 
 /** What an open editor hands its assistant. */
 export interface DockInfo {

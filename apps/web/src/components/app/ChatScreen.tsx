@@ -127,11 +127,11 @@ function Loading() {
   );
 }
 
-/** Which server a chat of sys:admin is about, under its title. */
+/** Which server a chat of Sys:Admin is about, under its title. */
 function About({ on }: { on: string | null }) {
   const { servers } = useServers();
   const name = servers?.find((s) => s.id === on)?.name;
-  return <small>{name ? `sys:admin, ${name}` : "sys:admin"}</small>;
+  return <small>{name ? `Sys:Admin, ${name}` : "Sys:Admin"}</small>;
 }
 
 export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on top of it. */ front: boolean }) {
@@ -353,7 +353,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     <>
       <header className="app-bar">
         {app.desk ? (
-          <button type="button" className="app-ic" aria-label="Back to sys:admin" onClick={() => app.openServers()}>
+          <button type="button" className="app-ic" aria-label="Back to Sys:Admin" onClick={() => app.openServers()}>
             <ChevronLeft size={26} strokeWidth={1.75} />
           </button>
         ) : (

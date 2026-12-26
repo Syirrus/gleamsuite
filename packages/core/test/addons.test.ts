@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { MAX_META, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_TABS, SYS_ADMIN_PAGE, addonBlock, chartsIn, countSheet, findPrivate, sysAdminRules, type AddonCount } from "../src";
+import { MAX_META, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_TABS, SYS_ADMIN_PAGE, addonBlock, chartsIn, countSheet, blindNote, findPrivate, namesNotSaid, sysAdminRules, type AddonCount } from "../src";
 
 const count = (server = "web-1"): AddonCount => ({
   title: `Requests, ${server}`, server,
@@ -69,5 +69,21 @@ describe("private words in what a server says", () => {
   it("are found in letters too, where a number of four parts may be a section", () => {
     expect(findPrivate("The server 192.168.10.4 is down, see 1.2.3.4 above. Site example.com stays.")).toMatchObject([{ text: "192.168.10.4", sure: true }, { text: "1.2.3.4", sure: false }]);
     expect(findPrivate("key: MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7", {})).toMatchObject([{ kind: "code", sure: true }]);
+  });
+});
+
+describe("names that no server said", () => {
+  const made = "Three containers on Terra, two running:\n\n* jellyfin — running, image `jellyfin/jellyfin:latest`\n* **jellyseerr** — running, image `fallenbagel/jellyseerr:2.7.3`\n* swag (swag-latest) — stopped, image `linuxserver/swag:latest`\n\n```\ndocker start other/thing:1\n```";
+  it("are found where an answer reports them", () => {
+    expect(namesNotSaid(made, ["Docker is there, but this user may not use it."]).sort()).toEqual(["fallenbagel/jellyseerr:2.7.3", "jellyfin/jellyfin:latest", "linuxserver/swag:latest"]);
+    expect(namesNotSaid("| Name | State |\n|---|---|\n| plex | up 3 days |", ["nothing"])).toEqual(["plex"]);
+  });
+  it("are none when the server said them, and suggestions are left alone", () => {
+    expect(namesNotSaid(made, ["jellyfin | jellyfin/jellyfin:latest | Up\njellyseerr | fallenbagel/jellyseerr:2.7.3 | Up\nswag | linuxserver/swag:latest | Exited"])).toEqual([]);
+    for (const text of ["- Restart it: `docker start swag`", "Install nginx, then see https://example.com/a/b:80", "1. **Memory**: 51.6 of 62 GB, which is fine", "- Running: 2", "The load is 0.3 at 12:30, and 9/10:15 is a time."]) expect(namesNotSaid(text, ["swag"]), text).toEqual([]);
+  });
+  it("and what was not seen is said outside of the server's words", () => {
+    expect(blindNote([{ server: "a", title: "Overview", command: "x" }])).toBe("");
+    expect(blindNote([{ server: "a", title: "Containers", command: "x", unseen: "It is off." }])).toContain("NOT SEEN: Containers (It is off.)");
   });
 });

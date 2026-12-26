@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { Table2 } from "lucide-react";
-import { countState, type AddonCount, type AddonLook, type AddonTable, type FileMeta } from "@gleamsuite/core";
+import { EyeOff, Table2 } from "lucide-react";
+import { countState, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { ChartView } from "@/components/sheets/ChartView";
 import { api, errorMessage } from "@/lib/api";
@@ -19,6 +19,32 @@ export function Commands({ looks }: { looks: AddonLook[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the app itself knows to be missing under an answer. It does not depend on the AI saying so. */
+export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDoubt }) {
+  const blind = looks.filter((l, i) => l.unseen && looks.findIndex((x) => x.server === l.server && x.title === l.title && x.unseen === l.unseen) === i);
+  // Looked again in another way, and seen after all.
+  const still = blind.filter((l) => !looks.some((x) => x.server === l.server && x.title === l.title && !x.unseen));
+  if (!still.length && !doubt?.unlooked && !doubt?.names?.length) return null;
+  return (
+    <div className="app-note app-unseen" data-bad role="note">
+      <EyeOff size={17} strokeWidth={1.9} aria-hidden />
+      <div>
+        {still.map((l, i) => (
+          <p key={i}>
+            <b>Not seen on {l.server}: {l.title}.</b> {l.unseen}
+          </p>
+        ))}
+        {doubt?.unlooked && <p>No server was looked at for this answer.</p>}
+        {!!doubt?.names?.length && (
+          <p>
+            <b>May be made up:</b> {doubt.names.join(", ")}. No server said {doubt.names.length === 1 ? "this" : "these"}.
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
 

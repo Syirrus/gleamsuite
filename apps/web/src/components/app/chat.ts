@@ -62,8 +62,8 @@ export interface AskWith {
 }
 
 const NEW: ChatView = { id: null, title: "", research: false, addon: null, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, atOnce: false, deciding: null };
-/** What the list of tasks calls a request in sys:admin. */
-export const ADDON_TITLE = "sys:admin";
+/** What the list of tasks calls a request in Sys:Admin. */
+export const ADDON_TITLE = "Sys:Admin";
 const key = () => crypto.getRandomValues(new Uint32Array(4)).join("");
 
 export const working = (run: RunState | null) => run?.status === "running" || run?.status === "queued";

@@ -19,7 +19,7 @@ import { VideoCards } from "@/components/editor/WebVideos";
 import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
-import { Commands, Counts } from "./Looks";
+import { Commands, Counts, NotSeen } from "./Looks";
 
 const LONG = 700;
 const host = (url: string) => {
@@ -446,6 +446,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
             {lines.length > 0 ? <Steps steps={lines} /> : looks.length > 0 ? <Commands looks={looks} /> : <p className="app-steps">Nothing to show yet.</p>}
           </Fold>
         )}
+        {!busy && said.trim() && view.addon && <NotSeen looks={looks} doubt={done?.doubt} />}
         {above.current && shows}
         {said.trim() && <ShieldNote hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
         {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} instead={peeks ? covered?.[1] : null} streaming={busy} className="gs-answer app-said text-text" /></div>}

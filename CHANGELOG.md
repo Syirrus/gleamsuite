@@ -5,7 +5,10 @@ What changed in each version, newest first. The version an install runs is shown
 ## Unreleased
 
 - **Addons.** An addon gives the assistant something more to work with. An admin switches it on in Settings › Addons and chooses who may use it. Each runs in a container of its own and is off until you install it.
-- **sys:admin, the first addon.** Ask about your Linux servers: "Why is the shop slow since Monday?" The assistant looks at logs, services, disks and containers over SSH, explains what it finds and makes a spreadsheet with charts. It cannot change anything on a server yet. See [its README](addons/sys-admin/README.md).
+- **Sys:Admin, the first addon.** Ask about your Linux servers: "Why is the shop slow since Monday?" The assistant looks at logs, services, disks and containers over SSH, explains what it finds and makes a spreadsheet with charts. It cannot change anything on a server yet. See [its README](addons/sys-admin/README.md).
+  - What it could not see, the app says itself, above the answer. An answer that names containers, images or services which no server said is thrown away and written again; if they are still in it, they are marked as maybe made up.
+  - It knows the processor, memory, disks, graphics card and temperatures, and the health of ZFS pools and arrays.
+  - A chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
 - On Re:Search, the Stop button ran over the edge of the message box.
 

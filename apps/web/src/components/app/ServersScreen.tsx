@@ -25,7 +25,7 @@ let draft = "";
 /** The server chosen for the next question; undefined while nobody chose. */
 let picked: string | null | undefined;
 
-/** The start of sys:admin: the servers, what was asked, and a box to ask. */
+/** The start of Sys:Admin: the servers, what was asked, and a box to ask. */
 export function ServersScreen() {
   const app = useApp();
   const { servers, error, load } = useServers();
@@ -53,11 +53,11 @@ export function ServersScreen() {
   const next = more ? more.next : (chats.data?.next ?? null);
   return (
     <>
-      <ScreenBar big="sys:admin" root />
+      <ScreenBar big="Sys:Admin" root />
       <div className="app-scroll pb-6">
         <div className="app-column">
           <h1 className="app-big" style={{ paddingBottom: 6 }}>
-            <span className="text-accent">sys:</span>admin
+            <span className="text-accent">Sys:</span>Admin
           </h1>
           <p className="app-hint px-[22px] pb-5" style={{ fontSize: "0.9375rem" }}>
             Ask about your servers. It looks by itself and changes nothing.

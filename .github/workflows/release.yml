@@ -17,7 +17,7 @@ on:
         type: boolean
         default: false
       sysadmin:
-        description: "Also build the optional sys:admin addon"
+        description: "Also build the optional Sys:Admin addon"
         type: boolean
         default: false
       test:

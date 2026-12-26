@@ -28,7 +28,7 @@ const Row = React.memo(function Row({ c, here, finding, onOpen, onRemove }: { c:
           <b>{c.title}</b>
           {c.found && <small>{c.found}</small>}
         </span>
-        {c.addon && <Server size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="sys:admin" />}
+        {c.addon && <Server size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Sys:Admin" />}
         {finding && !c.chat && <BookOpen size={17} strokeWidth={1.75} className="shrink-0 text-muted" aria-label="Topic" />}
         {c.state && <span className="app-dot" style={{ flex: "none", padding: 0 }} data-busy={c.state === "working" || undefined} role="img" aria-label={c.state === "working" ? "Being worked on" : "Waits for you"} />}
       </button>
@@ -48,7 +48,7 @@ const taken = (was: List | null, got: List): List => {
 /** What it showed last, so that it is full from the first moment after coming back from a file. */
 let last: List | null = null;
 
-export const SideMenu = React.memo(function SideMenu({ on, servers, current, onClose, ref }: { on: boolean; /** The person has sys:admin. */ servers: boolean; current: string | null; /** `goesOn`: a screen takes its place, which is there when the menu slides away. */
+export const SideMenu = React.memo(function SideMenu({ on, servers, current, onClose, ref }: { on: boolean; /** The person has Sys:Admin. */ servers: boolean; current: string | null; /** `goesOn`: a screen takes its place, which is there when the menu slides away. */
   onClose: (goesOn?: boolean) => void; ref: React.Ref<HTMLElement> }) {
   const app = useApp();
   const [q, setQ] = React.useState("");
@@ -141,7 +141,7 @@ export const SideMenu = React.memo(function SideMenu({ on, servers, current, onC
             </button>
             {servers && (
               <button type="button" className="app-nav" onClick={() => go(serverPath())}>
-                <Server size={22} strokeWidth={1.75} /> sys:admin
+                <Server size={22} strokeWidth={1.75} /> Sys:Admin
               </button>
             )}
           </>

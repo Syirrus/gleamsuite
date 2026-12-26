@@ -10,7 +10,7 @@ export interface App {
   /** What the assistant here can do; null until it is known. */
   status: AIPublicConfig | null;
   online: boolean;
-  /** In the web version, where sys:admin has these screens beside the menu of the page. */
+  /** In the web version, where Sys:Admin has these screens beside the menu of the page. */
   desk?: boolean;
   openMenu: () => void;
   /** Takes the screen on top away. */
@@ -19,7 +19,7 @@ export interface App {
   /** Starts a chat with a question, from wherever that was asked. */
   begin: (text: string, o?: { research?: boolean; web?: boolean; folderId?: string | null; refs?: Attached[]; addon?: AddonChoice }) => void;
   openChat: (id: string) => void;
-  /** The servers of sys:admin, or one of them. */
+  /** The servers of Sys:Admin, or one of them. */
   openServers: (id?: string) => void;
   /** Opens a file: in the app what it can show, the rest in the web version. */
   openFile: (file: { id: string; name: string; kind: string; mime?: string | null }) => void;

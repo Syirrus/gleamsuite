@@ -58,7 +58,7 @@ export interface RunRequest {
    * `turns` may stay empty.
    */
   chat?: boolean;
-  /** Asked in a chat of an addon, such as sys:admin, with the server that was chosen. */
+  /** Asked in a chat of an addon, such as Sys:Admin, with the server that was chosen. */
   addon?: AddonChoice;
   instruction: string;
   answering: string | null;

@@ -18,6 +18,7 @@ What changed in each version, newest first. The version an install runs is shown
   - The message box is always at the bottom. A new question moves to the top and its answer fills the page below it.
   - Quick or Research can be chosen for every question, also in the middle of a topic.
 - On Re:Search, the Stop button ran over the edge of the message box.
+- When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.
 
 ## 0.9.12
 

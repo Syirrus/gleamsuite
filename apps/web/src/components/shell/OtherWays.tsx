@@ -4,7 +4,7 @@ import { browserSupportsWebAuthnAutofill } from "@simplewebauthn/browser";
 import { Button, Input } from "@gleamsuite/ui";
 import { isInstalled } from "@/components/app/install";
 import { api, errorMessage } from "@/lib/api";
-import { canPasskey, isNo, passkeyHere, stopAsking, useWay, wasDropped, withPasskey } from "@/lib/passkeys";
+import { canPasskey, isNo, passkeyHere, stopAsking, useWay, wasDropped, withPasskey, wrongAddress } from "@/lib/passkeys";
 
 const LINK = "font-medium text-accent hover:underline";
 const enter = (passkey: object) => api("/auth/passkeys/signin", { body: { passkey, app: isInstalled() } });
@@ -14,6 +14,8 @@ export function OtherWays({ origin, onIn }: { origin?: string; onIn: () => void 
   const way = useWay();
   const [can, setCan] = React.useState(false);
   const [here, setHere] = React.useState(false);
+  /** It worked on this device before, and the server has another address since. */
+  const [elsewhere, setElsewhere] = React.useState(false);
   const [step, setStep] = React.useState<"none" | "type" | "wait">("none");
   const [code, setCode] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -25,6 +27,7 @@ export function OtherWays({ origin, onIn }: { origin?: string; onIn: () => void 
 
   // A passkey of this device is offered above the keyboard, like a saved password.
   React.useEffect(() => {
+    if (origin && passkeyHere() && window.location.origin !== origin) setElsewhere(true);
     if (!origin || !canPasskey(origin)) return;
     setCan(true);
     setHere(passkeyHere());
@@ -98,6 +101,7 @@ export function OtherWays({ origin, onIn }: { origin?: string; onIn: () => void 
           Sign in with {here ? way.name : "a passkey"}
         </Button>
       )}
+      {elsewhere && <p className="text-center text-sm break-words text-muted">{wrongAddress(origin!, way.name)}</p>}
       {step === "type" ? (
         <div className="space-y-2">
           <p className="text-sm text-muted">On a computer where you are signed in, open Settings › Phone app. It shows a code for you.</p>

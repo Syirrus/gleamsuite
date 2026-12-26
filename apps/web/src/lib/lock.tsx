@@ -5,7 +5,7 @@ import { Fingerprint, LogOut, ScanFace } from "lucide-react";
 import type { Branding } from "@gleamsuite/core";
 import { WorkspaceLogo } from "@gleamsuite/ui";
 import { ApiError, api, errorMessage, patience } from "./api";
-import { canPasskey, isNo, passkeyHere, stopAsking, useWay, wasDropped, withPasskey } from "./passkeys";
+import { canPasskey, isNo, passkeyHere, stopAsking, useWay, wasDropped, withPasskey, wrongAddress } from "./passkeys";
 import { signOutHere } from "./signOut";
 
 /*
@@ -105,10 +105,14 @@ interface Ways {
   passkeys: boolean;
   origin: string;
 }
+/** There are passkeys, but they belong to another address. */
+interface Known extends Ways {
+  elsewhere: boolean;
+}
 
 function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: string; onDone: () => void; onCancel: () => void }) {
   const way = useWay();
-  const [ways, setWays] = React.useState<Ways | null>(null);
+  const [ways, setWays] = React.useState<Known | null>(null);
   const [typing, setTyping] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -122,7 +126,7 @@ function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: s
     // It could not be asked before, and turns out not to be locked at all.
     if (to === "unlock" && !now.locked) return void done.current();
     const passkeys = now.passkeys && canPasskey(now.origin);
-    setWays({ ...now, passkeys });
+    setWays({ ...now, passkeys, elsewhere: now.passkeys && window.location.origin !== now.origin });
     setError(null);
     return passkeys;
   }, [to]);
@@ -216,6 +220,7 @@ function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: s
           </button>
         </form>
       )}
+      {ways?.elsewhere && <p className="text-center text-sm break-words text-muted">{wrongAddress(ways.origin, way.name)}</p>}
       {error && (
         <p role="alert" className="text-center text-sm text-danger">
           {error}

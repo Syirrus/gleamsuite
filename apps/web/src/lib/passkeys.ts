@@ -29,6 +29,10 @@ export const keepPasskeyHere = (yes: boolean) => {
 /** Whether passkeys work at this address. They belong to the one the server knows as its own. */
 export const canPasskey = (origin: string) => window.isSecureContext && browserSupportsWebAuthn() && window.location.origin === origin;
 
+/** Why they do not work here although there are some, when it is the address: said, or it looks as if they were broken. */
+export const wrongAddress = (origin: string, name: string): string | null =>
+  window.location.origin === origin ? null : `${name === "a passkey" ? "A passkey" : name} works only at ${origin}, the address in PUBLIC_WEB_URL on your server. This is ${window.location.origin}.`;
+
 const FIRST = { name: "Face ID", by: "face" } as const;
 let way: ReturnType<typeof unlockWay> | null = null;
 /** What this device calls it. */

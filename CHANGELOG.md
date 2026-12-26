@@ -2,6 +2,14 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
+## Not released yet
+
+- **The options slide up over the message box and down again.** The box stays where it is. Before, it faded out while they faded in, and they flashed up once more at the end. On the web they are as wide as the box now, and only as high as what is in them.
+- The message box is two lines high when it is open, on the phone and on the web, not three.
+- In the phone app, the message box glows and a light runs once around it when it appears, as in the web version.
+- On the web, what stands over the message box, such as "Discard" under proposed changes, moves up when the box opens. It was covered.
+- In Safari on a computer, the message box stays one line when the options are closed.
+
 ## 0.9.9
 
 - **The anonymizer.** With an AI service on the internet, the names and numbers you hide stay on your server. The AI gets labels such as [Person 1] in their place, and you see the real names, in the answer too.

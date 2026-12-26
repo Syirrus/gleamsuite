@@ -15,6 +15,8 @@ import "./counter.css";
  * While the assistant works, the box to write in makes room for a counter: how fast the model writes, and how much of
  * what it can hold is used. The box slides down and fades, the counter comes up in the same place, and the other way
  * round when the work is done. A click or a tap on the counter brings the box back for another message.
+ *
+ * The options are simpler: they slide up over the box, which stays as it is, and down again.
  */
 
 /** So long the last figures can still be read once it is done. */
@@ -97,6 +99,28 @@ function slide(el: HTMLElement, into: boolean, still = false) {
   play(el, steps.map((s) => look(at.y * s, Math.min(1, at.seen + (1 - at.seen) * (1 - s) * 1.4))), { duration, delay: old ? 0 : LATER_MS });
 }
 
+/** So long the options take to go down. */
+const DOWN_MS = 220;
+/**
+ * Slides the options up over what is there, or down, from wherever they are. They are solid and nothing else changes,
+ * so there is one picture to move. The stylesheet has them down there too once they are closed, or they would be seen
+ * again for a moment at the end.
+ */
+function rise(el: HTMLElement, up: boolean, gone: () => void) {
+  const old = playing(el);
+  const far = el.offsetHeight + parseFloat(getComputedStyle(el.parentElement!).paddingBottom);
+  const from = old ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : up ? far : 0;
+  el.style.setProperty("--far", `${far}px`);
+  if (calm()) {
+    old?.cancel();
+    return up ? undefined : gone();
+  }
+  const look = (y: number) => ({ transform: `translateY(${y}px)` });
+  if (!up) return void play(el, [look(from), look(far)], { duration: DOWN_MS, easing: "cubic-bezier(0.4, 0.1, 0.8, 0.7)" }, gone);
+  const { steps, duration } = way(1, 0, 0);
+  play(el, steps.map((s) => look(from * s)), { duration });
+}
+
 /** Counts up to its new value instead of jumping to it. Written straight into the page, as it changes many times a second. */
 function CountUp({ value }: { value: number }) {
   const [first] = React.useState(value);
@@ -134,7 +158,7 @@ export interface Figures {
   texts?: () => (string | undefined)[];
 }
 
-/** The one place for the box, the counter and the options. `children` is the box to write in. */
+/** The one place for the box and the counter, with the options over them. `children` is the box to write in. */
 export function CounterPlace({ counter, figures, look, tall, hint, stop, className, pane, children }: {
   counter: CounterState;
   figures: Figures;
@@ -148,20 +172,19 @@ export function CounterPlace({ counter, figures, look, tall, hint, stop, classNa
   stop: React.ReactNode;
   /** The frame of the box, for the counter to have too. */
   className: string;
-  /** Takes the place of the box while it is open, in the same movement. */
+  /** Lies over the box while it is open. */
   pane?: { open: boolean; label: string; close: () => void; children: React.ReactNode };
   children: React.ReactNode;
 }) {
   const { mode, close, open } = counter;
   const paned = !!pane?.open;
-  const shown = counter.shown && !paned;
+  const { shown } = counter;
   const place = React.useRef<HTMLDivElement>(null);
   const box = React.useRef<HTMLDivElement>(null);
   const card = React.useRef<HTMLDivElement>(null);
   const sheet = React.useRef<HTMLDivElement>(null);
   const there = useLinger(shown, GONE_MS + 40);
-  const pages = useLinger(paned, GONE_MS + 40);
-  const now = paned ? "pane" : shown ? "count" : "box";
+  const now = shown ? "count" : "box";
   const was = React.useRef<typeof now>("box");
   const { pushed } = counter;
   const keyboard = React.useRef(pushed);
@@ -175,9 +198,20 @@ export function CounterPlace({ counter, figures, look, tall, hint, stop, classNa
     was.current = now;
     if (now === "count") since.current = performance.now();
     const still = now === "box" && keyboard.current();
-    const parts = { box, count: card, pane: sheet };
+    const parts = { box, count: card };
     for (const part of [old, now] as const) if (parts[part].current) slide(parts[part].current, part === now, still);
   }, [now]);
+  /** The options are there until they are down. */
+  const [pages, setPages] = React.useState(false);
+  if (paned && !pages) setPages(true);
+  const up = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (paned === up.current || !sheet.current) return;
+    up.current = paned;
+    // Nothing of the box looks out over it.
+    if (paned) sheet.current.style.minHeight = `${box.current!.offsetHeight}px`;
+    rise(sheet.current, paned, () => setPages(false));
+  }, [paned, pages]);
 
   /* The options: a press elsewhere or Escape puts the box back, and the focus goes where it came from. */
   const shut = React.useRef(pane?.close);
@@ -203,8 +237,9 @@ export function CounterPlace({ counter, figures, look, tall, hint, stop, classNa
     return () => {
       document.removeEventListener("pointerdown", press, true);
       document.removeEventListener("keydown", key, true);
-      // Not on glass, where it would bring up the keyboard or leave a ring.
-      if (window.matchMedia("(hover: hover) and (pointer: fine)").matches && (place.current?.contains(document.activeElement) || document.activeElement === document.body)) (from?.isConnected && from !== document.body ? from : counter.field.current)?.focus({ preventScroll: true });
+      // Not on glass, where it would bring up the keyboard or leave a ring. Safari does not focus a button that is
+      // clicked: then it goes to that button, for in the field it would open the box.
+      if (window.matchMedia("(hover: hover) and (pointer: fine)").matches && (place.current?.contains(document.activeElement) || document.activeElement === document.body)) (from?.isConnected && from !== document.body ? from : place.current?.querySelector<HTMLElement>(".gs-place-box .gs-opts-button"))?.focus({ preventScroll: true });
     };
   }, [paned, counter.field]);
 
@@ -295,7 +330,7 @@ export function CounterPlace({ counter, figures, look, tall, hint, stop, classNa
         </div>
       )}
       {there && (
-        <div ref={card} className={cn("gs-count", className)} data-look={look} data-squish={squish && squish.at !== "soon" ? squish.at : undefined} role="group" aria-label="The assistant is working" inert={!shown} onMouseDown={(e) => e.preventDefault()} onClick={() => hint && open()} style={hint ? { cursor: "pointer" } : undefined}>
+        <div ref={card} className={cn("gs-count", className)} data-look={look} data-squish={squish && squish.at !== "soon" ? squish.at : undefined} role="group" aria-label="The assistant is working" inert={!shown || paned} onMouseDown={(e) => e.preventDefault()} onClick={() => hint && open()} style={hint ? { cursor: "pointer" } : undefined}>
           {squish && <Compacting key={`${squish.n} ${squish.from}`} lines={squish.lines} kind={kind} wait={squish.wait} onWords={() => step("words")} onBar={() => step("bar")} onDone={() => setSquish(null)} />}
           <div className="gs-count-figures">
             <span className="gs-count-speed" data-wait={!going || undefined}>

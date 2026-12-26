@@ -125,9 +125,11 @@
 }
 @keyframes app-mark-glow { 0% { opacity: 0; transform: scale(0.5); } 35% { opacity: 1; } 100% { opacity: 0; transform: scale(1.15); } }
 .app-empty h2 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.18; text-wrap: balance; }
-/* The options come up as high as the greeting: it makes room instead of being cut in half. */
-.app-empty > :is(h2, p) { transition: opacity 0.24s; }
-body:has(.gs-place[data-pane]) .app-empty > :is(h2, p) { opacity: 0; transition-duration: 0.12s; }
+/* On a low screen the options come up as high as the greeting: it makes room instead of being cut in half. */
+@media (max-height: 760px) {
+  .app-empty > * { transition: opacity 0.24s; }
+  body:has(.gs-place[data-pane]) .app-empty > * { opacity: 0; transition-duration: 0.12s; }
+}
 .app-ghost { border-radius: 10px; background: var(--surface-2); animation: app-ghost 1.6s ease-in-out infinite; }
 @keyframes app-ghost { 50% { opacity: 0.45; } }
 
@@ -215,8 +217,8 @@ body:has(.gs-place[data-pane]) .app-empty > :is(h2, p) { opacity: 0; transition-
 .app-dock:is([data-typing], :has(.gs-place[data-pane])) > .app-chips { opacity: 0; pointer-events: none; }
 .app-box { --face: var(--surface); --edge: var(--border); position: relative; isolation: isolate; padding: 5px; border: 1px solid var(--edge); border-radius: 28px; background: var(--face); box-shadow: 0 6px 24px -12px rgb(0 0 0 / 0.16); }
 .app-box:focus-within { --edge: color-mix(in srgb, var(--accent) 45%, var(--border)); }
-/* Open, it is always three lines high, so that nothing around it moves while someone writes. More text scrolls inside. */
-.app-box textarea { display: block; width: 100%; height: calc(3lh + 14px); padding: 10px 14px 4px; overflow-y: auto; scrollbar-width: none; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
+/* Open, it is always two lines high, so that nothing around it moves while someone writes. More text scrolls inside. */
+.app-box textarea { display: block; width: 100%; height: calc(2lh + 14px); padding: 10px 14px 4px; overflow-y: auto; scrollbar-width: none; border: 0; background: none; outline: none; font-size: max(16px, 1.0625rem); line-height: 1.45; resize: none; }
 /* The frame around it shows the focus. */
 .app-box textarea:focus-visible, .app-find input:focus-visible, .app-field:focus-visible { outline: none; }
 .app-box textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -233,6 +235,16 @@ body:has(.gs-place[data-pane]) .app-empty > :is(h2, p) { opacity: 0; transition-
 .app-box[data-slim] :is(.app-tags, .gs-opts-count) { display: none; }
 .app-opts { min-width: 44px; height: 44px; padding: 0 11px; border-radius: 22px; gap: 9px; font-size: 0.875rem; }
 .app-box:not([data-slim]) [data-late] { animation: app-in 0.24s 0.1s both; }
+/* When the box comes, it glows and a light runs once along its edge, as in the web version. There the light is painted
+   anew for every picture. Here only a finished strip of light moves, behind a ring that lets the edge of it through. */
+.app-shine { position: absolute; inset: -1px; z-index: 3; overflow: hidden; padding: 2px; border-radius: inherit; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: app-shine-gone 0s 1.9s forwards; }
+.app-shine > i { position: absolute; inset: 0 auto 0 0; width: 55%; background: linear-gradient(90deg, transparent, var(--accent), transparent); transform: translateX(-100%); animation: app-shine 1.3s 0.45s cubic-bezier(0.45, 0.05, 0.45, 0.95) both; }
+@keyframes app-shine { from { transform: translateX(-100%); } to { transform: translateX(182%); } }
+@keyframes app-shine-gone { to { visibility: hidden; } }
+.app-dock .gs-place-box > .app-box::before { position: absolute; inset: 0; z-index: -1; border-radius: inherit; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 8px 44px -6px color-mix(in srgb, var(--accent) 60%, transparent); content: ""; opacity: 0; pointer-events: none; animation: app-shine-glow 1.5s 0.15s ease-out; }
+@keyframes app-shine-glow { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+/* Not while it opens, nor with the light that runs while someone speaks. */
+.app-box:is([data-morph], [data-dictating]) > .app-shine, .app-dock .gs-place-box > .app-box:is([data-morph], [data-dictating])::before { visibility: hidden; }
 /* A likely name in what is being written: it waits over the box, and takes no room in it. */
 .app-hide { position: absolute; right: 6px; bottom: calc(100% + 8px); display: flex; align-items: center; max-width: calc(100% - 12px); border: 1px solid var(--border); border-radius: 22px; background: var(--surface); box-shadow: 0 6px 20px -10px rgb(0 0 0 / 0.3); font-size: 0.9375rem; animation: app-rise 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
 @keyframes app-rise { from { opacity: 0; transform: translateY(14px); } }
@@ -240,7 +252,8 @@ body:has(.gs-place[data-pane]) .app-empty > :is(h2, p) { opacity: 0; transition-
 .app-hide > button:first-child { padding-left: 14px; }
 .app-hide > button:last-child { flex: none; justify-content: center; width: 40px; color: var(--muted); }
 .app-hide span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The options lie where the box was, and reach up as far as they need. */
+/* The options lie over the box, and reach up as far as they need. They come from below the screen. */
+.app-dock .gs-pane-room { --under: 64px; }
 .gs-pane.app-box { padding: 6px; box-shadow: 0 14px 44px -14px rgb(0 0 0 / 0.34); outline: none; }
 .gs-pane.app-box .gs-opts-views { max-height: min(26rem, calc(var(--app-h, 100dvh) - var(--bar) - 5rem)); border-radius: 21px; }
 .gs-pane.app-box .gs-opts-views:has(> [inert].gs-opts-sub) { overflow-y: auto; scrollbar-width: none; }

@@ -1,5 +1,5 @@
 /* The counter that takes the place of the box while the assistant works. See Counter.tsx. */
-.gs-place { display: grid; grid-template-columns: minmax(0, 1fr); }
+.gs-place { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); }
 .gs-place > * { grid-area: 1 / 1; min-width: 0; }
 .gs-place[data-counting] > .gs-place-box { opacity: 0; pointer-events: none; }
 /* Only the field itself is still there for the keyboard, once the rest has faded. */
@@ -50,9 +50,9 @@
 /* The place on the web keeps the height of one line; what is higher stands over it. See useSlim.ts. */
 .gs-place[data-slimmable] { grid-template-rows: var(--slim); }
 .gs-place[data-slimmable] > * { align-self: end; }
-.gs-count[data-look="panel"][data-grown] { height: 118px; }
-.gs-count[data-look="page"][data-grown] { height: 138px; }
-.gs-count[data-look="app"][data-grown] { align-self: end; height: 142px; margin-top: -86px; }
+.gs-count[data-look="panel"][data-grown] { height: 98px; }
+.gs-count[data-look="page"][data-grown] { height: 118px; }
+.gs-count[data-look="app"][data-grown] { align-self: end; height: 120px; margin-top: -64px; }
 .gs-count:is([data-look="line"], [data-look="strip"]) { flex-direction: row; align-items: center; align-self: end; gap: 12px; padding-left: 16px; }
 .gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-figures { flex: 1; min-width: 0; align-items: center; font-size: 0.9375rem; }
 .gs-count:is([data-look="line"], [data-look="strip"]) .gs-count-speed { align-items: center; }

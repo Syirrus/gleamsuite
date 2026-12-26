@@ -10,7 +10,7 @@ import { OPENS, reshape } from "@/lib/reshape";
  * the conversation glides on to its end. `--lift` says by how much, on the element with data-lift.
  */
 
-const OVER = ".gs-dock-back, [data-dock] > :has(~ form), [data-dock] > form > :has(~ .gs-place)";
+const OVER = ".gs-dock-back, [data-dock] > :not(form, form ~ *), [data-dock] > form > :not(.gs-place, .gs-place ~ *)";
 
 /** Whether somebody writes: from the first click into the field until they go elsewhere. */
 export function useWriting(field: React.RefObject<HTMLTextAreaElement | null>, box: React.RefObject<HTMLElement | null>): boolean {

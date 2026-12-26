@@ -30,7 +30,7 @@ export function SquishSample({ round, look, className }: { round: number; look: 
           </span>
         }
       >
-        <div style={{ height: look === "app" ? 146 : 132 }} />
+        <div style={{ height: look === "app" ? 124 : 118 }} />
       </CounterPlace>
     </div>
   );

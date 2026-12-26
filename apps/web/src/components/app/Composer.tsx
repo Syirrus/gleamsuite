@@ -54,7 +54,7 @@ const NO_COUNT = { rate: null, used: 0, window: null, asks: false };
 
 /**
  * The box to write in: one slim line at rest, which opens when it is tapped and as long as there is something in it.
- * While the assistant works the counter takes its place, and so do the options when they are asked for.
+ * While the assistant works the counter takes its place; the options slide up over it when they are asked for.
  */
 export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, onPlus, attach, file, adding, tags = [], fill, count = NO_COUNT, options }: ComposerProps) {
   const app = useApp();
@@ -186,6 +186,9 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         }}
       />
       <SpokenMark spoken={spoken} />
+      <span className="app-shine" aria-hidden>
+        <i />
+      </span>
       {typed.ask && !speaking && (
         <span key={typed.ask.text} className="app-hide" role="status" onPointerDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => void hideWords([typed.ask!]).catch(() => {})}>

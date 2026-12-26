@@ -9,8 +9,8 @@ import { errorMessage } from "@/lib/api";
 import "./options.css";
 
 /*
- * What the assistant works with, in the place of the box to write in: the model, the anonymizer, the web. It comes up
- * like the counter does while the assistant works, on the phone and on the web. See CounterPlace in Counter.tsx.
+ * What the assistant works with, over the box to write in: the model, the anonymizer, the web. It slides up over the
+ * box and down again, on the phone and on the web. See CounterPlace in Counter.tsx.
  */
 
 interface Toggle {

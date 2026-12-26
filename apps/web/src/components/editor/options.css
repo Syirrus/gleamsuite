@@ -1,12 +1,17 @@
-/* The options in the place of the box, and the button that brings them. See Options.tsx. */
-.gs-place > .gs-pane { position: relative; z-index: 2; align-self: end; display: flex; flex-direction: column; min-height: 100%; }
-.gs-place:not([data-pane]) > .gs-pane { opacity: 0; pointer-events: none; }
-/* It rises over what is above the box, and takes no room of its own. */
-.gs-pane-room { position: relative; z-index: 2; align-self: end; height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
-.gs-pane-room > .gs-pane { flex: none; }
-.gs-place:not([data-pane]) > .gs-pane-room { pointer-events: none; }
+/* The options over the box, and the button that brings them. See Options.tsx, and rise in Counter.tsx.
+   They come out from behind the lower edge of the box; on the phone from below the screen, which is --under further down. */
+.gs-pane-room { --under: 0px; position: absolute; right: 0; bottom: calc(-1 * var(--under)); left: 0; z-index: 2; display: flex; flex-direction: column; justify-content: flex-end; height: 48rem; padding-bottom: var(--under); overflow-x: visible; overflow-y: clip; pointer-events: none; }
+.gs-pane { position: relative; display: flex; flex: none; flex-direction: column; will-change: transform; }
+.gs-place[data-pane] > .gs-pane-room > .gs-pane { pointer-events: auto; }
+.gs-place:not([data-pane]) > .gs-pane-room > .gs-pane { transform: translateY(var(--far, 100%)); }
 
-.gs-opts-views { position: relative; overflow: hidden; min-height: 13.5rem; }
+/* The heading over the box on Re:Search makes room, instead of being cut in half. */
+.gs-pane-over { transition: opacity 0.24s; }
+:has(.gs-place[data-pane]) > .gs-pane-over { opacity: 0; transition-duration: 0.12s; }
+
+/* As high as what can be chosen. With few rows it grows for a page behind one of them, which needs the room. */
+.gs-opts-views { position: relative; overflow: hidden; min-height: 0; transition: min-height 0.36s cubic-bezier(0.22, 1, 0.36, 1); }
+.gs-opts-views[data-sub] { min-height: 13.5rem; }
 .gs-opts-root, .gs-opts-sub { transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s, visibility 0s; }
 .gs-opts-sub { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; opacity: 0; transform: translateX(40px); visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
 .gs-opts-views[data-sub] > .gs-opts-root { opacity: 0; transform: translateX(-40px); visibility: hidden; transition-delay: 0s, 0s, 0.2s; }
@@ -84,16 +89,18 @@
 .gs-web-options:hover { background: var(--surface-2); color: var(--text); }
 .gs-web-options .gs-opts-badge { right: -5px; bottom: -4px; width: 11px; height: 11px; }
 
-/* What stands over the box goes up with it, before a back of its own. */
+/* What stands over the box goes up with it, before a back of its own. (The build drops a rule with ":has(~ form)" without a word.) */
 .gs-dock-back { position: absolute; inset: 0 0 -240px; pointer-events: none; }
-.gs-dock-back, [data-dock] > :has(~ form), [data-dock] > form > :has(~ .gs-place) { translate: 0 calc(-1 * var(--lift, 0px)); }
+.gs-dock-back, [data-dock] > :not(form, form ~ *), [data-dock] > form > :not(.gs-place, .gs-place ~ *) { translate: 0 calc(-1 * var(--lift, 0px)); }
 [data-dock] > :not(.gs-dock-back) { position: relative; }
 .gs-feed-inner::after { display: block; height: var(--lift, 0px); margin: 0 !important; content: ""; }
 
-/* The options in the side panel and on Re:Search */
-.gs-pane:is([data-look="strip"], [data-look="line"]:not(.app-box)) { box-shadow: 0 14px 44px -14px rgb(0 0 0 / 0.34); outline: none; }
+/* The options in the side panel and on Re:Search. Solid also over a wallpaper: the box is still there behind them, and
+   frosted glass that moves has to be worked out anew for every picture. */
+.gs-pane:is([data-look="strip"], [data-look="line"]:not(.app-box)) { box-shadow: 0 -10px 34px -16px rgb(0 0 0 / 0.34); outline: none; }
+.gs-wall .gs-place .gs-pane { border-color: var(--border); background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .gs-pane[data-look="strip"] { padding: 6px; font-size: 0.8125rem; }
-.gs-pane[data-look="line"]:not(.app-box) { max-width: 26rem; padding: 8px; font-size: 0.875rem; }
+.gs-pane[data-look="line"]:not(.app-box) { padding: 8px; font-size: 0.875rem; }
 .gs-pane:not(.app-box) .gs-opts-views { max-height: min(24rem, calc(100dvh - 12rem)); border-radius: 12px; }
 .gs-pane:not(.app-box) .gs-opts-views:has(> [inert].gs-opts-sub) { overflow-y: auto; scrollbar-width: none; }
 .gs-pane:not(.app-box) .gs-opt > svg:first-child { width: 18px; height: 18px; }

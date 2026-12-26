@@ -2403,9 +2403,9 @@ export function AIPanel({
             else form.current?.requestSubmit();
           }}
           className={cn(
-            // Always three lines high, so that nothing around it moves. More text scrolls inside.
+            // Always two lines high, so that nothing around it moves. More text scrolls inside.
             "gs-three block resize-none border-0 bg-transparent shadow-none focus:ring-0",
-            page ? "h-[calc(3lh+1.25rem)] px-5 pb-1 pt-4 text-base" : "h-[calc(3lh+0.875rem)] px-3.5 pb-0.5 pt-3 text-sm",
+            page ? "h-[calc(2lh+1.25rem)] px-5 pb-1 pt-4 text-base" : "h-[calc(2lh+0.875rem)] px-3.5 pb-0.5 pt-3 text-sm",
           )}
         />
         <SpokenMark spoken={spoken} />
@@ -2950,7 +2950,7 @@ export function AIPanel({
           <div className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-5 pb-16">
             <div className="gs-aurora" aria-hidden />
             <div className="gs-arrive relative w-full max-w-2xl pt-[clamp(1.5rem,9vh,6rem)]">
-              <div className="mb-6 flex flex-col items-center text-center">
+              <div className="gs-pane-over mb-6 flex flex-col items-center text-center">
                 <h1 className="text-4xl font-semibold tracking-tight">
                   <span className="text-accent">Re:</span>Search
                 </h1>

@@ -45,7 +45,9 @@ lscpu 2>/dev/null | grep -E '^(Architecture|Core\\(s\\) per socket|Thread\\(s\\)
 awk '/^MemTotal/ {printf "Memory: %.1f GB\\n", $2 / 1048576}' /proc/meminfo 2>/dev/null
 if [ "$(id -u)" = 0 ] || [ -n "$A" ]; then ${has("dmidecode")} && $A dmidecode -t memory 2>/dev/null | grep -E '^[[:space:]]+(Size|Type|Speed|Error Correction Type):' | grep -vE 'No Module|Unknown|None' | sort | uniq -c; fi
 echo "Disks:"; lsblk -dn -e 7,1 -o NAME,SIZE,ROTA,TRAN,MODEL 2>/dev/null | awk '$2 != "0B" {r = $3 == "1" ? "turns" : "flash"; $3 = r; print "  " $0}' | head -n 60
-if ${has("lspci")}; then echo "Graphics and network:"; lspci 2>/dev/null | grep -iE 'vga|3d controller|display|ethernet|network' | sed 's/^[^ ]* /  /' | head -n 12; fi
+if ${has("lspci")}; then echo "Graphics and network:"; lspci 2>/dev/null | grep -iE 'vga|3d controller|display|ethernet|network' | sed 's/^[^ ]* /  /' | head -n 12 | grep . || echo "  none found"
+elif [ -d /sys/bus/pci/devices ]; then echo "Graphics, by maker and number because lspci is not there:"; for d in /sys/bus/pci/devices/*; do case "$(cat "$d/class" 2>/dev/null)" in 0x03*) v=$(cat "$d/vendor"); case "$v" in 0x10de) v=NVIDIA;; 0x1002) v=AMD;; 0x8086) v=Intel;; 0x1a03) v="ASPEED (for managing a server)";; esac; echo "  $v, device $(cat "$d/device")";; esac; done | grep . || echo "  none found"; fi
+if ${has("nvidia-smi")}; then nvidia-smi --query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu --format=csv 2>/dev/null | sed 's/^/  /'; fi
 for d in /sys/class/hwmon/hwmon*; do for t in "$d"/temp*_input; do [ -r "$t" ] || continue; v=$(cat "$t" 2>/dev/null); [ -n "$v" ] && echo "  $(cat "$d/name" 2>/dev/null) $(cat "\${t%_input}_label" 2>/dev/null): $((v / 1000)) C"; done; done | head -n 40 | sed '1i Temperature:'`,
   },
   storage: {

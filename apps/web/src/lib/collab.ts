@@ -67,6 +67,18 @@ const COPY_EVERY_MS = 1000;
 const getTicket = (fileId: string) => api<Ticket>(`/files/${fileId}/ticket`, { method: "POST" });
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** So long one address is tried before the other. */
+const LINE_MS = 2500;
+/** The address that worked last, kept in this browser: the next file opens over it right away. */
+const LINE_KEY = "gs-live-line";
+const lastLine = () => {
+  try {
+    return localStorage.getItem(LINE_KEY);
+  } catch {
+    return null;
+  }
+};
+
 /** Why a document can go no further: replaced by another edition or with other rights, closed to this person, or signed out. */
 type EndReason = "replaced" | "denied" | "signed-out";
 
@@ -100,6 +112,11 @@ export class LiveDoc {
   /** Copies from earlier visits that were merged in, to delete once their edits are stored. */
   private merged: string[] = [];
 
+  /** The addresses it can be reached at, and which one is tried now. */
+  private readonly lines: string[];
+  private line = 0;
+  private lineTimer: ReturnType<typeof setTimeout> | null = null;
+
   private attempts = 0;
   private renewing = false;
   private ended = false;
@@ -113,7 +130,9 @@ export class LiveDoc {
   constructor(private readonly fileId: string, private readonly ticket: Ticket) {
     this.editable = canEdit(ticket.role);
     this.key = `${fileId}:${ticket.user.id ?? "guest"}:${this.doc.clientID}`;
-    this.provider = new WebsocketProvider(reachable(ticket.wsUrl), fileId, this.doc, { connect: false, params: { ticket: ticket.ticket } });
+    this.lines = linesTo(ticket.wsUrl);
+    this.provider = new WebsocketProvider(this.lines[0]!, fileId, this.doc, { connect: false, params: { ticket: ticket.ticket } });
+    this.take(Math.max(0, this.lines.indexOf(lastLine() ?? "")));
     // Tabs of this browser also exchange edits directly. Only those with the same edition may, or a tab that still
     // holds a replaced document would bring its text back.
     this.provider.bcChannel += `#${ticket.epoch}`;
@@ -122,6 +141,7 @@ export class LiveDoc {
     this.doc.on("update", this.onUpdate);
     this.provider.on("sync", this.onSync);
     this.provider.on("connection-close", this.onClose);
+    this.provider.on("status", this.onStatus);
     window.addEventListener("beforeunload", this.onBeforeUnload);
     document.addEventListener("visibilitychange", this.onHidden);
   }
@@ -129,6 +149,34 @@ export class LiveDoc {
   connect(): void {
     this.provider.connect();
   }
+
+  /** The machine it tries to reach, for someone who wonders why a file does not open. */
+  get place(): string {
+    return new URL(this.lines[0]!).host;
+  }
+
+  private take(line: number): void {
+    this.line = line % this.lines.length;
+    this.provider.serverUrl = this.lines[this.line]!;
+  }
+
+  private readonly onStatus = ({ status }: { status: string }) => {
+    if (this.lineTimer) clearTimeout(this.lineTimer);
+    this.lineTimer = null;
+    if (status === "connected") {
+      try {
+        localStorage.setItem(LINE_KEY, this.lines[this.line]!);
+      } catch {}
+    } else if (status === "connecting" && this.lines.length > 1) {
+      // An address that nobody answers at says nothing for a minute or more.
+      this.lineTimer = setTimeout(() => {
+        if (this.provider.wsconnected || !this.provider.shouldConnect) return;
+        this.provider.disconnect();
+        this.take(this.line + 1);
+        this.provider.connect();
+      }, LINE_MS);
+    }
+  };
 
   /** For `useSaveStatus`. */
   readonly subscribe = (listener: () => void) => {
@@ -187,6 +235,7 @@ export class LiveDoc {
     if (this.destroyed) return;
     this.destroyed = true;
     if (this.askTimer) clearTimeout(this.askTimer);
+    if (this.lineTimer) clearTimeout(this.lineTimer);
     if (this.ticker) clearInterval(this.ticker);
     window.removeEventListener("beforeunload", this.onBeforeUnload);
     document.removeEventListener("visibilitychange", this.onHidden);
@@ -312,6 +361,8 @@ export class LiveDoc {
   /* ---------- Being turned away ---------- */
 
   private readonly onClose = (event: CloseEvent | null) => {
+    // Closed before it was open: the next try goes to the other address.
+    if (event && !this.provider.wsconnected) this.take(this.line + 1);
     if (event?.code === CLOSE_RELOAD || event?.code === CLOSE_UNAUTHORIZED) void this.renew();
     this.update();
   };
@@ -497,16 +548,27 @@ const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/;
  * right on the machine that runs it and wrong on a phone or another computer, where localhost is that device
  * itself. Someone who reached this page by another name reaches the live connection by that same name.
  */
-export function reachable(wsUrl: string, page: Pick<Location, "hostname" | "protocol"> = window.location): string {
+export function reachable(wsUrl: string, page: Pick<Location, "hostname" | "protocol"> = window.location): string | null {
   try {
     const url = new URL(wsUrl);
     if (LOOPBACK.test(url.hostname) && !LOOPBACK.test(page.hostname)) url.hostname = page.hostname;
     // A page served over https may not open an unencrypted connection.
-    if (page.protocol === "https:" && url.protocol === "ws:") url.protocol = "wss:";
-    return url.toString().replace(/\/+$/, "");
+    if (page.protocol === "https:" || url.protocol === "https:") url.protocol = "wss:";
+    else if (url.protocol === "http:") url.protocol = "ws:";
+    return /^wss?:$/.test(url.protocol) ? url.toString().replace(/\/+$/, "") : null;
   } catch {
-    return wsUrl;
+    return null;
   }
+}
+
+/**
+ * Where a file can be reached live: at the address the server is set to, and at that of this page, where the web app
+ * carries the connection itself (see live.cjs). The second one works also when the first is wrong or out of reach.
+ */
+export function linesTo(wsUrl: string, page: Pick<Location, "hostname" | "protocol" | "host"> = window.location): string[] {
+  const own = `${page.protocol === "https:" ? "wss:" : "ws:"}//${page.host}/ws`;
+  const set = reachable(wsUrl, page);
+  return set && set !== own ? [set, own] : [own];
 }
 
 /** A document to look at only, such as an earlier version: connected to nothing, with nobody else in it. */

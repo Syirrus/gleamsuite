@@ -67,7 +67,7 @@ The database is brought up to date by itself when the API starts. Nothing in `.e
 
 ### Putting it on a domain
 
-Browsers talk to two things: the web app (port 3000) and the collaboration WebSocket on the API (port 4000, path `/ws`). Put a TLS reverse proxy in front and route `/ws` to the API and everything else to the web app, then set in `.env`:
+Browsers talk to two things: the web app (port 3000) and the collaboration WebSocket on the API (port 4000, path `/ws`). The web app passes `/ws` on to the API as well, so a proxy that sends everything to port 3000 and lets WebSockets through is enough. With many people, route `/ws` to the API directly, as below. Put a TLS reverse proxy in front, then set in `.env`:
 
 ```bash
 PUBLIC_WEB_URL=https://suite.example.com
@@ -351,7 +351,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `DATABASE_URL` | Postgres connection string. Empty = embedded PGlite in `DATA_DIR`. |
 | `REDIS_URL` | Needed only with more than one API replica. |
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | S3-compatible storage (AWS S3, R2, Garage). Empty = local disk. |
-| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. Passkeys, and with them Face ID, only work at the address in `PUBLIC_WEB_URL`. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port, so port 4000 must be reachable from their device too. |
+| `PUBLIC_WEB_URL`, `PUBLIC_WS_URL` | Public addresses as browsers see them. Passkeys, and with them Face ID, only work at the address in `PUBLIC_WEB_URL`. When `PUBLIC_WS_URL` says `localhost` and someone opens GleamSuite by another name (a network address, a Tailscale name), live editing uses that name with the same port. When the address in `PUBLIC_WS_URL` does not answer within a few seconds, files open over `/ws` at the address of the page itself. |
 | `TRUSTED_PROXIES` | How many proxies people come through before they reach GleamSuite, 1 by default. Say 2 with a CDN in front of your own proxy. The limits on sign-in tries go by the address it leads to. |
 | `API_INTERNAL_URL` | How the web server reaches the API. |
 | `DEFAULT_QUOTA_BYTES` | Storage quota for new accounts (admins can change it per user). |

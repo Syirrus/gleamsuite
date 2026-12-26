@@ -13,7 +13,8 @@ x-settings:
   app-secret: &app_secret "CHANGE-ME-to-a-long-random-string"
   # Password of the bundled database. Letters and digits only. Choose it before the first start; it is fixed after that.
   db-password: &db_password "CHANGE-ME-too"
-  # The address people type to reach GleamSuite, and the same host on port 4000 for live editing.
+  # The address people type to reach GleamSuite, exactly (Face ID works only there), and the same host on port 4000
+  # for live editing. With https in front of the web app only, write wss://, the same address and /ws instead.
   # Use the machine's name or IP address, not "localhost", unless you only use it on the machine itself.
   web-url: &web_url "http://192.168.1.50:3000"
   ws-url: &ws_url "ws://192.168.1.50:4000/ws"

@@ -18,6 +18,8 @@ What changed in each version, newest first. The version an install runs is shown
   - Links to sources carry a number. Click it to see that source in the list at the side.
   - The message box is always at the bottom. A new question moves to the top and its answer fills the page below it.
   - Quick or Research can be chosen for every question, also in the middle of a topic.
+- **Documents, spreadsheets and presentations open even when `PUBLIC_WS_URL` is wrong or out of reach.** Everything else worked, but files stayed empty with "This takes longer than usual". The web app now carries their live connection itself, at the address you opened, as a second way in. Port 4000 no longer has to be reachable from phones. If neither way works, the screen names the address that does not answer.
+- "No server was looked at" no longer stands above an answer that only saves a conversation as a document. Once you decided on a change, the answer does not ask you to approve it any more.
 - A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
 - On Re:Search, the Stop button ran over the edge of the message box.
 - When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.

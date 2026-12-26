@@ -18,6 +18,12 @@ export default tseslint.config(
     languageOptions: { globals: { console: "readonly", fetch: "readonly", AbortController: "readonly", AbortSignal: "readonly", Blob: "readonly", FormData: "readonly", Response: "readonly" } },
   },
   {
+    // Runs in Node, in front of Next.
+    files: ["apps/web/live.cjs"],
+    languageOptions: { sourceType: "commonjs", globals: { require: "readonly", module: "writable", process: "readonly", URL: "readonly" } },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
+  {
     // The website's recording scripts run in Node.
     files: ["site/**/*.mjs"],
     languageOptions: { globals: { console: "readonly", process: "readonly", setTimeout: "readonly", Buffer: "readonly", URL: "readonly" } },

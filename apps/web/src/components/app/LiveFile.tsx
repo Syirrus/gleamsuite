@@ -201,7 +201,7 @@ function Opened({ id, kind, name, turn, again }: { id: string; kind: LiveKind; n
       {collab && there && <Offline collab={collab} connected={connected && app.online} />}
       {slow && (
         <p className="app-offline" role="status">
-          This takes longer than usual. Check the connection.
+          {collab && app.online ? `The live connection to ${collab.live.place} does not get through.` : "This takes longer than usual. Check the connection."}
         </p>
       )}
       {ready && !collab.readOnly && app.status?.configured && (

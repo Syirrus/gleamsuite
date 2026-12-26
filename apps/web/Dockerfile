@@ -7,6 +7,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
+COPY addons/sys-admin/package.json addons/sys-admin/
 RUN npm ci --workspace @gleamsuite/web --workspace @gleamsuite/core --workspace @gleamsuite/ui --include-workspace-root
 COPY packages packages
 COPY apps/web apps/web

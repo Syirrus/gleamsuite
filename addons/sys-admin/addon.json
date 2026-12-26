@@ -1,0 +1,10 @@
+{
+  "id": "sys-admin",
+  "name": "sys:admin",
+  "version": "0.1.0",
+  "about": "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds.",
+  "can": [{ "what": "Look", "about": "Logs, services, disk, memory, updates, containers, settings files. Runs by itself." }],
+  "cannot": "It cannot change anything on a server yet.",
+  "needs": "A container of its own, and servers it can reach with SSH.",
+  "reads": ["look_at_server", "read_server_log", "count_web_log", "read_server_file", "list_server_folder"]
+}

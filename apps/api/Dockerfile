@@ -6,6 +6,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
+COPY addons/sys-admin/package.json addons/sys-admin/
 RUN npm ci --workspace @gleamsuite/api --workspace @gleamsuite/core --include-workspace-root
 COPY packages/core packages/core
 COPY apps/api apps/api
@@ -18,6 +19,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
+COPY addons/sys-admin/package.json addons/sys-admin/
 RUN npm ci --omit=dev --workspace @gleamsuite/api --workspace @gleamsuite/core
 # Of the PDF library, what is only for browsers stays out.
 RUN cd node_modules/pdfjs-dist && rm -rf build web types image_decoders iccs legacy/web legacy/image_decoders wasm/quickjs* \

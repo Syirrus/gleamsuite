@@ -27,6 +27,9 @@ type Answer = { text?: string; calls?: [string, object][] };
 const heard: string[] = [];
 const notes: string[] = [];
 let answers: ((messages: Message[], raw: string) => Answer)[] = [];
+/** What the model says when the app asks whether how it was done is worth keeping. */
+let learned: ((asked: string) => Answer) | null = null;
+const askedToKeep: string[] = [];
 let ai: Server;
 let app: FastifyInstance;
 let ann = "";
@@ -96,9 +99,11 @@ beforeAll(async () => {
     for await (const part of q) raw += part;
     const { messages } = JSON.parse(raw) as { messages: Message[] };
     const after = messages.at(-1)!.content.startsWith("[A note from the app");
+    const keep = messages.at(-1)!.content.includes("call save_skill so that");
+    if (keep) askedToKeep.push(messages.at(-1)!.content);
     // Once an answer stands, the app asks for next steps to offer.
-    (after ? notes : heard).push(raw);
-    const { text = "Done.", calls } = (!after && answers.shift()?.(messages, raw)) || {};
+    (after || keep ? notes : heard).push(raw);
+    const { text = "Done.", calls } = (keep ? learned?.(messages.at(-1)!.content) : !after && answers.shift()?.(messages, raw)) || {};
     res.writeHead(200, { "content-type": "text/event-stream" });
     if (calls) send(res, { tool_calls: calls.map(([name, args], index) => ({ index, id: `c${heard.length}_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) } })) });
     else send(res, { content: text });
@@ -131,8 +136,9 @@ beforeAll(async () => {
   await req("PUT", "/settings/ai/mode", { serverRuns: true });
 });
 beforeEach(() => {
-  heard.length = notes.length = 0;
+  heard.length = notes.length = askedToKeep.length = 0;
   answers = [];
+  learned = null;
 });
 afterAll(async () => {
   await app.close();
@@ -594,6 +600,131 @@ describe("the documentation it goes by", () => {
   });
 });
 
+describe("skills", () => {
+  const SKILLS = "/addons/sys-admin/skills";
+  const cmd = (command: string, more: object = {}): Answer => ({ calls: [["run_command", { server: "web-1", command, why: "For this", ...more }]] });
+  /** Says yes to every command. */
+  const through = async (id: string): Promise<RunState> => {
+    const said = new Set<string>();
+    for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+      const s = app.runner["active"].get(id)?.state ?? (await app.runner.view(id))!.state;
+      if (s.ended) return ended(id);
+      const [first] = s.asks ?? [];
+      if (first && !said.has(first.id)) (said.add(first.id), await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: s.asks!.map((a) => a.id), yes: true }));
+    }
+    throw new Error("the run stayed");
+  };
+  const list = async (as = ann) => (await req("GET", SKILLS, undefined, as)).json.skills as any[];
+  const offered = async (id: string): Promise<RunState> => {
+    for (const end = Date.now() + 8_000; ; await new Promise((r) => setTimeout(r, 30))) {
+      const { view } = (await db.query<{ view: RunState }>("select view from ai_runs where id = $1", [id]))[0]!;
+      if (view.turn?.skill || Date.now() > end) return view;
+    }
+  };
+  const quiet = () => new Promise((r) => setTimeout(r, 500));
+  const get = (link: string) => `echo got ${link} >> fetched && tail -n 1 fetched`;
+  const fetched = { worked: true, name: "Fetch a page", use_when: "The user gives a link and wants the page fetched", steps: [1], check: 1, finished_when: "It repeats the link after got", good_to_know: "There is no fetcher here." };
+  const save = (args: object) => (): Answer => ({ calls: [["save_skill", args]] });
+  beforeAll(() => person("hugo"));
+
+  it("are offered when something was found out and worked, made of what ran, and count only once kept", async () => {
+    answers = [() => cmd("fetcher-that-is-not-there"), () => cmd(get("https://example.com/v1")), done];
+    learned = save(fetched);
+    const id = await ask("Fetch this page: https://example.com/v1", inIt());
+    await through(id);
+    const s = await offered(id);
+    expect(askedToKeep[0]).toContain(`1. on "web-1": ${get("https://example.com/v1")}`);
+    expect(askedToKeep[0]).not.toContain("fetcher-that");
+    expect(s.turn!.skill).toMatchObject({ name: "Fetch a page" });
+    expect(await list()).toMatchObject([{ id: s.turn!.skill!.id, draft: true, name: "Fetch a page", server: { name: "web-1" }, steps: [{ command: get("{LINK}") }], used: 0 }]);
+    // It stands with the answer when the chat is opened again.
+    await expect.poll(async () => (await req("GET", `/research/${s.research!.id}`)).json.turns[0].turn.skill?.id, { timeout: 5_000 }).toBe(s.turn!.skill!.id);
+
+    heard.length = 0;
+    answers = [done];
+    await ended(await ask("Fetch this page: https://example.com/v2", inIt()));
+    expect(heard.join()).not.toContain("Fetch a page");
+    // Nobody else can keep it, and nobody else sees it.
+    await put({ who: "chosen", people: ["bob", "hugo"] });
+    expect((await req("POST", `${SKILLS}/${s.turn!.skill!.id}/keep`, undefined, bob)).status).toBe(404);
+    expect(await list(bob)).toEqual([]);
+    expect((await req("POST", `${SKILLS}/${s.turn!.skill!.id}/keep`)).json.skills).toMatchObject([{ name: "Fetch a page" }]);
+    expect((await list())[0].draft).toBeUndefined();
+  });
+
+  it("are given with a request they fit, are gone by, and leave nothing new to learn", async () => {
+    answers = [(m) => {
+      expect(m.at(-1)!.content).toMatch(/<own_skills>[\s\S]*Fetch a page[\s\S]*\{LINK\}[\s\S]*<\/own_skills>/);
+      expect(m[0]!.content).toContain("- “Fetch a page”: The user gives a link");
+      return cmd(get("https://example.com/v3"));
+    }, done];
+    learned = save(fetched);
+    const s = await through(await ask("Fetch this page: https://example.com/v3", inIt()));
+    expect(s.activity.map((a) => a.text)).toContain("Found a skill for this");
+    expect(s.turn!.by).toMatchObject([{ name: "Fetch a page" }]);
+    await quiet();
+    expect(askedToKeep).toEqual([]);
+    expect(await list()).toMatchObject([{ used: 1, failedAt: null }]);
+    // Another question does not get the steps, only the name, and can read it.
+    heard.length = 0;
+    answers = [() => ({ calls: [["read_skill", { name: "fetch a page" }]] }), done];
+    await ended(await ask("How warm is it in there?", inIt()));
+    expect(JSON.parse(heard[0]!).messages.at(-1).content).not.toContain("own_skills");
+    expect(JSON.parse(heard[1]!).messages.at(-1).content).toContain("{LINK}");
+  });
+
+  it("that stopped working are found out anew, and the better one takes their place", async () => {
+    rmSync(path.join(dir, "home", "fetched"));
+    mkdirSync(path.join(dir, "home", "fetched"));
+    answers = [() => cmd(get("https://example.com/v4")), () => cmd("echo got https://example.com/v4 > page && cat page"), done];
+    learned = save({ ...fetched, updates: "Fetch a page" });
+    const id = await ask("Fetch this page: https://example.com/v4", inIt());
+    await through(id);
+    const { turn } = await offered(id);
+    expect(askedToKeep[0]).toContain("“Fetch a page” (did not work the last time)");
+    const both = await list();
+    expect(both).toHaveLength(2);
+    expect(both.find((x) => !x.draft).failedAt).toBeTruthy();
+    expect(both.find((x) => x.draft).updates).toMatchObject({ name: "Fetch a page" });
+    expect((await req("POST", `${SKILLS}/${turn!.skill!.id}/keep`)).json.skills).toMatchObject([{ steps: [{ command: "echo got {LINK} > page && cat page" }], used: 2, failedAt: null }]);
+  });
+
+  it("are the person's to change, switch off and delete, and never the assistant's", async () => {
+    const [one] = await list();
+    const at = `${SKILLS}/${one.id}`;
+    const changed = await req("PATCH", at, { name: " Get a\npage ", steps: [{ command: "curl {LINK}", admin: true }], mind: "password=hunter22", server: null });
+    expect(changed.json.skills).toMatchObject([{ name: "Get a page", steps: [{ command: "curl {LINK}", admin: true }], server: null, when: one.when }]);
+    expect(JSON.stringify(changed.json)).not.toContain("hunter22");
+    expect((await req("PATCH", at, { steps: [] })).status).toBe(400);
+    expect((await req("PATCH", at, { name: "x" }, bob)).status).toBe(404);
+    const { actAs } = await import("../src/auth");
+    const as = actAs("hugo", []);
+    for (const [method, url] of [["GET", SKILLS], ["POST", `${at}/keep`], ["PATCH", at], ["DELETE", at], ["POST", `${SKILLS}/outside`]] as const)
+      expect((await app.inject({ method, url: `/api${url}`, headers: { "x-gs-run": as.token }, ...(method === "GET" ? {} : { payload: {} }) })).statusCode, `${method} ${url}`).toBe(403);
+    as.end();
+    await req("PATCH", at, { on: false });
+    answers = [done];
+    await ended(await ask("Fetch this page: https://example.com/v5", inIt()));
+    expect(heard.join()).not.toContain("Get a page");
+    expect(JSON.parse(heard[0]!).tools.map((t: any) => t.function.name)).not.toContain("read_skill");
+    expect((await req("DELETE", at)).json.skills).toEqual([]);
+  });
+
+  it("can be asked for in words, and are not made of a simple look or of nothing", async () => {
+    learned = save(fetched);
+    answers = [() => cmd("uptime"), done];
+    await through(await ask("How long has it been up?", inIt()));
+    await quiet();
+    expect(askedToKeep).toEqual([]);
+    answers = [() => cmd("echo one > a && cat a"), () => ({ calls: [["save_skill", { ...fetched, name: "Write one", steps: [7] }]] }), (m) => {
+      expect(m.at(-1)!.content).toMatch(/numbers[\s\S]*1\. on "web-1": echo one > a && cat a/);
+      return { calls: [["save_skill", { ...fetched, name: "Write one" }]] };
+    }, done];
+    const s = await through(await ask("Write one, and remember it as a skill", inIt()));
+    expect(s.turn!.skill).toMatchObject({ name: "Write one" });
+  });
+});
+
 describe("numbers of a web server's log", () => {
   beforeAll(() => person("cleo"));
   const line = (day: number, page: string, took: string) => `203.0.113.${day} - - [${day}/Dec/2026:10:00:00 +0000] "GET ${page} HTTP/1.1" 200 512 "-" "Mozilla/5.0 (X11; rv:140.0) Gecko/20100101 Firefox/140.0" ${took}\n`;
@@ -720,6 +851,22 @@ describe("an AI service outside the network", () => {
     const last = JSON.parse(heard[2]!).messages as Message[];
     expect(/visitor (\[Host \d+\])\n/.exec(last.at(-1)!.content)?.[1]).toBe(/client: (\[Host \d+\])/.exec(last.map((m) => m.content).join("\n"))![1]);
     for (const secret of ["2001:db8::7", "maria"]) expect(heard.join("\n"), secret).not.toContain(secret);
+  });
+
+  it("reads a skill that was kept with an AI inside only when its person allows that, and then with labels", async () => {
+    const [me] = await db.query<{ id: string }>("select id from users where id = 'dora'");
+    const skill = { name: "Clear the shop cache", when: "The shop shows old prices", steps: [{ command: "curl -X PURGE https://shop.kellerblumen.de/ --resolve shop.kellerblumen.de:443:198.51.100.44" }], finished: "", mind: "" };
+    await db.query("insert into addon_skills (id, user_id, addon, place, skill, kept) values ('shopcache', $1, 'sys-admin', $2, $3::jsonb, true)", [me!.id, web.id, JSON.stringify(skill)]);
+    answers = [done, done];
+    await ended(await ask("Clear the shop cache", inIt()));
+    expect(heard.join()).not.toMatch(/PURGE|old prices/);
+    expect((await req("GET", "/addons/sys-admin/skills")).json.skills).toMatchObject([{ away: true }]);
+    expect((await req("POST", "/addons/sys-admin/skills/outside")).json.skills[0].away).toBeUndefined();
+    await ended(await ask("Clear the shop cache", inIt()));
+    const last = heard.at(-1)!;
+    expect(last).toMatch(/curl -X PURGE \[Link \d+\] --resolve \[Host \d+\]:443:\[Host \d+\]/);
+    expect(last).not.toContain("call undefined");
+    expect(last).not.toMatch(/kellerblumen|198\.51\.100\.44/);
   });
 
   it("gets nothing at all where files must stay in the network", async () => {

@@ -542,6 +542,28 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     sql: `alter table file_checks add column words jsonb;
       alter table hidden_words add column lifted boolean not null default false`,
   },
+  {
+    // How things are done on a person's servers, once it worked there. One that is only offered goes with its chat.
+    id: "026_addon_skills",
+    sql: `create table addon_skills (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      addon text not null,
+      place text,
+      skill jsonb not null,
+      updates text,
+      research_id text references research(id) on delete cascade,
+      kept boolean not null default false,
+      active boolean not null default true,
+      outside boolean not null default false,
+      used integer not null default 0,
+      used_at timestamptz,
+      failed_at timestamptz,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index addon_skills_of on addon_skills(user_id, addon)`,
+  },
 ];
 
 export let db: Db;

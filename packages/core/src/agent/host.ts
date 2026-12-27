@@ -1,5 +1,5 @@
 import type {
-  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AddonRan, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, DocsFound, DocSource, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AddonRan, AddonSkill, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, DocsFound, DocSource, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, SkillDraft, SkillRef, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -264,6 +264,11 @@ export interface RunRecord {
   /** What an addon ran for it, and what it counted. */
   looks?: AddonLook[];
   ran?: AddonRan[];
+  /** The skills it went by, and one that is offered to keep. */
+  by?: SkillRef[];
+  skill?: SkillRef;
+  /** Asks the model, after everything else, whether how it was done is worth keeping. */
+  askSkill?: (signal: AbortSignal) => Promise<SkillRef | null>;
   counts?: AddonCount[];
   doubt?: AddonDoubt;
   /** What it was given of the person's documentation, and pages that a command was written by. */
@@ -386,6 +391,12 @@ export interface RunAddon {
   mayRun: (asks: AddonAsk[], signal: AbortSignal) => Promise<boolean | null>;
   /** Looks in the person's own documentation; not there when they have none. */
   docs?: (o: { ask: string; chars: number; before?: string[] }, signal?: AbortSignal) => Promise<DocsFound>;
+  /** The skills the person kept that may be read now. */
+  skills: AddonSkill[];
+  /** Writes down a skill to be kept or not. */
+  offerSkill?: (draft: SkillDraft) => Promise<SkillRef | null>;
+  /** A skill was gone by, and its command worked or did not. */
+  usedSkill?: (id: string, worked: boolean) => void;
   /** Runs one that they said yes to. */
   run: (name: string, ask: AddonAsk, signal: AbortSignal) => Promise<AddonAnswer>;
 }

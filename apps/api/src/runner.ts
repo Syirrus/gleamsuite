@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import {
-  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, SAVE_COUNTS_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type AddonId, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
+  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, READ_SKILL_TOOL, SAVE_COUNTS_TOOL, SAVE_SKILL_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type AddonId, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
   type FileKind, type MapAsk, type MapView, type User,
   FIND_DOCS_TOOL,
 } from "@gleamsuite/core";
@@ -21,6 +21,7 @@ import { SERVER_HOLDER, addOutcome, jobLimits, runAdmission } from "./jobs";
 import { MAX_PICTURE_BYTES, shrinkPicture, wallpaperJpeg } from "./pictures";
 import { fileResearch } from "./research";
 import { findInDocs } from "./docs";
+import { noteUse, offerSkill } from "./skills";
 import { docReader, modelContextTokens, runAgentStep } from "./routes/ai";
 import { BEFORE_ASSISTANT, documentNow, mergeEdit } from "./rooms";
 import { LookFirst } from "./shield";
@@ -75,7 +76,7 @@ interface RunRow {
 
 /** What a run gathered that its last step does not say. */
 interface Extra {
-  record: Omit<RunRecord, "askNext">;
+  record: Omit<RunRecord, "askNext" | "askSkill">;
   /** Files of the person's own that were read, to be kept with the answer. */
   files: string[];
   how?: "done" | "stopped" | "failed";
@@ -270,6 +271,7 @@ class Run {
     if (more.phase) this.phase = more.phase;
     const { map, ...record } = this.record;
     delete record.askNext;
+    delete record.askSkill;
     // Where the person is, is never written down.
     const kept = (m: MapView | null | undefined) => (m ? mapToKeep(m) : m);
     this.extra = { ...this.extra, record: { ...record, ...(map ? { map: kept(map)! } : {}) }, files: [...this.reading] };
@@ -571,6 +573,7 @@ class Run {
       const goesOn = this.goesOn || !!this.state.settled?.runs?.length;
       if (!goesOn) tellSoon(this.runner.app, this.id);
       await this.offerNext();
+      await this.offerSkill();
       await this.goOn();
       if (goesOn && !this.state.next && !this.state.settled?.runs?.length) tellSoon(this.runner.app, this.id);
     } catch (err) {
@@ -638,12 +641,21 @@ class Run {
   /** The addon this chat belongs to. Its tools are called from here and nowhere else, as the person who asks. */
   private async addon(choice: AddonChoice): Promise<RunAddon> {
     const { user } = await this.person();
-    const { tools, rules } = await addonStep(user!, choice, { web: this.request.web });
+    const { tools, rules, skills } = await addonStep(user!, choice, { web: this.request.web });
+    const apart = [SAVE_COUNTS_TOOL, FIND_DOCS_TOOL, READ_SKILL_TOOL, SAVE_SKILL_TOOL];
+    const used = new Set<string>();
     return {
       choice,
-      tools: new Set(tools.filter((t) => t.name !== SAVE_COUNTS_TOOL && t.name !== FIND_DOCS_TOOL).map((t) => t.name)),
+      tools: new Set(tools.filter((t) => !apart.includes(t.name)).map((t) => t.name)),
       tokens: tokensOf(JSON.stringify(tools) + rules),
       rules,
+      skills,
+      ...(tools.some((t) => t.name === SAVE_SKILL_TOOL) ? { offerSkill: async (draft) => offerSkill((await this.person()).user!, this.state.research?.id ?? null, draft) } : {}),
+      usedSkill: (skillId, worked) => {
+        const first = !used.has(skillId);
+        used.add(skillId);
+        void noteUse(user!, skillId, { first, worked }).catch((err: unknown) => this.runner.app.log.warn({ err }, "the use of a skill could not be noted"));
+      },
       mayRun: async (asks, signal) => {
         this.set({ asks });
         this.tell();
@@ -1012,6 +1024,17 @@ class Run {
     const items = await askNext(this.after.signal).catch(() => [] as string[]);
     if (this.after.signal.aborted || !items.length) return;
     this.set({ nextSteps: items, ...(this.state.turn ? { turn: { ...this.state.turn, offered: items } } : {}) });
+    await this.saveTurn();
+    await this.keep();
+  }
+
+  /** Whether how it was done is worth keeping, asked once everything else is there. */
+  private async offerSkill(): Promise<void> {
+    const { askSkill } = this.record;
+    if (!askSkill || this.record.question || this.state.queue.length || this.after.signal.aborted || this.state.ended !== "done" || !this.state.turn) return;
+    const skill = await askSkill(this.after.signal).catch(() => null);
+    if (!skill || !this.state.turn) return;
+    this.set({ turn: { ...this.state.turn, skill } });
     await this.saveTurn();
     await this.keep();
   }

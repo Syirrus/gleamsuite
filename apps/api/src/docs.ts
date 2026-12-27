@@ -29,7 +29,8 @@ async function chosen(userId: string, outside: boolean): Promise<{ folder: strin
   const { docs, topics } = row?.own ?? {};
   return { folder: docs?.id ?? null, paused: !!docs && outside && !docs.outside, topics: topics && topics.outside === outside ? topics.on : !outside };
 }
-const isOutside = async (user: Pick<User, "prefs">, model?: string | null) => !isLocalEndpoint((await resolveConfig(user, model)).config);
+/** Whether what a person's requests go to is outside their network. */
+export const isOutside = async (user: Pick<User, "prefs">, model?: string | null) => !isLocalEndpoint((await resolveConfig(user, model)).config);
 
 const gone = (err: unknown) => {
   if (err instanceof HttpError && err.status < 500) return null;

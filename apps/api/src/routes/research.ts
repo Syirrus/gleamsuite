@@ -75,6 +75,8 @@ const savedTurn = z.object({
     )
     .max(MAX_RAN)
     .optional(),
+  by: z.array(z.object({ id: z.string().max(64), name: z.string().max(100) })).max(6).optional(),
+  skill: z.object({ id: z.string().max(64), name: z.string().max(100) }).optional(),
   doubt: z.object({ unlooked: z.boolean().optional(), names: z.array(z.string().max(120)).max(12).optional(), written: z.array(z.string().max(120)).max(12).optional() }).optional(),
   docs: z.array(z.object({ title: z.string().max(500), fileId: z.string().max(64).optional(), kind: z.string().max(20).optional(), url: z.string().max(2_000).optional(), at: z.string().max(200).optional(), used: z.literal(true).optional() })).max(12).optional(),
   counts: z.array(addonCount).max(3).optional(),
@@ -221,7 +223,7 @@ export async function researchRoutes(app: FastifyInstance) {
     const at = body.at && Date.parse(body.at) < Date.now() ? new Date(body.at) : new Date();
     const before = await db.query<{ n: number }>(
       `update research_turns set turn = turn || $3::jsonb where research_id = $1 and key = $2 returning n`,
-      [row.id, params.key, JSON.stringify({ outcome: body.turn.outcome, ...(body.turn.offered ? { offered: body.turn.offered } : {}) })],
+      [row.id, params.key, JSON.stringify({ outcome: body.turn.outcome, ...(body.turn.offered ? { offered: body.turn.offered } : {}), ...(body.turn.skill ? { skill: body.turn.skill } : {}) })],
     );
     if (before[0]) return { n: before[0].n };
     await requireResearchOn();

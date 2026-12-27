@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { FIND_DOCS_TOOL, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, ADDON_IDS, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { FIND_DOCS_TOOL, skillsIn, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, ADDON_IDS, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -763,8 +763,8 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const looked = addon?.tools.flatMap((t) => (t.name === FIND_DOCS_TOOL ? [] : [t.name])) ?? [];
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
   const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[], looked), ...handedIn(body.messages)] : [];
-  /** What servers said is gone through more closely: names of sites and accounts count too. */
-  const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : [])) : [];
+  /** What servers said, and commands kept as skills, are gone through more closely: names of sites and accounts count too. */
+  const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : m.role === "user" ? skillsIn(m.content) : [])) : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.onlyAdded);
   if (addon) system += `\n\n${addon.rules}`;
   if (body.references?.length) {

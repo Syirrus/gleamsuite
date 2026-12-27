@@ -42,6 +42,7 @@ export * from "./devices";
 export * from "./fonts";
 export * from "./addons";
 export * from "./addon-ran";
+export * from "./addon-skills";
 export * from "./addon-docs";
 export * from "./guides";
 export { mask } from "./mask";

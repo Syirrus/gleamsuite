@@ -1,10 +1,11 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type DocsChoice, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type AddonSkill, type DocsChoice, type User } from "@gleamsuite/core";
 import { addonsFor, mayUse, serverAsk, serversOf, setAddon } from "../addons";
 import { getCtx, requireAdmin, requireUser } from "../auth";
 import { db } from "../db";
 import { chooseDocs, docsChoice } from "../docs";
+import { changeSkill, dropSkill, keepSkill, letOutside, skillsOf } from "../skills";
 import { HttpError, notFound, rateLimiter } from "../util";
 
 const allowTry = rateLimiter(6, 5 * 60_000);
@@ -74,6 +75,42 @@ export async function addonRoutes(app: FastifyInstance) {
     const ctx = await mine(req);
     await chooseDocs(ctx, z.object({ folder: z.string().max(64).nullable().optional(), topics: z.boolean().optional() }).strict().parse(req.body));
     return docsChoice(ctx);
+  });
+
+  /** What it has learned: skills, each kept by hand. */
+  const skills = `/addons/${SYS_ADMIN}/skills`;
+  const all = async (user: User) => ({ skills: await skillsOf(user, await serversOf(user)) });
+  const own = async (req: FastifyRequest) => (await mine(req)).user!;
+  const skill = z.object({ skill: z.string().regex(/^[\w-]{1,64}$/) });
+  const words = (most: number) => z.string().transform((s) => mask(s).replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, most));
+  app.get(skills, async (req): Promise<{ skills: AddonSkill[] }> => all(await own(req)));
+  app.post(`${skills}/outside`, async (req): Promise<{ skills: AddonSkill[] }> => {
+    const user = await own(req);
+    await letOutside(user);
+    return all(user);
+  });
+  app.post(`${skills}/:skill/keep`, async (req): Promise<{ skills: AddonSkill[] }> => {
+    const user = await own(req);
+    await keepSkill(user, skill.parse(req.params).skill);
+    return all(user);
+  });
+  app.patch(`${skills}/:skill`, async (req): Promise<{ skills: AddonSkill[] }> => {
+    const user = await own(req);
+    const { on, server, ...text } = z
+      .object({
+        name: words(SKILL_LIMITS.name).refine(Boolean, "A skill needs a name.").optional(), when: words(SKILL_LIMITS.when).optional(), finished: words(SKILL_LIMITS.finished).optional(), mind: words(SKILL_LIMITS.mind).optional(),
+        steps: z.array(z.object({ command: z.string().trim().min(1).max(SKILL_LIMITS.command).transform(mask), admin: z.literal(true).optional() })).min(1).max(MAX_SKILL_STEPS).optional(),
+        on: z.boolean().optional(), server: z.string().max(64).nullable().optional(),
+      })
+      .strict()
+      .parse(req.body);
+    await changeSkill(user, skill.parse(req.params).skill, { skill: text, on, server });
+    return all(user);
+  });
+  app.delete(`${skills}/:skill`, async (req): Promise<{ skills: AddonSkill[] }> => {
+    const user = await own(req);
+    await dropSkill(user, skill.parse(req.params).skill);
+    return all(user);
   });
 
   /** What ran on one server, newest first. */

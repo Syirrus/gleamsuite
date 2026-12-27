@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -333,8 +333,10 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   let savedPart = "";
   /** And what the person's own documentation says about it, in a chat about their servers. */
   let docsPart = "";
+  /** And the skills that fit it. */
+  let skillsPart = "";
   const compose = () => {
-    const front = [earlierPart, told?.text ?? "", savedPart, docsPart].filter(Boolean).join("\n\n");
+    const front = [earlierPart, told?.text ?? "", savedPart, docsPart, skillsPart].filter(Boolean).join("\n\n");
     return front ? withSaved(front, instruction) : instruction;
   };
   /** Whether there are sources to look in, and how much of them one look may bring. */
@@ -515,6 +517,16 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       } else show("activity", (a) => [...a, { kind: "note", text: "Could not look in your documentation" }]);
     }
   }
+  if (addon?.skills.length && !from) {
+    const fit = fitSkills(addon.skills, splitRequest(instruction).request, addon.choice.on, turns.slice(-2).map((t) => splitRequest(t.ask).request));
+    const block = fit.length ? skillsBlock(fit) : "";
+    const room = status?.contextTokens ? plan() : null;
+    if (block && (!room || (room.fits && room.free > tokensOf(block)))) {
+      skillsPart = block;
+      ofFiles = true;
+      show("activity", (a) => [...a, { kind: "step", text: `Found ${fit.length === 1 ? "a skill" : "skills"} for this`, detail: fit.map((s) => s.name).join(", ") }]);
+    }
+  }
   // The request is fitted into what the model holds: a shorter outline, the older part of the conversation as what fits of it, fewer pictures.
   if (status?.contextTokens && !from) {
     const fit = plan();
@@ -585,6 +597,22 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     const { [COMMAND_SOURCE]: _source, why: _why, ...args } = call.arguments;
     const unseen = got.looks.flatMap((l) => (l.unseen ? [`${l.title}: ${l.unseen}`] : [])).join(" ");
     record.ran = [...(record.ran ?? []), ranOf({ id: newCallId(), now: new Date(), zone: host.person.zone, tool: call.name, args, server: got.server ?? "", text: got.text, unseen, end: refused.get(call) ?? (got.bad ? "failed" : "ok") })].slice(-MAX_RAN);
+    const command = call.name === RUN_COMMAND && !refused.has(call) && got.server ? String(args.command ?? "") : "";
+    const by = command ? skillOf(addon!.skills, got.server!, command) : undefined;
+    if (!by) return;
+    if (!record.by?.some((s) => s.id === by.id)) record.by = [...(record.by ?? []), { id: by.id, name: by.name }].slice(-6);
+    addon!.usedSkill?.(by.id, !got.bad);
+    by.failedAt = got.bad ? new Date().toISOString() : null;
+    // It ran as the skill has it, so what the skill calls things is how they are called.
+    if (!got.bad) serverSaid.push(command);
+  };
+  /** What ran since a skill was offered last, with this question. */
+  const sinceSkill = () => [...turns.slice(turns.findLastIndex((t) => t.skill) + 1).flatMap((t) => t.ran ?? []), ...(record.ran ?? [])];
+  /** Makes a skill of what the model names, and hands it over to be shown. A text is why there is none. */
+  const takeSkill = async (args: Record<string, unknown>): Promise<SkillRef | string> => {
+    const draft = draftSkill(args, { good: goodCommands(sinceSkill()), asked: [...turns.map((t) => t.ask), instruction, ...host.now("added").map((a) => a.text)], skills: addon!.skills, docs: record.docs });
+    if (typeof draft === "string") return draft;
+    return (await addon!.offerSkill?.(draft)) ?? "It could not be written down.";
   };
   /** The app's own note on names that no server said. It repeats them, so it does not count as somebody having said them. */
   let namesTold = "";
@@ -885,12 +913,12 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       if (addon && said) {
         // Its earlier answers count only where the app had nothing to say against them.
         const given = [
-          ...serverSaid, JSON.stringify(input), ...messages.flatMap((m) => (m.role === "assistant" || m.content === namesTold ? [] : [withoutDocs(m.content)])),
+          ...serverSaid, JSON.stringify(input), ...messages.flatMap((m) => (m.role === "assistant" || m.content === namesTold ? [] : [withoutSkills(withoutDocs(m.content))])),
           ...turns.flatMap((t) => (t.doubt || !t.looks?.length || t.looks.some((l) => l.unseen) ? [t.ask] : [t.ask, t.said])), addon.rules,
         ];
         const unsaid = namesNotSaid(said, given);
         // A note says how it was meant to be, not how it is now: that is said apart from what stands nowhere at all.
-        const notes = messages.map((m) => (m.role === "assistant" ? "" : m.content)).filter((t) => t.includes("<own_docs>")).join("\n").toLowerCase();
+        const notes = messages.map((m) => (m.role === "assistant" ? "" : m.content)).filter((t) => t.includes("<own_docs>") || t.includes("<own_skills>")).join("\n").toLowerCase();
         const written = unsaid.filter((n) => notes.includes(n.toLowerCase()));
         const names = unsaid.filter((n) => !written.includes(n));
         if (names.length && !namesTold && round + 1 < MAX_AGENT_ROUNDS) {
@@ -908,12 +936,24 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         const unlooked = !looked && !proposed.length;
         if (names.length || written.length || unlooked) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
       }
+      // Asked again after the answer, with a line added.
+      const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard() });
       if (!proposed.length && said && !record.offered && !status?.simple && !quick) {
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.
         const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: NEXT_PROMPT }];
-        const body = { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), messages: thread };
+        const body = { ...stepBody(), messages: thread };
         record.askNext = async (s) => cleanSteps((await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SUGGEST_NEXT_TOOL)?.arguments.suggestions);
+      }
+      if (addon?.offerSkill && said && !record.skill && !record.doubt && !proposed.length && worthKeeping({ ran: sinceSkill(), now: record.ran ?? [], by: record.by ?? [], lookedUp: !!record.searched || !!record.docs?.some((d) => d.used) })) {
+        const front = commandsBlock(goodCommands(sinceSkill()), addon.skills);
+        const thread: AIAgentMessage[] = [...messages, { role: "assistant", content: step.text }, { role: "user", content: withSaved(front, SKILL_PROMPT) }];
+        const body = { ...stepBody(), messages: thread };
+        record.askSkill = async (s) => {
+          const call = (await host.step(body, { signal: s })).toolCalls.find((c) => c.name === SAVE_SKILL_TOOL);
+          const got = call && !("__invalid" in call.arguments) ? await takeSkill(call.arguments) : null;
+          return got && typeof got !== "string" ? got : null;
+        };
       }
       const open = gaps();
       if (open && !gapsTold) {
@@ -1100,6 +1140,24 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
             const got = await addon.docs({ ask: query, chars }, signal);
             result = docsAnswer(got, query, web);
             tookDocs(got, query);
+          }
+        } else if (call.name === READ_SKILL_TOOL && addon) {
+          const name = String(call.arguments.name ?? "").replace(/^[“"'\s]+|[”"'\s]+$/g, "").toLowerCase();
+          const skill = addon.skills.find((s) => s.name.toLowerCase() === name) ?? (name.length > 3 ? addon.skills.find((s) => s.name.toLowerCase().includes(name)) : undefined);
+          if (!skill) throw new Error("There is no skill with this name. Take the name from the list, or go on without one.");
+          result = skillAnswer(skill);
+          show("activity", (a) => [...a, { kind: "step", text: "Read a skill", detail: skill.name }]);
+        } else if (call.name === SAVE_SKILL_TOOL && addon?.offerSkill) {
+          const good = goodCommands(sinceSkill());
+          if (!good.length) result = "No command ran here and ended well yet, so there is nothing to make a skill of. Tell the user.";
+          else if (record.skill) result = "The app shows the skill under your answer already.";
+          else {
+            const got = await takeSkill(call.arguments);
+            if (typeof got === "string") result = `${got} Name the commands by these numbers:\n${commandsBlock(good, addon.skills)}`;
+            else {
+              record.skill = got;
+              result = "The app shows the user this skill under your answer, to keep or not. It is not kept before they say so.";
+            }
           }
         } else if (call.name === LOOK_BACK_TOOL) {
           const n = Number(call.arguments.request);

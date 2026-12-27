@@ -8,6 +8,7 @@ import { SHEETS_CELLS, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, type Ce
 import type { AIToolDef } from "./ai-tasks";
 import { docsRules, type DocSource } from "./addon-docs";
 import { guideRules } from "./guides";
+import { skillRules, type AddonSkill } from "./addon-skills";
 
 /** The first addon, made and kept up with GleamSuite itself. */
 export const SYS_ADMIN = "sys-admin";
@@ -171,7 +172,7 @@ export const SYS_ADMIN_PAGE =
 const oneLine = (text: string, most: number) => text.replace(/\s+/g, " ").trim().slice(0, most);
 
 /** What the model is told of the servers and of how to go about it. Addresses, users and keys are not in it: it needs none of them. */
-export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about" | "ready">[], on: string | null, tools: readonly string[], docs: { own: boolean; web: boolean } = { own: false, web: false }): string {
+export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about" | "ready">[], on: string | null, tools: readonly string[], docs: { own: boolean; web: boolean } = { own: false, web: false }, skills: readonly AddonSkill[] = []): string {
   const ready = servers.filter((s) => s.ready);
   const chosen = ready.find((s) => s.id === on);
   const list = ready.map((s) => {
@@ -203,6 +204,7 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
     ].join("\n"),
     // Only what fits the servers this is about. The rest would cost room and mislead.
     ...guideRules(chosen ? [chosen] : ready, docs.web),
+    ...(tools.includes(RUN_COMMAND) ? skillRules(skills, chosen?.id ?? null) : []),
   ].join("\n\n");
 }
 

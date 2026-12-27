@@ -40,6 +40,8 @@ export function warm<T>(key: string, fetch: () => Promise<T>) {
 
 /** What belongs to someone no longer is not shown again. */
 export const letGo = (key: string) => void kept.delete(key);
+/** The same for everything that begins so. */
+export const letGoAll = (start: string) => [...kept.keys()].forEach((key) => key.startsWith(start) && kept.delete(key));
 
 /** How far a screen was scrolled when a file was opened from it. */
 export const places = new Map<string, number>();

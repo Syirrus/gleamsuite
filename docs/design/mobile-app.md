@@ -218,6 +218,7 @@ One assistant, three ways in. It is the assistant that Drive and Re:Search alrea
 Chats use the existing `research` tables, with a new `kind`: `chat` or `research`. That brings the turns, sources, trash, zip download and storage limits along.
 
 - **Chats are kept until you delete them.** They go to the trash first, as topics do. A swipe to the left on a chat in the menu, or on a topic, does it: a short one shows a button, a long one does it at once, and Undo takes back all that went one after another. On these rows the swipe is theirs, so the menu closes with a swipe or a tap beside them.
+- **Files and folders in Drive go the same way**, if they are the person's own. The Trash view in Drive restores them or, after asking once more, deletes them forever. Rows of files shared by others do not move, and the swipe does there what it does on the rest of the screen.
 - **"Research this"** turns a chat into a topic without starting over.
 - Quick questions asked on the web keep their 7 days. Continue one in the app and it becomes a chat.
 - The web gets the same list of chats, so a chat can start on the phone and end at a desk.

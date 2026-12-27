@@ -15,6 +15,7 @@ What changed in each version, newest first. The version an install runs is shown
   - **It learns how things are done on your servers.** When something took finding out and then worked, it offers to remember how, as a skill made of the commands that ran. Tap Keep, and the next time it begins with those. When one stops working, it finds out anew and offers to update it. Read, change, switch off or delete them under "Skills".
   - **It remembers what it did in a chat:** which commands ran, what they said, what failed and what you refused. "Is it finished?" no longer starts from nothing.
   - Otherwise a chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
+- **Delete files in the phone app.** Swipe a file or a folder in Drive to the left, as you do with chats. A short swipe shows the button, a long one deletes at once, and Undo brings back all that went one after another. Drive has a **Trash** view now, to restore something later or delete it forever.
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
 - **Re:Search on the web looks like Sys:Admin and is one page to read.** Each question is a heading with its answer below it, and earlier answers stay open instead of folding away.
   - The tabs are gone. Topics are on the start page and under Re:Search in the side menu, with a dot on those still at work. Each has its own address, so Back and a reload bring you where you were.

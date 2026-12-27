@@ -204,7 +204,7 @@
 .app-row small { display: block; overflow: hidden; margin-top: 2px; color: var(--muted); font-size: 0.875rem; font-weight: 400; text-overflow: ellipsis; }
 .app-row:active { background: var(--surface-2); }
 .app-list { padding: 0 6px; }
-.app-list > .app-row, .app-list > li > .app-row, .app-list .app-slip-in > .app-row { border-radius: 20px; }
+.app-list > .app-row, .app-list > li > .app-row, .app-list .app-slip-in > .app-row, .app-list .app-pair > .app-row { border-radius: 20px; }
 /* A row with a button of its own beside it. */
 .app-pair { display: flex; align-items: center; }
 .app-pair > .app-row { min-width: 0; }

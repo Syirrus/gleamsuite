@@ -19,7 +19,11 @@ const WIDE = 92;
 const FULL = 0.5;
 /** Several that go one after another share one message, and one Undo. */
 const TOGETHER_MS = 9_000;
-let batch: { ids: string[]; at: number } = { ids: [], at: 0 };
+let batch: { ids: string[]; at: number; put?: Put } = { ids: [], at: 0 };
+
+/** Puts one of the rows into the trash, or takes it out again. */
+export type Put = (id: string, trashed: boolean) => Promise<unknown>;
+const putChat: Put = (id, trashed) => trashResearch(id, trashed).then(() => marked(id, trashed));
 
 const slides = new WeakMap<Element, Slide>();
 const slideOf = (row: Element) => {
@@ -36,8 +40,9 @@ export const rowTakes = (direction: 1 | -1, target: EventTarget | null) => {
   return !!row && (direction < 0 || row.hasAttribute("data-slid"));
 };
 
-/** `rows`: the ids in the list, in order. `gone` are those not to be shown any more, before the server says so too. */
-export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string[], o: { on?: boolean; onGone?: (id: string) => void } = {}) {
+/** `rows`: the ids in the list, in order. `put` is always the same one; without it the rows are chats. `gone` are those not to be shown any more, before the server says so too. */
+export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string[], o: { on?: boolean; put?: Put; onGone?: (id: string) => void } = {}) {
+  const put = o.put ?? putChat;
   const toast = useToast();
   const [gone, setGone] = React.useState<ReadonlySet<string>>(() => new Set());
   const open = React.useRef<HTMLElement | null>(null);
@@ -96,10 +101,7 @@ export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string
     measure(false);
     for (const id of ids) {
       show(id, true);
-      trashResearch(id, false).then(
-        () => marked(id, false),
-        (err) => toast(errorMessage(err), "error"),
-      );
+      put(id, false).catch((err) => toast(errorMessage(err), "error"));
     }
   };
   const remove = (row: HTMLElement, speed?: number) => {
@@ -113,13 +115,12 @@ export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string
       measure(true);
       show(id, false);
     });
-    trashResearch(id, true).then(
+    put(id, true).then(
       () => {
         busy.current.delete(id);
-        marked(id, true);
         onGone.current?.(id);
-        const ids = Date.now() - batch.at < TOGETHER_MS ? [...batch.ids, id] : [id];
-        batch = { ids, at: Date.now() };
+        const ids = batch.put === put && Date.now() - batch.at < TOGETHER_MS ? [...batch.ids, id] : [id];
+        batch = { ids, at: Date.now(), put };
         toast(ids.length > 1 ? `${ids.length} moved to the trash` : "Moved to the trash", "info", { label: "Undo", group: "trash", onClick: () => undo(ids) });
       },
       async (err) => {

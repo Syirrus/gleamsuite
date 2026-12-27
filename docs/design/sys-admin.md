@@ -1,6 +1,6 @@
 # Sys:Admin
 
-**Status: step 1, looking, is built. Of step 2, commands with a yes to each are built; confirming with Face ID, undo for settings files, live output and the guard against locking yourself out are not.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
+**Status: step 1, looking, is built. Of step 2, commands with a yes to each, confirming with Face ID, undo for files and the guard against locking yourself out are built; live output is not.** The first [addon](addons.md). How to install and use it is in [its README](../../addons/sys-admin/README.md).
 
 Ask about your servers the way you ask about your files. The assistant looks, explains, and proposes what to do. You say yes, and it does exactly that.
 
@@ -35,7 +35,7 @@ It is the preview you know from documents, for commands:
 - **You confirm it is you**, with Face ID or a passkey, for steps that delete, change users or the firewall.
 - **It stops at the first step that fails.** What to do then is a new plan, and a new question.
 - **A copy first.** A settings file is copied before it is changed, so Undo can put it back. For large changes it tells you to make a snapshot at the hosting company first.
-- **You cannot be locked out.** After a change to SSH or the firewall it tries a second connection. If that fails, the change is taken back.
+- **You cannot be locked out.** After a change to SSH or the firewall it tries a second connection. If that fails, the change is taken back. A small program on the server does that, started before the change and stopped only by whoever signs in after it: once nobody gets in, nobody could take it back from outside.
 
 ## Safety
 

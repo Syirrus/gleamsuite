@@ -4,7 +4,7 @@ import { ADDON_IDS, MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
 import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
 import { looseWord } from "./ai";
-import { getCtx, holdLine, requireUser, stillSignedIn } from "../auth";
+import { getCtx, holdLine, notSure, requireUser, sessionOf, stillSignedIn } from "../auth";
 import { db } from "../db";
 import { appOn, serverRunsOn } from "../jobs";
 import { HttpError, rateLimiter } from "../util";
@@ -247,7 +247,16 @@ export async function runRoutes(app: FastifyInstance) {
   /** Something for a run on its way: a message, or the answer to what it asks before it can go on. */
   app.post("/ai/runs/:id/say", async (req) => {
     const user = await requireUser(req);
-    await app.runner.say(user.id, runIdOf(req), word.parse(req.body));
+    const said = word.parse(req.body);
+    if (said.say === "run") {
+      // A yes comes from the person's own hand, and what can do real harm wants to know that it is theirs.
+      if ((await getCtx(req)).run) throw new HttpError(403, "The assistant cannot do that.");
+      const sure = !!(await sessionOf(req))?.sure;
+      if (said.yes && !sure && (await app.runner.wantsSure(user.id, runIdOf(req)))) throw notSure();
+      await app.runner.say(user.id, runIdOf(req), { ...said, sure });
+      return { ok: true };
+    }
+    await app.runner.say(user.id, runIdOf(req), said);
     return { ok: true };
   });
 

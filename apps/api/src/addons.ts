@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { hasDocs } from "./docs";
@@ -217,6 +217,12 @@ export async function addonTools(user: User, addon: AddonId): Promise<AddonTool[
 
 const text = (most: number) => z.string().transform((s) => s.slice(0, most));
 const cell = z.union([z.number(), text(300)]);
+const undoFiles = z.array(z.object({ path: text(900), how: z.enum(["changed", "removed", "made"]) })).max(40);
+/** What more there is to a command that changed something. */
+export const lookMore = {
+  undo: z.object({ id: z.string().max(64), on: z.string().max(100), files: undoFiles }).optional(),
+  shut: z.object({ why: text(400), back: z.boolean() }).optional(),
+};
 const answered = z.object({
   content: z.array(z.object({ type: z.literal("text"), text: text(60_000) })).max(20),
   isError: z.boolean().optional(),
@@ -224,11 +230,20 @@ const answered = z.object({
     .object({
       server: text(100),
       serverId: text(100),
-      ran: z.array(z.object({ title: text(100), command: text(2_000), unseen: text(200).optional() })).max(20),
+      ran: z
+        .array(
+          z.object({
+            title: text(100), command: text(2_000), unseen: text(200).optional(), shut: lookMore.shut,
+            undo: z.object({ id: z.string().max(64), files: undoFiles }).optional(),
+          }),
+        )
+        .max(20),
       asks: z
         .object({
           id: z.string().max(64), server: text(100), serverId: text(100), user: text(100), command: z.string().min(1).max(2_000), admin: z.boolean(), password: z.boolean(), why: text(300),
-          warnings: z.array(text(200)).max(20),
+          warnings: z.array(text(300)).max(20),
+          // An addon from before there was this does not say it: then it is asked, rather than not.
+          sure: z.boolean().default(true), copies: z.array(text(300)).max(20).default([]), guarded: z.boolean().default(false),
         })
         .optional(),
       counted: text(80).optional(),
@@ -260,7 +275,7 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
   let ok = false;
   let waits = false;
   try {
-    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved } } : {}) }, { seconds: o.approved ? 640 : 180, signal: o.signal }));
+    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
     if (!got.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used.");
     const { content, structuredContent: more, isError } = got.data;
     server = more?.serverId ?? null;
@@ -270,7 +285,7 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
       waits = true;
       return { server: more.server, text: "", bad: false, looks: [], tables: [], asks: more.asks };
     }
-    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}) }));
+    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}), ...(r.undo ? { undo: { ...r.undo, on: more!.serverId } } : {}), ...(r.shut ? { shut: r.shut } : {}) }));
     ok = !isError;
     return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
   } finally {
@@ -287,11 +302,42 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
 /* ---- a person's servers ---- */
 
 /** One request about a person's own servers, passed on as it is. The addon checks everything in it. */
-export async function serverAsk(user: User, method: string, path: string, body?: unknown): Promise<any> {
+export async function serverAsk(user: User, method: string, path: string, body?: unknown, seconds = 60): Promise<any> {
   const { place } = await gate(user, SYS_ADMIN);
-  const { status, body: said } = await ask(place, method, `/servers${path}`, { person: user.id, body, seconds: 60 });
+  const { status, body: said } = await ask(place, method, `/servers${path}`, { person: user.id, body, seconds });
   if (status >= 400) throw new HttpError(status, typeof said?.error === "string" ? said.error.slice(0, 500) : "Sys:Admin could not do that.");
   return said;
+}
+
+/** Puts back what a command changed. Written down like what ran, with the chat it was asked in. */
+export async function undoOn(user: User, server: string, undo: string, anyway: boolean): Promise<{ undone: true } | { others: string[] }> {
+  const begun = Date.now();
+  const all = (await serverAsk(user, "GET", `/${server}/undos`)).undos as AddonUndoNow[];
+  const files = all.find((u) => u.id === undo)?.files ?? [];
+  let ok = false;
+  try {
+    const said = z.union([z.object({ undone: z.literal(true) }), z.object({ others: z.array(text(900)).max(40) })]).parse(await serverAsk(user, "POST", `/${server}/undo`, { undo, anyway }, 400));
+    ok = "undone" in said;
+    return said;
+  } finally {
+    if (ok) {
+      const name = (await serversOf(user).catch(() => [])).find((s) => s.id === server)?.name ?? "";
+      const [was] = await db.query<{ research_id: string | null; at: Date }>("select research_id, at from addon_log where user_id = $1 and place = $2 and looks @> $3::jsonb order by at limit 1", [user.id, server, JSON.stringify([{ undo: { id: undo } }])]);
+      const looks: AddonLook[] = [{ server: name, title: "Undone", command: files.map((f) => `${f.how === "made" ? "Taken away" : "Put back"}: ${f.path}`).join("\n").slice(0, 2_000) }];
+      await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, 'undo', $5::jsonb, true, $6, $7)", [id(), user.id, SYS_ADMIN, server, JSON.stringify(looks), Date.now() - begun, was?.research_id ?? null]);
+    }
+  }
+}
+
+/** What the person took back lately: the model read that it was done, and would go by that. No names of files, which this chat may not know. */
+async function takenBack(user: User, servers: AddonServer[]): Promise<string> {
+  const rows = await db.query<{ place: string; mins: number }>(
+    "select place, floor(extract(epoch from now() - at) / 60)::int as mins from addon_log where user_id = $1 and addon = $2 and tool = 'undo' and at > now() - interval '1 day' order by at desc limit 5", [user.id, SYS_ADMIN]);
+  const lines = rows.flatMap((r) => {
+    const name = servers.find((s) => s.id === r.place)?.name;
+    return name ? [`"${name}", ${r.mins < 1 ? "just now" : r.mins < 90 ? `${r.mins} minutes ago` : `${Math.round(r.mins / 60)} hours ago`}`] : [];
+  });
+  return lines.length ? `\n\nThe user tapped Undo on: ${lines.join("; ")}. The app put the files back that a command before that had changed. So look at how they are now, and do not take that change to be in place.` : "";
 }
 export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
 
@@ -300,13 +346,13 @@ export async function addonStep(user: User, choice: AddonChoice, o: { model?: st
   const [tools, servers, own] = await Promise.all([addonTools(user, choice.id), serversOf(user), hasDocs(user, o.model)]);
   // A skill is made of commands, so there are none where no command can run.
   const runs = tools.some((t) => t.name === RUN_COMMAND);
-  const skills = runs ? await skillsFor(user, servers) : [];
+  const [skills, undone] = runs ? await Promise.all([skillsFor(user, servers), takenBack(user, servers)]) : [[], ""];
   return {
     tools: [
       ...tools.map(({ name, description, parameters }) => ({ name, description, parameters }) as AIToolDef).map((t) => (t.name === RUN_COMMAND && (own || o.web) ? withSource(t) : t)),
       ...(own ? [FIND_DOCS] : []), ...(skills.length ? [READ_SKILL] : []), ...(runs ? [SAVE_SKILL] : []), SAVE_COUNTS,
     ],
-    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name), { own, web: o.web }, skills),
+    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name), { own, web: o.web }, skills) + undone,
     words: servers.flatMap(wordsOf),
     skills,
   };

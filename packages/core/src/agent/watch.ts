@@ -163,7 +163,8 @@ export type RunWord =
   /** Whether it may look into the files it asked about; an answer to another question than the one it waits for does not count. */
   | { say: "open"; files: string[]; yes: boolean }
   /** Whether these commands may run. A password never comes this way: it goes to the addon alone. */
-  | { say: "run"; ids: string[]; yes: boolean }
+  /** `sure` is set by the server alone: the person showed on this device, a moment ago, that it is them. */
+  | { say: "run"; ids: string[]; yes: boolean; sure?: boolean }
   /** Where the person is: a point from their browser, a town, or neither. */
   | { say: "where"; point?: { lat: number; lon: number }; town?: string };
 

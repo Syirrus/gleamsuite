@@ -660,7 +660,8 @@ class Run {
         this.set({ asks });
         this.tell();
         const same = (ids: string[]) => ids.length === asks.length && asks.every((a) => ids.includes(a.id));
-        const yes = await this.wait<boolean>(signal, (w) => (w.say === "run" && same(w.ids) ? w.yes : undefined));
+        const sure = asks.some((a) => a.sure);
+        const yes = await this.wait<boolean>(signal, (w) => (w.say === "run" && same(w.ids) && (!w.yes || !sure || w.sure) ? w.yes : undefined));
         this.set({ asks: null });
         return yes;
       },
@@ -1323,6 +1324,12 @@ export class Runner {
       await db.query("update ai_jobs set stop_requested = true where id = $1", [row.job_id]);
       here?.leave("stop");
     } else here?.after.abort();
+  }
+
+  /** Whether a command waits there that takes more than a tap. */
+  async wantsSure(userId: string, runId: string): Promise<boolean> {
+    const row = await this.own(userId, runId);
+    return !!(this.active.get(runId)?.state ?? row.view).asks?.some((a) => a.sure);
   }
 
   async say(userId: string, runId: string, word: RunWord): Promise<void> {

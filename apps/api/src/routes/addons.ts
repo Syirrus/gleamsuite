@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type AddonSkill, type DocsChoice, type User } from "@gleamsuite/core";
-import { addonsFor, mayUse, serverAsk, serversOf, setAddon } from "../addons";
-import { getCtx, requireAdmin, requireUser } from "../auth";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type AddonSkill, type AddonUndoNow, type DocsChoice, type User } from "@gleamsuite/core";
+import { addonsFor, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
+import { getCtx, notSure, requireAdmin, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
 import { chooseDocs, docsChoice } from "../docs";
 import { changeSkill, dropSkill, keepSkill, letOutside, skillsOf } from "../skills";
@@ -62,6 +62,18 @@ export async function addonRoutes(app: FastifyInstance) {
   for (const step of ["connect", "confirm", "refresh"] as const) {
     app.post(`${base}/:server/${step}`, async (req) => serverAsk(await byHand(req), "POST", `/${one.parse(req.params).server}/${step}`, z.record(z.string(), z.unknown()).parse(req.body ?? {})));
   }
+
+  /** What can be taken back there. Only by hand: the assistant may neither see it nor do it. */
+  const undos = async (user: User, server: string) => (await serverAsk(user, "GET", `/${server}/undos`)).undos as (AddonUndoNow & { sure: boolean })[];
+  app.get(`${base}/:server/undos`, async (req): Promise<{ undos: AddonUndoNow[] }> => ({ undos: await undos(await byHand(req), one.parse(req.params).server) }));
+  app.post(`${base}/:server/undo`, async (req) => {
+    const user = await byHand(req);
+    const { server } = one.parse(req.params);
+    const { undo, anyway } = z.object({ undo: z.string().regex(/^[\w-]{1,64}$/), anyway: z.boolean().default(false) }).strict().parse(req.body);
+    // What it took to change the way in, it takes to change it back.
+    if ((await undos(user, server)).find((u) => u.id === undo)?.sure && !(await sessionOf(req))?.sure) throw notSure();
+    return undoOn(user, server, undo, anyway);
+  });
 
   /** What it goes by: a folder of documentation and saved topics. */
   const docs = `/addons/${SYS_ADMIN}/docs`;

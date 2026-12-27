@@ -92,6 +92,12 @@ export async function passkeyRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
+  /** Whether they did so a moment ago. Asked before something that has to be sure, so that the question comes in its place. */
+  app.post("/auth/sure", async (req) => {
+    await here(req, true);
+    return { ok: true };
+  });
+
   /* ---------------- passkeys ---------------- */
 
   app.post("/auth/passkeys/ask", async (req) => {

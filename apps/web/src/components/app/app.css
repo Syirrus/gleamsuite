@@ -108,6 +108,17 @@
 .app-run-line { overflow: visible; padding: 11px 14px; border-radius: 13px; background: var(--surface-2); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.875rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .app-run-warn { display: flex; gap: 7px; color: var(--danger); font-size: 0.875rem; line-height: 1.4; }
 .app-run-warn > svg { flex: none; margin-top: 2px; }
+.app-run-safe { display: flex; gap: 7px; min-width: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
+.app-run-safe > svg { flex: none; margin-top: 2px; color: var(--accent); }
+/* What a command changed, with the way back. */
+.app-entry .app-card, .app-entry .app-unseen { margin-block: 12px; }
+.app-undo { display: grid; gap: 10px; padding: 4px 18px 12px; font-size: 0.9375rem; line-height: 1.4; }
+.app-undo > li { display: flex; gap: 10px; min-width: 0; }
+.app-undo svg { flex: none; margin-top: 2px; color: var(--muted); }
+.app-undo span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.app-undo small { flex: none; margin-top: 1px; color: var(--muted); font-size: 0.875rem; }
+.app-undone { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+.app-undone > svg { flex: none; color: var(--accent); }
 .app-run-pass { display: grid; gap: 8px; padding: 4px 18px 9px; }
 .app-run-pass > span { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .app-unseen { margin-block: 2px 12px; overflow-wrap: anywhere; }

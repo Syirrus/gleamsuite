@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { commandOf, Commands, warningsOf } from "../src/command.ts";
+import { Undos } from "../src/safe.ts";
 import { Servers } from "../src/servers.ts";
 import { call, TOOLS } from "../src/tools.ts";
 import { Vault } from "../src/vault.ts";
@@ -32,7 +33,7 @@ beforeAll(async () => {
   writeFileSync(path.join(bin, "sudo"), SUDO, { mode: 0o755 });
   writeFileSync(path.join(bin, "id"), '#!/bin/sh\n[ "$1" = -u ] && echo 1000 || echo "uid=1000(ada)"\n', { mode: 0o755 });
   servers = new Servers(new Vault(path.join(dir, "servers.json"), "a-secret-that-is-only-for-this-test"));
-  commands = new Commands(servers);
+  commands = new Commands(servers, new Undos(path.join(dir, "undos.json")), { base: path.join(dir, "kept") });
   fake = await fakeServer({ home, password: "correct horse", env: { PATH: `${bin}:${process.env.PATH}` } });
   id = servers.add("ada", { name: "Terra" }).id;
   const { fingerprint } = await servers.knock("ada", id, { host: "127.0.0.1", port: fake.port, user: "ada" });
@@ -61,7 +62,7 @@ describe("a command", () => {
     // What comes along with the yes does not count.
     const done = await use(cmd("rm made"), asks.id);
     expect(done).toMatchObject({ bad: false, ran: [{ title: "Command", command: asks.command }] });
-    expect(done.text).toBe("It ended well (exit code 0).\nIt wrote:\nhello\nerr");
+    expect(done.text).toMatch(/^It ended well \(exit code 0\)\.\nIt wrote:\nhello\nerr\nChanged by it, .*home\/made \(new\)\.$/);
     await expect(use({}, asks.id)).rejects.toThrow("not waiting any more");
   });
 

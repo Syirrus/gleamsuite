@@ -11,6 +11,7 @@ import { Composer } from "./Composer";
 import { useApp, useWebSwitch } from "./context";
 import { useKept } from "./kept";
 import { Commands } from "./Looks";
+import { ShutOut, Undos } from "./Undo";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 import { Sheet } from "./Sheet";
 
@@ -33,6 +34,8 @@ function Entry({ e }: { e: AddonLogEntry }) {
       {open && (
         <div className="px-4 pb-4">
           <Commands looks={e.looks} />
+          <ShutOut looks={e.looks} />
+          <Undos looks={e.looks} />
           {e.chat && (
             <button type="button" className="app-link" onClick={() => app.openChat(e.chat!.id)}>
               Asked in “{e.chat.title}”

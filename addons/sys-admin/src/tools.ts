@@ -1,6 +1,6 @@
 import { createGunzip } from "node:zlib";
 import { BLIND, checked, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
-import type { Asking, Commands } from "./command.ts";
+import type { Asking, Commands, UndoShown } from "./command.ts";
 import { MOST_COMMAND, MOST_MINUTES } from "./command.ts";
 import { mask } from "./mask.ts";
 import type { Servers } from "./servers.ts";
@@ -19,7 +19,7 @@ export interface Tool {
 }
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string }[]; counted?: string; tables?: Table[]; asks?: Asking };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string; undo?: UndoShown; shut?: { why: string; back: boolean } }[]; counted?: string; tables?: Table[]; asks?: Asking };
   isError?: boolean;
 }
 
@@ -118,6 +118,10 @@ const say = (server: Server, text: string, looks: Look[], tables?: Table[], each
 
 type Args = Record<string, unknown>;
 
+const SHUT = ({ name: server, user }: Server, { why, back }: { why: string; back: boolean }): string =>
+  `After this command nobody could sign in to ${server} any more: ${why.replaceAll(`“${user}”`, "this user")}. ${back ? `So ${server} took the change back by itself, and everything about the way in is as it was before. The change is NOT in place. Tell the user so, and what was wrong with it.` : `${server} should take the change back by itself within a few minutes, but that could not be seen yet. Tell the user so. Do nothing more on ${server} now.`}`;
+const CHANGED = (undo: UndoShown): string => `Changed by it, with a copy kept by the app, so the user can take it back with the Undo button under your answer: ${undo.files.slice(0, 12).map((f) => `${f.path} (${f.how === "made" ? "new" : f.how})`).join(", ")}${undo.files.length > 12 ? ` and ${undo.files.length - 12} more` : ""}.`;
+
 /** `approved`: the number of a command that the person said yes to. It comes from GleamSuite, never from the AI. */
 export async function call(servers: Servers, commands: Commands, owner: string, name: string, args: Args, signal?: AbortSignal, approved?: string): Promise<Answer> {
   if (name === "run_command") {
@@ -126,13 +130,13 @@ export async function call(servers: Servers, commands: Commands, owner: string, 
       const asks = await commands.ask(owner, server, args, signal);
       return { content: [{ type: "text", text: "This waits for the user's yes. Nothing ran yet." }], structuredContent: { server: server.name, serverId: server.id, ran: [], asks } };
     }
-    const { server, asking, text, code, late, cut } = await commands.run(owner, approved, signal);
+    const { server, asking, text, code, late, cut, undo, shut } = await commands.run(owner, approved, signal);
     const end = late ? "It took too long, so nobody waits for it any more. It may still run on the server, or have stopped halfway." : cut ? "It wrote more than can be taken in and was stopped." : code === 0 ? "It ended well (exit code 0)." : `It failed (exit code ${code ?? "unknown"}).`;
     const out = newest(mask(clean(text)).trim(), MOST);
     return {
-      content: [{ type: "text", text: `${end}\n${out ? `It wrote:\n${out}` : "It wrote nothing."}` }],
-      structuredContent: { server: server.name, serverId: server.id, ran: [{ title: asking.admin ? "Command, as administrator" : "Command", command: asking.command }] },
-      ...(late || cut || code !== 0 ? { isError: true } : {}),
+      content: [{ type: "text", text: [...(shut ? [SHUT(server, shut)] : []), `${end}\n${out ? `It wrote:\n${out}` : "It wrote nothing."}`, ...(undo ? [CHANGED(undo)] : [])].join("\n") }],
+      structuredContent: { server: server.name, serverId: server.id, ran: [{ title: asking.admin ? "Command, as administrator" : "Command", command: asking.command, ...(undo ? { undo } : {}), ...(shut ? { shut } : {}) }] },
+      ...(late || cut || shut || code !== 0 ? { isError: true } : {}),
     };
   }
   const server = servers.named(owner, args.server);

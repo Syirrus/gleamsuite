@@ -20,6 +20,7 @@ import { working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
+import { ShutOut, Undos } from "./Undo";
 import { Commands, Counts, NotSeen, WentBy } from "./Looks";
 import { SkillCard, WentBySkills } from "./Skills";
 
@@ -453,6 +454,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
             {lines.length > 0 ? <Steps steps={lines} /> : looks.length > 0 ? <Commands looks={looks} /> : <p className="app-steps">Nothing to show yet.</p>}
           </Fold>
         )}
+        {!busy && view.addon && <ShutOut looks={looks} />}
         {!busy && said.trim() && view.addon && <NotSeen looks={looks} doubt={done?.doubt} />}
         {above.current && shows}
         {said.trim() && <ShieldNote hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
@@ -511,6 +513,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         ))}
         {run && !busy && <Notices run={run} again={last ? (ready) => (chat.mayOpen(ready), onAsk(run.asked.text, files)) : undefined} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
+        {!busy && view.addon && <Undos looks={looks} />}
         {!busy && !!done?.by?.length && <WentBySkills by={done.by} />}
         {!busy && !!done?.docs?.length && <WentBy docs={done.docs} />}
         {sources.length > 0 && <Sources said={said} sources={sources} />}

@@ -78,6 +78,25 @@ export interface AddonLook {
   agreed?: boolean;
   /** It saw nothing, or not all: why. The app shows it, whatever the answer says. */
   unseen?: string;
+  /** Files that it changed, of which there is a copy on that server: the person can take it back. */
+  undo?: AddonUndo;
+  /** Nobody could sign in after it: why, and whether the server is known to have taken it back. */
+  shut?: { why: string; back: boolean };
+}
+export interface AddonUndo {
+  id: string;
+  /** The id of the server. */
+  on: string;
+  files: { path: string; how: "changed" | "removed" | "made" }[];
+}
+/** One thing that can be taken back on a server, as it stands now. */
+export interface AddonUndoNow {
+  id: string;
+  files: AddonUndo["files"];
+  at: string;
+  undone: boolean;
+  /** Sudo wants the person's password first. */
+  password: boolean;
 }
 /** What the app itself found missing under an answer about servers. */
 export interface AddonDoubt {
@@ -128,6 +147,12 @@ export interface AddonAsk {
   why: string;
   /** What the app itself says to look out for. */
   warnings: string[];
+  /** It deletes, or changes who gets in and how: the person shows that it is them, with a passkey or their password. */
+  sure: boolean;
+  /** Files that are copied before it runs, so that it can be taken back. */
+  copies: string[];
+  /** The server takes it back by itself when nobody can sign in after it. */
+  guarded: boolean;
   /** The file or page it was written by: one that was read for this conversation, never just what the model claims. */
   from?: DocSource;
 }
@@ -190,7 +215,7 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
       ...(tools.includes(RUN_COMMAND)
         ? [
             `- When the user wants something done, or a look is refused for lack of rights, call ${RUN_COMMAND} right away, with as_admin where it takes an administrator. The app shows them the exact command with a Run and a Don't run button. So never tell them to run it by hand, never ask for leave in your reply, and never say that something was done before you have seen that it ran.`,
-            "- Only what the user asked for or needs for it. Look before you change: what is there now, and is it that at all. Prefer the command that can be taken back, keep a copy of a settings file before you change it, and check afterwards that it worked. For what cannot be taken back, such as deleting, say so in why.",
+            "- Only what the user asked for or needs for it. Look before you change: what is there now, and is it that at all. Prefer the command that can be taken back, and check afterwards that it worked. The app itself keeps a copy of the settings files that a command names in full, so do not make one: name files by their whole path in the command, rather than hiding them in a script. Change SSH, the firewall, the network or accounts in a command of its own, with nothing else in it: the app checks right after it that one can still sign in, and the server takes it back if not. For what cannot be taken back, such as deleting, say so in why.",
             `- What ran for earlier questions stands above with its time and what came back. Build on it instead of finding it out again. Where a look or command was refused there for lack of rights, begin with ${RUN_COMMAND} and as_admin. What the user said no to, do not ask for again unless they want it now. Look again at what can have changed since, such as whether something runs.`,
             "- Several steps that belong together go in one turn, one call each, in order. After a no, stop: do not try the same in another way, and ask in one sentence what they want instead.",
             ...docsRules(docs),

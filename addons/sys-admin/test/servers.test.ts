@@ -7,6 +7,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { doorKey, openDoor } from "../src/door.ts";
 import { ABOUT, PARTS } from "../src/look.ts";
+import { Undos } from "../src/safe.ts";
 import { placeOf, readAbout, Servers } from "../src/servers.ts";
 import { makeKey, readKey } from "../src/ssh.ts";
 import { Vault } from "../src/vault.ts";
@@ -37,7 +38,7 @@ beforeAll(async () => {
   mkdirSync(home);
   file = path.join(dir, "data", "servers.json");
   servers = new Servers(new Vault(file, SECRET));
-  door = openDoor(servers, SECRET);
+  door = openDoor(servers, new Undos(path.join(dir, "data", "undos.json")), SECRET);
   await new Promise<void>((go) => door.listen(0, "127.0.0.1", go));
   base = `http://127.0.0.1:${(door.address() as AddressInfo).port}`;
   fake = await fakeServer({ home, password: "correct horse" });

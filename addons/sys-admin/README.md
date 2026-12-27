@@ -26,7 +26,13 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 - **Sudo:** if it wants a password, you type it on the card. It goes to the addon's container, never to the AI, the chat or a log. The container keeps it in memory and forgets it 15 minutes after its last use.
 - **Another system behind your server:** the command may use `ssh` from there, if your server can sign in to it with a key and knows its host key. A password for the other system cannot be typed in. The other way is to add that system as a server of its own.
 - **A command may take 10 minutes at most.** Nobody can type anything while it runs, so editors and installers with questions do not work.
-- **There is no undo yet.** The assistant is told to look first and to copy a settings file before changing it. Make a snapshot before anything large.
+- **Undo for files.** The files and small folders that a command names are copied on that server before it runs. If it changed, deleted or made one of them, the answer has an Undo button, and so has the list on the server's page, for 30 days. If a file was changed again since, Undo asks first. Not covered:
+  - files over 2 MB, and more than 160 files or 8 MB in one command;
+  - files that a command changes without naming them, such as those of a package it installs or a script it runs;
+  - everything that is not a file: services, containers, storage pools, databases. Make a snapshot before anything large.
+- **You are not locked out.** After a command that changes SSH, the firewall, the network or accounts, Sys:Admin signs in once more over a new connection. If that fails, or sudo does not work any more, the server puts its settings back by itself. This takes about two minutes and needs nobody to reach it. It looks from where Sys:Admin runs: whether other computers still get in is not checked. It knows the usual programs and files, and cannot see a change that a script hides.
+- **Deleting, users, SSH, the firewall, switching off and programs straight from the internet** also take Face ID, a fingerprint or your GleamSuite password. The server checks this, not only the screen. Once confirmed, it is not asked again for five minutes.
+- Copies stay on the server they are from: in `/var/lib/sys-admin` for commands as administrator, and in `~/.local/state/sys-admin` otherwise. Only that account can read them. The AI never gets them. Older ones are deleted with the next command after 30 days; delete the folder if you remove the server from Sys:Admin.
 
 ## What it goes by
 

@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { Commands } from "./command.ts";
+import type { Undos } from "./safe.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
 import { call, TOOLS } from "./tools.ts";
@@ -37,9 +38,9 @@ async function bodyOf(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 const VERSIONS = ["2025-06-18", "2025-03-26"];
 
-export function openDoor(servers: Servers, secret: string, log: (line: string) => void = () => {}): HttpServer {
+export function openDoor(servers: Servers, undos: Undos, secret: string, log: (line: string) => void = () => {}, at: ConstructorParameters<typeof Commands>[2] = {}): HttpServer {
   const key = Buffer.from(`Bearer ${doorKey(secret)}`);
-  const commands = new Commands(servers);
+  const commands = new Commands(servers, undos, at);
   const allowed = (req: IncomingMessage) => {
     const shown = Buffer.from(req.headers.authorization ?? "");
     return shown.length === key.length && timingSafeEqual(shown, key);
@@ -95,10 +96,12 @@ export function openDoor(servers: Servers, secret: string, log: (line: string) =
         case "GET ": return [200, { servers: servers.list(owner) }];
         case "POST ": return [201, { server: servers.add(owner, body) }];
         case "PATCH :id": return [200, { server: servers.rename(owner, id!, body.name) }];
-        case "DELETE :id": return servers.remove(owner, id!), [200, { ok: true }];
+        case "DELETE :id": return servers.remove(owner, id!), commands.forget(id!), [200, { ok: true }];
         case "POST :id/connect": return [200, await servers.knock(owner, id!, body)];
         case "POST :id/confirm": return [200, { server: await servers.confirm(owner, id!, body) }];
         case "POST :id/unlock": return await servers.unlock(owner, id!, body.password), [200, { ok: true }];
+        case "GET :id/undos": return [200, { undos: commands.undosOf(owner, id!) }];
+        case "POST :id/undo": return [200, await commands.undo(owner, id!, body.undo, body.anyway === true)];
         case "POST :id/refresh": return [200, { server: await servers.refresh(owner, id!) }];
       }
     }

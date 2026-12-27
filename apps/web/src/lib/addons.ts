@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonSkill, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
-import { api, errorMessage } from "./api";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
+import { api, ApiError, errorMessage } from "./api";
 
 /*
  * Addons, and the servers of Sys:Admin. One copy of each for the whole page, so that a server added in one place shows
@@ -88,6 +88,33 @@ export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id
 /** The password for sudo, for the addon alone. It is tried on the server at once. */
 export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });
 export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);
+
+/* ---- what can be taken back ---- */
+
+const undos = new Map<string, ReturnType<typeof shared<AddonUndoNow[]>>>();
+const undosAt = (server: string) => {
+  let one = undos.get(server);
+  if (!one) undos.set(server, (one = shared(() => api<{ undos: AddonUndoNow[] }>(`${BASE}/${server}/undos`).then((r) => r.undos))));
+  return one;
+};
+export function useUndos(server: string): { undos: AddonUndoNow[] | null; load: () => Promise<void> } {
+  const one = undosAt(server);
+  const { data } = React.useSyncExternalStore(one.subscribe, one.now, () => EMPTY);
+  React.useEffect(() => void one.load(), [one]);
+  return { undos: data, load: one.load };
+}
+/** Puts the files back, or says which were changed again since. */
+export const undoOn = (server: string, undo: string, anyway: boolean) => ask<{ undone: true } | { others: string[] }>(`/${server}/undo`, { undo, anyway });
+/** Face ID or the password, unless they did that a moment ago. False when they would rather not. */
+export const showItIsYou = async (): Promise<boolean> => {
+  try {
+    await api("/auth/sure", { method: "POST" });
+    return true;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 428) return false;
+    throw err;
+  }
+};
 
 /* ---- what it goes by ---- */
 

@@ -1,9 +1,9 @@
 "use client";
 import * as React from "react";
-import { TerminalSquare, TriangleAlert } from "lucide-react";
+import { ShieldCheck, TerminalSquare, TriangleAlert, Undo2 } from "lucide-react";
 import { askTitle, pageKind, type AddonAsk } from "@gleamsuite/core";
 import { errorMessage } from "@/lib/api";
-import { unlockServer } from "@/lib/addons";
+import { showItIsYou, unlockServer } from "@/lib/addons";
 import { useApp } from "./context";
 import { docPlace, useOpenDoc } from "./DocFrom";
 
@@ -37,6 +37,11 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
     setBusy(true);
     setTrouble(null);
     try {
+      // First who it is, then the password for the server: nothing is sent there for somebody else.
+      if (sure && !(await showItIsYou())) {
+        setTrouble("Not confirmed, so nothing ran.");
+        return setBusy(false);
+      }
       for (const a of locked) {
         if (open.current.has(a.serverId)) continue;
         await unlockServer(a.serverId, words[a.serverId] ?? "");
@@ -49,6 +54,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
       setBusy(false);
     }
   };
+  const sure = asks.some((a) => a.sure);
   const missing = locked.some((a) => !open.current.has(a.serverId) && !words[a.serverId]);
   return (
     <form aria-label="A command waits for your yes" className="app-card app-run" data-in onSubmit={(e) => void go(e)}>
@@ -86,6 +92,20 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
                 <TriangleAlert size={16} strokeWidth={2} aria-hidden /> <span>{w}</span>
               </p>
             ))}
+            {a.guarded && (
+              <p className="app-run-safe">
+                <ShieldCheck size={16} strokeWidth={2} aria-hidden /> <span>Sys:Admin then checks that it can still sign in. If not, {a.server} takes the change back by itself.</span>
+              </p>
+            )}
+            {!!a.copies?.length && (
+              <p className="app-run-safe">
+                <Undo2 size={16} strokeWidth={2} aria-hidden />{" "}
+                <span>
+                  A copy is made first, so you can undo what it does to {a.copies.slice(0, 3).join(", ")}
+                  {a.copies.length > 3 && ` and ${a.copies.length - 3} more`}.
+                </span>
+              </p>
+            )}
           </li>
         ))}
       </ol>
@@ -107,6 +127,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
           </p>
         )}
         {status && !status.local && <p className="app-hint">What {asks.length === 1 ? "it writes" : "they write"} goes to your AI service, which is outside your network.</p>}
+        {sure && <p className="app-hint">You confirm this with Face ID, a fingerprint or your password.</p>}
         {asks.length > 1 && <p className="app-hint">They run in this order and stop at the first that fails.</p>}
         {trouble && (
           <p role="alert" className="text-danger">

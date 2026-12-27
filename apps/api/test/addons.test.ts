@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import type { RunState } from "@gleamsuite/core/agent";
 import { openDoor } from "../../../addons/sys-admin/src/door";
+import { Undos } from "../../../addons/sys-admin/src/safe";
 import { Servers } from "../../../addons/sys-admin/src/servers";
 import { TOOLS, type Tool } from "../../../addons/sys-admin/src/tools";
 import { Vault } from "../../../addons/sys-admin/src/vault";
@@ -121,9 +122,13 @@ beforeAll(async () => {
   // Sudo takes one password, and "id" says that nobody is root here.
   writeFileSync(path.join(dir, "bin", "sudo"), '#!/bin/sh\n[ "$1" = -n ] && exit 1\nIFS= read -r p; [ "$p" = "sudo-secret-77" ] || exit 1\n[ "$4" = -v ] && exit 0\nshift 4; AS_ROOT=1 exec "$@"\n', { mode: 0o755 });
   writeFileSync(path.join(dir, "bin", "id"), '#!/bin/sh\n[ "$1" = -u ] && echo 1000 || echo maria\n', { mode: 0o755 });
+  // Nothing of this may reach the machine that the tests run on.
+  for (const name of ["systemctl", "service", "rc-service", "systemd-run", "nft", "iptables-save", "iptables-restore"]) writeFileSync(path.join(dir, "bin", name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  // Going through the whole disk of whatever machine this runs on took longer than the test waits.
+  writeFileSync(path.join(dir, "bin", "du"), "#!/bin/sh\nprintf '2048\\t/var\\n4096\\t/\\n'\n", { mode: 0o755 });
   ssh = await fakeServer({ home: path.join(dir, "home"), password: "correct horse", env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } });
   servers = new Servers(new Vault(path.join(dir, "servers.json"), SECRET));
-  door = openDoor(servers, SECRET) as Server;
+  door = openDoor(servers, new Undos(path.join(dir, "undos.json")), SECRET, undefined, { window: 3, base: path.join(dir, "kept"), etc: path.join(dir, "etc") }) as Server;
   await new Promise<void>((r) => door.listen(0, "127.0.0.1", r));
 
   app = await buildApp();
@@ -385,7 +390,7 @@ describe("a command on a server", () => {
     const s = await ended(id);
     expect(s).toMatchObject({ ended: "done", asks: null });
     const heardBack = JSON.parse(heard[1]!).messages.filter((m: Message) => m.role === "tool").map((m: Message) => m.content);
-    expect(heardBack[0]).toMatch(/<server_output server="web-1">\nIt ended well \(exit code 0\)\.\nIt wrote:\nhi\n<\/server_output>/);
+    expect(heardBack[0]).toMatch(/<server_output server="web-1">\nIt ended well \(exit code 0\)\.\nIt wrote:\nhi\nChanged by it, with a copy kept by the app.*one \(new\)\.\n<\/server_output>/);
     expect(heardBack[1]).toContain("hi\ntwo");
     expect(heardBack.join()).not.toContain("maria");
     expect(s.turn!.looks).toMatchObject([{ title: "Command", command: "echo hi > one && cat one", agreed: true }, { agreed: true }]);
@@ -393,6 +398,70 @@ describe("a command on a server", () => {
     const { ran } = (await req("GET", `${S}/${web.id}/ran`)).json;
     expect(ran.map((r: any) => r.looks[0].command).sort()).toEqual(["cat one; echo two", "echo hi > one && cat one"]);
   });
+
+  it("wants to know who it is before it deletes, or changes the way in, on the server and not only on the screen", async () => {
+    writeFileSync(home("old"), "x");
+    answers = [() => ({ calls: [cmd(`rm ${home("old")}`)] }), done];
+    const id = await ask("Delete the old file", inIt());
+    const { asks } = await waits(id);
+    expect(asks).toMatchObject([{ sure: true, copies: [home("old")], guarded: false }]);
+    await db.query("update sessions set sure_at = null");
+    expect((await req("POST", "/auth/sure")).status).toBe(428);
+    const no = await say(id, asks!, true);
+    expect(no.status).toBe(428);
+    // A word that claims it does not count either, nor one that found its way past the door.
+    expect((await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: asks!.map((a) => a.id), yes: true, sure: true })).status).toBe(428);
+    app.runner["active"].get(id)!.hear({ say: "run", ids: asks!.map((a) => a.id), yes: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(existsSync(home("old"))).toBe(true);
+    expect((await req("POST", "/auth/confirm", { password: "wrong" })).status).toBe(401);
+    expect((await req("POST", "/auth/confirm", { password: "correct horse battery" })).status).toBe(200);
+    expect((await req("POST", "/auth/sure")).status).toBe(200);
+    expect((await say(id, asks!, true)).status).toBe(200);
+    const s = await ended(id);
+    expect(existsSync(home("old"))).toBe(false);
+
+    // And it can be taken back, by hand and by that person alone.
+    const { undo } = s.turn!.looks![0]!;
+    expect(undo).toMatchObject({ on: web.id, files: [{ path: home("old"), how: "removed" }] });
+    const { turn } = (await req("GET", `/research/${s.research!.id}`)).json.turns[0];
+    expect(turn.looks[0].undo).toEqual(undo);
+    const at = `${S}/${web.id}`;
+    expect((await req("GET", `${at}/undos`)).json.undos[0]).toMatchObject({ id: undo!.id, undone: false, password: false });
+    expect((await req("GET", `${at}/undos`, undefined, bob)).status).toBeGreaterThan(399);
+    expect((await req("POST", `${at}/undo`, { undo: undo!.id }, bob)).status).toBeGreaterThan(399);
+    await db.query("update sessions set sure_at = null");
+    expect((await req("POST", `${at}/undo`, { undo: undo!.id })).status).toBe(428);
+    await db.query("update sessions set sure_at = now()");
+    writeFileSync(home("old"), "by hand");
+    expect((await req("POST", `${at}/undo`, { undo: undo!.id })).json).toEqual({ others: [home("old")] });
+    expect((await req("POST", `${at}/undo`, { undo: undo!.id, anyway: true })).json).toEqual({ undone: true });
+    expect(readFileSync(home("old"), "utf8")).toBe("x");
+    expect((await req("GET", `${at}/ran`)).json.ran[0]).toMatchObject({ ok: true, chat: { id: s.research!.id }, looks: [{ title: "Undone", command: `Put back: ${home("old")}` }] });
+
+    // The model read that it was deleted. It is told otherwise from now on, without the name of the file.
+    heard.length = 0;
+    answers = [done];
+    await ended(await ask("Is it gone?", inIt()));
+    const system = JSON.parse(heard[0]!).messages[0].content as string;
+    expect(system).toContain('The user tapped Undo on: "web-1", just now.');
+    expect(system).not.toContain(home("old"));
+    await db.query("delete from addon_log where tool = 'undo'");
+  });
+
+  it("shuts nobody out, and says so in the answer", async () => {
+    await db.query("update sessions set sure_at = now()");
+    const keys = readFileSync(home(".ssh/authorized_keys"), "utf8");
+    answers = [() => ({ calls: [cmd("echo x > ~/.ssh/authorized_keys")] }), done];
+    const id = await ask("Tidy up the keys", inIt());
+    const { asks } = await waits(id);
+    expect(asks).toMatchObject([{ guarded: true, sure: true }]);
+    await say(id, asks!, true);
+    const s = await ended(id);
+    expect(s.turn!.looks).toMatchObject([{ agreed: true, shut: { back: true } }]);
+    expect(readFileSync(home(".ssh/authorized_keys"), "utf8")).toBe(keys);
+    await db.query("update sessions set sure_at = null");
+  }, 40_000);
 
   it("does not run after a no", async () => {
     answers = [() => ({ calls: [cmd("touch never")] }), done];

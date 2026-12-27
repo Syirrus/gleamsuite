@@ -54,10 +54,13 @@ export const opened = (signal?: AbortSignal | null) =>
     waiting.add(done);
     go("locked");
   });
+/** What they are asked for. */
+let about: "account" | "server" = "account";
 /** Asks the person to show that it is them, before a change to how they sign in. False when they would rather not. */
-const confirmed = () =>
+const confirmed = (line: string) =>
   new Promise<boolean>((resolve) => {
     waiting.add(resolve);
+    about = /^\/api\/(?:auth\/sure|addons\/)/.test(line) ? "server" : "account";
     if (phase !== "locked") go("confirm");
   });
 
@@ -91,7 +94,7 @@ if (typeof window !== "undefined" && !("gsLock" in window)) {
         if (line) held.add(line);
         await opened(line).finally(() => line && held.delete(line));
       }
-      else if (res.status !== 428 || !(await confirmed())) return res;
+      else if (res.status !== 428 || !(await confirmed(input))) return res;
     }
   };
 }
@@ -206,7 +209,7 @@ function Ask({ to, name, onDone, onCancel }: { to: "unlock" | "confirm"; name: s
   const text = "min-h-11 px-4 text-[0.9375rem] font-medium";
   return (
     <div className="flex w-full max-w-xs flex-col items-center gap-3" data-lock-ask>
-      <p className="mb-3 text-center text-[1.0625rem] text-muted">{to === "unlock" ? `${name} is locked` : "This changes how an account can be used. Please show that it is you."}</p>
+      <p className="mb-3 text-center text-[1.0625rem] text-muted">{to === "unlock" ? `${name} is locked` : about === "server" ? "This can delete something, or change who gets in to your server. Please show that it is you." : "This changes how an account can be used. Please show that it is you."}</p>
       {ways?.passkeys && !typing && (
         <button type="button" className={BUTTON} disabled={busy} onClick={() => void face(false)}>
           <Icon size={22} strokeWidth={1.75} /> {to === "unlock" ? "Unlock with" : "Use"} {way.name}

@@ -294,6 +294,20 @@ export class Servers {
     }
   }
 
+  /** Signs in anew and runs one script there. What is open already says nothing about whether one still gets in. */
+  async fresh(server: Server, script: string, seconds: number): Promise<string> {
+    const client = await signIn(server, server.user, this.keyOf(server), Buffer.from(server.hostKey!, "base64"));
+    try {
+      return (await run(client, script, { seconds, bytes: 4_000 })).out;
+    } finally {
+      client.end();
+    }
+  }
+  /** The next look makes a connection of its own: this one may be from before a change to the network. */
+  anew(server: Server): void {
+    if (!this.lines.get(server.id)?.running) this.hangUp(server.id);
+  }
+
   private hangUp(id: string): void {
     const line = this.lines.get(id);
     if (!line) return;

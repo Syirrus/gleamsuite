@@ -463,6 +463,35 @@ describe("a command on a server", () => {
     await db.query("update sessions set sure_at = null");
   }, 40_000);
 
+  it("keeps what was stopped while it ran, and its way back, and a yes is only for what was shown", async () => {
+    const f = home("settled");
+    writeFileSync(f, "good\n");
+    answers = [() => ({ calls: [cmd(`echo bad > ${f}; sleep 20`)] })];
+    const id = await ask("Change it", inIt());
+    const { asks } = await waits(id);
+    await say(id, [{ id: "another-one" }], true);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(readFileSync(f, "utf8")).toBe("good\n");
+    await say(id, asks!, true);
+    for (const end = Date.now() + 6_000; readFileSync(f, "utf8") !== "bad\n" && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    // It stands in the list before anybody knows how it ends.
+    expect((await req("GET", `${S}/${web.id}/ran`)).json.ran[0]).toMatchObject({ ok: false, looks: [{ command: asks![0]!.command, agreed: true }] });
+    await req("POST", `/ai/runs/${id}/stop`);
+    const s = await ended(id);
+    expect(s.ended).toBe("stopped");
+    const open = { ask: asks![0]!.id, on: web.id };
+    expect(s.turn!.looks).toMatchObject([{ server: "web-1", command: asks![0]!.command, agreed: true, open }]);
+    expect((await req("GET", `/research/${s.research!.id}`)).json.turns[0].turn.looks[0].open).toEqual(open);
+    expect((await req("GET", `${S}/${web.id}/ran`)).json.ran[0]).toMatchObject({ ok: false, looks: [{ open }] });
+    let undo: any;
+    for (const end = Date.now() + 10_000; !undo && Date.now() < end; await new Promise((r) => setTimeout(r, 100))) undo = (await req("GET", `${S}/${web.id}/undos`)).json.undos.find((u: any) => u.ask === open.ask);
+    expect(undo).toMatchObject({ files: [{ path: f, how: "changed" }], undone: false });
+    expect((await req("POST", `${S}/${web.id}/undo`, { undo: undo.id, anyway: true })).json).toEqual({ undone: true });
+    expect(readFileSync(f, "utf8")).toBe("good\n");
+    expect((await req("GET", `${S}/${web.id}/ran`)).json.ran[0]).toMatchObject({ chat: { id: s.research!.id }, looks: [{ title: "Undone" }] });
+    await db.query("delete from addon_log where tool = 'undo'");
+  }, 40_000);
+
   it("does not run after a no", async () => {
     answers = [() => ({ calls: [cmd("touch never")] }), done];
     const id = await ask("Make a file", inIt());
@@ -940,6 +969,14 @@ describe("an AI service outside the network", () => {
     expect(last).toMatch(/curl -X PURGE \[Link \d+\] --resolve \[Host \d+\]:443:\[Host \d+\]/);
     expect(last).not.toContain("call undefined");
     expect(last).not.toMatch(/kellerblumen|198\.51\.100\.44/);
+  });
+
+  it("gets no private word out of the name of a skill either", async () => {
+    await db.query("update addon_skills set skill = skill || $1::jsonb where id = 'shopcache'", [JSON.stringify({ name: "Clear 198.51.100.44", when: "ottokar@kellerblumen.de complains" })]);
+    answers = [done];
+    await ended(await ask("How is it doing?", inIt()));
+    expect(heard[0]).toContain("Clear [Host");
+    expect(heard.join()).not.toMatch(/198\.51\.100\.44|ottokar|kellerblumen/);
   });
 
   it("gets nothing at all where files must stay in the network", async () => {

@@ -1,5 +1,5 @@
 import { createGunzip } from "node:zlib";
-import { BLIND, checked, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
+import { BLIND, checked, FILE_MOST, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
 import type { Asking, Commands, UndoShown } from "./command.ts";
 import { MOST_COMMAND, MOST_MINUTES } from "./command.ts";
 import { mask } from "./mask.ts";
@@ -140,9 +140,9 @@ export async function call(servers: Servers, commands: Commands, owner: string, 
     };
   }
   const server = servers.named(owner, args.server);
-  const one = async (look: Look, seconds = 30, most = MOST) => {
-    const { parts, late } = await servers.look(server, [look], { seconds, bytes: most * 8, signal });
-    return { text: mask(clean(parts[0] ?? "")).trim(), late };
+  const one = async (look: Look, seconds = 30, bytes = MOST * 8, whole = false) => {
+    const { parts, late } = await servers.look(server, [look], { seconds, bytes, signal });
+    return { text: mask(clean(parts[0] ?? ""), whole).trim(), late };
   };
   /** Where the path leads in the end. A link must not open what would be refused by its own name. */
   const real = async (path: unknown): Promise<string> => {
@@ -169,7 +169,7 @@ export async function call(servers: Servers, commands: Commands, owner: string, 
     }
     case "read_server_file": {
       const look = fileLook(args, await real(args.path));
-      return say(server, oldest((await one(look)).text, MOST), [look]);
+      return say(server, oldest(look.pick((await one(look, 30, FILE_MOST + 10_000, true)).text).trim(), MOST), [look]);
     }
     case "list_server_folder": {
       const look = folderLook(args);
@@ -198,9 +198,17 @@ async function count(servers: Servers, server: Server, look: Look, args: Args, s
   let size = 0;
   let broken = false;
   const decode = new TextDecoder();
+  // A server says how much it sends, packed, and not how much comes out of it.
+  let full = false;
+  const stop = () => {
+    full = true;
+    gunzip.destroy();
+  };
   gunzip.on("data", (part: Buffer) => {
+    if (full) return;
     size += part.length;
     log.push(decode.decode(part, { stream: true }));
+    if (size > MOST_LOG) stop();
   });
   const read = new Promise<void>((done) => gunzip.on("end", done).on("error", () => ((broken = true), done())).on("close", done));
   // Its lines of standard output are the packed log, after the mark of the look.
@@ -209,6 +217,7 @@ async function count(servers: Servers, server: Server, look: Look, args: Args, s
   const ran = await servers.run(server, together([look]), {
     seconds: 150, bytes: MOST_LOG, signal,
     take: (part) => {
+      if (full) return;
       if (begun) return void gunzip.write(part);
       head += part.toString("latin1");
       const at = head.indexOf("\n");
@@ -217,10 +226,13 @@ async function count(servers: Servers, server: Server, look: Look, args: Args, s
       gunzip.write(Buffer.from(head.slice(at + 1), "latin1"));
     },
   });
-  gunzip.end();
+  // What waits to be unpacked is worth no more than a little of everybody's time.
+  const over = setTimeout(stop, 20_000);
+  if (!full) gunzip.end();
   await read;
+  clearTimeout(over);
   log.end();
   if (ran.code === 3 || !size) return { log, cut: false, trouble: clean(ran.err).trim().split("\n")[0]?.slice(0, 300) || (ran.late ? "The server took too long to send its log. Ask for a shorter time." : "The log is empty.") };
-  return { log, cut: size >= MOST_LOG - 1 || ran.late || broken };
+  return { log, cut: full || size >= MOST_LOG - 1 || ran.late || broken };
 }
 

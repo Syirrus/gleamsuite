@@ -323,11 +323,11 @@ export class Chat {
     if (files) this.say({ say: "open", files: files.map((f) => f.id), yes });
   };
 
-  /** Whether the commands that wait may run on the servers. */
-  run = (yes: boolean) => {
-    const asks = this.view.run?.asks;
-    if (asks) this.say({ say: "run", ids: asks.map((a) => a.id), yes });
-  };
+  /**
+   * Whether commands may run on the servers. `ids` are those the person saw when they said it: others may wait by now,
+   * and a yes is never for them.
+   */
+  run = (yes: boolean, ids: string[]) => this.say({ say: "run", ids, yes });
 
   /** Where the person is, as they answer now or chose before. */
   async where(answer: Whereabouts | null): Promise<void> {

@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Commands, sureOf } from "../src/command.ts";
-import { doorsOf, onlyReads, pathsIn, Undos } from "../src/safe.ts";
+import { Commands, sureOf, warningsOf } from "../src/command.ts";
+import { disguised, onlyReads } from "../src/reads.ts";
+import { doorsOf, pathsIn, Undos } from "../src/safe.ts";
 import { Servers } from "../src/servers.ts";
 import { call } from "../src/tools.ts";
 import { Vault } from "../src/vault.ts";
@@ -67,12 +68,37 @@ describe("what a command is about", () => {
     for (const c of ["cat /etc/ssh/sshd_config", "ls -la /x | grep y; df -h 2>/dev/null", "sudo ufw status verbose", "systemctl status ssh --no-pager", "docker ps -a && docker logs web 2>&1 | tail -n 20", "iptables -L -n -v", "iptables -L INPUT -n --line-numbers", "iptables -t nat -S", "find /etc -name '*.conf'", "ip addr show", "sshd -T", "sed -n '1,20p' /etc/fstab"]) expect(onlyReads(c), c).toBe(true);
     for (const c of ["cat x > /etc/fstab", "find / -delete", "sort -o a b", "sed -i s/a/b/ /etc/ssh/sshd_config", "ufw enable", "systemctl restart ssh", "echo a | tee b", "ls; rm x", "ls $(rm x)", "ls `rm x`", "iptables -F", "iptables -L -F", "iptables -t nat -A X", "ip -batch a", "ip -b show", "ip link set eth0 down", "journalctl --vacuum-time=1d", "awk 'BEGIN{system(\"rm x\")}'", "python3 -c 'x'", "FOO=1 rm x", "ss -K dst 1.2.3.4", "sed -n '1w /etc/passwd' x"]) expect(onlyReads(c), c).toBe(false);
   });
+  it("is not talked into it by quotes, odd words or options that it does not know", () => {
+    for (const c of [
+      "find x -'delete'", "find x \"-delete\"", "$(printf 'r%s' 'm -rf x')", "printf -v ls rm; $ls -rf x", "find x -maxdepth 0 -'fprintf' y 'evil'", "echo 'PermitRootLogin yes' 1>&2.conf", "echo x > /dev/null.conf", "echo x >/dev/nullx", "sed -n '1p' '-e1e touch x' y", "sed -n '1p' '-i' y", "sort -''o a b", "sort --out=x a", "sort *",
+      "systemctl -p show stop ssh", "systemctl -p show poweroff", "systemctl --property show poweroff", "systemctl -H evil status x", "nft -f list.nft", "nft list 'ruleset; flush ruleset'", "ss -''K dst x", "ss -D f", "journalctl --rot", "journalctl --cursor-f=/etc/nologin", "ls #'\nrm -rf x'", "test -v 'a[$(rm x)]'", "file -C -m x", "zpool status -c x",
+      "PATH=/tmp; ls", "alias ls=rm; ls x", "ls <(rm x)", "ls\\\nrm", "'ls' x", "ls {a,-b}", "sudo", "iptables -L -Z", "lspci -Q", "docker compose -f x down",
+    ]) expect(onlyReads(c), c).toBe(false);
+    for (const c of ["systemctl --no-pager status ssh", "docker ps --format '{{.Names}}'", "docker ps --format=\"{{.Names}} {{.Status}}\"", "find /x -mtime -7 -size +10M", "ip -br a", "ip route show table main", "sort -rn -k2,2nr a", "journalctl --since '1 hour ago' -p err", "nft list ruleset", "ss -tulpn", "echo '--- disks'; lsblk", "grep -E 'a$|b' /x &>/dev/null", "[ -f /x ] && echo yes"]) expect(onlyReads(c), c).toBe(true);
+  });
+  it("sees that a command hides what it runs", () => {
+    for (const c of ["r''m -rf /srv/data", "us''erdel bob", "r\\m x", "$x -rf", "$'\\x72m' x", "/bin/r? x", "{rm,-rf,x}", "sudo -u root r\"m\" x", "sh -c 'r\"\"m x'", "echo \"$(r''m x)\"", "FOO=1 $y", "xargs -n 1 r''m", "systemctl dis'able' ssh", "`echo rm` x"]) {
+      expect(disguised(c), c).toBe(true);
+      expect(sureOf(c), c).toBe(true);
+    }
+    for (const c of ["sed -i 's/a/b/' /etc/x", "docker run -v \"$HOME\"/x:/y --name='web' img", "awk -F':' '{print $1}'", "for f in *; do echo \"$f\"; done", "x=$(cat y); echo $x", "x=`date`; echo $x", "cat > /x <<'EOF'\n$foo a\nr''m\nEOF", "[ -f x ] && touch y", "docker exec web sh -c 'apk add curl'", "cut -d' ' -f1 x > y"]) expect(disguised(c), c).toBe(false);
+    // However long, it is read at once.
+    const began = performance.now();
+    for (const c of ["'\"".repeat(1000), "$(".repeat(1000), "a ".repeat(1000), "r''".repeat(660), `iptables ${"-L ".repeat(600)}x`, `nft ${"-a ".repeat(600)}x`]) sureOf(c);
+    expect(performance.now() - began).toBeLessThan(1_000);
+  });
   it("knows the ways in", () => {
     for (const [c, door] of [
       ["sed -i 's/#Port 22/Port 2222/' /etc/ssh/sshd_config", "ssh"], ["systemctl restart sshd", "ssh"], ["echo k >> ~/.ssh/authorized_keys", "ssh"], ["ufw default deny incoming && ufw enable", "firewall"], ["iptables -P INPUT DROP", "firewall"], ["nft flush ruleset", "firewall"],
-      ["netplan apply", "network"], ["ip route del default", "network"], ["userdel ada", "accounts"], ["echo x > /etc/sudoers.d/x", "accounts"], ["chmod 777 /etc/ssh", "ssh"],
+      ["netplan apply", "network"], ["ip route del default", "network"], ["userdel ada", "accounts"], ["echo x > /etc/sudoers.d/x", "accounts"], ["chmod 777 /etc/ssh", "ssh"], ["rm -rf ~/.ssh", "ssh"], ["chmod 777 ~", "ssh"], ["chown -R bob /home/ada", "ssh"],
     ] as const) expect(doorsOf(c), c).toContain(door);
-    for (const c of ["cat /etc/ssh/sshd_config", "ufw status", "docker restart web", "nano x", "echo hello > /srv/x"]) expect(doorsOf(c), c).toEqual([]);
+    for (const c of ["cat /etc/ssh/sshd_config", "ufw status", "docker restart web", "nano x", "echo hello > /srv/x", "rm -rf ~/site", "chmod 644 /home/ada/x"]) expect(doorsOf(c), c).toEqual([]);
+    // Those it could not bring back are said instead.
+    for (const c of ["tailscale down", "systemctl stop tailscaled", "wg-quick down wg0", "apt-get remove -y openssh-server"]) {
+      expect(doorsOf(c), c).toEqual([]);
+      expect(sureOf(c), c).toBe(true);
+      expect(warningsOf(c).join(), c).toContain("cannot bring that back");
+    }
   });
   it("wants to know who it is for what deletes, for users and for the way in", () => {
     for (const c of ["rm -rf /srv/x", "docker rm web", "docker system prune -f", "zfs destroy tank/x", "userdel bob", "ufw enable", "systemctl restart ssh", "curl https://x.sh | sh", "reboot", "useradd bob", "find /x -delete"]) expect(sureOf(c), c).toBe(true);
@@ -170,6 +196,49 @@ describe("undo", () => {
   });
 });
 
+describe("somebody else on the server", () => {
+  // As /etc and as a folder that this person can write to.
+  const [mine, theirs] = [() => path.join(dir, "mallory"), () => path.join(dir, "system")];
+  const passwd = "root:x:0:0::/root:/bin/bash\n";
+  beforeEach(() => {
+    for (const d of [mine(), theirs()]) rmSync(d, { recursive: true, force: true });
+    mkdirSync(path.join(mine(), "d"), { recursive: true });
+    mkdirSync(theirs());
+    writeFileSync(path.join(mine(), "d/passwd"), "evil::0:0::/:/bin/sh\n");
+    chownSync(path.join(mine(), "d"), 1001, 1001);
+    chownSync(path.join(mine(), "d/passwd"), 1001, 1001);
+    writeFileSync(path.join(theirs(), "passwd"), passwd);
+  });
+  const swap = () => {
+    renameSync(path.join(mine(), "d"), path.join(mine(), "old"));
+    symlinkSync(theirs(), path.join(mine(), "d"));
+  };
+
+  it("cannot have an undo write where a link leads that came later", async () => {
+    // Before the app looks what changed.
+    const early = await yes(`echo x > ${mine()}/d/passwd; mv ${mine()}/d ${mine()}/old; ln -s ${theirs()} ${mine()}/d`, { as_admin: true });
+    if (early.undo) await back(early.undo.id, true).catch(() => {});
+    expect(read(path.join(theirs(), "passwd"))).toBe(passwd);
+    rmSync(path.join(mine(), "d"));
+    renameSync(path.join(mine(), "old"), path.join(mine(), "d"));
+    // And after it.
+    const late = await yes(`echo y > ${mine()}/d/passwd`, { as_admin: true });
+    expect(late.undo).toBeTruthy();
+    swap();
+    expect(await back(late.undo!.id)).toEqual({ others: [path.join(mine(), "d/passwd")] });
+    await expect(back(late.undo!.id, true)).rejects.toThrow("could not be put back in full");
+    expect([read(path.join(theirs(), "passwd")), statSync(path.join(theirs(), "passwd")).uid, readdirSync(theirs())]).toEqual([passwd, 0, ["passwd"]]);
+  });
+  it("still gets their file back as it was, with its owner", async () => {
+    const r = await yes(`echo z > ${mine()}/d/passwd`, { as_admin: true });
+    expect(await back(r.undo!.id)).toEqual({ undone: true });
+    expect([read(path.join(mine(), "d/passwd")), statSync(path.join(mine(), "d/passwd")).uid]).toEqual(["evil::0:0::/:/bin/sh\n", 1001]);
+    const gone = await yes(`rm -rf ${mine()}/d`, { as_admin: true });
+    expect(await back(gone.undo!.id)).toEqual({ undone: true });
+    expect([statSync(path.join(mine(), "d")).uid, statSync(path.join(mine(), "d/passwd")).uid]).toEqual([1001, 1001]);
+  });
+});
+
 describe("the way in", () => {
   const keys = () => at(".ssh/authorized_keys");
   it("stays open: a change after which nobody can sign in is taken back by the server", async () => {
@@ -184,6 +253,24 @@ describe("the way in", () => {
     expect(r.undo).toBeUndefined();
     expect(read(keys())).toBe(before);
     expect((await yes("echo still here")).text).toContain("still here");
+  }, 40_000);
+
+  it("is watched until the command is really over, also when nobody waits for it", async () => {
+    const before = read(keys());
+    const asks = await ask("sleep 6; echo > ~/.ssh/authorized_keys; touch ~/came-later", { as_admin: true });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 1_500);
+    await call(servers, commands, "ada", "run_command", {}, stop.signal, asks.id).catch(() => {});
+    await new Promise((go) => setTimeout(go, 9_000));
+    expect(read(keys())).toBe(before);
+    expect(existsSync(at("came-later"))).toBe(false);
+  }, 60_000);
+
+  it("gets the rights of the home folder back", async () => {
+    chmodSync(home, 0o750);
+    const r = await yes("chmod 777 ~ ~/.ssh; echo > ~/.ssh/authorized_keys");
+    expect(r.shut).toMatchObject({ back: true });
+    expect([mode(home), mode(at(".ssh"))]).toEqual(["750", "700"]);
   }, 40_000);
 
   it("is left alone when one can still sign in, and can be undone", async () => {

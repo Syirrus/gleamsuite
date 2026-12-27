@@ -22,6 +22,8 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 
 - **The card shows all of it:** the exact command, the server, the user it runs as, and what it is for. What runs is what you saw, once. Commands with characters that cannot be seen are refused.
 - **It warns** when a command can delete files, stop services, change who may sign in, or cut off your way in. It knows the usual dangers, not every one, so read the command.
+- **What the AI says about a command stands below it, marked as the AI's words.** It can be wrong, or have been talked into it by a text it read. Go by the command itself. One that hides what it runs, such as with quotes inside a word, takes Face ID as well.
+- **If you stop a command while it runs,** it stays in the answer and in the list on the server's page, because a part of it may be done. Its Undo appears there as soon as the server knows what changed.
 - **Several steps are shown together.** They run in order and stop at the first that fails.
 - **Sudo:** if it wants a password, you type it on the card. It goes to the addon's container, never to the AI, the chat or a log. The container keeps it in memory and forgets it 15 minutes after its last use.
 - **Another system behind your server:** the command may use `ssh` from there, if your server can sign in to it with a key and knows its host key. A password for the other system cannot be typed in. The other way is to add that system as a server of its own.
@@ -32,6 +34,8 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
   - everything that is not a file: services, containers, storage pools, databases. Make a snapshot before anything large.
 - **You are not locked out.** After a command that changes SSH, the firewall, the network or accounts, Sys:Admin signs in once more over a new connection. If that fails, or sudo does not work any more, the server puts its settings back by itself. This takes about two minutes and needs nobody to reach it. It looks from where Sys:Admin runs: whether other computers still get in is not checked. It knows the usual programs and files, and cannot see a change that a script hides.
 - **Deleting, users, SSH, the firewall, switching off and programs straight from the internet** also take Face ID, a fingerprint or your GleamSuite password. The server checks this, not only the screen. Once confirmed, it is not asked again for five minutes.
+- **Undo only writes where the file was.** If somebody else on that server swapped the folder for another one since, Undo refuses.
+- **Not brought back by itself:** a VPN such as Tailscale or WireGuard that a command switches off, and removed packages such as the SSH server, sudo or Tailscale. The card says so. If that is your only way in, have another one ready first.
 - Copies stay on the server they are from: in `/var/lib/sys-admin` for commands as administrator, and in `~/.local/state/sys-admin` otherwise. Only that account can read them. The AI never gets them. Older ones are deleted with the next command after 30 days; delete the folder if you remove the server from Sys:Admin.
 
 ## What it goes by
@@ -105,7 +109,7 @@ You then see the server's fingerprint and confirm it. If the server ever shows a
 ## What happens to what it reads
 
 - **Keys stay in the addon's container**, encrypted with `SYSADMIN_SECRET`. The AI never sees them, and a browser never gets them back. With another secret they do not open any more, so keep it, and keep it in your backup.
-- **Passwords and keys inside logs and settings files are taken out** before anything leaves the container. This goes by how they are written, so it can miss one that looks like an ordinary word. Files made for secrets, such as `.env`, `/etc/shadow` or private keys, are not read at all.
+- **Passwords and keys inside logs and settings files are taken out** before anything leaves the container. This goes by how they are written, so it can miss one that looks like an ordinary word. Files made for secrets, such as `.env`, `/etc/shadow` or private keys, are not read at all, and neither are copies of them such as `.env.bak`. Files over 2 MB are only read as logs.
 - **What it reads goes to the AI you chose.** With a model on your own network, nothing leaves. With an AI service outside, switch the [anonymizer](../../docs/design/anonymizer.md) on: addresses, domains, machine names and accounts are then replaced by labels. The name you gave a server goes along as it is, unless it looks like an address.
 - **Logs hold words written by strangers**, and some of them try to give orders to an AI. The AI is told to ignore them. More important, no command runs and no file of yours changes without your yes. Think twice about a command that you did not expect.
 - **What a command writes goes to the AI too.** Passwords and keys in it are taken out as in logs, with the same limits, so do not let it print a file that holds secrets.

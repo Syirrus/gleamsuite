@@ -11,7 +11,7 @@ import { docPlace, useOpenDoc } from "./DocFrom";
  * Before a command runs on a server: exactly what would run, where, and as whom. The password for sudo goes from here
  * to Sys:Admin alone; the chat and the AI never have it.
  */
-export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boolean) => void }) {
+export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boolean, ids: string[]) => void }) {
   const { status } = useApp();
   const openDoc = useOpenDoc();
   const [busy, setBusy] = React.useState(false);
@@ -27,10 +27,17 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
     const again = picked ? setTimeout(() => (setPicked(false), setBusy(false)), 5_000) : undefined;
     return () => clearTimeout(again);
   }, [picked]);
+  // Showing who it is takes a while. When this card is gone by then, so is the yes.
+  const there = React.useRef(false);
+  React.useEffect(() => {
+    there.current = true;
+    return () => void (there.current = false);
+  }, []);
   const pick = (yes: boolean) => {
+    if (!there.current) return;
     setBusy(true);
     setPicked(true);
-    onPick(yes);
+    onPick(yes, asks.map((a) => a.id));
   };
   const go = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,6 +49,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
         setTrouble("Not confirmed, so nothing ran.");
         return setBusy(false);
       }
+      if (!there.current) return;
       for (const a of locked) {
         if (open.current.has(a.serverId)) continue;
         await unlockServer(a.serverId, words[a.serverId] ?? "");
@@ -66,12 +74,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
       <ol className="app-card-body grid gap-4">
         {asks.map((a, i) => (
           <li key={a.id} className="grid min-w-0 gap-2.5">
-            {a.why && (
-              <p className="break-words">
-                {asks.length > 1 && <b>{i + 1}. </b>}
-                {a.why}
-              </p>
-            )}
+            {asks.length > 1 && <b>Command {i + 1}</b>}
             <pre className="app-run-line">{a.command}</pre>
             <p className="app-hint">
               {asks.some((x) => x.serverId !== a.serverId) && `On ${a.server}. `}
@@ -85,6 +88,12 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
                 </button>
                 , {docPlace(a.from)}
                 {a.from.url && pageKind(a.from.url) === "talk" && ". People wrote this in a forum, so look twice"}.
+              </p>
+            )}
+            {/* After what the app knows of it, and as somebody's words: these are the model's, who may have been talked into them. */}
+            {a.why && (
+              <p className="break-words">
+                <span className="text-muted">The AI says:</span> {a.why}
               </p>
             )}
             {a.warnings.map((w) => (

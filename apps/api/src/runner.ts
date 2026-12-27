@@ -673,7 +673,7 @@ class Run {
             },
           }
         : {}),
-      run: async (name, asks, signal) => callAddon((await this.person()).user!, choice.id, name, {}, { approved: asks.id, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) }),
+      run: async (name, asks, signal) => callAddon((await this.person()).user!, choice.id, name, {}, { approved: asks, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) }),
       call: async (name, args, signal) => callAddon((await this.person()).user!, choice.id, name, args, { chat: await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction), signal: AbortSignal.any([signal, this.abort.signal]) }),
     };
   }

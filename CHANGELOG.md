@@ -9,7 +9,8 @@ What changed in each version, newest first. The version an install runs is shown
   - **It runs commands after your yes.** Say what you want, and it writes the command. You see it word for word, with the server, the user and a warning when it can delete or cut off something. It runs once you tap Run, and only that. Several steps are shown together and stop at the first that fails.
   - **Undo.** The files a command names are copied on the server first. If it changed or deleted one, tap Undo under the answer or on the server's page to put it back.
   - **You are not locked out.** After a change to SSH, the firewall, the network or accounts it signs in once more. If that fails, the server takes the change back by itself.
-  - **Deleting, users, the firewall and the like take Face ID**, a fingerprint or your password.
+  - **Deleting, users, the firewall and the like take Face ID**, a fingerprint or your password. So does a command that hides what it runs.
+  - A command that you stop while it runs stays in the answer, with its Undo.
   - Sudo works too. Its password goes from the card straight to Sys:Admin, never to the AI, and is forgotten 15 minutes after its last use.
   - What it could not see, the app says itself, above the answer. An answer that names containers, images or services which no server said is thrown away and written again; if they are still in it, they are marked as maybe made up.
   - It knows the processor, memory, disks, graphics card and temperatures, and the health of ZFS pools and arrays.

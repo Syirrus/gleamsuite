@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { neverRead } from "./look.ts";
+import { disguised, onlyReads } from "./reads.ts";
 import {
-  backScript, changedOf, copyScript, type Door, doorsOf, dropScript, type Entry, filesOf, guardScript, type How, keepScript, lookScript, nowScript, onlyReads, pathsIn, readEntries, thereScript, type Undo, Undos, undoScript, wakeScript, watchedBy, type Where,
+  backScript, changedOf, copyScript, type Door, doorsOf, dropScript, type Entry, filesOf, guardScript, type How, keepScript, lookScript, nowScript, pathsIn, readEntries, stopScript, thereScript, type Undo, Undos, undoScript, wakeScript, watchedBy, type Where,
   WINDOW,
 } from "./safe.ts";
 import type { Servers } from "./servers.ts";
@@ -85,13 +86,16 @@ const RISKS: [RegExp, string, true?][] = [
   [/\b(?:chmod|chown|chgrp|setfacl)\b/, "It can change who may read or change files."],
   [/\b(?:curl|wget|fetch)\b[\s\S]*?\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\b(?:ba|z|da)?sh\b[\s\S]*?(?:<\(|\$\()\s*(?:curl|wget)\b/, "It runs a program straight from the internet.", true],
   [/StrictHostKeyChecking[= ]\s*(?:no|off)\b|\bsshpass\b/i, "It goes to another system without checking that it is the right one, or with a password that others there can read."],
+  [/\btailscale\s+(?:up|down|logout|set|switch)\b|\bwg-quick\s+down\b|\bwg\s+(?:set|setconf|syncconf)\b|\b(?:systemctl|service|docker|podman)\b[^;&|\n]*\b(?:stop|disable|mask|kill|restart|rm|down)\b[^;&|\n]*\b(?:tailscale|wg-quick|wireguard|openvpn|zerotier)|\bservice\s+(?:tailscale|openvpn|zerotier)\S*\s+(?:stop|restart)\b/, "It can cut the VPN that you may reach the server over. The app cannot bring that back by itself.", true],
+  [/\b(?:apt|apt-get|dnf|yum|zypper|pacman|apk|snap|pkg)\b[^;&|\n]*\s(?:remove|purge|autoremove|erase|rm|del|delete|-R\w*)\b[^;&|\n]*\b(?:openssh|dropbear|tailscale|wireguard|sudo)/, "It can remove the way in to the server. The app cannot bring that back by itself.", true],
   [/\b(?:base64|xxd|openssl)\b[\s\S]*?(?:-d|--decode|-r|enc)\b[\s\S]*?\|\s*(?:sudo\s+)?\w*sh\b|\beval\b/, "Part of it is hidden from you: it runs something that cannot be read here.", true],
 ];
 /** Whether it takes more than a tap. One that only shows something never does. */
-export const sureOf = (command: string): boolean => !onlyReads(command) && (doorsOf(command).length > 0 || RISKS.some(([is, , sure]) => sure && is.test(command)));
+export const sureOf = (command: string): boolean => !onlyReads(command) && (doorsOf(command).length > 0 || disguised(command) || RISKS.some(([is, , sure]) => sure && is.test(command)));
 /** What a person should know before a yes. It knows the usual dangers and not every one. */
 export function warningsOf(command: string): string[] {
   const found = RISKS.filter(([is]) => is.test(command)).map(([, says]) => says);
+  if (!onlyReads(command) && disguised(command)) found.push("What it runs is not written out plainly, so look closely.");
   const paths = command.match(/(?:~|\$HOME|\/)[\w./@+-]*/g) ?? [];
   if (paths.some((p) => neverRead(p.replace(/^(?:~|\$HOME)/, "/home/x")) && !/^\/dev\/(?:null|std\w+|tty|fd\/\d)$/.test(p) && !/^\/(?:proc|sys|dev)\//.test(p))) found.push("It can show passwords or keys, and what it shows goes to the AI.");
   return [...new Set(found)];
@@ -117,6 +121,7 @@ export interface CommandRan {
   shut?: { why: string; back: boolean };
 }
 export interface UndoRow extends UndoShown {
+  ask?: string;
   at: string;
   undone: boolean;
   sure: boolean;
@@ -212,7 +217,7 @@ export class Commands {
         const said = await this.servers.fresh(server, this.wrap(server, way, "sh", keepScript(w)).script, 20);
         if (/^kept$/m.test(said)) return undefined;
         if (/^late$/m.test(said)) return { why: "it took too long", back: true };
-        why = way === "plain" ? "signing in worked, but nothing could be run" : `signing in worked, but sudo did not let “${server.user}” work as administrator any more`;
+        why = /^busy$/m.test(said) ? "the command did not end, so nothing could be said about what it leaves behind" : way === "plain" ? "signing in worked, but nothing could be run" : `signing in worked, but sudo did not let “${server.user}” work as administrator any more`;
         no++;
       } catch (err) {
         // By the name it has here: the address is not for the AI, which reads this too.
@@ -273,6 +278,8 @@ export class Commands {
       broke = err;
       ran = { out: "", err: "", code: null, late: false, cut: false };
     }
+    // Nobody waits any more, but on the server it may still be at it, and close the way in after it was tried.
+    if (doors.length && ran.code === null) await this.own(server, way, stopScript(w), 15).catch(() => "");
     const shut = doors.length ? await this.tryDoor(server, way, w) : undefined;
     if (doors.length) this.servers.anew(server);
     if (broke && !shut) throw broke;
@@ -284,9 +291,9 @@ export class Commands {
 
   /** Looks what the command changed of the files it named, and keeps that for an undo. */
   private async note(owner: string, server: Server, kept: Kept, w: Where, before: Omit<Entry, "now">[]): Promise<UndoShown | undefined> {
-    const entries = changedOf(before, await this.own(server, kept.way, lookScript(before)));
+    const entries = changedOf(before, await this.own(server, kept.way, lookScript(w, before)));
     if (!entries.length) return undefined;
-    this.undos.put({ id: w.id, owner, serverId: server.id, root: kept.root, shell: kept.shell, way: kept.way, entries, doors: kept.doors, sure: kept.asking.sure, at: Date.now() });
+    this.undos.put({ id: w.id, ask: kept.asking.id, owner, serverId: server.id, root: kept.root, shell: kept.shell, way: kept.way, entries, doors: kept.doors, sure: kept.asking.sure, at: Date.now() });
     return { id: w.id, files: filesOf(entries).slice(0, 40) };
   }
 
@@ -304,7 +311,7 @@ export class Commands {
       .of(owner)
       .filter((u) => u.serverId === serverId)
       .reverse()
-      .map((u) => ({ id: u.id, files: filesOf(u.entries).slice(0, 40), at: new Date(u.at).toISOString(), undone: !!u.undone, sure: u.sure, password: u.way === "password" && !this.servers.sudoOf(server) }));
+      .map((u) => ({ id: u.id, ...(u.ask ? { ask: u.ask } : {}), files: filesOf(u.entries).slice(0, 40), at: new Date(u.at).toISOString(), undone: !!u.undone, sure: u.sure, password: u.way === "password" && !this.servers.sudoOf(server) }));
   }
 
   /** Puts the files back. When one was changed since, it says which and does nothing, until they say so once more. */

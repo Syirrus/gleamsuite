@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { neverRead, sinceOf } from "../src/look.ts";
+import { fileLook, neverRead, sinceOf } from "../src/look.ts";
 import { mask } from "../src/mask.ts";
 import { agentName, readLine, WebLog } from "../src/weblog.ts";
 
@@ -22,13 +22,21 @@ describe("masking", () => {
       ["key ghp_0123456789abcdefghijABCDEFGHIJ012345 end", "key [hidden] end"],
       ["a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nb", "a\n[a private key, hidden]\nb"],
       ["-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl\n(cut)", "[a private key, hidden]"],
+      ["x: y\nb3BlbnNz\nabcd==\n-----END OPENSSH PRIVATE KEY-----\nz", "x: y\n[hidden]\n[hidden]\n[hidden]\nz"],
+      [`a\n${"QUJDa0".repeat(10)}\nb`, "a\n[hidden]\nb"],
+      ["curl -u admin:S3cretPw99 https://x", "curl -u admin:[hidden] https://x"],
+      ["redis-cli -h x -a hunter2 ping", "redis-cli -h x -a [hidden] ping"],
+      ["echo 'maria:hunter2' | sudo chpasswd", "echo 'maria:[hidden]' | sudo chpasswd"],
+      ["useradd -m -p hunter2 bob", "useradd -m -p [hidden] bob"],
+      ["echo hunter2 | docker login -u a --password-stdin", "echo [hidden] | docker login -u a --password-stdin"],
+      ["htpasswd -b /x/.ht bob hunter2", "htpasswd -b /x/.ht bob [hidden]"],
     ];
     for (const [was, is] of pairs) expect(mask(was)).toBe(is);
-    for (const same of ["PasswordAuthentication no", "password required pam_unix.so", "ssl_certificate_key /etc/ssl/x.key;", "Failed password for root from 203.0.113.5 port 4711 ssh2", "listen 443 ssl;", "PermitRootLogin prohibit-password", "tokens per second: 12 done"].slice(0, 6)) expect(mask(same)).toBe(same);
+    for (const same of ["docker run -u 1000:1000 -p 80:80 x", "ssh -p 22 a", "mkdir -p /srv/x", "f".repeat(64), "PasswordAuthentication no", "password required pam_unix.so", "ssl_certificate_key /etc/ssl/x.key;", "Failed password for root from 203.0.113.5 port 4711 ssh2", "listen 443 ssl;", "PermitRootLogin prohibit-password", "tokens per second: 12 done"].slice(0, 6)) expect(mask(same)).toBe(same);
   });
   it("takes no time over a long line", () => {
     const began = performance.now();
-    for (const text of ["a".repeat(200_000), "password".repeat(25_000), "-".repeat(200_000), "https://" + "a:".repeat(100_000), 'secret="' + "\\".repeat(200_000), "mysql " + "x -".repeat(60_000)]) mask(text);
+    for (const text of ["a".repeat(200_000), "password".repeat(25_000), "-".repeat(200_000), "https://" + "a:".repeat(100_000), 'secret="' + "\\".repeat(200_000), "mysql " + "x -".repeat(60_000), "a-".repeat(95_000), "\n".repeat(200_000), "mysql ".repeat(33_000), "abc\n".repeat(50_000), "echo a:".repeat(30_000), "QUJD0a".repeat(33_000)]) mask(text);
     expect(performance.now() - began).toBeLessThan(2_000);
   });
 });
@@ -37,6 +45,19 @@ describe("what is never read", () => {
   it("knows files that hold keys", () => {
     for (const p of ["/etc/shadow", "/etc/gshadow-", "/home/a/.ssh/id_rsa", "/home/a/.ssh/config2", "/srv/.env.local", "/srv/env", "/x/private.key", "/run/secrets/db", "/root/.docker/config.json", "/etc/wireguard/wg0.conf"]) expect(neverRead(p), p).toBe(true);
     for (const p of ["/etc/passwd", "/home/a/.ssh/authorized_keys", "/home/a/.ssh/config", "/etc/nginx/nginx.conf", "/var/log/nginx/access.log", "/srv/environment.md", "/etc/docker/daemon.json", "/etc/keyboard"]) expect(neverRead(p), p).toBe(false);
+  });
+  it("knows copies of them", () => {
+    for (const p of ["/etc/ssl/server.key.bak", "/x/server.key~", "/srv/app/.env~", "/srv/app/.env-prod", "/srv/app/.env_old", "/var/backups/shadow.bak", "/root/.pgpass.old", "/etc/kubernetes/admin.conf", "/etc/rancher/k3s/k3s.yaml"]) expect(neverRead(p), p).toBe(true);
+    for (const p of ["/x/keys.md", "/x/monkey.txt", "/etc/kubernetes/manifests/a.yaml", "/x/envelope"]) expect(neverRead(p), p).toBe(false);
+  });
+  it("hides a password whichever lines are asked for", () => {
+    const file = "port 1\nrequirepass foobared-S3cret\n-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----\nlast 9";
+    const pick = (o: object) => fileLook({ path: "/x", ...o }).pick(mask(`Lines in all: 6\n${file}`, true)).split("\n").slice(1);
+    expect(pick({ contains: "REQUIREPASS" })).toEqual(["2:requirepass [hidden]"]);
+    expect(pick({ from: 4, lines: 2 }).join("")).toBe("");
+    // The numbers are those of the file.
+    expect(pick({ contains: "last" })).toEqual(["7:last 9"]);
+    expect(pick({ from: 7 })).toEqual(["last 9"]);
   });
   it("lets through what tells of the machine, and nothing else of the running system", () => {
     for (const p of ["/proc/cpuinfo", "/proc/meminfo", "/proc/mdstat", "/proc/spl/kstat/zfs/arcstats"]) expect(neverRead(p), p).toBe(false);

@@ -590,6 +590,12 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   let gapsTold = false;
   /** What servers said in this request, whole, also when the conversation keeps only a part of it. */
   const serverSaid: string[] = [];
+  /** The part of it that may go into a search: not what a tool only repeats of what the model gave it. */
+  const serverTold: string[] = [];
+  const toldBy = (call: AIToolCall, got: AddonAnswer) => {
+    const given = Object.values(call.arguments).flatMap((v) => (typeof v === "string" && v.trim().length > 2 ? [v.trim()] : [])).sort((a, b) => b.length - a.length);
+    if (!got.bad || got.looks.some((l) => l.agreed)) serverTold.push(given.reduce((text, v) => text.replaceAll(v, " "), got.text));
+  };
   let docLooks = 0;
   /** Commands that the person said no to, and those that never came to run. */
   const refused = new Map<AIToolCall, "no" | "none">();
@@ -1059,7 +1065,14 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
             show("looking", true);
             const ran = addon.run(call.name, asks, signal);
             lookups.set(call, ran);
-            failed = await ran.then((r) => r.bad, () => true);
+            const end = await ran.catch(() => null);
+            failed = !end || end.bad;
+            // It was stopped, and may have done a part of its work: that stands in the chat all the same, with its way back.
+            if (signal.aborted && end?.looks.length) {
+              remember(call, end);
+              record.looks = [...(record.looks ?? []), ...end.looks].slice(-60);
+              show("activity", (a) => [...a, { kind: "note", text: `Stopped while it ran on ${asks.server}`, code: end.looks.map((l) => l.command) }]);
+            }
             signal.throwIfAborted();
           }
         }
@@ -1128,6 +1141,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           } else if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}`;
           else result += blindNote(got.looks);
           serverSaid.push(got.text);
+          toldBy(call, got);
           const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
           if (agreed || (got.bad && call.name === RUN_COMMAND)) {
             show("activity", (a) => [...a, agreed
@@ -1196,7 +1210,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
           if (!query) throw new Error("query is empty.");
           // Orders hidden in a log must not carry anything out by way of a search.
-          const inside = addon ? findPrivate([query, call.arguments.photos_of, call.arguments.videos_of, call.arguments.map_of].filter((v) => typeof v === "string").join("\n"), { server: true, sureOnly: true }) : [];
+          const inside = addon ? findPrivate([query, call.arguments.photos_of, call.arguments.videos_of, call.arguments.map_of, call.arguments.map_near, ...(Array.isArray(call.arguments.map_words) ? call.arguments.map_words : [])].filter((v) => typeof v === "string").join("\n"), { server: true, sureOnly: true }) : [];
           if (inside.length) throw new Error(`Nothing was searched: "${inside[0]!.text}" belongs to the user's servers and must not go to the web. Search for the error or the software in general words.`);
           if (!web) result = "Web search is not switched on for this request. Answer without it.";
           else if (searches >= allowance.searches) {
@@ -1235,7 +1249,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
               const scope = !status?.discover ? undefined : call.arguments.independent_only === true ? "only" : (page ? studying : webOn) && discoverOn ? "also" : undefined;
               // With files attached or kept, the query is checked against them first; what the user wrote never counts.
               // What a server says of itself, such as the name and version of its system, is what gets looked up here.
-              const said = addon ? `${saidByUser()}\n${serverSaid.join("\n")}`.slice(-40_000) : saidByUser();
+              const said = addon ? `${saidByUser()}\n${serverTold.join("\n")}`.slice(-40_000) : saidByUser();
               const ask = () =>
                 host.api<{ results: WebResult[]; media?: WebMedia[]; held?: { id: string; name: string; pieces: string[] }; short?: boolean }>("/ai/search", {
                   body: {

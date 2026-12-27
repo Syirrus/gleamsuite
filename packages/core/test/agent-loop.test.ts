@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASK_USER_TOOL, CANNOT_DO_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, type AIPublicConfig, type AIToolCall } from "../src";
+import { RUN_COMMAND, type AddonAnswer, type AddonAsk, ASK_USER_TOOL, CANNOT_DO_TOOL, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, type AIPublicConfig, type AIToolCall } from "../src";
 import {
   carriedOf, runLoop, stepReader, turnOf, wordingChanged, mustWait,
   type AgentHost, type AgentStep, type AgentTools, type HeldChoice, type JobSnapshot, type RunInput, type RunRecord, type RunView, type StepBody, type Turn,
@@ -92,6 +92,52 @@ const run = async (s: ReturnType<typeof stage>, i: RunInput, from?: JobSnapshot,
   return record;
 };
 const toolResults = (b: StepBody) => b.messages.flatMap((m) => (m.role === "tool" ? [m.content] : []));
+
+describe("the assistant's loop, with servers", () => {
+  const asks: AddonAsk = { id: "a1", serverId: "s", server: "web-1", user: "maria", command: "touch x", admin: false, why: "", warnings: [] } as never;
+  const servers = (s: ReturnType<typeof stage>, call: (name: string, args: any) => AddonAnswer, run: AddonAnswer | ((signal: AbortSignal) => Promise<AddonAnswer>) = { server: "web-1", text: "", bad: false, looks: [], tables: [] }) => {
+    s.host.addon = {
+      choice: { id: "sys-admin", on: "s" }, tools: new Set(["read_server_file", RUN_COMMAND]), tokens: 10, rules: "", skills: [],
+      call: async (name, args) => call(name, args), mayRun: async () => true, run: async (_name, _ask, signal) => (typeof run === "function" ? run(signal) : run),
+    };
+    return s;
+  };
+  const got = (text: string, more: Partial<AddonAnswer> = {}): AddonAnswer => ({ server: "web-1", text, bad: false, looks: [{ server: "web-1", title: "File", command: "cat" }], tables: [], ...more });
+
+  it("does not let the model say something by way of a server and then take it for the server's word", async () => {
+    const search = () => say("", call(SEARCH_WEB_TOOL, { query: "nginx error" }));
+    const s = servers(stage([
+      say("", call("read_server_file", { server: "web-1", path: "/Project Falcon" }, "1"), call("read_server_file", { server: "web-1", path: "/etc/x", find: "Ottokar" }, "2")), search(), say("Done."),
+    ], { attached: ["secret"] }), (_n, a) => (a.find ? got(`nginx 1.27: nothing with "${a.find}" in it`) : got(`There is no ${a.path}`, { bad: true, looks: [] })));
+    await run(s, input("What is wrong?", { web: true }));
+    const { said } = s.calls.find((c) => c.path === "/ai/search")!.body;
+    expect(said).toContain("nginx 1.27");
+    expect(said).not.toMatch(/Falcon|Ottokar/);
+  });
+
+  it("looks at every word that a search would send out, those for the map too", async () => {
+    for (const more of [{ map_near: "203.0.113.77" }, { map_words: ["shop", "203.0.113.77"] }]) {
+      const s = servers(stage([say("", call(SEARCH_WEB_TOOL, { query: "nginx error", map_of: "shop", ...more })), say("Done.")]), () => got(""));
+      await run(s, input("What is wrong?", { web: true }));
+      expect(toolResults(s.asked[1]!)[0]).toContain("must not go to the web");
+      expect(s.calls).toEqual([]);
+    }
+  });
+
+  it("keeps what was stopped while it ran", async () => {
+    const stop = new AbortController();
+    const open = { server: "web-1", title: "Command", command: "touch x", agreed: true, open: { ask: "a1", on: "s" } };
+    const s = servers(stage([say("", call(RUN_COMMAND, { server: "web-1", command: "touch x" }))]), () => got("", { looks: [], asks }), async () => {
+      stop.abort();
+      return got("The user stopped this", { bad: true, looks: [open] });
+    });
+    const record: RunRecord = { said: "", proposed: [] };
+    await expect(runLoop(s.host, input("Make it"), record, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(record.looks).toEqual([open]);
+    expect(record.ran).toMatchObject([{ end: "failed", server: "web-1" }]);
+    expect(s.view.activity.at(-1)).toMatchObject({ text: "Stopped while it ran on web-1", code: ["touch x"] });
+  });
+});
 
 describe("the assistant's loop", () => {
   it("answers, says when it is where the person is, and can offer next steps afterwards", async () => {

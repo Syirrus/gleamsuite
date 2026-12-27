@@ -764,7 +764,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   /** What goes along that nobody looked through as such: names of other files, comments, what was typed this very moment. */
   const loose = shield ? [body.context ?? "", ...Object.values(body.meta ?? {}), ...looseIn(body.messages as AIAgentMessage[], looked), ...handedIn(body.messages)] : [];
   /** What servers said, and commands kept as skills, are gone through more closely: names of sites and accounts count too. */
-  const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : m.role === "user" ? skillsIn(m.content) : [])) : [];
+  const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : m.role === "user" ? skillsIn(m.content) : [])).concat(addon ? addon.skills.map((s) => `${s.name}\n${s.when}`) : []) : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.onlyAdded);
   if (addon) system += `\n\n${addon.rules}`;
   if (body.references?.length) {

@@ -84,12 +84,29 @@ export function SkillCard({ skill: ref, fresh }: { skill: SkillRef; fresh: boole
               {skill.when && <span className="block text-muted">{skill.when}</span>}
             </p>
             <Steps steps={skill.steps} />
+            {/* All that the AI gets of it later stands here, before anybody keeps it. */}
+            {(skill.finished || skill.mind) && (
+              <dl className="app-about">
+                {skill.finished && (
+                  <>
+                    <dt>Finished when</dt>
+                    <dd>{skill.finished}</dd>
+                  </>
+                )}
+                {skill.mind && (
+                  <>
+                    <dt>Noted by the AI</dt>
+                    <dd>{skill.mind}</dd>
+                  </>
+                )}
+              </dl>
+            )}
             <p className="app-hint">
               {needs.length > 0 && `${needs.join(" and ")} ${needs.length === 1 ? "is" : "are"} filled in each time. `}
               Next time it begins with {skill.steps.length === 1 ? "this command" : "these commands"} on {placeOf(skill)}, and still asks you before each.
             </p>
             <button type="button" className="app-link justify-self-start" onClick={() => setOpen(true)}>
-              Read all of it or change it
+              Change it first
             </button>
           </div>
           <Two skill={skill} busy={busy} act={act} />

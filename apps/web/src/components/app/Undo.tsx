@@ -100,11 +100,31 @@ function Card({ undo, server }: { undo: AddonUndo; server: string }) {
   );
 }
 
+/** One that was stopped, or never heard of again. What it changed is known on the server a little later. */
+function Unheard({ open, server }: { open: { ask: string; on: string }; server: string }) {
+  const { undos, load } = useUndos(open.on);
+  const undo = undos?.find((u) => u.ask === open.ask);
+  const found = !!undo;
+  React.useEffect(() => {
+    if (found) return;
+    const again = [3_000, 10_000, 30_000].map((ms) => setTimeout(() => void load(), ms));
+    return () => again.forEach(clearTimeout);
+  }, [found, load]);
+  return (
+    <>
+      <div className="app-note" role="note">
+        This was cut off while it ran on {server}, so a part of it may be done.
+      </div>
+      {undo && <Card undo={{ id: undo.id, on: open.on, files: undo.files }} server={server} />}
+    </>
+  );
+}
+
 /** Under an answer, and with what ran on a server: each change there, with its way back. */
 export function Undos({ looks }: { looks: AddonLook[] }) {
   return (
     <>
-      {looks.map((l) => l.undo && <Card key={l.undo.id} undo={l.undo} server={l.server} />)}
+      {looks.map((l) => (l.undo ? <Card key={l.undo.id} undo={l.undo} server={l.server} /> : l.open ? <Unheard key={l.open.ask} open={l.open} server={l.server} /> : null))}
     </>
   );
 }

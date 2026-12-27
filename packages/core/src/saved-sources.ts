@@ -365,8 +365,8 @@ export function pickAnswers(all: SavedAnswer[], ask: string, chars: number): Sav
 
 /** What the app puts before a request stands in one of these, in this order. */
 const FRONT = ["earlier_conversation", "change_log", "saved_sources", "own_docs", "own_skills"];
-const TAGS = new RegExp(`<(?=/?\\s*(?:${FRONT.join("|")})\\b)`, "gi");
-/** Text from anywhere else must not be able to open or close such a block. */
+const TAGS = new RegExp(`<(?=\\s*/?\\s*(?:${[...FRONT, "server_output", "handoff_material", "file_content", "file_details"].join("|")})\\b)`, "gi");
+/** Text from anywhere else must not be able to open or close such a block, nor one that a tool answers with. */
 export const withoutFrontTags = (text: string) => text.replace(TAGS, "‹");
 const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 const place = (s: SavedSource) => s.url ?? (s.fileId ? "a file of the user's own, as it was then" : "");

@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { hasDocs } from "./docs";
@@ -222,6 +222,7 @@ const undoFiles = z.array(z.object({ path: text(900), how: z.enum(["changed", "r
 export const lookMore = {
   undo: z.object({ id: z.string().max(64), on: z.string().max(100), files: undoFiles }).optional(),
   shut: z.object({ why: text(400), back: z.boolean() }).optional(),
+  open: z.object({ ask: z.string().max(64), on: z.string().max(100) }).optional(),
 };
 const answered = z.object({
   content: z.array(z.object({ type: z.literal("text"), text: text(60_000) })).max(20),
@@ -264,21 +265,32 @@ const KEPT_DAYS = 90;
 let cleared = 0;
 
 /** Runs one tool, and writes down what ran. */
-export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: string } = {}): Promise<AddonAnswer> {
+export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: AddonAsk } = {}): Promise<AddonAnswer> {
   const { place } = await gate(user, addon);
   const tool = (await addonTools(user, addon)).find((t) => t.name === name);
   if (!tool) throw new HttpError(404, `There is no tool called ${name.slice(0, 60)} that may be used.`);
   if (!allowCall(user.id)) throw new HttpError(429, "Too many looks at once. Wait a minute.");
+  o.signal?.throwIfAborted();
   const begun = Date.now();
-  let server: string | null = null;
-  let looks: AddonLook[] = [];
+  // One that changes something stands in the list before it runs: whatever happens then, it is known that it was sent.
+  const sent: AddonLook[] = o.approved ? [{ server: o.approved.server, title: o.approved.admin ? "Command, as administrator" : "Command", command: o.approved.command, agreed: true, open: { ask: o.approved.id, on: o.approved.serverId } }] : [];
+  let server: string | null = o.approved?.serverId ?? null;
+  let looks: AddonLook[] = sent;
   let ok = false;
   let waits = false;
+  const row = id();
+  const write = () => db.query(
+    `insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))
+     on conflict (id) do update set place = excluded.place, looks = excluded.looks, ok = excluded.ok, ms = excluded.ms`,
+    [row, user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null]);
+  if (o.approved) await write();
   try {
-    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
+    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved.id } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
     if (!got.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used.");
     const { content, structuredContent: more, isError } = got.data;
-    server = more?.serverId ?? null;
+    // It never ran then: the addon says why.
+    if (!more) looks = [];
+    server = more?.serverId ?? server;
     // One that can change something has to come back with its question first.
     if (!tool.reads && !o.approved && !isError && !more?.asks) throw new HttpError(502, "Sys:Admin did something without asking. Its version may not fit this GleamSuite.");
     if (more?.asks && !o.approved) {
@@ -288,10 +300,16 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
     looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}), ...(r.undo ? { undo: { ...r.undo, on: more!.serverId } } : {}), ...(r.shut ? { shut: r.shut } : {}) }));
     ok = !isError;
     return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
+  } catch (err) {
+    const unheard = o.signal?.aborted || (err instanceof HttpError && err.status === 504) || (err instanceof Away && err.state === "away");
+    if (!o.approved || !unheard) {
+      if (o.approved) looks = [];
+      throw err;
+    }
+    // It was on its way, and nobody heard how it ended.
+    return { server: o.approved.server, text: `${o.signal?.aborted ? "The user stopped this while it ran" : "Nothing came back about this"}, so nobody knows how far it got. A part of it may be done. Look before you say or do anything about it.`, bad: true, looks, tables: [] };
   } finally {
-    if (!waits) await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))", [
-      id(), user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null,
-    ]);
+    if (!waits) await write();
     if (Date.now() - cleared > 24 * 3600_000) {
       cleared = Date.now();
       await db.query("delete from addon_log where at < now() - make_interval(days => $1)", [KEPT_DAYS]);
@@ -322,7 +340,7 @@ export async function undoOn(user: User, server: string, undo: string, anyway: b
   } finally {
     if (ok) {
       const name = (await serversOf(user).catch(() => [])).find((s) => s.id === server)?.name ?? "";
-      const [was] = await db.query<{ research_id: string | null; at: Date }>("select research_id, at from addon_log where user_id = $1 and place = $2 and looks @> $3::jsonb order by at limit 1", [user.id, server, JSON.stringify([{ undo: { id: undo } }])]);
+      const [was] = await db.query<{ research_id: string | null; at: Date }>("select research_id, at from addon_log where user_id = $1 and place = $2 and (looks @> $3::jsonb or looks @> $4::jsonb) order by at limit 1", [user.id, server, JSON.stringify([{ undo: { id: undo } }]), JSON.stringify([{ open: { ask: all.find((u) => u.id === undo)?.ask ?? "-" } }])]);
       const looks: AddonLook[] = [{ server: name, title: "Undone", command: files.map((f) => `${f.how === "made" ? "Taken away" : "Put back"}: ${f.path}`).join("\n").slice(0, 2_000) }];
       await db.query("insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, 'undo', $5::jsonb, true, $6, $7)", [id(), user.id, SYS_ADMIN, server, JSON.stringify(looks), Date.now() - begun, was?.research_id ?? null]);
     }

@@ -111,7 +111,7 @@ export async function addonRoutes(app: FastifyInstance) {
     const { on, server, ...text } = z
       .object({
         name: words(SKILL_LIMITS.name).refine(Boolean, "A skill needs a name.").optional(), when: words(SKILL_LIMITS.when).optional(), finished: words(SKILL_LIMITS.finished).optional(), mind: words(SKILL_LIMITS.mind).optional(),
-        steps: z.array(z.object({ command: z.string().trim().min(1).max(SKILL_LIMITS.command).transform(mask), admin: z.literal(true).optional() })).min(1).max(MAX_SKILL_STEPS).optional(),
+        steps: z.array(z.object({ command: z.string().trim().min(1).max(SKILL_LIMITS.command).transform((s) => mask(s)), admin: z.literal(true).optional() })).min(1).max(MAX_SKILL_STEPS).optional(),
         on: z.boolean().optional(), server: z.string().max(64).nullable().optional(),
       })
       .strict()

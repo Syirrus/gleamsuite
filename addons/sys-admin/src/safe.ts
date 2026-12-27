@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { onlyReads } from "./reads.ts";
 import { quote } from "./ssh.ts";
 
 /*
@@ -10,33 +11,11 @@ import { quote } from "./ssh.ts";
 
 /* ---- what a command is about ---- */
 
-/** Programs that only show something, with whatever is after them. */
-const SHOWS = /^(?:cat|zcat|head|tail|ls|grep|egrep|fgrep|zgrep|wc|stat|file|df|du|free|uptime|uname|id|whoami|who|w|last|ps|lsblk|lscpu|lspci|lsusb|cut|tr|sleep|which|readlink|realpath|basename|dirname|nproc|sha256sum|md5sum|getent|cd|pwd|echo|printf|true|test|\[)$/;
-/** Those that show something when they are called like this. */
-const SHOWS_SO = [
-  /^systemctl(?:\s+--?[\w=-]+)*\s+(?:status|is-active|is-enabled|is-failed|list-\w[\w-]*|show|cat)\b/,
-  /^journalctl(?![\s\S]*--(?:vacuum|rotate|flush|sync|relinquish|smart|update|setup|cursor-file))/,
-  /^(?:docker|podman)\s+(?:ps|logs|images|inspect|stats|info|version|compose\s+(?:ps|logs))\b/,
-  /^zpool\s+(?:status|list|get|iostat|history)\b/, /^zfs\s+(?:list|get)\b/,
-  /^ufw\s+(?:status|show)\b/, /^ip6?tables(?=[\s\S]*\s-(?:\w*[LS]|-list))(?:\s+(?:-[nvxLS]+|--list|--list-rules|--line-numbers|-t\s+\w+|[A-Z][\w-]*))+\s*$/, /^nft\s+(?:-\w+\s+)*list\b/,
-  /^ip(?:\s+-(?!b|f)\w+)*\s+(?:a|addr|address|r|route|l|link|n|neigh)(?:\s+(?:show|list|ls)\b[^\n]*)?\s*$/, /^ss(?!\s[\s\S]*(?:-\w*K|--kill))(?:\s|$)/,
-  /^sshd\s+-[tT]\s*$/, /^nginx\s+-[tT]\s*$/, /^sed\s+-n\s+'\d+(?:,\d+)?p'(?:\s+[^\s-]\S*)*\s*$/, /^sort(?!\s[\s\S]*(?:-\w*o|--output|--compress|--files0|-\w*T))(?:\s|$)/,
-  /^find\s(?![\s\S]*-(?:delete|exec|execdir|ok|okdir|fprint\w*|fls)\b)/, /^command\s+-v\s/, /^passwd\s+-S\b/,
-];
-/** Whether a command surely changes nothing. In doubt it does. */
-export function onlyReads(command: string): boolean {
-  const plain = command.replace(/(?:\d|&)?>>?\s*\/dev\/null(?=$|[\s;&|)])/g, " ").replace(/\d>&\d/g, " ");
-  if (/[>\\]/.test(plain)) return false;
-  return plain.split(/[;&|\n(){}`]+/).every((part) => {
-    const text = part.replace(/^[\s$]+/, "").replace(/^sudo\s+/, "").trim();
-    return !text || SHOWS.test(text.split(/\s/)[0]!) || SHOWS_SO.some((is) => is.test(text));
-  });
-}
-
 export type Door = "ssh" | "firewall" | "network" | "accounts";
 const starts = (list: string) => `(?:^|[\\s;&|(\`"'/])(?:${list})(?=$|[\\s;&|)\`"'])`;
 const DOORS: [Door, RegExp][] = [
-  ["ssh", new RegExp(`${starts("sshd")}|\\bsshd?_config\\b|/etc/ssh\\b|\\bauthorized_keys|\\b(?:systemctl|service|rc-service)\\b[^;&|\\n]*\\bssh|/etc/hosts\\.(?:allow|deny)`)],
+  // The home folder too: with rights that are too wide on it, a key is refused.
+  ["ssh", new RegExp(`/\\.ssh(?=$|[\\s/;&|)"'])|\\b(?:chmod|chown|chgrp|setfacl|rm|mv)\\b[^;&|\\n]*\\s(?:~|"?\\$(?:HOME|\\{HOME\\})"?|/root|/home/[^\\s/;&|]+)/?(?=$|[\\s;&|)])|${starts("sshd")}|\\bsshd?_config\\b|/etc/ssh\\b|\\bauthorized_keys|\\b(?:systemctl|service|rc-service)\\b[^;&|\\n]*\\bssh|/etc/hosts\\.(?:allow|deny)`)],
   ["firewall", new RegExp(`${starts("ufw|iptables|ip6tables|iptables-restore|ip6tables-restore|nft|firewall-cmd")}|/etc/(?:ufw|nftables|iptables|firewalld)\\b|\\b(?:systemctl|service)\\b[^;&|\\n]*\\b(?:ufw|nftables|iptables|firewalld)`)],
   ["network", new RegExp(`${starts("netplan|nmcli|ifconfig|ifup|ifdown")}|\\bip\\s+(?:-\\w+\\s+)*(?:l|link|a|addr|address|r|route|rule)\\s+(?:set|add|del|delete|flush|replace|change)\\b|/etc/(?:netplan|network|NetworkManager|systemd/network)\\b|\\b(?:systemctl|service)\\b[^;&|\\n]*\\b(?:networking|NetworkManager|systemd-networkd)`)],
   ["accounts", new RegExp(`${starts("userdel|deluser|usermod|passwd|chpasswd|visudo|gpasswd|delgroup|groupdel|chsh")}|/etc/(?:sudoers|passwd|shadow|group|pam\\.d|security)\\b`)],
@@ -106,7 +85,13 @@ sg() {
   elif [ -d "$1" ]; then echo "d:$(mo "$1")"
   elif [ -e "$1" ]; then echo "?"
   else echo "-"; fi
-}`;
+}
+ino() { stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null; }`;
+/**
+ * Goes into the folder of a file, and for the administrator only when it is the very one that was copied from. Somebody
+ * else on the server may own that folder, and put a link to /etc in its place while nobody looks.
+ */
+const GO = (w: Where): string => `go() { b="./\${1##*/}"; cd -P "\${1%/*}/" 2>/dev/null || { [ -e "\${1%/*}/" ] && return 1; return 2; }; ${w.root ? '[ "$(ino .)" = "$2" ]' : ":"}; }`;
 
 const folder = (w: Where) => `umask 077
 B=${baseOf(w)}; D="$B/copies/${w.id}"
@@ -118,21 +103,26 @@ export function copyScript(w: Where, o: { paths: string[]; folders: boolean }): 
   return `${SIGN}
 ${folder(w)}
 find "$B/copies" -mindepth 1 -maxdepth 1 -type d -mtime +${DAYS} -exec rm -rf {} + 2>/dev/null
-n=0; t=0; l=0; T=$(printf '\\t')
-one() {
+n=0; t=0; l=0; T=$(printf '\\t'); W=$PWD
+one() { copy "$1"; cd "$W" 2>/dev/null || cd /; }
+copy() {
   case "$1" in *"$T"*|/proc/*|/sys/*|/dev/*|"$B"/*) return 0;; esac
   l=$((l+\${#1})); [ "$n" -lt 160 ] && [ "$l" -lt 20000 ] || return 0
   grep -qxF -- "$1" "$D/seen" 2>/dev/null && return 0
   printf '%s\\n' "$1" >>"$D/seen" 2>/dev/null || no "the disk is full"
-  s=$(sg "$1")
+  # From inside its folder, so that nothing on the way there can be swapped between two steps.
+  f="./\${1##*/}"; cd -P "\${1%/*}/" 2>/dev/null || return 0
+  i=$(ino .); [ -n "$i" ] || return 0
+  s=$(sg "$f")
   case "$s" in
-    f:*) [ -r "$1" ] || return 0; z=$(wc -c <"$1" | tr -d ' '); [ $((t+z)) -le ${ALL_MOST} ] || return 0; t=$((t+z)); cp -p "$1" "$D/$n" 2>/dev/null || no "a copy could not be written, perhaps because the disk is full";;
-    l:*) cp -P "$1" "$D/$n" 2>/dev/null || return 0;;
-    d:*) ;;
-    -) [ -d "\${1%/*}" ] || return 0;;
+    f:*) [ -r "$f" ] || return 0; z=$(wc -c <"$f" | tr -d ' '); [ $((t+z)) -le ${ALL_MOST} ] || return 0; t=$((t+z)); cp -pP "$f" "$D/$n" 2>/dev/null || no "a copy could not be written, perhaps because the disk is full"
+      # What was copied has to be what was looked at.
+      h=\${s#f:}; [ ! -L "$D/$n" ] && [ "$(ha <"$D/$n")" = "\${h%%:*}" ] || { rm -f "\${D:?}/\${n:?}"; return 0; };;
+    l:*) cp -P "$f" "$D/$n" 2>/dev/null && [ -L "$D/$n" ] || { rm -f "\${D:?}/\${n:?}"; return 0; };;
+    d:*|-) ;;
     *) return 0;;
   esac
-  printf '%s\\t%s\\t%s\\n' "$n" "$s" "$1"; n=$((n+1))
+  printf '%s\\t%s\\t%s\\t%s\\n' "$n" "$s" "$i" "$1"; n=$((n+1))
 }
 add() {
   if [ -L "$1" ]; then one "$1"; r=$(readlink -f "$1" 2>/dev/null); [ -n "$r" ] && [ -f "$r" ] && one "$r"
@@ -155,17 +145,21 @@ export interface Entry {
   n: number;
   was: string;
   now: string;
+  /** The folder it is in, by its number on the disk: a name can come to lead somewhere else. */
+  in: string;
   path: string;
 }
 export function readEntries(out: string): Omit<Entry, "now">[] {
   return out.split("\n").flatMap((line) => {
-    const m = /^(\d{1,3})\t([\w:?-]+)\t(\/[^\t]*)$/.exec(line);
-    return m && !m[3]!.includes("\ufffd") ? [{ n: Number(m[1]), was: m[2]!, path: m[3]! }] : [];
+    const m = /^(\d{1,3})\t([\w:?-]+)\t(\d+:\d+)\t(\/[^\t]*)$/.exec(line);
+    return m && !m[4]!.includes("\ufffd") ? [{ n: Number(m[1]), was: m[2]!, in: m[3]!, path: m[4]! }] : [];
   });
 }
 
 /** What the same files are like now. */
-export const lookScript = (entries: Pick<Entry, "n" | "path">[]): string => `${SIGN}\n${entries.map((e) => `printf '%s\\t%s\\n' ${e.n} "$(sg ${quote(e.path)})"`).join("\n")}`;
+export const lookScript = (w: Where, entries: Pick<Entry, "n" | "path" | "in">[]): string => `${SIGN}\n${GO(w)}
+look() ( go "$2" "$3"; case $? in 0) s=$(sg "$b");; 2) s=-;; *) s='?';; esac; printf '%s\\t%s\\n' "$1" "$s" )
+${entries.map((e) => `look ${e.n} ${quote(e.path)} ${quote(e.in)}`).join("\n")}`;
 export const dropScript = (w: Where): string => `rm -rf ${baseOf(w)}/copies/${w.id}`;
 
 /** What changed of it, and could be put back. */
@@ -185,37 +179,57 @@ export function changedOf(before: Omit<Entry, "now">[], out: string): Entry[] {
 export function undoScript(w: Where, entries: Entry[], anyway: boolean): string {
   const by = (kind: (was: string) => boolean) => entries.filter((e) => kind(e.was));
   const [mode, owner] = [(was: string) => was.split(":").at(-3)!, (was: string) => was.split(":").slice(-2).join(":")];
-  // Each path stands here once: a script is one word for sudo, and those have a limit.
-  const p = (e: Entry) => `"$p${e.n}"`;
+  // Each path stands here once: a script is one word for sudo, and those have a limit. $i… is the folder it is in.
+  const p = (e: Entry) => `"$p${e.n}" "$i${e.n}"`;
+  const parent = (path: string) => path.slice(0, path.lastIndexOf("/"));
   const kept = entries.filter((e) => /^[fl]:/.test(e.was));
   const lines = [
-    ...by((s) => s.startsWith("d:")).sort((a, b) => a.path.length - b.path.length).map((e) => `dir ${p(e)} ${mode(e.was)} ${owner(e.was)}`),
-    ...by((s) => s.startsWith("f:")).map((e) => `back ${e.n} ${p(e)} ${mode(e.was)} ${owner(e.was)}`),
-    ...by((s) => s.startsWith("l:")).map((e) => `link ${e.n} ${p(e)}`),
+    // A folder that is made again is a new one, for all that goes into it.
+    ...by((s) => s.startsWith("d:")).sort((a, b) => a.path.length - b.path.length).map((e) => {
+      const into = entries.filter((o) => parent(o.path) === e.path);
+      return `R=$(dir ${p(e)} ${mode(e.was)} ${owner(e.was)})${into.length ? ` && { ${into.map((o) => `i${o.n}=$R;`).join(" ")} }` : ""}`;
+    }),
+    ...by((s) => s.startsWith("f:")).map((e) => `back ${p(e)} ${e.n} ${mode(e.was)} ${owner(e.was)}`),
+    ...by((s) => s.startsWith("l:")).map((e) => `link ${p(e)} ${e.n}`),
     ...by((s) => s === "-").map((e) => `gone ${p(e)}`),
   ];
   return `${SIGN}
+${GO(w)}
 B=${baseOf(w)}; D="$B/copies/${w.id}"
-${entries.map((e) => `p${e.n}=${quote(e.path)}`).join("\n")}
+${entries.map((e) => `p${e.n}=${quote(e.path)}; i${e.n}=${quote(e.in)}`).join("\n")}
+sees() ( go "$1" "$2"; case $? in 0) sg "$b";; 2) echo -;; *) echo '?';; esac )
 ${kept.length ? `for i in ${kept.map((e) => `"${e.n}"`).join(" ")}; do [ -e "$D/$i" ] || [ -L "$D/$i" ] || { echo gone; exit 0; }; done` : ""}
-${anyway ? "" : `X=''\nsame() { [ "$(sg "$1")" = "$2" ] || { printf 'other\\t%s\\n' "$1"; X=1; }; }\n${entries.map((e) => `same ${p(e)} ${e.now}`).join("\n")}\n[ -z "$X" ] || exit 0`}
-dir() { [ -d "$1" ] || { mkdir -p "$1" && chmod "$2" "$1"; chown "$3" "$1"; }; }
-back() {
-  mkdir -p "\${2%/*}"
-  [ -L "$2" ] && rm -f "$2"
-  # Written into the file that is there, so that a container which has this very file sees it too.
-  if [ -f "$2" ] && cat "$D/$1" >"$2"; then :; else rm -f "$2"; cp -p "$D/$1" "$2"; fi
-  chown "$4" "$2"; chmod "$3" "$2"; command -v restorecon >/dev/null && restorecon "$2"
-}
-link() { { [ -d "$2" ] && [ ! -L "$2" ]; } || { rm -f "$2"; cp -P "$D/$1" "$2"; }; }
-gone() { [ -f "$1" ] || [ -L "$1" ] || return 0; rm -f "$1"; }
+${anyway ? "" : `X=''\nsame() { [ "$(sees "$1" "$2")" = "$3" ] || { printf 'other\\t%s\\n' "$1"; X=1; }; }\n${entries.map((e) => `same ${p(e)} ${e.now}`).join("\n")}\n[ -z "$X" ] || exit 0`}
+# Whether nobody else can swap a file in this folder between two steps.
+ours() { ${w.root ? `case "$(stat -c '%u:%a' . 2>/dev/null || stat -f '%u:%Lp' . 2>/dev/null)" in 0:*[2367]|0:*[2367]?) return 1;; 0:*) return 0;; *) return 1;; esac` : ":"}; }
+dir() (
+  go "$1" "$2" && [ ! -e "$b" ] && [ ! -L "$b" ] || exit 1
+  h=$(pwd -P); mkdir "$b" && cd -P "$b" || exit 1
+  [ "$(pwd -P)" = "\${h%/}/\${b#./}" ] && [ -z "$(ls -A .)" ] || exit 1
+  chmod "$3" .; chown "$4" .; ino .
+)
+back() (
+  go "$1" "$2" || exit 1
+  if ours; then
+    [ -L "$b" ] && rm -f "\${b:?}"
+    # Written into the file that is there, so that a container which has this very file sees it too.
+    if [ -f "$b" ] && cat "$D/$3" >"$b"; then :; else rm -f "\${b:?}"; cp -p "$D/$3" "$b"; fi
+    chown "$5" "$b"; chmod "$4" "$b"
+  else
+    # A new file, made only if none is there. The copy has its rights and its owner, and they go along with it.
+    cp -pPT --remove-destination "$D/$3" "$b"
+  fi
+  command -v restorecon >/dev/null && restorecon "$b"
+)
+link() ( go "$1" "$2" || exit 1; [ -d "$b" ] && [ ! -L "$b" ] && exit 1; rm -f "\${b:?}"; ${w.root ? "cp -PT" : "cp -P"} "$D/$3" "$b" )
+gone() ( go "$1" "$2" || exit 1; [ -f "$b" ] || [ -L "$b" ] || exit 0; rm -f "\${b:?}" )
 {
 ${lines.join("\n")}
 } >/dev/null 2>&1
 F=''
-is() { [ "$(sg "$1")" = "$2" ] || { case "$2" in d:*) [ -d "$1" ] && return 0;; esac; printf 'left\\t%s\\n' "$1"; F=1; }; }
+is() { s=$(sees "$1" "$2"); [ "$s" = "$3" ] || { case "$3:$s" in d:*:d:*) return 0;; esac; printf 'left\\t%s\\n' "$1"; F=1; }; }
 ${entries.map((e) => `is ${p(e)} ${e.was}`).join("\n")}
-[ -n "$F" ] || { rm -rf "$D"; echo back; }`;
+[ -n "$F" ] || { rm -rf "\${D:?}"; echo back; }`;
 }
 
 /* ---- the way in ---- */
@@ -242,6 +256,16 @@ const restarts = (doors: Door[]): string => [
     : []),
 ].join("\n");
 
+/** Ends a command with all that it started. Only its own shell goes at once: nothing more begins then, and the rest may tidy up. */
+const STOP = `kids() { for c in $({ ps -Ao pid=,ppid= || ps -o pid,ppid; } 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'); do kids "$c"; done; echo "$1"; }
+runs() { [ -s "$G/pid" ] && kill -0 "$(cat "$G/pid")" 2>/dev/null; }
+stop() {
+  runs || return 0
+  p=$(cat "$G/pid"); l=$(kids "$p"); kill -KILL "$p" 2>/dev/null; kill -TERM $l 2>/dev/null
+  for q in 1 2 3 4 5; do kill -0 $l 2>/dev/null || break; sleep 1; done
+  kill -KILL $l 2>/dev/null; :
+}`;
+
 /**
  * Starts the watcher. It waits until the command is over, then for somebody to say that they could sign in again. When
  * nobody does, it puts the files and the rules of the firewall back as they were before.
@@ -250,15 +274,18 @@ export function guardScript(w: Where, o: { doors: Door[]; user: string; minutes:
   const places = placesOf(w, o.doors, o.user);
   const rules = w.root && (o.doors.includes("firewall") || o.doors.includes("network"));
   const watcher = `G=__G__
+${STOP}
 : >"$G/up"
 i=0; k=0
 while [ "$i" -lt ${o.minutes * 60 + o.window + 60} ]; do
   [ -d "$G/claim" ] && exit 0
   [ -e "$G/now" ] && break
-  if [ -s "$G/pid" ] && ! kill -0 "$(cat "$G/pid")" 2>/dev/null; then k=$((k+1)); [ "$k" -gt ${o.window} ] && break; fi
+  if [ -s "$G/pid" ] && ! runs; then k=$((k+1)); [ "$k" -gt ${o.window} ] && break; fi
   sleep 1; i=$((i+1))
 done
 mkdir "$G/claim" 2>/dev/null || exit 0
+# What is still at it would close the way in once more.
+stop
 j=0
 while read -r p; do
   c="$G/s$j"
@@ -269,6 +296,8 @@ while read -r p; do
   elif [ -f "$p" ] || [ -L "$p" ]; then rm -f "$p"; fi
   j=$((j+1))
 done <"$G/places"
+# A folder that others may write to, or that is not the person's, has their key refused.
+while IFS=' ' read -r m o p; do mkdir -p "$p" && chown "$o" "$p" && chmod "$m" "$p"; done <"$G/homes"
 ${rules
     ? `if [ -s "$G/nft" ]; then nft -f "$G/nft"
 else
@@ -288,6 +317,8 @@ for p in ${places.join(" ") || `"$H/.ssh/authorized_keys"`}; do
   if [ -e "$p" ] || [ -L "$p" ]; then cp -a "$p" "$G/s$n" 2>/dev/null || no "a copy of $p could not be made"; fi
   n=$((n+1))
 done
+: >"$G/homes"
+${o.doors.includes("ssh") ? `for p in "$H" "$H/.ssh"; do [ -d "$p" ] && s=$(stat -c '%a %u:%g' "$p" 2>/dev/null || stat -f '%Lp %u:%g' "$p" 2>/dev/null) && printf '%s %s\\n' "$s" "$p" >>"$G/homes"; done` : ":"}
 for u in ssh.socket ssh.service sshd.service; do systemctl is-active --quiet $u 2>/dev/null && echo $u; done >"$G/active"
 ${rules
     ? `# With rules of an older kind in it, the list cannot be read in again as a whole.
@@ -310,8 +341,10 @@ echo watched`;
 const guardOf = (w: Where) => `${baseOf(w)}/copies/${w.id}/guard`;
 /** The first lines of a command that is watched: when this process is gone, it is over. */
 export const watchedBy = (w: Where): string => `echo $$ >${guardOf(w)}/pid`;
-/** Somebody could sign in again, so it stays. Only one of the two can come first. */
-export const keepScript = (w: Where): string => `G=${guardOf(w)}; if mkdir "$G/claim" 2>/dev/null; then echo kept; rm -rf "$G"/s[0-9]* "$G/nft" "$G/ip4" "$G/ip6"; else echo late; fi`;
+/** Ends it, when nobody waits for it any more. */
+export const stopScript = (w: Where): string => `G=${guardOf(w)}\n${STOP}\nstop`;
+/** Somebody could sign in again, so it stays. Only one of the two can come first, and never while the command still runs. */
+export const keepScript = (w: Where): string => `G=${guardOf(w)}; if [ -s "$G/pid" ] && kill -0 "$(cat "$G/pid")" 2>/dev/null; then echo busy; elif mkdir "$G/claim" 2>/dev/null; then echo kept; rm -rf "$G"/s[0-9]* "$G/nft" "$G/ip4" "$G/ip6"; else echo late; fi`;
 export const nowScript = (w: Where): string => `: >${guardOf(w)}/now`;
 export const backScript = (w: Where): string => `[ -e ${guardOf(w)}/back ] && echo back; :`;
 
@@ -326,6 +359,8 @@ export const wakeScript = (doors: Door[]): string => [
 
 export interface Undo {
   id: string;
+  /** The number of the command, as it was asked for. */
+  ask?: string;
   owner: string;
   serverId: string;
   root: boolean;
@@ -354,7 +389,7 @@ export class Undos {
   constructor(file: string) {
     this.file = file;
     try {
-      this.all = (JSON.parse(readFileSync(file, "utf8")) as { undos: Undo[] }).undos;
+      this.all = (JSON.parse(readFileSync(file, "utf8")) as { undos: Undo[] }).undos.filter((u) => u.entries.every((e) => e.in));
     } catch (err) {
       // Without this list nothing can be taken back, but servers can still be looked after.
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") console.error("The list of what can be undone could not be read:", (err as Error).message);

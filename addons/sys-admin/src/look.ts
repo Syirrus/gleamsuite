@@ -191,14 +191,16 @@ const TELLS = /^\/proc\/(?:cpuinfo|meminfo|loadavg|uptime|version|swaps|partitio
 const NEVER: RegExp[] = [
   /^\/(?:dev|proc|sys)(?:\/|$)/,
   /^\/etc\/(?:g?shadow|security\/opasswd|sudoers\.d\/.*key|krb5\.keytab|ppp\/(?:chap|pap)-secrets|ipsec\.secrets|wireguard\/.*|NetworkManager\/system-connections\/.*|ssl\/private(?:\/.*)?)[-~]?$/,
-  /^\/etc\/(?:g?shadow)/,
+  /\/g?shadow(?:[-~._][^/]*)?$/,
+  /^\/etc\/kubernetes\/(?:admin|super-admin|kubelet|controller-manager|scheduler)\.conf/, /^\/etc\/rancher\/(?:k3s|rke2)\/[^/]*\.yaml|\/rancher\/(?:k3s|rke2)\/.*token/,
   /\/ssh_host_[^/]*_key$/,
   /\/\.ssh\/(?!(?:authorized_keys2?|known_hosts|config)$)/,
   /\/\.gnupg(?:\/|$)/,
-  /\/(?:\.netrc|\.pgpass|\.my\.cnf|\.git-credentials|\.npmrc|\.pypirc|\.vault-token|\.htpasswd|\.boto|\.s3cfg)$/,
+  /\/(?:\.netrc|\.pgpass|\.my\.cnf|\.git-credentials|\.npmrc|\.pypirc|\.vault-token|\.htpasswd|\.boto|\.s3cfg)(?:[-~._][^/]*)?$/,
   /\/\.(?:aws|azure|kube|docker|config\/gcloud|config\/gh|password-store|terraform\.d)\//,
-  /\/\.?env(?:\.[^/]*)?$|\.env$/i,
-  /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|asc|gpg)$/i,
+  /\/\.?env(?:[-~._][^/]*)?$|\.env(?:[-~._][^/]*)?$/i,
+  // Copies of them too, whatever an editor or a person put behind the name.
+  /\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk|asc|gpg)(?:[-~_][^/]*|\.(?:bak|old|orig|save|backup|copy|sw[a-p]|dpkg-\w+|rpm\w+|\d+)[^/]*)?$/i,
   /\/(?:privkey|private|id_(?:rsa|dsa|ecdsa|ed25519))[^/]*$/i,
   /\/run\/secrets(?:\/|$)|\/var\/run\/secrets(?:\/|$)/,
   /_history$|\/\.(?:bash|zsh|python|mysql|psql|lesshst)[^/]*(?:history|hst)$/,
@@ -297,7 +299,13 @@ export function checked(real: string): string {
 const reading = (real: string) => `F=${quote(real)}; R=''; if [ ! -r "$F" ]; then case "$F" in /etc/*|/var/log/*) R="$A";; esac; fi`;
 const THERE = `$R test -e "$F" || { ${blind("noFile")}; exit 0; }; $R test -r "$F" || { ${blind("file")}; exit 0; }`;
 
-export function fileLook(o: { path?: unknown; from?: unknown; lines?: unknown; contains?: unknown }, real?: string): Look {
+/** So much of a file is read. */
+export const FILE_MOST = 2 * 1024 * 1024;
+/**
+ * The lines that were asked for are taken out here and not on the server: passwords are found by what stands around
+ * them, and whoever picks the lines could leave that out. `pick` gets the file with those hidden already.
+ */
+export function fileLook(o: { path?: unknown; from?: unknown; lines?: unknown; contains?: unknown }, real?: string): Look & { pick: (text: string) => string } {
   const path = pathOf(o.path);
   if (neverRead(path)) throw refuse(path);
   const from = linesOf(o.from, 10_000_000, 1);
@@ -310,7 +318,16 @@ $R test -d "$F" && { echo "This is a folder, not a file."; exit 0; }
 ${THERE}
 if [ "$($R head -c 4000 -- "$F" | wc -c)" != "$($R head -c 4000 -- "$F" | tr -d '\\0' | wc -c)" ]; then echo "This is not a text file."; exit 0; fi
 echo "Lines in all: $($R cat -- "$F" | wc -l)"
-$R cat -- "$F" | ${words ? `grep -n -iF -e ${quote(words)} | head -n ${n}` : `sed -n '${from},${from + n - 1}p;${from + n - 1}q'`}`,
+$R head -c ${FILE_MOST} -- "$F"`,
+    pick: (text) => {
+      const [head, ...all] = text.split("\n");
+      if (!/^Lines in all: \d+$/.test(head!)) return text;
+      const numbered = all.map((line, i) => ({ line, i: i + 1 }));
+      const low = words.toLowerCase();
+      const lines = words ? numbered.filter(({ line }) => line.toLowerCase().includes(low)).slice(0, n).map(({ line, i }) => `${i}:${line}`) : all.slice(from - 1, from - 1 + n);
+      const more = Number(/\d+/.exec(head!)![0]) > all.length + 1;
+      return [head, ...(more ? [`(Only the first ${all.length} lines are read here, the file is too large.)`] : []), ...lines].join("\n");
+    },
   };
 }
 

@@ -315,7 +315,8 @@ export async function addonStep(user: User, choice: AddonChoice, o: { model?: st
 const COMMON_LOGIN = /^(?:root|admin|administrator|ubuntu|debian|centos|fedora|rocky|almalinux|ec2-user|opc|user|deploy|pi)$/i;
 /** What gives a server away to an AI service outside. The name a person gave it goes along, unless it is an address too. */
 function wordsOf(s: AddonServer): LooseWord[] {
-  const isAddress = (w: string) => /[.:]/.test(w) && w.length > 3;
+  // “This machine itself” is called the same on every machine.
+  const isAddress = (w: string) => /[.:]/.test(w) && w.length > 3 && !/^127\./.test(w);
   const above = /[a-z]/i.test(s.host) ? s.host.split(".").slice(1).join(".") : "";
   return [
     ...[s.host, ...(above.split(".").length > 1 && !/^(?:co|com|org|net|ac|gov)\.[a-z]{2}$/i.test(above) ? [above] : []), s.name].filter(isAddress).map((text) => ({ text, kind: "host" as const })),

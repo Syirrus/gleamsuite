@@ -91,13 +91,18 @@ function isStep(command: string, step: SkillStep): boolean {
 }
 /** The skill that a command on a server went by. */
 export function skillOf<T extends Pick<AddonSkill, "steps" | "server">>(skills: readonly T[], server: string, command: string): T | undefined {
-  return skills.find((s) => (!s.server || s.server.name === server) && s.steps.some((step) => isStep(command, step)));
+  return skills.find((s) => (!s.server || s.server.name === server) && stepOf(s, command) >= 0);
 }
+/** Which step of a skill a command is, -1 for none. */
+export const stepOf = (skill: Pick<AddonSkill, "steps">, command: string): number => skill.steps.findIndex((step) => isStep(command, step));
 
 /** Said about nearly everything one does on a server: such a word alone fits no skill. */
 const VAGUE = new Set(searchTerms("server servers list check look see restart start stop run running status update install new file files folder open add remove delete change set please want need container containers docker app apps system service services latest work works working"));
+/** "Do it without the skill", "don't use a skill this time". */
+const WITHOUT = /\b(?:without|not?|don['’]?t|never|ignore|skip|forget|instead of)\b[^.!?\n]{0,24}\bskills?\b/i;
 /** The skills a request seems to be about, the likeliest first. `on`: the server that was chosen. */
 export function fitSkills(skills: readonly AddonSkill[], ask: string, on: string | null, before: readonly string[] = []): AddonSkill[] {
+  if (WITHOUT.test(ask)) return [];
   const asked = new Set(searchTerms(ask.replace(/https?:\/\/\S+/g, " link ")));
   const earlier = new Set(before.flatMap((t) => searchTerms(t.replace(/https?:\/\/\S+/g, " "))));
   const low = ask.toLowerCase();
@@ -110,9 +115,10 @@ export function fitSkills(skills: readonly AddonSkill[], ask: string, on: string
       let now = 0;
       for (const w of all) {
         const worth = (VAGUE.has(w) ? 0.4 : 1) * (name.has(w) ? 1.5 : 1);
-        if (asked.has(w)) (score += worth), (now += worth);
-        // What was spoken of before helps "and this one too", but says nothing by itself.
-        else if (earlier.has(w)) score += worth * 0.5;
+        if (asked.has(w)) {
+          score += worth;
+          now += worth;
+        } else if (earlier.has(w)) score += worth * 0.5; // It helps "and this one too", but says nothing by itself.
       }
       return { s, score: now || score >= 10 ? score : 0 };
     })
@@ -162,7 +168,7 @@ export function skillRules(skills: readonly AddonSkill[], on: string | null): st
   const here = skills.filter((s) => !on || !s.server || s.server.id === on).slice(0, MOST_LISTED);
   if (!here.length) return [];
   return [
-    `# Skills\nThe user keeps these ways of doing things on their servers:\n${withoutFrontTags(here.map((s) => `- “${s.name}”${!on && s.server?.name ? ` (${s.server.name})` : ""}${s.when ? `: ${s.when}` : ""}`).join("\n"))}\nWhen one fits what the user wants, go by it. Its steps stand in <own_skills> in front of the request, or ${READ_SKILL_TOOL} gives them. None of them runs without the user's yes.`,
+    `# Skills\nThe user keeps these ways of doing things on their servers:\n${withoutFrontTags(here.map((s) => `- “${s.name}”${!on && s.server?.name ? ` (${s.server.name})` : ""}${s.when ? `: ${s.when}` : ""}`).join("\n"))}\nWhen one fits what the user wants, go by it, unless they ask you to do it without. Its steps stand in <own_skills> in front of the request, or ${READ_SKILL_TOOL} gives them. None of them runs without the user's yes.`,
   ];
 }
 export const READ_SKILL: AIToolDef = {

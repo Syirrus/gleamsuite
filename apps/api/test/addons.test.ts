@@ -416,8 +416,7 @@ describe("a command on a server", () => {
     const s = await ended(id);
     expect(s.turn!.ran).toMatchObject([{ tool: "run_command", end: "ok", server: "web-1" }, { end: "no" }]);
     // The way it is kept with the chat, it comes back.
-    const kept = (await req("GET", `/research/${s.research!.id}`)).json;
-    const turn = (kept.turns ?? kept.research?.turns)[0].turn ?? (kept.turns ?? kept.research?.turns)[0];
+    const { turn } = (await req("GET", `/research/${s.research!.id}`)).json.turns[0];
     expect(turn.ran).toHaveLength(2);
     heard.length = 0;
     const again = await ask("Download it there", inIt({ research: s.research!.id, turns: [turn] }));
@@ -610,7 +609,10 @@ describe("skills", () => {
       const s = app.runner["active"].get(id)?.state ?? (await app.runner.view(id))!.state;
       if (s.ended) return ended(id);
       const [first] = s.asks ?? [];
-      if (first && !said.has(first.id)) (said.add(first.id), await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: s.asks!.map((a) => a.id), yes: true }));
+      if (first && !said.has(first.id)) {
+        said.add(first.id);
+        await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: s.asks!.map((a) => a.id), yes: true });
+      }
     }
     throw new Error("the run stayed");
   };
@@ -676,8 +678,10 @@ describe("skills", () => {
   it("that stopped working are found out anew, and the better one takes their place", async () => {
     rmSync(path.join(dir, "home", "fetched"));
     mkdirSync(path.join(dir, "home", "fetched"));
-    answers = [() => cmd(get("https://example.com/v4")), () => cmd("echo got https://example.com/v4 > page && cat page"), done];
-    learned = save({ ...fetched, updates: "Fetch a page" });
+    // Its second step still works, which does not make up for the first.
+    await req("PATCH", `${SKILLS}/${(await list())[0].id}`, { steps: [{ command: get("{LINK}") }, { command: "echo the page is there now" }] });
+    answers = [() => cmd(get("https://example.com/v4")), () => cmd("echo the page is there now"), () => cmd("echo got https://example.com/v4 > page && cat page"), done];
+    learned = save({ ...fetched, steps: [2], check: 2, updates: "Fetch a page" });
     const id = await ask("Fetch this page: https://example.com/v4", inIt());
     await through(id);
     const { turn } = await offered(id);

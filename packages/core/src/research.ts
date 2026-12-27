@@ -1,3 +1,5 @@
+import type { AddonRan } from "./addon-ran";
+import type { SkillRef } from "./addon-skills";
 import type { AddonChoice, AddonCount, AddonDoubt, AddonId, AddonLook } from "./addons";
 import type { DocSource } from "./addon-docs";
 import type { MapView } from "./places";
@@ -87,6 +89,10 @@ export interface SavedTurn {
   doubt?: AddonDoubt;
   /** The documentation it was given something of. */
   docs?: DocSource[];
+  /** What ran on servers for it, the skills it went by, and the one that was offered after it. */
+  ran?: AddonRan[];
+  by?: SkillRef[];
+  skill?: SkillRef;
   counts?: AddonCount[];
   ask: string;
   said: string;

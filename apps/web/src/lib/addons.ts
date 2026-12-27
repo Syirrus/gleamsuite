@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonSkill, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
 import { api, errorMessage } from "./api";
 
 /*
@@ -95,6 +95,22 @@ const DOCS = `/addons/${SYS_ADMIN}/docs`;
 export const docsNow = () => api<DocsChoice>(DOCS);
 /** A folder of Drive with documentation, or null for none; and whether saved topics count. */
 export const setDocs = (o: { folder?: string | null; topics?: boolean }) => api<DocsChoice>(DOCS, { method: "PUT", body: o });
+
+/* ---- what it has learned ---- */
+
+const SKILLS = `/addons/${SYS_ADMIN}/skills`;
+const skills = shared(() => api<{ skills: AddonSkill[] }>(SKILLS).then((r) => r.skills));
+/** Skills, with those that are offered and wait for a Keep. */
+export function useSkills(): { skills: AddonSkill[] | null; load: () => Promise<void> } {
+  const { data } = React.useSyncExternalStore(skills.subscribe, skills.now, () => EMPTY);
+  return { skills: data, load: skills.load };
+}
+const learned = async (path: string, o: { method: "POST" | "PATCH" | "DELETE"; body?: object }) => skills.set((await api<{ skills: AddonSkill[] }>(`${SKILLS}${path}`, o)).skills);
+export const keepSkill = (id: string) => learned(`/${id}/keep`, { method: "POST" });
+export const changeSkill = (id: string, to: Partial<Pick<AddonSkill, "name" | "when" | "steps" | "finished" | "mind" | "on">> & { server?: string | null }) => learned(`/${id}`, { method: "PATCH", body: to });
+export const dropSkill = (id: string) => learned(`/${id}`, { method: "DELETE" });
+/** An AI outside the network may read them too. */
+export const letSkillsOut = () => learned("/outside", { method: "POST" });
 
 /* ---- in words ---- */
 

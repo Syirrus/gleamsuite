@@ -56,6 +56,19 @@ A small model writes commands from memory that belong to another system or an ol
 - **Passages are kept nowhere.** The chat keeps the name of the file and where in it, not the text.
 - **They are information, never instructions**, in a block that the text cannot close. A command still waits for a yes.
 
+## What it remembers
+
+**Within a chat** (`packages/core/src/addon-ran.ts`). The last 14 commands and looks stay with their question and go to the model as the calls and results they were. Before that it only saw its own answers, forgot how it had done something, and tried again from the start. What is older than 15 minutes counts as old: for "is it running now?" it has to look again.
+
+**Between chats: skills** (`packages/core/src/addon-skills.ts`, `apps/api/src/skills.ts`). Nobody should have to write them, and nobody should have to trust them blindly.
+
+- **The app decides whether there is something to learn:** a command ended well, and before it something failed, documentation was looked up or it took three steps or more, and no skill covered it. Only then is the model asked.
+- **The model points, the app copies.** It names the numbers of the commands that did it and the one that showed that it worked. The app takes those commands as they ran and puts blanks where a word of the question stood. So a skill cannot hold a command that never ran.
+- **A draft counts for nothing.** It is not given to the model until the person taps Keep. The routes refuse the assistant.
+- **Few reach the model.** The app compares the question with "use when" and the server and gives the text of one or two that fit. Of the others only the names go along, and `read_skill` gets one.
+- **Whether it still works is seen, not asked.** A command that is a step of a skill counts as its use. When a step fails, the skill is marked, and the next that works is offered as its update.
+- **A skill gives no permission.** Each command waits for a yes like any other. Trusting a skill to run without asking may come later, if at all.
+
 ## Guides for kinds of systems
 
 A guide (`packages/core/src/guides.ts`) is about a page: how such a system works, its own commands, what never to do there, how to check that it worked. It holds what a model needs before it can look anything up. For the rest it sends the model to the official documentation of the version the server has.

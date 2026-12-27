@@ -12,6 +12,7 @@ import { Documentation } from "./Documentation";
 import { useKept } from "./kept";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 import { useServerPick } from "./ServerPick";
+import { Skills } from "./Skills";
 
 const MORE = <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />;
 interface Chats {
@@ -91,6 +92,7 @@ export function ServersScreen() {
             </>
           )}
           {!!servers?.length && <Documentation web={web} />}
+          {!!servers?.length && <Skills />}
           {listed.length > 0 && (
             <>
               <h2 className="app-sec">What you asked</h2>

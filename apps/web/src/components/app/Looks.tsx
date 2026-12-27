@@ -46,7 +46,7 @@ export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDou
         )}
         {!!doubt?.written?.length && (
           <p>
-            <b>From your documentation, not from a server:</b> {doubt.written.join(", ")}. It may be different by now.
+            <b>From your documentation or a skill, not from a server:</b> {doubt.written.join(", ")}. It may be different by now.
           </p>
         )}
       </div>

@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -593,6 +593,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   let docLooks = 0;
   /** Commands that the person said no to, and those that never came to run. */
   const refused = new Map<AIToolCall, "no" | "none">();
+  /** Steps of skills that failed and did not work since, as “skill step”. */
+  const broken = new Set<string>();
   const remember = (call: AIToolCall, got: AddonAnswer) => {
     const { [COMMAND_SOURCE]: _source, why: _why, ...args } = call.arguments;
     const unseen = got.looks.flatMap((l) => (l.unseen ? [`${l.title}: ${l.unseen}`] : [])).join(" ");
@@ -601,8 +603,13 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     const by = command ? skillOf(addon!.skills, got.server!, command) : undefined;
     if (!by) return;
     if (!record.by?.some((s) => s.id === by.id)) record.by = [...(record.by ?? []), { id: by.id, name: by.name }].slice(-6);
-    addon!.usedSkill?.(by.id, !got.bad);
-    by.failedAt = got.bad ? new Date().toISOString() : null;
+    // A later step that works does not make up for one that failed. The same step run again does.
+    const step = `${by.id} ${stepOf(by, command)}`;
+    if (got.bad) broken.add(step);
+    else broken.delete(step);
+    const works = ![...broken].some((b) => b.startsWith(`${by.id} `));
+    addon!.usedSkill?.(by.id, works);
+    by.failedAt = works ? null : (by.failedAt ?? new Date().toISOString());
     // It ran as the skill has it, so what the skill calls things is how they are called.
     if (!got.bad) serverSaid.push(command);
   };

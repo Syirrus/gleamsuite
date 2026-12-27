@@ -43,6 +43,22 @@ On the start page of Sys:Admin, **What it goes by** says where commands come fro
 - **An AI service outside your network** reads the folder only if you chose it while using such a service, or allow it again. With the anonymizer on, only files that you looked through go along.
 - **A web search is checked against the files it was given.** If it would carry a name, a number or a folder of yours such as `/mnt/tank/backup` out of them, you are asked first.
 
+### Skills
+
+The first time, the assistant may have to look things up and try more than once: how do I hand a link to MeTube on this server? When it then worked, it offers to remember how. A skill is a short text: when to use it, the commands, how to see that it is finished.
+
+- **It is made of the commands that ran**, not of what the AI remembers. What changes each time, such as a link, becomes a blank: `{LINK}`.
+- **Nothing is kept without your tap on Keep.** You can read and change every word first. "Not now" throws it away.
+- **It is offered only when something had to be found out** and a command showed that it worked. A simple question brings no card.
+- **Next time the app finds the skill by your words**, gives it to the AI, and the answer names it. "Do this without a skill" works too. Every command still waits for your yes.
+- **When a skill stops working**, the assistant finds out how it is done now and offers to update the one you have, so there are not five for the same thing.
+- **The list is on the start page.** Change a skill there, switch it off or delete it. It says which did not work the last time and which were not used for two months.
+- **They are yours alone**, also when others use Sys:Admin. Passwords and keys in a command are taken out; if one is needed for it to work, there is no skill. An AI service outside your network gets skills that were made with an AI inside only after you allow it.
+
+### Within one chat
+
+The assistant knows what ran earlier in the same chat: the command, whether it worked, failed or was refused, and the output, long ones shortened. So "is it finished?" does not begin from nothing. This stays with the chat and goes when you delete it.
+
 ### Guides
 
 For some systems Sys:Admin brings a short guide of its own: how the system works, its commands, and what never to do there. It is used by itself when a server is such a system, and the server's page names it. TrueNAS 24.10 and newer is the first. For all that is not in the guide, switch on **The web**, and it reads the official documentation for the version your server has.

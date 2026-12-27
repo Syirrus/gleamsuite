@@ -81,6 +81,9 @@ describe("the skill that fits", () => {
     expect(names("Download this with metube", [], "other")).toEqual([]);
   });
   it("is known by a command with its blanks filled in", () => {
+    expect(fitSkills([skill], "Download this video without the skill: https://youtu.be/x", null)).toEqual([]);
+    expect(fitSkills([skill], "Don’t use a skill to download this video: https://youtu.be/x", null)).toEqual([]);
+    expect(fitSkills([skill], "Download this video: https://youtu.be/x", null)).toHaveLength(1);
     expect(skillOf([backup, skill], "Terra", ADD.replace(LINK, "https://youtu.be/other"))?.id).toBe("s1");
     expect(skillOf([skill], "Terra", "sleep 20; curl -s http://localhost:30094/history")?.id).toBe("s1");
     expect(skillOf([skill], "Other", ADD)).toBeUndefined();

@@ -21,6 +21,7 @@ import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
 import { Commands, Counts, NotSeen, WentBy } from "./Looks";
+import { SkillCard, WentBySkills } from "./Skills";
 
 const LONG = 700;
 const host = (url: string) => {
@@ -510,6 +511,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         ))}
         {run && !busy && <Notices run={run} again={last ? (ready) => (chat.mayOpen(ready), onAsk(run.asked.text, files)) : undefined} />}
         {run?.problem && !busy && <p className="app-hint">{run.problem}</p>}
+        {!busy && !!done?.by?.length && <WentBySkills by={done.by} />}
         {!busy && !!done?.docs?.length && <WentBy docs={done.docs} />}
         {sources.length > 0 && <Sources said={said} sources={sources} />}
         {!busy && last && done?.bare && onLookUp && (
@@ -540,6 +542,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
             ))}
           </div>
         )}
+        {!busy && done?.skill && <SkillCard skill={done.skill} fresh={!!run} />}
         {!busy && (said.trim() || last) && (
           <div className="app-acts">
             {said.trim() && (

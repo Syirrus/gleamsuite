@@ -30,6 +30,7 @@ What changed in each version, newest first. The version an install runs is shown
 - "No server was looked at" no longer stands above an answer that only saves a conversation as a document. Once you decided on a change, the answer does not ask you to approve it any more.
 - A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
 - On Re:Search, the Stop button ran over the edge of the message box.
+- In the phone app, what you dictated could end up beside and above the message box instead of in it, when the box had been open just before you tapped the microphone.
 - When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.
 
 ## 0.9.12

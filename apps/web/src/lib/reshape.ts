@@ -1,6 +1,6 @@
 "use client";
 import { KEYBOARD, way } from "@gleamsuite/core";
-import { calm, play, playing } from "./motion";
+import { calm, halt, play } from "./motion";
 
 /*
  * The box to write in is one line at rest and opens when somebody wants to write. The page takes its new size at once,
@@ -27,6 +27,13 @@ function frameOf(box: HTMLElement): HTMLElement {
   return frame;
 }
 
+function endOf(box: HTMLElement, frame: HTMLElement): void {
+  clearTimeout(shapes.get(box)?.ends);
+  shapes.delete(box);
+  frame.remove();
+  delete box.dataset.morph;
+}
+
 /**
  * Lets `set` give the box another height, and plays the way there. Its lower edge stays where it is. `above` is what
  * stands over it and goes along; what is marked with data-flip changes its size as well as its place.
@@ -39,10 +46,15 @@ export function reshape(box: HTMLElement, set: () => void, above: HTMLElement[] 
   const seen = before.height - (going ? shiftOf(going.frame.firstElementChild!) : 0);
   const words = [...box.querySelectorAll<HTMLElement>("textarea, [data-flip]")].map((el) => ({ el, at: el.getBoundingClientRect() })).filter((w) => w.at.width);
   set();
-  for (const { el } of words) playing(el)?.cancel();
+  for (const { el } of words) halt(el);
   const after = box.getBoundingClientRect();
   const by = after.height - seen;
-  if (Math.abs(by) < 2) return;
+  if (Math.abs(by) < 2) {
+    // Closed and opened again at once: it is where it was, and what still moves above it stays there too.
+    for (const el of above) halt(el);
+    if (going) endOf(box, going.frame);
+    return;
+  }
   const { steps, duration } = OPENS;
   const frame = frameOf(box);
   const round = parseFloat(getComputedStyle(box).borderTopLeftRadius);
@@ -62,10 +74,6 @@ export function reshape(box: HTMLElement, set: () => void, above: HTMLElement[] 
   for (const el of above) if (el.offsetHeight) play(el, steps.map((s) => ({ transform: `translateY(${by * s}px)` })), { duration });
   shapes.set(box, {
     frame,
-    ends: setTimeout(() => {
-      shapes.delete(box);
-      frame.remove();
-      delete box.dataset.morph;
-    }, duration + 30),
+    ends: setTimeout(() => endOf(box, frame), duration + 30),
   });
 }

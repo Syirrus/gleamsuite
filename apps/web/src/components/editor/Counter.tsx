@@ -3,7 +3,7 @@ import * as React from "react";
 import { PencilLine } from "lucide-react";
 import { way } from "@gleamsuite/core";
 import { cn } from "@gleamsuite/ui";
-import { calm, play, playing } from "@/lib/motion";
+import { calm, halt, play, playing } from "@/lib/motion";
 import { reshape } from "@/lib/reshape";
 import { useSquish } from "@/lib/textEffect";
 import { Compacting, wordsOf } from "./Compacting";
@@ -113,7 +113,7 @@ function rise(el: HTMLElement, up: boolean, gone: () => void) {
   const from = old ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : up ? far : 0;
   el.style.setProperty("--far", `${far}px`);
   if (calm()) {
-    old?.cancel();
+    halt(el);
     return up ? undefined : gone();
   }
   const look = (y: number) => ({ transform: `translateY(${y}px)` });

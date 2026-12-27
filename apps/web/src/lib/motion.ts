@@ -48,6 +48,14 @@ export function play(el: HTMLElement, steps: { transform?: string; opacity?: str
   return run;
 }
 export const playing = (el: Element) => plays.get(el);
+/** Ends what is played there at once, and takes along the first step that `play` wrote onto it: otherwise it would stay there for good. */
+export function halt(el: HTMLElement): void {
+  const run = plays.get(el);
+  if (!run) return;
+  plays.delete(el);
+  run.cancel();
+  for (const what of ["transform", "opacity"]) el.style.removeProperty(what);
+}
 
 /** Lets something that is new, or was moved, come to its place from `by` pixels further down. */
 export function comeFrom(el: Element, by: number, fades = false, { steps, duration, near } = way(1, 0, 0)) {

@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, reserveOf, splitRequest, tokensOf, type AddonCount, type DocSource, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, messageCost, reserveOf, splitRequest, tokensOf, type AddonCount, type DocSource, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -60,7 +60,7 @@ export const mayGoAgain = (t: Turn, panel: boolean): boolean => (t.open === unde
 /** Stands for an answer that stays here. */
 export const HELD_ANSWER = "(This answer is held back by the app: it was written while the user's anonymizer was off, so nobody checked it for private words. If it is needed, say that it was not sent, and that the user can ask that question again.)";
 export const heldTurn = (t: Turn): Turn => {
-  const { question: _question, offered: _offered, since: _since, ...rest } = t;
+  const { question: _question, offered: _offered, since: _since, ran: _ran, ...rest } = t;
   return { ...rest, ask: splitRequest(t.ask).request, said: HELD_ANSWER, proposed: [], outcome: "none" };
 };
 
@@ -105,7 +105,7 @@ export function history(turns: Turn[], budget = Infinity): AIAgentMessage[] {
   const kept: AIAgentMessage[][] = [];
   let used = 0;
   for (let i = all.length - 1; i >= 0; i--) {
-    const size = all[i]!.reduce((n, m) => n + tokensOf(m.content), 0);
+    const size = messageCost(all[i]!);
     if (used + size > budget) break;
     used += size;
     kept.unshift(all[i]!);

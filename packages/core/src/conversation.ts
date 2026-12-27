@@ -1,6 +1,7 @@
 import type { AIAgentMessage } from "./ai-tasks";
 import { passageScores, passages, searchTerms } from "./pdf-text";
 import { languageOf } from "./language";
+import { RAN_CHARS, RAN_CHARS_EARLIER, ranLine, ranMessages, type AddonRan } from "./addon-ran";
 import { LOOK_BACK_TOOL, naming, withoutFrontTags } from "./saved-sources";
 
 /*
@@ -23,6 +24,8 @@ export interface Exchange {
   added?: string[];
   question?: string;
   offered?: string[];
+  /** What ran on servers for it, and what came back. */
+  ran?: AddonRan[];
 }
 
 /**
@@ -38,6 +41,8 @@ export const tokensOf = (text: string) => Math.ceil(text.length / 4);
 export const WHOLE_CONVERSATION = 12_000;
 /** Nor are more exchanges than this, however short they are: a request holds a limited number of messages, and the work on it needs most of them. */
 export const WHOLE_EXCHANGES = 40;
+/** Nor what ran on servers for more questions than this. */
+const WHOLE_RAN = 10;
 /** Without knowing how much the model holds, a conversation gets this much. */
 export const UNKNOWN_CONVERSATION = 8_000;
 /** An answer that was read by the person is never longer than this in a request. */
@@ -95,12 +100,13 @@ export function addStep(said: string, step: string): string {
 }
 
 /**
- * An exchange as the two messages it was, the answer cut to a number of characters. What was offered after it only
+ * An exchange as the messages it was: the question, what ran on servers for it, and the answer cut to a number of characters. What was offered after it only
  * matters for the request right behind it, so only the last one has that.
  */
-export function exchangeMessages(t: Exchange, chars = ANSWER_CHARS, last = false): AIAgentMessage[] {
+export function exchangeMessages(t: Exchange, chars = ANSWER_CHARS, last = false, ranChars = last ? RAN_CHARS : RAN_CHARS_EARLIER): AIAgentMessage[] {
   return [
     { role: "user", content: [t.ask.slice(0, 3000), ...(t.added ?? []).map((a) => `Added while you worked: ${a.slice(0, 1000)}`)].join("\n\n") },
+    ...ranMessages(t.ran, last, ranChars),
     {
       role: "assistant",
       content:
@@ -115,7 +121,7 @@ export function exchangeMessages(t: Exchange, chars = ANSWER_CHARS, last = false
     },
   ];
 }
-const cost = (messages: AIAgentMessage[]) => messages.reduce((n, m) => n + tokensOf(m.content) + 4, 0);
+export const messageCost = (messages: AIAgentMessage[]) => messages.reduce((n, m) => n + tokensOf(m.content) + (m.role === "assistant" && m.toolCalls ? tokensOf(JSON.stringify(m.toolCalls)) : 0) + 4, 0);
 
 const ORDINALS: [RegExp, number][] = [
   [/first|erste\p{L}*|premi[eè]re?|primer\p{L}*|prim[ao]|eerste/iu, 1],
@@ -318,12 +324,17 @@ const became = (t: Exchange): string => {
 };
 
 /** Every older request as a numbered line, shorter when there is little room; the oldest give way last of all. */
+const RAN_FOR_IT = " Ran for it: ";
+const ran = (t: Exchange, each: number) => {
+  const said = ranLine(t.ran, Math.round(each / 2));
+  return said ? `${RAN_FOR_IT}${line(said, each * 2)}` : "";
+};
 function requestList(older: Exchange[], chars: number): string {
-  for (const each of [300, 160, 90]) {
-    const lines = older.map((t, i) => `${i + 1}. ${line(splitRequest(t.ask).request || "Work handed over from Drive", each)}${(t.added ?? []).map((a) => ` Added: ${line(a, each)}`).join("")}${became(t)}`);
+  for (const [each, all] of [[300, true], [160, true], [90, true], [90, false]] as const) {
+    const lines = older.map((t, i) => `${i + 1}. ${line(splitRequest(t.ask).request || "Work handed over from Drive", each)}${(t.added ?? []).map((a) => ` Added: ${line(a, each)}`).join("")}${became(t)}${all ? ran(t, each) : ""}`);
     const text = lines.join("\n");
     if (text.length <= chars) return text;
-    if (each > 90) continue;
+    if (all) continue;
     // Too many even so: the newest stay, and the first, which says what it is all about.
     const kept: string[] = [];
     let left = chars - lines[0]!.length - 60;
@@ -361,9 +372,10 @@ export function planConversation(turns: Exchange[], ask: string, budget: number,
   const none = { block: "", older: [], recalled: [], left: false };
   if (!turns.length || budget <= 0) return { messages: [], whole: 0, ...none, older: turns.map((_, i) => i + 1), left: turns.length > 0 };
   const room = Math.min(budget, WHOLE_CONVERSATION);
-  const all = turns.map((t, i) => exchangeMessages(t, ANSWER_CHARS, i === turns.length - 1));
+  // A request holds a limited number of messages, so of questions long ago only the answer goes along, not what ran for it.
+  const all = turns.map((t, i) => exchangeMessages(t, ANSWER_CHARS, i === turns.length - 1, i < turns.length - WHOLE_RAN ? 0 : undefined));
   const summary = aboutAll(ask, turns.slice(0, -1));
-  const needed = all.reduce((n, m) => n + cost(m), 0);
+  const needed = all.reduce((n, m) => n + messageCost(m), 0);
   if (needed <= room && turns.length <= WHOLE_EXCHANGES) {
     // Even with all of it in front of them, models take a similar answer for the right one once there is a lot to read.
     const spare = Math.min(RECALL_CHARS, (room - needed) * 4 - FRAME);
@@ -376,14 +388,17 @@ export function planConversation(turns: Exchange[], ask: string, budget: number,
   const others = newest > 0;
   let last = all[newest]!;
   const most = Math.round(room * (others ? 0.6 : 1));
-  if (cost(last) > most) last = exchangeMessages(turns[newest]!, Math.max(200, Math.min(turns[newest]!.said.length, ANSWER_CHARS) - (cost(last) - most) * 4 - 40), true);
-  if (cost(last) > room) return { messages: [], whole: 0, ...none, older: turns.map((_, i) => i + 1), left: true };
+  const ranChars = messageCost(last) > most ? RAN_CHARS_EARLIER / 2 : RAN_CHARS;
+  if (messageCost(last) > most) last = exchangeMessages(turns[newest]!, ANSWER_CHARS, true, ranChars);
+  if (messageCost(last) > most) last = exchangeMessages(turns[newest]!, Math.max(200, Math.min(turns[newest]!.said.length, ANSWER_CHARS) - (messageCost(last) - most) * 4 - 40), true, ranChars);
+  if (messageCost(last) > room && turns[newest]!.ran?.length) last = exchangeMessages(turns[newest]!, 200, true, 0);
+  if (messageCost(last) > room) return { messages: [], whole: 0, ...none, older: turns.map((_, i) => i + 1), left: true };
   if (!others) return { messages: last, whole: 1, ...none, left: false };
 
   const plan = (whole: number): (PlannedConversation & { found: Map<number, Recalled> }) | null => {
     const kept = [...all.slice(turns.length - whole, newest), last].flat();
     const older = turns.slice(0, turns.length - whole);
-    const left = (room - cost(kept)) * 4 - FRAME;
+    const left = (room - messageCost(kept)) * 4 - FRAME;
     if (left < 200) return null;
     const list = Math.min(left, Math.max(400, Math.round(left * 0.45)));
     const listed = requestList(older, list).length;
@@ -396,10 +411,12 @@ export function planConversation(turns: Exchange[], ask: string, budget: number,
   // What is still free goes to more whole exchanges, from new to old, as long as what was found keeps its place.
   let best = least;
   for (let whole = 2; whole < turns.length && whole <= WHOLE_EXCHANGES; whole++) {
-    const spare = room - cost(best.messages) - tokensOf(best.block);
-    if (cost(all[turns.length - whole]!) > spare) break;
+    const spare = room - messageCost(best.messages) - tokensOf(best.block);
+    if (messageCost(all[turns.length - whole]!) > spare) break;
     const next = plan(whole);
-    if (!next || cost(next.messages) + tokensOf(next.block) > room || [...best.found].some(([n, a]) => !(summary && !next.older.includes(n)) && (next.found.get(n)?.text.length ?? 0) < a.text.length * (summary ? 0.6 : 1))) break;
+    if (!next || messageCost(next.messages) + tokensOf(next.block) > room || [...best.found].some(([n, a]) => !(summary && !next.older.includes(n)) && (next.found.get(n)?.text.length ?? 0) < a.text.length * (summary ? 0.6 : 1))) break;
+    // Nor does one more whole exchange push out what ran for those that are only listed.
+    if (best.block.includes(RAN_FOR_IT) && !next.block.includes(RAN_FOR_IT) && turns.slice(0, turns.length - whole).some((t) => ranLine(t.ran, 40))) break;
     best = next;
   }
   const { found: _found, ...chosen } = best;

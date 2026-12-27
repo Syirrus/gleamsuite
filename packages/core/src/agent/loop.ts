@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, MAX_DOC_LOOKS, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, saidByNobody, withoutDocs, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -135,6 +135,8 @@ const withoutPictures = (messages: AIAgentMessage[]): AIAgentMessage[] =>
   messages.map((m) => (m.role === "user" && m.images?.length ? { role: "user", content: m.content } : m));
 
 /** "Sunday, 20 December 2026, 3:52 PM (America/Los_Angeles)": the date and time where the person is. */
+/** Some services take no other ids than nine letters and digits. */
+const newCallId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 9);
 const today = (zone: string) => new Date().toLocaleDateString("en-GB", { ...at(zone), weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 function nowLine(zone: string): string {
@@ -577,6 +579,13 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   /** What servers said in this request, whole, also when the conversation keeps only a part of it. */
   const serverSaid: string[] = [];
   let docLooks = 0;
+  /** Commands that the person said no to, and those that never came to run. */
+  const refused = new Map<AIToolCall, "no" | "none">();
+  const remember = (call: AIToolCall, got: AddonAnswer) => {
+    const { [COMMAND_SOURCE]: _source, why: _why, ...args } = call.arguments;
+    const unseen = got.looks.flatMap((l) => (l.unseen ? [`${l.title}: ${l.unseen}`] : [])).join(" ");
+    record.ran = [...(record.ran ?? []), ranOf({ id: newCallId(), now: new Date(), zone: host.person.zone, tool: call.name, args, server: got.server ?? "", text: got.text, unseen, end: refused.get(call) ?? (got.bad ? "failed" : "ok") })].slice(-MAX_RAN);
+  };
   /** The app's own note on names that no server said. It repeats them, so it does not count as somebody having said them. */
   let namesTold = "";
   const gaps = () => {
@@ -893,7 +902,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           show("output", "");
           continue;
         }
-        const looked = messages.some((m) => m.role === "tool" && addon.tools.has(m.name));
+        // What was seen a few minutes ago still counts.
+        const looked = messages.some((m, i) => i >= earlier.length && m.role === "tool" && addon.tools.has(m.name)) || turns.some((t) => t.ran?.some((r) => (r.end === "ok" || r.end === "failed") && Date.now() - Date.parse(r.at) < FRESH_MS));
         // Saving what was said, or changing a file, is not about how a server is now.
         const unlooked = !looked && !proposed.length;
         if (names.length || written.length || unlooked) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
@@ -995,7 +1005,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         signal.throwIfAborted();
         let failed = false;
         for (const [call, asks] of wants) {
-          const no = (text: string): Promise<AddonAnswer> => Promise.resolve({ server: asks.server, text, bad: true, looks: [], tables: [] });
+          const no = (text: string): Promise<AddonAnswer> => (refused.set(call, yes === false ? "no" : "none"), Promise.resolve({ server: asks.server, text, bad: true, looks: [], tables: [] }));
           if (!yes) lookups.set(call, no(yes === null ? "The user did not answer, so it did not run." : "The user said no, so it did not run. Do not try it in another way. Ask them in one sentence what they want instead."));
           else if (failed) lookups.set(call, no("It did not run, because the step before it failed."));
           else {
@@ -1054,6 +1064,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
         } else if (addon?.tools.has(call.name)) {
           const got = await lookups.get(call);
+          if (got) remember(call, got);
           if (!got) throw new Error(`Too many looks in one turn. Ask for at most ${MAX_LOOKS_AT_ONCE}, then go on from what they show.`);
           record.read = true;
           record.looks = [...(record.looks ?? []), ...got.looks].slice(-60);

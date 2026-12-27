@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
+import { ADDON_IDS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, MAX_RAN, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
 import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
 import { db, setSetting } from "../db";
@@ -66,6 +66,15 @@ const savedTurn = z.object({
   open: z.boolean().optional(),
   loose: z.array(looseWord).max(400).optional(),
   looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000), unseen: z.string().max(200).optional(), agreed: z.boolean().optional() })).max(60).optional(),
+  ran: z
+    .array(
+      z.object({
+        id: z.string().max(200), at: z.string().max(40), when: z.string().max(60), tool: z.string().max(100), args: z.record(z.string().max(60), z.unknown()), server: z.string().max(100), text: z.string().max(5_000), unseen: z.string().max(600).optional(),
+        end: z.enum(["ok", "failed", "no", "none"]),
+      }),
+    )
+    .max(MAX_RAN)
+    .optional(),
   doubt: z.object({ unlooked: z.boolean().optional(), names: z.array(z.string().max(120)).max(12).optional(), written: z.array(z.string().max(120)).max(12).optional() }).optional(),
   docs: z.array(z.object({ title: z.string().max(500), fileId: z.string().max(64).optional(), kind: z.string().max(20).optional(), url: z.string().max(2_000).optional(), at: z.string().max(200).optional(), used: z.literal(true).optional() })).max(12).optional(),
   counts: z.array(addonCount).max(3).optional(),

@@ -399,6 +399,32 @@ describe("a command on a server", () => {
     expect(s.turn!.looks).toBeUndefined();
   });
 
+  it("is remembered: the next question gets what ran, what came back and what was refused", async () => {
+    answers = [() => ({ calls: [cmd("echo port 30094")] }), () => ({ calls: [cmd("touch unwanted")] }), done];
+    const id = await ask("Where is MeTube?", inIt());
+    await say(id, (await waits(id)).asks!, true);
+    const next = async (): Promise<RunState> => {
+      for (let s = await waits(id); ; s = await waits(id)) if (s.ended || s.asks?.[0]?.command === "touch unwanted") return s;
+    };
+    await say(id, (await next()).asks!, false);
+    const s = await ended(id);
+    expect(s.turn!.ran).toMatchObject([{ tool: "run_command", end: "ok", server: "web-1" }, { end: "no" }]);
+    // The way it is kept with the chat, it comes back.
+    const kept = (await req("GET", `/research/${s.research!.id}`)).json;
+    const turn = (kept.turns ?? kept.research?.turns)[0].turn ?? (kept.turns ?? kept.research?.turns)[0];
+    expect(turn.ran).toHaveLength(2);
+    heard.length = 0;
+    const again = await ask("Download it there", inIt({ research: s.research!.id, turns: [turn] }));
+    const after = await ended(again);
+    const { messages } = JSON.parse(heard[0]!);
+    expect(messages.map((m: Message) => m.role)).toEqual(["system", "user", "assistant", "tool", "tool", "assistant", "user"]);
+    expect(messages[3].content).toContain("port 30094");
+    expect(messages[3].content).toContain("It worked");
+    expect(messages[4].content).toContain("the user said no to this");
+    // It was seen a moment ago, so an answer that goes by it is no guess.
+    expect(after.turn!.doubt).toBeUndefined();
+  });
+
   it("stops at the first step that fails", async () => {
     answers = [() => ({ calls: [cmd("echo oops; exit 4"), cmd("touch after")] }), done];
     const id = await ask("Do two things", inIt());

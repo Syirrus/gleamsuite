@@ -190,6 +190,7 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
         ? [
             `- When the user wants something done, or a look is refused for lack of rights, call ${RUN_COMMAND} right away, with as_admin where it takes an administrator. The app shows them the exact command with a Run and a Don't run button. So never tell them to run it by hand, never ask for leave in your reply, and never say that something was done before you have seen that it ran.`,
             "- Only what the user asked for or needs for it. Look before you change: what is there now, and is it that at all. Prefer the command that can be taken back, keep a copy of a settings file before you change it, and check afterwards that it worked. For what cannot be taken back, such as deleting, say so in why.",
+            `- What ran for earlier questions stands above with its time and what came back. Build on it instead of finding it out again. Where a look or command was refused there for lack of rights, begin with ${RUN_COMMAND} and as_admin. What the user said no to, do not ask for again unless they want it now. Look again at what can have changed since, such as whether something runs.`,
             "- Several steps that belong together go in one turn, one call each, in order. After a no, stop: do not try the same in another way, and ask in one sentence what they want instead.",
             ...docsRules(docs),
           ]

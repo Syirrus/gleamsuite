@@ -1,5 +1,5 @@
 import type {
-  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, DocsFound, DocSource, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
+  AddonAnswer, AddonAsk, AddonChoice, AddonCount, AddonDoubt, AddonLook, AddonRan, AIAgentMessage, AIHeldReason, AIModule, AIPublicConfig, AIReferenceInfo, AITaskInput, AIToolCall, DocsFound, DocSource, FactSource, HeldFile, LabelledWord, LooseWord, MapAsk, MapView, SearchDepth, WebMedia, WebResult,
 } from "../index";
 import type { Logged } from "./changes";
 import type { Verdict } from "./evidence";
@@ -263,6 +263,7 @@ export interface RunRecord {
   searched?: boolean;
   /** What an addon ran for it, and what it counted. */
   looks?: AddonLook[];
+  ran?: AddonRan[];
   counts?: AddonCount[];
   doubt?: AddonDoubt;
   /** What it was given of the person's documentation, and pages that a command was written by. */

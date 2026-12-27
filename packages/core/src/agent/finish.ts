@@ -107,6 +107,7 @@ export function turnOf(record: RunRecord, o: {
     ...(sources.length ? { sources } : {}),
     ...(record.media?.length ? { media: record.media } : {}),
     ...(record.looks?.length ? { looks: record.looks } : {}),
+    ...(record.ran?.length ? { ran: record.ran } : {}),
     ...(record.counts?.length ? { counts: record.counts } : {}),
     ...(record.doubt ? { doubt: record.doubt } : {}),
     ...(record.docs?.length ? { docs: record.docs.map((d) => (d.used || !namesDoc(record.said, d) ? d : { ...d, used: true as const })) } : {}),

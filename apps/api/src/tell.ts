@@ -62,24 +62,41 @@ async function devicesOf(userId: string): Promise<{ devices: PushRow[]; here: bo
   return { devices, here: row!.here };
 }
 
-async function send(app: FastifyInstance, userId: string, devices: PushRow[], kind: NewsKind, s: RunState): Promise<void> {
-  const chat = chatOf(s) ?? s.id;
+interface Told {
+  about: string;
+  /** The page of the app that a tap opens. */
+  url: string;
+  words: (detail: boolean) => { title: string; body: string };
+}
+
+async function deliver(app: FastifyInstance, userId: string, devices: PushRow[], o: Told, not: string): Promise<void> {
   // The number on the app's icon: the chats with news since the person last had the app on this device open.
   const counts = await db.query<{ id: string; n: number }>(
     `select p.id, count(distinct ${CHAT})::int as n
      from push_devices p join sessions d on d.id = p.session_id join ai_runs r on r.user_id = p.user_id
      where p.user_id = $1 and r.told_at > coalesce(d.away_at, d.created_at) and r.looked_at is null and r.view->>'next' is null
        and r.view->>'status' in ('done', 'review', 'asking', 'failed') and ${CHAT} <> $2 group by p.id`,
-    [userId, chat],
+    [userId, not],
   );
   await Promise.all(
     devices.map((d) =>
-      sendPush(d, { ...newsWords(kind, d.detail ? aboutOf(s) : null), url: pageOf(s), about: chat, count: 1 + (counts.find((c) => c.id === d.id)?.n ?? 0) }).catch((err: Error & { statusCode?: number }) =>
+      sendPush(d, { ...o.words(d.detail), url: o.url, about: o.about, count: 1 + (counts.find((c) => c.id === d.id)?.n ?? 0) }).catch((err: Error & { statusCode?: number }) =>
         // The address of the device stays out of the log: whoever has it could write to the phone's service about it.
         app.log.warn({ status: err.statusCode, reason: err.message }, "a notification could not be delivered"),
       ),
     ),
   );
+}
+
+async function send(app: FastifyInstance, userId: string, devices: PushRow[], kind: NewsKind, s: RunState): Promise<void> {
+  const chat = chatOf(s) ?? s.id;
+  await deliver(app, userId, devices, { about: chat, url: pageOf(s), words: (detail) => newsWords(kind, detail ? aboutOf(s) : null) }, chat);
+}
+
+/** News that belongs to no request, for every device that takes notifications: also one that is in use, where nothing else would say it. */
+export async function tellOf(app: FastifyInstance, userId: string, o: Told): Promise<void> {
+  const { devices } = await devicesOf(userId);
+  if (devices.length) await deliver(app, userId, devices, o, "");
 }
 
 /** Tells of one run that ended, if there is someone to tell and they are not here to see it. */

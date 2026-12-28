@@ -131,6 +131,11 @@
 .app-running code { display: -webkit-box; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .app-running pre { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); -webkit-user-select: text; user-select: text; }
 .app-running pre > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.app-found { display: grid; justify-items: start; gap: 8px; padding: 12px 18px 12px; font-size: 0.9375rem; line-height: 1.4; }
+.app-found > p { display: flex; gap: 9px; min-width: 0; overflow-wrap: anywhere; }
+.app-found > p > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.app-found[data-bad] > p > svg { color: var(--danger); }
+.app-found small { color: var(--muted); }
 .app-run-pass { display: grid; gap: 8px; padding: 4px 18px 9px; }
 .app-run-pass > span { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .app-unseen { margin-block: 2px 12px; overflow-wrap: anywhere; }

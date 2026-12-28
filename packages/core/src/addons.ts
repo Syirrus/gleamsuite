@@ -8,6 +8,7 @@ import { SHEETS_CELLS, SHEETS_CHARTS, SHEETS_COLS, SHEETS_TABS, cellKey, type Ce
 import type { AIToolDef } from "./ai-tasks";
 import { docsRules, type DocSource } from "./addon-docs";
 import { guideRules } from "./guides";
+import type { AddonWatch } from "./addon-watch";
 import { withoutFrontTags } from "./saved-sources";
 import { skillRules, type AddonSkill } from "./addon-skills";
 
@@ -68,6 +69,8 @@ export interface AddonServer {
   about: { os: string; cpus: number; memoryMb: number; diskGb: number; diskUsedGb: number; admin: boolean } | null;
   ready: boolean;
   fingerprint: string | null;
+  /** How it is watched; null while it is not. */
+  watch?: AddonWatch | null;
 }
 
 /** One command that ran on a server, as it is kept with the answer and in the list of what ran. */

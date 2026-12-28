@@ -19,6 +19,7 @@ import { jobRoutes } from "./routes/jobs";
 import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
 import { startTelling } from "./tell";
+import { startWatching } from "./watch";
 import { deviceRoutes } from "./routes/devices";
 import { passkeyRoutes } from "./routes/passkeys";
 import { changeRoutes } from "./routes/changes";
@@ -83,6 +84,10 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
   let hush = () => {};
   app.addHook("onReady", async () => void (hush = startTelling(app)));
   app.addHook("preClose", async () => hush());
+  // Servers that people have watched.
+  let rest = () => {};
+  app.addHook("onReady", async () => void (rest = startWatching(app)));
+  app.addHook("preClose", async () => rest());
 
   app.get("/healthz", async () => {
     await db.query("select 1");

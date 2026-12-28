@@ -149,7 +149,7 @@ export function NotifyScreen() {
                   {on && (
                     <Switch
                       on={now.here!.detail} onChange={(detail) => void change({ ...now, here: { detail } }, () => showDetail(user.id, detail))}
-                      icon={<MessageSquareText {...icon} />} label="Show what it is about" about="The chat’s name and how the answer begins"
+                      icon={<MessageSquareText {...icon} />} label="Show what it is about" about="The chat’s name and how the answer begins, or which server has what"
                     />
                   )}
                   {on && (

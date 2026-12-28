@@ -1,5 +1,6 @@
 import "./own-data";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createECDH, randomBytes } from "node:crypto";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,12 +12,15 @@ import type { RunState } from "@gleamsuite/core/agent";
 import { openDoor } from "../../../addons/sys-admin/src/door";
 import { Undos } from "../../../addons/sys-admin/src/safe";
 import { Servers } from "../../../addons/sys-admin/src/servers";
+import { Trouble } from "../../../addons/sys-admin/src/ssh";
 import { TOOLS, type Tool } from "../../../addons/sys-admin/src/tools";
 import { Vault } from "../../../addons/sys-admin/src/vault";
 import { fakeServer, type FakeServer } from "../../../addons/sys-admin/test/fake-server";
 import { buildApp } from "../src/app";
 import { config } from "../src/config";
 import { db } from "../src/db";
+import { post } from "../src/push";
+import { sweepWatches } from "../src/watch";
 
 /*
  * Addons, with the real Sys:Admin container's code behind its door and an SSH server in this process. The stand-in for
@@ -1058,6 +1062,138 @@ describe("an AI service outside the network", () => {
     expect(s).toMatchObject({ ended: "failed", notices: [{ text: expect.stringContaining("away from AI services outside its network") }] });
     expect(heard).toEqual([]);
     await req("PUT", "/settings/ai/mode", { refsLocalOnly: false });
+  });
+});
+
+describe("watching a server", () => {
+  const before = { ann: "", web: { id: "", name: "" }, send: post.send };
+  const sent: { title: string; body: string; url: string; about: string }[] = [];
+  const bin = (name: string, script: string) => writeFileSync(path.join(dir, "bin", name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const disk = (percent: number) => bin("df", `[ "$1" = --version ] && exit 0\nprintf 'F 1 U A C M\\n/dev/sda1 100 1 1 ${percent}%% /\\n'`);
+  /** An hour later, as far as the clock of the checks can tell. */
+  const later = async () => {
+    await db.query("update addon_watches set next_at = now() - interval '1 second' where next_at is not null");
+    return sweepWatches(app);
+  };
+  const watch = async () => (await req("GET", S)).json.servers.find((s: any) => s.id === web.id).watch;
+  const at = () => `${S}/${web.id}/watch`;
+
+  beforeAll(async () => {
+    Object.assign(before, { ann, web });
+    await person("ida");
+    disk(40);
+    post.send = (_to, text) => (sent.push(JSON.parse(text)), Promise.resolve());
+    const ecdh = createECDH("prime256v1");
+    ecdh.generateKeys();
+    const address = { endpoint: "https://web.push.apple.com/ida", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } };
+    expect((await req("PUT", "/push", { address })).status).toBe(200);
+  });
+  beforeEach(() => void (sent.length = 0));
+  afterAll(async () => {
+    post.send = before.send;
+    rmSync(path.join(dir, "bin", "df"));
+    ({ ann, web } = before);
+    // Sys:Admin belongs to whoever says "only me".
+    await put({ who: "me" });
+  });
+
+  it("is off until the person switches it on, and shows at once what it found", async () => {
+    expect(await watch()).toBeNull();
+    expect(await later()).toBe(0);
+    disk(95);
+    const { json } = await req("PUT", at(), { every: 60 });
+    expect(json.watch).toMatchObject({ every: 60, problems: [{ text: "The disk at / is 95% full" }], refused: null, missed: false, devices: 1 });
+    expect(json.watch.unseen).toContain("containers");
+    expect(Date.parse(json.watch.nextAt) - Date.now()).toBeGreaterThan(50 * 60_000);
+    // They see it on their screen, so the phone stays quiet.
+    expect(sent).toEqual([]);
+    expect(await sweepWatches(app)).toBe(0);
+  });
+
+  it("tells once that something is wrong, and once that it is over, with names only where the device may show them", async () => {
+    await later();
+    expect(sent).toEqual([]);
+    disk(40);
+    await later();
+    expect(sent).toMatchObject([{ title: "A server is fine again", body: "", url: `/m/sys-admin/${web.id}`, about: `watch:${web.id}` }]);
+    await db.query("update push_devices set detail = true");
+    disk(96);
+    await later();
+    // A restart in between changes nothing: it is all in the database.
+    await later();
+    expect(sent.slice(1)).toMatchObject([{ title: "web-1", body: "The disk at / is 96% full." }]);
+    expect(heard).toEqual([]);
+    expect((await db.query("select 1 from addon_log where place = $1", [web.id])).length).toBe(0);
+  });
+
+  it("is done by one GleamSuite only, when there are two", async () => {
+    await db.query("update addon_watches set next_at = now()");
+    expect((await Promise.all([sweepWatches(app), sweepWatches(app), sweepWatches(app)])).sort()).toEqual([0, 0, 1]);
+  });
+
+  it("says that a server does not answer the second time, and nothing when Sys:Admin itself is away", async () => {
+    const { sysAdmin } = config;
+    config.sysAdmin = { ...sysAdmin!, url: "http://127.0.0.1:9" };
+    await later();
+    await later();
+    config.sysAdmin = sysAdmin;
+    expect(sent).toEqual([]);
+    expect(await watch()).toMatchObject({ missed: false, problems: [{}] });
+    const look = servers.check.bind(servers);
+    servers.check = () => Promise.reject(new Trouble("It did not answer."));
+    await later();
+    expect(sent).toEqual([]);
+    expect(await watch()).toMatchObject({ missed: true });
+    expect(Date.parse((await watch()).nextAt) - Date.now()).toBeLessThan(6 * 60_000);
+    await later();
+    expect(sent).toMatchObject([{ title: "web-1", body: "It does not answer." }]);
+    servers.check = look;
+    await later();
+    expect(sent.slice(1)).toMatchObject([{ title: "web-1", body: "It answers again." }]);
+  });
+
+  it("does not try again after a key was refused, until the person says so", async () => {
+    const look = servers.check.bind(servers);
+    let tries = 0;
+    servers.check = () => (tries++, Promise.reject(new Trouble("It did not let “maria” in.", 422)));
+    await later();
+    expect(await later()).toBe(0);
+    expect(tries).toBe(1);
+    expect(sent).toMatchObject([{ body: "Sys:Admin cannot sign in any more, so it stopped checking." }]);
+    expect(await watch()).toMatchObject({ refused: "It did not let “maria” in.", nextAt: null });
+    // Another time is no yes to try again.
+    await req("PUT", at(), { every: 360 });
+    expect(await later()).toBe(0);
+    servers.check = look;
+    expect((await req("POST", `${at()}/check`)).json.watch).toMatchObject({ every: 360, refused: null, nextAt: expect.any(String) });
+    expect(sent).toHaveLength(1);
+  });
+
+  it("belongs to its person, and rests while they may not use Sys:Admin", async () => {
+    expect((await req("PUT", at(), { every: 60 }, bob)).status).toBeGreaterThan(399);
+    expect((await req("POST", `${at()}/check`, undefined, bob)).status).toBeGreaterThan(399);
+    expect((await req("PUT", at(), { every: 5 })).status).toBe(400);
+    const look = servers.check.bind(servers);
+    let tries = 0;
+    servers.check = (...a) => (tries++, look(...a));
+    await put({ on: false });
+    await later();
+    await put({ on: true });
+    await db.query("update users set disabled_at = now() where id = 'ida'");
+    await later();
+    await db.query("update users set disabled_at = null where id = 'ida'");
+    expect(tries).toBe(0);
+    await later();
+    expect(tries).toBe(1);
+    servers.check = look;
+  });
+
+  it("ends when it is switched off, and with the server", async () => {
+    expect((await req("PUT", at(), { every: null })).json).toEqual({ watch: null });
+    expect(await later()).toBe(0);
+    await req("PUT", at(), { every: 1440 });
+    expect((await req("DELETE", `${S}/${web.id}`)).status).toBe(200);
+    expect(await db.query("select 1 from addon_watches")).toEqual([]);
   });
 });
 

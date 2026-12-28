@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type AddonWatch, type DocsChoice, type WatchEvery } from "@gleamsuite/core";
 import { api, ApiError, errorMessage } from "./api";
 
 /*
@@ -70,7 +70,7 @@ export const warmServers = () => void (servers.now().data || servers.load());
 
 const put = (server: AddonServer) => {
   const all = servers.now().data ?? [];
-  servers.set(all.some((s) => s.id === server.id) ? all.map((s) => (s.id === server.id ? server : s)) : [...all, server]);
+  servers.set(all.some((s) => s.id === server.id) ? all.map((s) => (s.id === server.id ? { ...s, ...server } : s)) : [...all, server]);
   return server;
 };
 const ask = <T,>(at: string, body: object, method: "POST" | "PATCH" = "POST") => api<T>(`${BASE}${at}`, { method, body });
@@ -85,6 +85,10 @@ export async function removeServer(id: string): Promise<void> {
 export const connectServer = (id: string, o: { host: string; user: string }) => ask<{ fingerprint: string; file: string; known: boolean }>(`/${id}/connect`, o);
 export const confirmServer = (id: string, o: { fingerprint: string; password?: string }) => ask<{ server: AddonServer }>(`/${id}/confirm`, o).then((r) => put(r.server));
 export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id}/refresh`, {}).then((r) => put(r.server));
+const watched = (id: string, watch: AddonWatch | null) => servers.set((servers.now().data ?? []).map((s) => (s.id === id ? { ...s, watch } : s)));
+/** Has it looked at on a schedule, or not any more. The first look is made at once. */
+export const watchServer = (id: string, every: WatchEvery | null) => api<{ watch: AddonWatch | null }>(`${BASE}/${id}/watch`, { method: "PUT", body: { every } }).then((r) => watched(id, r.watch));
+export const checkServer = (id: string) => ask<{ watch: AddonWatch | null }>(`/${id}/watch/check`, {}).then((r) => watched(id, r.watch));
 /** The password for sudo, for the addon alone. It is tried on the server at once. */
 export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });
 export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);

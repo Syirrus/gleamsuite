@@ -81,7 +81,7 @@ export function ServersScreen() {
                     </i>
                     <span>
                       <b>{s.name}</b>
-                      <small>{s.ready ? [s.about?.os, wayTo(s.host)].filter(Boolean).join(" · ") : "Not connected yet. Finish setting it up."}</small>
+                      <small style={s.watch?.problems.length ? { color: "var(--danger)" } : undefined}>{s.watch?.problems.length ? `${s.watch.problems[0]!.text}${s.watch.problems.length > 1 ? `, and ${s.watch.problems.length - 1} more` : ""}` : s.ready ? [s.about?.os, wayTo(s.host)].filter(Boolean).join(" · ") : "Not connected yet. Finish setting it up."}</small>
                     </span>
                     {MORE}
                   </button>

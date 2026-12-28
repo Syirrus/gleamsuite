@@ -100,6 +100,7 @@ export function openDoor(servers: Servers, undos: Undos, secret: string, log: (l
         case "POST :id/connect": return [200, await servers.knock(owner, id!, body)];
         case "POST :id/confirm": return [200, { server: await servers.confirm(owner, id!, body) }];
         case "POST :id/unlock": return await servers.unlock(owner, id!, body.password), [200, { ok: true }];
+        case "GET :id/check": return [200, { found: await servers.check(owner, id!) }];
         case "GET :id/running": return [200, { running: commands.running(owner, id!, which ?? "") }];
         case "GET :id/undos": return [200, { undos: commands.undosOf(owner, id!) }];
         case "POST :id/undo": return [200, await commands.undo(owner, id!, body.undo, body.anyway === true)];

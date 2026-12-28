@@ -29,7 +29,7 @@ const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]:
 /* ---- asking the container ---- */
 
 const MOST_ANSWER = 4 * 1024 * 1024;
-class Away extends HttpError {
+export class Away extends HttpError {
   constructor(readonly state: "away" | "refused") {
     super(502, state === "refused" ? "Sys:Admin has another secret than GleamSuite. An admin has to set the same SYSADMIN_SECRET for both." : "Sys:Admin does not answer. Its container may not be running.");
   }

@@ -564,6 +564,23 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index addon_skills_of on addon_skills(user_id, addon)`,
   },
+  {
+    // Servers that are looked at on a schedule. A row that is due belongs to whoever puts their claim on it.
+    id: "027_addon_watches",
+    sql: `create table addon_watches (
+      user_id text not null references users(id) on delete cascade,
+      addon text not null,
+      place text not null,
+      every integer not null,
+      state jsonb not null default '{}'::jsonb,
+      next_at timestamptz default now(),
+      checked_at timestamptz,
+      claim text,
+      created_at timestamptz not null default now(),
+      primary key (user_id, addon, place)
+    );
+    create index addon_watches_due on addon_watches(next_at)`,
+  },
 ];
 
 export let db: Db;

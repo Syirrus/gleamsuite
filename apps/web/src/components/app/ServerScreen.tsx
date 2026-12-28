@@ -16,6 +16,7 @@ import { Commands } from "./Looks";
 import { ShutOut, Undos } from "./Undo";
 import { Failed, ListGhost, ScreenBar } from "./parts";
 import { useAlong } from "./PlusSheet";
+import { Watch } from "./Watch";
 import { Sheet } from "./Sheet";
 
 const ASKS = ["How is it doing?", "Errors in the logs?", "What fills the disk?", "Updates due?"];
@@ -142,6 +143,12 @@ export function ServerScreen({ id }: { id: string }) {
     window.addEventListener(RESEARCH_CHANGED, reload);
     return () => window.removeEventListener(RESEARCH_CHANGED, reload);
   }, [reload]);
+  // A notification brought them back here: what it told of has to show.
+  React.useEffect(() => {
+    const back = () => void (document.visibilityState === "visible" && load());
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [load]);
   // Disk and memory as they are now, and whether it can be reached at all.
   React.useEffect(() => {
     if (!ready) return;
@@ -196,6 +203,7 @@ export function ServerScreen({ id }: { id: string }) {
             <About server={server} />
           </div>
           {!server.about?.admin && <p className="app-hint px-[22px] pb-2">{server.user} has no admin rights there, so some logs cannot be read.</p>}
+          <Watch server={server} onAsk={app.status?.configured ? send : undefined} />
           <h2 className="app-sec">What ran here</h2>
           {!ran.data ? (
             ran.error ? <Failed what="The list" again={ran.reload} /> : <ListGhost />
@@ -206,7 +214,7 @@ export function ServerScreen({ id }: { id: string }) {
               ))}
             </div>
           ) : (
-            <p className="app-hint px-[22px]">Nothing yet. Every command that Sys:Admin runs is listed here for 90 days.</p>
+            <p className="app-hint px-[22px]">Nothing yet. Every command that Sys:Admin runs is listed here for 90 days, but not the checks.</p>
           )}
         </div>
       </div>

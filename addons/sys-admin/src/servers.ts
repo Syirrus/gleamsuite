@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { Client } from "ssh2";
+import { CHECKS, type Found, readChecks } from "./check.ts";
 import { ABOUT, type Look, apart, together } from "./look.ts";
 import { allowKey, askHostKey, fingerprintOf, keyFileOf, makeKey, quote, type Ran, readKey, run, signIn, Trouble } from "./ssh.ts";
 import type { About, Server, ServerInfo, Vault } from "./vault.ts";
@@ -207,6 +208,13 @@ export class Servers {
     // A look that was cut off must not wipe what is known.
     if (!/^os=./m.test(ran.out)) return infoOf(server);
     return infoOf(this.vault.set(id, { about: readAbout(ran.out), aboutAt: Date.now() }) ?? server);
+  }
+
+  /** The look on a schedule. Everything in it is given up after a while, so it ends also where a disk hangs. */
+  async check(owner: string, id: string): Promise<Found> {
+    const server = this.get(owner, id);
+    if (!server.ready) throw new Trouble("This server is not connected yet.", 409);
+    return readChecks((await this.look(server, CHECKS, { seconds: 80, bytes: 400_000 })).parts);
   }
 
   /** The person types their password for sudo. It is tried at once, so that a wrong one is said where they type it. */

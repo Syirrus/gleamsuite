@@ -1,17 +1,19 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type DocsChoice, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonWatch, type DocsChoice, type User } from "@gleamsuite/core";
 import { addonsFor, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
 import { getCtx, notSure, requireAdmin, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
 import { chooseDocs, docsChoice } from "../docs";
 import { changeSkill, dropSkill, keepSkill, letOutside, skillsOf } from "../skills";
 import { HttpError, notFound, rateLimiter } from "../util";
+import { checkNow, dropWatch, everyOf, setWatch, watchesOf } from "../watch";
 
 const allowTry = rateLimiter(6, 5 * 60_000);
 /** About once a second, on a few screens. */
 const allowWatch = rateLimiter(300, 60_000);
 const running = z.object({ running: z.object({ seconds: z.number().min(0), lines: z.array(z.string().max(1_000)).max(40) }).nullable() });
+const allowCheck = rateLimiter(12, 60_000);
 const which = z.object({ id: z.enum(ADDON_IDS) });
 const one = z.object({ server: z.string().regex(/^[\w-]{1,64}$/) });
 
@@ -43,13 +45,18 @@ export async function addonRoutes(app: FastifyInstance) {
   /* ---- Sys:Admin: a person's own servers ---- */
 
   const base = `/addons/${SYS_ADMIN}/servers`;
-  app.get(base, async (req): Promise<{ servers: AddonServer[] }> => ({ servers: await serversOf(await byHand(req)) }));
+  app.get(base, async (req): Promise<{ servers: AddonServer[] }> => {
+    const user = await byHand(req);
+    const [servers, watches] = await Promise.all([serversOf(user), watchesOf(user)]);
+    return { servers: servers.map((s) => ({ ...s, watch: watches.get(s.id) ?? null })) };
+  });
   app.post(base, async (req) => serverAsk(await byHand(req), "POST", "", z.record(z.string(), z.unknown()).parse(req.body)));
   app.patch(`${base}/:server`, async (req) => serverAsk(await byHand(req), "PATCH", `/${one.parse(req.params).server}`, z.record(z.string(), z.unknown()).parse(req.body)));
   app.delete(`${base}/:server`, async (req) => {
     const user = await byHand(req);
     const { server } = one.parse(req.params);
     await serverAsk(user, "DELETE", `/${server}`);
+    await dropWatch(user.id, server);
     await db.query("delete from addon_log where user_id = $1 and addon = $2 and place = $3", [user.id, SYS_ADMIN, server]);
     await db.query("update research set addon_on = null where user_id = $1 and addon = $2 and addon_on = $3", [user.id, SYS_ADMIN, server]);
     return { ok: true };
@@ -72,6 +79,18 @@ export async function addonRoutes(app: FastifyInstance) {
     if (!allowWatch(user.id)) throw new HttpError(429, "Too often.");
     const { server, ask } = one.extend({ ask: z.string().regex(/^[\w-]{1,64}$/) }).parse(req.params);
     return running.parse(await serverAsk(user, "GET", `/${server}/running/${ask}`, undefined, 5));
+  });
+
+  /** Watching it on a schedule: how often, or null for not any more; and one look now. */
+  app.put(`${base}/:server/watch`, async (req): Promise<{ watch: AddonWatch | null }> => {
+    const user = await byHand(req);
+    if (!allowCheck(user.id)) throw new HttpError(429, "That was often. Wait a minute.");
+    return { watch: await setWatch(user, one.parse(req.params).server, z.object({ every: everyOf }).strict().parse(req.body).every) };
+  });
+  app.post(`${base}/:server/watch/check`, async (req): Promise<{ watch: AddonWatch | null }> => {
+    const user = await byHand(req);
+    if (!allowCheck(user.id)) throw new HttpError(429, "That was often. Wait a minute.");
+    return { watch: await checkNow(user, one.parse(req.params).server) };
   });
 
   /** What can be taken back there. Only by hand: the assistant may neither see it nor do it. */

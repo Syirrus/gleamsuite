@@ -154,7 +154,7 @@ export type RunEvent = { n: number; state: RunState } | { n: number; patch: Patc
 /** What the person says to a run on the way. */
 export type RunWord =
   /** A message to take in at the next step, with the files attached by now. */
-  | { say: "message"; id: string; text: string; now: boolean; refs?: string[] }
+  | { say: "message"; id: string; text: string; now: boolean; refs?: string[]; brought?: Brought[] }
   /** Takes a message out of the queue again. */
   | { say: "unqueue"; id: string }
   /** Go on with what was read of the scans so far. */

@@ -1,7 +1,8 @@
 "use client";
 import * as React from "react";
-import type { FileMeta } from "@gleamsuite/core";
+import type { FileMeta, ResearchInfo } from "@gleamsuite/core";
 import { api } from "./api";
+import { listResearch } from "./research";
 
 /* Typing @ in a message box offers files and folders to add. */
 
@@ -42,4 +43,26 @@ export function useMentioned(q: string | null, most: number): FileMeta[] | null 
     };
   }, [q, most]);
   return files;
+}
+
+/** Research that fits what is typed, the newest first. Null while nothing is asked for, or nothing is known yet. */
+export function useTopics(q: string | null, most: number): ResearchInfo[] | null {
+  const [all, setAll] = React.useState<ResearchInfo[] | null>(null);
+  const asked = q !== null;
+  React.useEffect(() => {
+    if (!asked) return;
+    let live = true;
+    listResearch().then(
+      (r) => live && setAll(r.research.filter((t) => !t.chat && !t.addon)),
+      () => live && setAll([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [asked]);
+  return React.useMemo(() => {
+    if (q === null || !all) return null;
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return all.filter((t) => words.every((w) => t.title.toLowerCase().includes(w))).slice(0, most);
+  }, [q, all, most]);
 }

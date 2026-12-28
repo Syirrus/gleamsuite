@@ -129,6 +129,41 @@ export function piecesOfDoc(text: string, of = 0): Piece[] {
 /** Says what kind of thing it is, and so nearly nothing about which of them. */
 const PLAIN = new Set(searchTerms("server servers system computer machine run running command commands use using show list check make need want please tell give look file files folder new linux install installed"));
 
+/** Words of everyday talk. They stand in a page about anything, so they never say that it is about what was asked. */
+const ORDINARY = new Set(
+  searchTerms(
+    "able about above accept across act actual actually add afraid after again against ago agree allow allowed almost alone along already always among amount anybody anymore anyone anything anyway anywhere appear around ask asking away awesome bad basically because become before began begin behind being believe below beside better between big bit both break bring broken build busy buy call called came cannot care careful case cause certain certainly chance choose clear clearly close come common complete completely concern consider correctly couple course current currently cut daily damage date day deal decide deep definitely depend difference different differently difficult directly doing don didn doesn isn aren wasn weren won couldn wouldn shouldn haven hasn hadn ain done dont down during early easier easily easy either else end enough entire especially even ever everybody everyone everything everywhere exact exactly example except expect experience extra fail failed fast fault feel felt few figure final finally fine finish finished first fit fix fixed follow following forget forgot form former forward found free frequently friend full fully further future gave general generally getting glad goes going gone gonna got great group grow guess guide had half hand handle happen happened happening happens happy hard hardly head heard hello help helpful her here high him hold home hope hour house huge idea immediate important improve inside instead issue itself job just keep kept kind knew know known large last late lately later latest lead learn least leave left less let level life like likely little live long longer look looking lose lost lot low mad made main major making manage many matter maybe mean meant meet mention mess messed might mind minute miss missing mistake moment month morning move moved much must name near nearly necessary needed needs never next nice night nobody none normal normally nothing notice now number often old once only onto open opposite option order other otherwise ought outside over overall own part particular past pay people perfect perhaps person pick piece place plan play please point possible possibly prefer prepare pretty prevent previous probably problem proper properly put question quick quickly quite rather reach read ready real really reason recent recently recommend remember remove replace require required rest result right risk room rule safe safely said same save saw saying second see seem seems seen send sense separate serious several share short shortly should side similar simple simply since single situation small somebody someone something sometimes somewhere soon sorry sort special specific speak spend stand start started state stay step still stop story strange strong stuck stuff such suddenly suggest suppose supposed sure surprise take taken talk tell tend terms test thank thanks theirs them themselves thing things think thinking third though thought through throughout time times tip today together told tomorrow tonight too took top total totally touch toward tried trouble true truth try trying turn twice type typical under understand unless unlike until upon usual usually various wait walk wanna wanted wants watch way ways week weird well went whatever whenever wherever whether while whole whose will win wish within without wonder wondering word words work worked working works world worry worse worst worth would write wrong yeah year years yes yesterday yet you your yours yourself",
+  ),
+);
+/** Words of every page about computers. By themselves they say what field it is in, not what it is about. */
+const FIELD = new Set(
+  searchTerms(
+    "access account address admin administrator api app application apps backup bug cache client cloud code compatible config configuration configure board connect connection container containers cpu data database default device disk disks docker download drive drives error errors feature firmware gpu graphics hard hardware host image images interface internet kernel lane lanes local log login logs manager memory module monitor motherboard mount mounted network networking nvme online operating package packages password path pcie performance permission pool port ports power process processor program ram reboot release remote restart root router script security service services setting settings setup shell slot software speed ssd ssh status storage sudo support supported terminal traffic update updated updates upgrade upgrades usb user users version versions video virtual volume web website",
+  ),
+);
+/** The words of a question that name its subject, and those that only name the field. */
+export function subjectOf(ask: string, before: readonly string[] = []): { names: string[]; field: string[] } {
+  for (const text of [ask, ...[...before].reverse()]) {
+    const said = naming(text).filter((t) => !ORDINARY.has(t));
+    const field = said.filter((t) => PLAIN.has(t) || FIELD.has(t));
+    const names = said.filter((t) => !field.includes(t) && !/^[\d.,]+$/.test(t));
+    // Only "And what now?" leans on what was asked before.
+    if (names.length || field.length) return { names, field };
+  }
+  return { names: [], field: [] };
+}
+/**
+ * Whether a page is about the subject of a question, and does not just share words with it: what the question names has
+ * to be in its title or come up again and again. Meant for pages that nobody chose for this, such as saved research.
+ */
+export function aboutSubject(page: Pick<DocText, "title" | "text">, { names, field }: ReturnType<typeof subjectOf>): boolean {
+  const title = new Set(searchTerms(page.title));
+  if (!names.length) return field.filter((t) => title.has(t)).length >= 2;
+  const often = new Map<string, number>();
+  if (names.some((t) => !title.has(t))) for (const t of searchTerms(page.text)) if (names.includes(t)) often.set(t, (often.get(t) ?? 0) + 1);
+  return names.filter((t) => title.has(t) || (often.get(t) ?? 0) >= 3).length >= Math.min(2, Math.ceil(names.length / 2));
+}
+
 /**
  * The passages about what is asked, the best first by source, up to `chars` characters. None when nothing is about it.
  * `before` is what was asked last, for a question that only makes sense after it.
@@ -136,7 +171,7 @@ const PLAIN = new Set(searchTerms("server servers system computer machine run ru
 export function pickDocs(texts: readonly DocText[], ask: string, o: { chars: number; before?: string[] }): DocPassages[] {
   const pieces = texts.flatMap((t, i) => piecesOfDoc(t.text, i));
   const said = [ask, ...[...(o.before ?? [])].reverse()].map(naming).find((t) => t.length) ?? [];
-  const telling = said.filter((t) => !PLAIN.has(t));
+  const telling = said.filter((t) => !PLAIN.has(t) && !ORDINARY.has(t));
   const own = telling.length ? telling : said;
   if (!pieces.length || !own.length) return [];
   const wanted = new Map(own.map((t) => [t, 1]));

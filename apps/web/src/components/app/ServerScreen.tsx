@@ -7,16 +7,21 @@ import { placeName, ranOn, refreshServer, removeServer, renameServer, useServers
 import { errorMessage } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
 import { About, Line } from "./AddServer";
+import type { Chat } from "./chat";
 import { Composer } from "./Composer";
 import { useApp, useWebSwitch } from "./context";
+import { SavedResearch } from "./Documentation";
 import { useKept } from "./kept";
 import { Commands } from "./Looks";
 import { ShutOut, Undos } from "./Undo";
 import { Failed, ListGhost, ScreenBar } from "./parts";
+import { useAlong } from "./PlusSheet";
 import { Sheet } from "./Sheet";
 
 const ASKS = ["How is it doing?", "Errors in the logs?", "What fills the disk?", "Updates due?"];
 const drafts = new Map<string, string>();
+const going = new Map<string, Pick<Chat, "attached">>();
+const goingWith = (id: string) => going.get(id) ?? going.set(id, { attached: [] }).get(id)!;
 
 function Entry({ e }: { e: AddonLogEntry }) {
   const app = useApp();
@@ -130,6 +135,7 @@ export function ServerScreen({ id }: { id: string }) {
   const [managing, setManaging] = React.useState(false);
   const [trouble, setTrouble] = React.useState<string | null>(null);
   const web = useWebSwitch(app.status);
+  const along = useAlong(goingWith(id));
   const ready = !!server?.ready;
   const { reload } = ran;
   React.useEffect(() => {
@@ -145,7 +151,7 @@ export function ServerScreen({ id }: { id: string }) {
       live = false;
     };
   }, [id, ready]);
-  const send = (text: string) => app.begin(text, { addon: { id: SYS_ADMIN, on: id }, web: !!web?.on });
+  const send = (text: string) => app.begin(text, { addon: { id: SYS_ADMIN, on: id }, web: !!web?.on, refs: along.take() });
   if (!server?.ready) {
     return (
       <>
@@ -214,8 +220,9 @@ export function ServerScreen({ id }: { id: string }) {
             ))}
           </div>
         )}
-        <Composer placeholder={`Ask about ${server.name}`} draft={{ get: () => drafts.get(id) ?? "", set: (t) => void drafts.set(id, t) }} disabled={!app.status?.configured} onSend={send} options={{ web }} />
+        <Composer placeholder={`Ask about ${server.name}`} draft={{ get: () => drafts.get(id) ?? "", set: (t) => void drafts.set(id, t) }} disabled={!app.status?.configured} onSend={send} options={{ web, more: <SavedResearch /> }} {...along.box} />
       </footer>
+      {along.sheet}
       {managing && <Manage server={server} onClose={() => setManaging(false)} />}
     </>
   );

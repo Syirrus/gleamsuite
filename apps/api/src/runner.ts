@@ -326,6 +326,8 @@ class Run {
       if (s.queue.some((q) => q.id === word.id) || s.added.some((a) => a.id === word.id) || s.queue.length >= MAX_QUEUED) return;
       const refs = (word.refs ?? []).filter((r) => !s.refs.includes(r));
       if (refs.length) this.set({ refs: [...s.refs, ...refs] });
+      const books = (word.brought ?? []).filter((b) => !s.brought.some((o) => o.id === b.id));
+      if (books.length) this.set({ brought: [...s.brought, ...books].slice(0, MAX_BROUGHT) });
       this.show("queue", (q) => nowFirst([...q, { id: word.id, text: word.text, now: word.now }]));
       if (refs.length && this.identity) void this.lookUpRefs();
     } else if (word.say === "unqueue") this.show("queue", (q) => q.filter((m) => m.id !== word.id));
@@ -1346,7 +1348,7 @@ export class Runner {
     else await db.query("update ai_runs set words = words || $2::jsonb where id = $1 and jsonb_array_length(words) < 100", [runId, clean([word])]);
     // Written down before the person hears it has arrived, so a restart does not lose it.
     if (here && (word.say === "message" || word.say === "unqueue")) {
-      await db.query("update ai_runs set view = jsonb_set(jsonb_set(view, '{queue}', $3::jsonb), '{refs}', $4::jsonb) where id = $1 and holder = $2", [runId, this.holder, clean(here.state.queue), clean(here.state.refs)]);
+      await db.query("update ai_runs set view = view || jsonb_build_object('queue', $3::jsonb, 'refs', $4::jsonb, 'brought', $5::jsonb) where id = $1 and holder = $2", [runId, this.holder, clean(here.state.queue), clean(here.state.refs), clean(here.state.brought)]);
     }
   }
 

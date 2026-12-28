@@ -16,6 +16,7 @@ import { takeHandoffs } from "@/lib/serverRun";
 import { useAttach } from "./attach";
 import { BellOffer } from "./Bell";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
+import { SavedResearch } from "./Documentation";
 import { Composer, countOf } from "./Composer";
 import { keepWeb, useApp, webKept } from "./context";
 import { Exchange, Question } from "./Exchange";
@@ -461,7 +462,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           onPlus={status?.refsAllowed === false ? undefined : () => setSheet("plus")}
           options={{
             web: canWeb && !view.research && !study ? { on: web, set: (on) => (keepWeb(on), setWeb(on)) } : null,
-            more: canWeb && !view.research && !view.addon && <OptionSwitch on={study} set={setStudy} icon={<BookOpen size={22} strokeWidth={1.75} />} label="Research" about="Reads more, kept as a topic" />,
+            more: view.addon ? <SavedResearch /> : canWeb && !view.research && <OptionSwitch on={study} set={setStudy} icon={<BookOpen size={22} strokeWidth={1.75} />} label="Research" about="Reads more, kept as a topic" />,
           }}
           attach={attach}
           adding={sheet === "plus"}

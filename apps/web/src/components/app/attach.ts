@@ -1,12 +1,12 @@
 "use client";
 import * as React from "react";
-import { MAX_ATTACHED, type AIReferences, type FileMeta } from "@gleamsuite/core";
+import { MAX_ATTACHED, MAX_BROUGHT, type AIReferences, type FileMeta, type ResearchInfo } from "@gleamsuite/core";
 import { uploadFile } from "@/components/drive/upload";
 import { readsHere } from "@/lib/anonymizer";
 import { api, errorMessage } from "@/lib/api";
 import { readScans } from "@/lib/scans";
 import type { ToLook } from "@/lib/review";
-import type { Attached, Chat } from "./chat";
+import { isTopic, type Attached, type Chat } from "./chat";
 
 /** Where photos and files from the phone go in My Drive: in plain sight, to be moved or deleted like anything else. */
 export const PHONE_FOLDER = "From my phone";
@@ -65,10 +65,15 @@ export function useAttach(chat: Pick<Chat, "attached">, onProblem: (text: string
     uploading: list.some((a) => a.progress !== undefined),
     add,
     addDrive: (file: FileMeta) => change((l) => (l.some((a) => a.id === file.id) || l.length >= MAX_ATTACHED ? l : [...l, { id: file.id, name: file.name, mime: file.mime, kind: file.kind }])),
+    addTopic: (r: Pick<ResearchInfo, "id" | "title" | "sources">) => {
+      if (chat.attached.some((a) => a.id === r.id)) return;
+      if (chat.attached.filter(isTopic).length >= MAX_BROUGHT) return onProblem(`Up to ${MAX_BROUGHT} topics can go along with a message.`);
+      change((l) => [...l, { id: r.id, name: r.title, kind: "research", sources: r.sources }]);
+    },
     remove: (id: string) => {
       stops.current.get(id)?.abort();
       // A scan or photo that was taken off need not be read any further.
-      if (readsHere() && !stops.current.has(id)) readScans([id], { stop: true }).catch(() => {});
+      if (readsHere() && !stops.current.has(id) && !chat.attached.some((a) => a.id === id && isTopic(a))) readScans([id], { stop: true }).catch(() => {});
       change((l) => l.filter((a) => a.id !== id));
     },
     clear: () => change(() => []),

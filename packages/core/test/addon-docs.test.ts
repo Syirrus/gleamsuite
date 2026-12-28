@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { FIND_DOCS, RUN_COMMAND, docKinds, docsAnswer, docsBlock, docsFirst, docsRules, mask, namedSource, pageKind, pickDocs, piecesOfDoc, sysAdminRules, withSaved, withSource, withoutDocs, withoutSaved } from "../src";
+import { FIND_DOCS, RUN_COMMAND, aboutSubject, docKinds, docsAnswer, docsBlock, docsFirst, docsRules, mask, namedSource, pageKind, pickDocs, piecesOfDoc, subjectOf, sysAdminRules, withSaved, withSource, withoutDocs, withoutSaved } from "../src";
 
 const notes = `# Backups
 
@@ -56,6 +56,22 @@ describe("passages of a person's documentation", () => {
     expect(pickDocs(all, "is the end of life of this jellyfin release near", { chars: 3_000 })).toEqual([]);
     expect(pickDocs(all, "which kernel is running on the server", { chars: 3_000 })).toEqual([]);
     expect(pickDocs(all, "and how?", { chars: 3_000, before: ["When do I cut the roses?"] }).map((d) => d.title)).toEqual(["Garden.md"]);
+  });
+
+  it("takes a saved page only when it is about the subject, not when it shares words with the question", () => {
+    const page = (title: string, text: string) => ({ title, url: `https://example.org/${title.length}`, text });
+    const hoarder = page("3 Ways to Deal with a Hoarder - wikiHow Health", "Different things need to be done. Tell them what needs to change, and update the plan at home. ".repeat(20));
+    const lanes = page("Guide to PCIe Lanes: How many do you need for your workload?", "The CPU has lanes. An update of the server may need a different slot. Things to do at home. ".repeat(20));
+    const ecc = page("Ryzen 5700X ECC reporting - Motherboards - Level1Techs Forums", "I run TrueNAS at home and want to update the memory. Is there something different that needs to be done? ECC reporting. ".padEnd(3_000, "ECC reporting works. "));
+    const adguard = page("Getting started | AdGuard Home", "AdGuard Home is a DNS server. To update AdGuard Home in Docker, pull the image. AdGuard keeps its settings in conf.");
+    const all = [hoarder, lanes, ecc, adguard];
+    const about = (ask: string, before: string[] = []) => all.filter((p) => aboutSubject(p, subjectOf(ask, before)));
+    expect(about("I would like to update adguard -home, but there is something different that needs to be done with the update. Also it runs my DNS server so I don’t want to mess things up. Can you tell me what needs to be done differently with this update?")).toEqual([adguard]);
+    for (const ask of ["Are there updates for truenas that need to be done?", "What kind of CPU does this have?", "What is new on my server?", "Is there enough memory?", "What docker containers are running?", "Did the backup fail?"]) expect(about(ask), ask).toEqual([]);
+    // It is found when it is what was asked about, also after "and what now?".
+    expect(about("How many pcie lanes does my board have?")).toEqual([lanes]);
+    expect(about("and what now?", ["How does ECC reporting work on a Ryzen?"])).toEqual([ecc]);
+    expect(about("and what now?")).toEqual([]);
   });
 
   it("says which page of a PDF, and stays within its room", () => {

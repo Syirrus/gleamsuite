@@ -15,6 +15,8 @@ import { HttpError, rateLimiter } from "../util";
 
 const someId = z.string().min(1).max(64);
 const text = z.string().max(40_000);
+/** Research that goes along. Whether it is this person's is checked where it is read. */
+const broughtList = z.array(z.object({ id: someId, title: z.string().max(300), sources: z.number(), fresh: z.boolean() })).max(MAX_BROUGHT);
 const queued = z.object({ id: someId, text, now: z.boolean().optional() });
 
 /** What was said before, as the conversation keeps it. It goes to the model as this person's own words, whatever is in it. */
@@ -65,7 +67,7 @@ const request = z.object({
   autoApply: z.boolean(),
   research: someId.nullable(),
   keep: z.boolean(),
-  brought: z.array(z.object({ id: someId, title: z.string().max(300), sources: z.number(), fresh: z.boolean() })).max(MAX_BROUGHT),
+  brought: broughtList,
   person: z.object({ language: z.string().regex(/^[a-z]{2,3}$/), zone: z.string().max(100).refine(knownZone, "is not a time zone"), miles: z.boolean() }),
   continue: someId.optional(),
   previous: someId.optional(),
@@ -81,7 +83,7 @@ function knownZone(zone: string): boolean {
 }
 
 const word = z.discriminatedUnion("say", [
-  z.object({ say: z.literal("message"), id: someId, text: text.trim().min(1), now: z.boolean(), refs: z.array(someId).max(MAX_ATTACHED).optional() }),
+  z.object({ say: z.literal("message"), id: someId, text: text.trim().min(1), now: z.boolean(), refs: z.array(someId).max(MAX_ATTACHED).optional(), brought: broughtList.optional() }),
   z.object({ say: z.literal("unqueue"), id: someId }),
   z.object({ say: z.literal("enough") }),
   z.object({ say: z.literal("open"), files: z.array(someId).min(1).max(1_000), yes: z.boolean() }),

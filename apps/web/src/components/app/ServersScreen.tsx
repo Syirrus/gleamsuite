@@ -6,11 +6,13 @@ import { useServers, wayTo } from "@/lib/addons";
 import { api } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
 import { AddServer } from "./AddServer";
+import type { Chat } from "./chat";
 import { Composer } from "./Composer";
 import { useApp, useWebSwitch } from "./context";
-import { Documentation } from "./Documentation";
+import { Documentation, SavedResearch } from "./Documentation";
 import { useKept } from "./kept";
 import { Failed, ListGhost, ScreenBar } from "./parts";
+import { useAlong } from "./PlusSheet";
 import { useServerPick } from "./ServerPick";
 import { Skills } from "./Skills";
 
@@ -24,6 +26,7 @@ const fetchChats = (before?: string) => api<Chats>(`/chats?addon=${SYS_ADMIN}${b
 const FIRST = 6;
 
 let draft = "";
+const going: Pick<Chat, "attached"> = { attached: [] };
 /** The server chosen for the next question; undefined while nobody chose. */
 let picked: string | null | undefined;
 
@@ -37,6 +40,7 @@ export function ServersScreen() {
   const [adding, setAdding] = React.useState<AddonServer | true | null>(null);
   const [, again] = React.useReducer((n: number) => n + 1, 0);
   const web = useWebSwitch(app.status);
+  const along = useAlong(going);
   const { reload } = chats;
   React.useEffect(() => {
     window.addEventListener(RESEARCH_CHANGED, reload);
@@ -45,7 +49,7 @@ export function ServersScreen() {
   const ready = servers?.filter((s) => s.ready) ?? [];
   const on = ready.length === 1 ? ready[0]!.id : picked && ready.some((s) => s.id === picked) ? picked : null;
   const unset = app.status?.configured === false;
-  const send = (text: string) => app.begin(text, { addon: { id: SYS_ADMIN, on }, web: !!web?.on });
+  const send = (text: string) => app.begin(text, { addon: { id: SYS_ADMIN, on }, web: !!web?.on, refs: along.take() });
   const pick = (id: string | null) => {
     picked = id;
     again();
@@ -128,11 +132,12 @@ export function ServersScreen() {
         ) : (
           <Composer
             placeholder={on ? `Ask about ${ready.find((s) => s.id === on)!.name}` : "Ask about servers"} draft={{ get: () => draft, set: (t) => (draft = t) }}
-            disabled={!app.status || !ready.length} onSend={send} about={choice.chip} options={{ web }}
+            disabled={!app.status || !ready.length} onSend={send} about={choice.chip} options={{ web, more: <SavedResearch /> }} {...along.box}
           />
         )}
       </footer>
       {choice.sheet}
+      {along.sheet}
       {adding && <AddServer begun={adding === true ? undefined : adding} onClose={() => setAdding(null)} onAsk={(s) => app.openServers(s.id)} />}
     </>
   );

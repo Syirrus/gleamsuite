@@ -1,12 +1,15 @@
 "use client";
 import * as React from "react";
-import { Camera, Check, Folder, FolderPlus, Image as ImageIcon, Paperclip } from "lucide-react";
+import { Camera, Check, ChevronRight, Folder, FolderPlus, Image as ImageIcon, Library, Paperclip } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
+import { useToast } from "@gleamsuite/ui";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { api } from "@/lib/api";
-import { namedFirst } from "@/lib/mention";
+import { namedFirst, useTopics } from "@/lib/mention";
 import { FindBox } from "./FindBox";
-import { PHONE_FOLDER, type Attach } from "./attach";
+import { PHONE_FOLDER, useAttach, type Attach } from "./attach";
+import type { Chat } from "./chat";
+import { useApp } from "./context";
 import { Sheet } from "./Sheet";
 import { newFolder, uploadTo } from "./uploads";
 
@@ -79,6 +82,37 @@ function FromDrive({ attach, close }: { attach: Attach; close: () => void }) {
   );
 }
 
+/** Research to go along with the message. */
+function FromResearch({ attach, close }: { attach: Attach; close: () => void }) {
+  const [q, setQ] = React.useState("");
+  const topics = useTopics(q.trim(), 60);
+  return (
+    <>
+      <h2>Add research</h2>
+      <FindBox value={q} onChange={setQ} placeholder="Search your topics" label="Search your topics" style={{ margin: "0 0 8px" }} />
+      <div style={{ minHeight: "42dvh" }}>
+        {topics?.map((t) => {
+          const on = attach.list.some((a) => a.id === t.id);
+          return (
+            <button key={t.id} type="button" className="app-row" aria-pressed={on} onClick={() => (on ? attach.remove(t.id) : attach.addTopic(t))}>
+              <Library size={21} strokeWidth={1.75} className="shrink-0" />
+              <span>
+                <b>{t.title}</b>
+                {t.sources > 0 && <small>{t.sources === 1 ? "1 source" : `${t.sources} sources`}</small>}
+              </span>
+              {on && <Check size={20} className="shrink-0 text-accent" />}
+            </button>
+          );
+        })}
+        {topics?.length === 0 && <p className="app-hint px-2 py-6 text-center">{q ? "No topic has that in its name." : "There are no topics yet. Re:Search keeps what it read here."}</p>}
+      </div>
+      <button type="button" className="app-btn mt-3" data-go data-wide onClick={close}>
+        Done
+      </button>
+    </>
+  );
+}
+
 /** Takes a photo, or picks photos and files that are on this phone. */
 function FromPhone({ onPick, children }: { onPick: (files: File[]) => void; children?: React.ReactNode }) {
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -107,25 +141,52 @@ function FromPhone({ onPick, children }: { onPick: (files: File[]) => void; chil
 
 /** What goes along with a message. */
 export function PlusSheet({ attach, onClose }: { attach: Attach; onClose: () => void }) {
-  const [drive, setDrive] = React.useState(false);
+  const [from, setFrom] = React.useState<"drive" | "research" | null>(null);
   return (
     <Sheet label="Add to your message" onClose={onClose}>
       {(close) =>
-        drive ? (
+        from === "drive" ? (
           <FromDrive attach={attach} close={close} />
+        ) : from === "research" ? (
+          <FromResearch attach={attach} close={close} />
         ) : (
           <>
             <FromPhone onPick={(list) => (void attach.add(list), close())}>
-              <button type="button" onClick={() => setDrive(true)}>
+              <button type="button" onClick={() => setFrom("drive")}>
                 <Folder size={24} strokeWidth={1.75} /> Drive
               </button>
             </FromPhone>
-            <p className="app-hint px-2 pb-3">Photos and files from this phone go into “{PHONE_FOLDER}” in your Drive.</p>
+            <button type="button" className="app-row" onClick={() => setFrom("research")}>
+              <Library size={21} strokeWidth={1.75} className="shrink-0" />
+              <span>
+                Research
+                <small>A topic from Re:Search</small>
+              </span>
+              <ChevronRight size={18} strokeWidth={1.75} className="shrink-0 text-muted" />
+            </button>
+            <p className="app-hint px-2 pb-3 pt-2">Photos and files from this phone go into “{PHONE_FOLDER}” in your Drive.</p>
           </>
         )
       }
     </Sheet>
   );
+}
+
+/** For a box that begins a chat: what goes along with the first question. `kept` holds it while another screen is open. */
+export function useAlong(kept: Pick<Chat, "attached">) {
+  const app = useApp();
+  const toast = useToast();
+  const attach = useAttach(kept, (text) => toast(text, "error"));
+  const [adding, setAdding] = React.useState(false);
+  return {
+    box: { attach, adding, onPlus: app.status?.refsAllowed === false ? undefined : () => setAdding(true) },
+    take: () => {
+      const refs = attach.list;
+      attach.clear();
+      return refs;
+    },
+    sheet: adding && <PlusSheet attach={attach} onClose={() => setAdding(false)} />,
+  };
 }
 
 /** What goes into the folder of Drive that is open. */

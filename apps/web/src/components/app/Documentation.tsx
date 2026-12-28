@@ -8,6 +8,7 @@ import { api, errorMessage } from "@/lib/api";
 import { FindBox } from "./FindBox";
 import { useApp } from "./context";
 import { useKept } from "./kept";
+import { OptionSwitch } from "@/components/editor/Options";
 import { Switch } from "./PlusSheet";
 import { Sheet } from "./Sheet";
 
@@ -125,19 +126,26 @@ function FolderSheet({ docs, onSet, onClose }: { docs: DocsChoice; onSet: (o: { 
   );
 }
 
-/** What Sys:Admin goes by, in the order in which it counts. */
-export function Documentation({ web }: { web: { on: boolean; set: (on: boolean) => void } | null }) {
+/** Says what was chosen to every place that shows it: a chat can be open over the start page. */
+const DOCS_CHOSEN = "gs:docs-chosen";
+const tell = (docs: DocsChoice) => window.dispatchEvent(new CustomEvent(DOCS_CHOSEN, { detail: docs }));
+
+/** What was chosen, and a way to change it that shows at once. */
+function useDocs() {
   const toast = useToast();
   const { data, reload } = useKept("servers:docs", docsNow);
-  // What was just chosen shows at once.
   const [chosen, setChosen] = React.useState<DocsChoice | null>(null);
-  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    const hear = (e: Event) => setChosen((e as CustomEvent<DocsChoice>).detail);
+    window.addEventListener(DOCS_CHOSEN, hear);
+    return () => window.removeEventListener(DOCS_CHOSEN, hear);
+  }, []);
   const docs = chosen ?? data;
   const set = async (o: { folder?: string | null; topics?: boolean }) => {
     const before = docs;
     if (docs && o.topics !== undefined) setChosen({ ...docs, topics: o.topics });
     try {
-      setChosen(await setDocs(o));
+      tell(await setDocs(o));
       reload();
       return true;
     } catch (err) {
@@ -146,6 +154,19 @@ export function Documentation({ web }: { web: { on: boolean; set: (on: boolean) 
       return false;
     }
   };
+  return { docs, set };
+}
+
+/** Among the options of a chat about servers: whether pages kept in Re:Search count. */
+export function SavedResearch() {
+  const { docs, set } = useDocs();
+  return docs && docs.kept > 0 ? <OptionSwitch on={docs.topics} set={(topics) => void set({ topics })} icon={<Library size={22} strokeWidth={1.75} />} label="Saved research" about={docs.topics ? "Looks for fitting pages in your topics" : "Only topics you attach"} /> : null;
+}
+
+/** What Sys:Admin goes by, in the order in which it counts. */
+export function Documentation({ web }: { web: { on: boolean; set: (on: boolean) => void } | null }) {
+  const { docs, set } = useDocs();
+  const [open, setOpen] = React.useState(false);
   if (!docs) return null;
   const { folder } = docs;
   return (
@@ -168,7 +189,7 @@ export function Documentation({ web }: { web: { on: boolean; set: (on: boolean) 
         </button>
         {docs.kept > 0 && (
           <Switch
-            on={docs.topics} onChange={(topics) => void set({ topics })} label="Saved research" about={`Pages kept in your Re:Search topics (${docs.kept})`}
+            on={docs.topics} onChange={(topics) => void set({ topics })} label="Saved research" about={docs.topics ? `Looks for fitting pages in your topics (${docs.kept})` : "Only topics you attach to a question"}
             icon={
               <i className="app-kind">
                 <Library size={21} strokeWidth={1.75} />

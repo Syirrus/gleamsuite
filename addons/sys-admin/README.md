@@ -43,7 +43,7 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 On the start page of Sys:Admin, **What it goes by** says where commands come from. In this order:
 
 1. **Your documentation.** Choose a folder in your Drive with notes, manuals, scripts or settings files. Folders inside it count too. It reads documents, spreadsheets, slides, PDFs with text, Markdown and other plain text, up to 400 files, the newest first.
-2. **Saved research.** Web pages kept in your Re:Search topics.
+2. **Saved research.** Web pages kept in your Re:Search topics. They stay out unless you attach a topic to your question, with @ or the + button. If you want them looked at for every question, switch on **Saved research** here or in the options of a chat. Only pages about the subject of your question are used then.
 3. **The web**, when it is switched on: official documentation for the version you have, then forums and issue lists, which count only as a hint.
 
 - **The app looks, not only the AI.** For each question it finds the passages that fit and gives them to the AI, so this works with small models too. Nothing else in the folder goes along. The AI can look again in other words.

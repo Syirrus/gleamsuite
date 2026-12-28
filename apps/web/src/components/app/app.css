@@ -100,6 +100,9 @@
 .app-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
 .app-scroll::-webkit-scrollbar { display: none; }
 .app-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* A tap on what is read is not a choice: Safari would frame it after something was typed. */
+.app-scroll[tabindex="-1"]:focus-visible { outline: none; }
+@media (hover: none) and (pointer: coarse) { .app-scroll:focus-visible { outline: none; } }
 .app-big { padding: 8px var(--side) 16px; font-size: 1.9rem; font-weight: 650; letter-spacing: -0.03em; line-height: 1.1; }
 .app-hint { color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
 /* What the app knows to be missing under an answer about servers. */
@@ -160,7 +163,9 @@
 /* What changes in one does not make the browser look at the others again. */
 .app-turn { contain: layout style; }
 .app-turn > div { display: flex; flex-direction: column; gap: 26px; }
-.app-me { align-self: flex-end; max-width: 86%; padding: 11px 17px; border-radius: 22px; background: var(--surface-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.app-me { align-self: flex-end; max-width: 86%; padding: 11px 17px; border-radius: 22px; background: var(--surface-2); box-shadow: 0 1px 2px rgb(0 0 0 / 0.07), 0 5px 14px -5px rgb(0 0 0 / 0.17); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* On dark, a shadow alone is not seen: a fine light edge at the top lifts it as well. */
+.dark .app-me { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 5px 14px -4px rgb(0 0 0 / 0.55); }
 .app-me-files { display: flex; flex-wrap: wrap; align-self: flex-end; justify-content: flex-end; gap: 6px; max-width: 86%; margin-bottom: -16px; }
 .app-me-files > img { width: 168px; height: 168px; border-radius: 20px; object-fit: cover; }
 .app-me-files > span { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--border); border-radius: 14px; color: var(--muted); font-size: 0.875rem; }

@@ -1,22 +1,23 @@
 "use client";
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, EyeOff, FileText, Folder, Image as ImageIcon, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
+import { ArrowUp, EyeOff, FileText, Folder, Image as ImageIcon, Library, Mic, Plus, Quote, Sparkles, Square, X } from "lucide-react";
 import { cn } from "@gleamsuite/ui";
 import { CounterPlace, useCounter, type Figures } from "@/components/editor/Counter";
 import { Options, OptionsButton, type Here } from "@/components/editor/Options";
 import { FileShield } from "@/components/editor/Shielded";
 import { Elapsed, SpeakSlot, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
-import type { FileMeta } from "@gleamsuite/core";
+import type { FileMeta, ResearchInfo } from "@gleamsuite/core";
 import type { RunState } from "@gleamsuite/core/agent";
 import { hideWords, useTyped } from "@/lib/anonymizer";
 import { useVoice } from "@/lib/dictation";
 import { makeRoom } from "@/lib/keyboard";
-import { mentionAt, useMentioned } from "@/lib/mention";
+import { mentionAt, useMentioned, useTopics } from "@/lib/mention";
 import { lookThrough, mayGo, staysHere, useLookAtNew, useLooked, type ToLook } from "@/lib/review";
 import { reshape } from "@/lib/reshape";
 import { KIND_LABEL, KindIcon } from "@/components/drive/KindIcon";
 import { useWithin, type Attach } from "./attach";
+import { isTopic } from "./chat";
 import { useApp } from "./context";
 import { Sheet } from "./Sheet";
 
@@ -119,7 +120,8 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
     );
   }, [slim]);
   /* With the anonymizer on, what is attached is looked through first: at once, and otherwise before it goes. */
-  const files = attach?.list ?? NO_FILES;
+  const added = attach?.list ?? NO_FILES;
+  const files = React.useMemo(() => (added.some(isTopic) ? added.filter((a) => !isTopic(a)) : added), [added]);
   const within = useWithin(files, safe);
   const looked = useLooked((within ?? files).map((f) => f.id));
   useLookAtNew(within ?? NO_FILES, !!within && !adding && !attach?.uploading);
@@ -143,15 +145,19 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
   const [own] = React.useState(() => new Set<string>());
   const here: Here = { texts: () => [text, ...(count?.texts?.() ?? [])], files: [...(file ? [file.id] : []), ...(within ?? files).map((f) => f.id), ...(talk?.files ?? [])], added: talk?.hid ?? own };
 
-  /* Typing @ offers files and folders, narrowed by what follows it. */
+  /* Typing @ offers files, folders and research, narrowed by what follows it. */
   const [at, setAt] = React.useState<ReturnType<typeof mentionAt>>(null);
-  const found = useMentioned(attach && app.status?.refsAllowed !== false && focused && at ? at.q.trim() : null, 8);
+  const sought = attach && app.status?.refsAllowed !== false && focused && at ? at.q.trim() : null;
+  const topics = useTopics(sought, 4);
+  const inDrive = useMentioned(sought, 8);
+  const found = inDrive && [...inDrive.map((file) => ({ file, topic: null, id: file.id, name: file.name })), ...(topics ?? []).map((topic) => ({ file: null, topic, id: topic.id, name: topic.title }))];
   const seek = (el: HTMLTextAreaElement) => {
     const next = mentionAt(el.value, el.selectionStart);
     setAt((now) => (now?.at === next?.at && now?.q === next?.q ? now : next));
   };
-  const add = (f: FileMeta) => {
-    attach!.addDrive(f);
+  const add = (f: { name: string } & ({ file: FileMeta; topic: null } | { file: null; topic: ResearchInfo })) => {
+    if (f.topic) attach!.addTopic(f.topic);
+    else attach!.addDrive(f.file);
     const name = `${f.name} `;
     change(text.slice(0, at!.at) + name + text.slice(at!.at + 1 + at!.q.length).replace(/^ /, ""));
     setAt(null);
@@ -180,9 +186,9 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
         <div className="app-files">
           {attach.list.map((f) => (
             <span key={f.id} className="app-file">
-              {f.kind === "folder" ? <Folder size={18} strokeWidth={1.75} className="shrink-0" /> : f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
+              {isTopic(f) ? <Library size={18} strokeWidth={1.75} className="shrink-0" /> : f.kind === "folder" ? <Folder size={18} strokeWidth={1.75} className="shrink-0" /> : f.mime?.startsWith("image/") ? <ImageIcon size={18} strokeWidth={1.75} className="shrink-0" /> : <FileText size={18} strokeWidth={1.75} className="shrink-0" />}
               <span>{f.name}</span>
-              {looked && f.kind !== "folder" && f.progress === undefined && (
+              {looked && f.kind !== "folder" && !isTopic(f) && f.progress === undefined && (
                 <button type="button" className="app-file-shield" disabled={staysHere(f)} aria-label={`Look through ${f.name}`} onClick={() => void lookThrough([f])}>
                   <FileShield id={f.id} looked={looked} picture={staysHere(f)} />
                 </button>
@@ -226,14 +232,14 @@ export function Composer({ placeholder, draft, busy, disabled, onSend, onStop, o
       </span>
       {!!found?.length && !speaking && (
         // The keyboard stays while something is picked.
-        <div className="app-at" role="listbox" aria-label="Files and folders to add" onPointerDown={(e) => e.preventDefault()}>
+        <div className="app-at" role="listbox" aria-label="Files, folders and research to add" onPointerDown={(e) => e.preventDefault()}>
           {found.map((f) => {
-            const on = files.some((a) => a.id === f.id);
+            const on = added.some((a) => a.id === f.id);
             return (
               <button key={f.id} type="button" role="option" aria-selected={on} onClick={() => add(f)}>
-                <KindIcon file={f} size={20} />
+                {f.file ? <KindIcon file={f.file} size={20} /> : <Library size={20} strokeWidth={1.75} className="shrink-0" />}
                 <span>{f.name}</span>
-                <small>{on ? "Added" : KIND_LABEL[f.kind]}</small>
+                <small>{on ? "Added" : f.file ? KIND_LABEL[f.file.kind] : "Research"}</small>
               </button>
             );
           })}

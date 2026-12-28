@@ -587,7 +587,7 @@ describe("the documentation it goes by", () => {
   });
 
   it("has none until its person chose a folder, by hand", async () => {
-    expect((await req("GET", DOCS)).json).toEqual({ folder: null, topics: true, kept: 0, outside: false });
+    expect((await req("GET", DOCS)).json).toEqual({ folder: null, topics: false, kept: 0, outside: false });
     answers = [done];
     await ended(await ask("Which restic snapshots are there?", inIt()));
     expect(tools().map((t) => t.name)).not.toContain("find_in_docs");
@@ -599,7 +599,7 @@ describe("the documentation it goes by", () => {
     expect((await req("PUT", DOCS, { folder: "no-such-folder" })).status).toBe(404);
     expect((await req("PUT", DOCS, { folder: backups })).status).toBe(404);
     expect((await req("PUT", DOCS, { folder: notes }, bob)).status).toBe(404);
-    expect((await req("PUT", DOCS, { folder: notes })).json).toMatchObject({ folder: { id: notes, name: "Server notes", files: 1 }, topics: true });
+    expect((await req("PUT", DOCS, { folder: notes })).json).toMatchObject({ folder: { id: notes, name: "Server notes", files: 1 }, topics: false });
   });
 
   it("gives the fitting part by itself, without its passwords, and says which file a command is from", async () => {
@@ -641,13 +641,22 @@ describe("the documentation it goes by", () => {
     expect(last(1)).toContain("Nothing about \"kubernetes ingress\"");
   });
 
-  it("counts pages kept in topics, after the person's own files, and not once that is switched off", async () => {
+  it("counts pages kept in topics only once that is switched on, after the person's own files, and only those about the subject", async () => {
     await topic("Restic manual", "https://restic.example/docs/", "# Snapshots\n\nrestic snapshots lists all of the snapshots in the repository.");
-    expect((await req("GET", DOCS)).json).toMatchObject({ topics: true, kept: 1 });
+    await topic("3 Ways to Deal with a Hoarder", "https://health.example/hoarder", "# Talk\n\nWhich snapshots are there? Look at them together, and tell them what needs to be done differently.");
+    expect((await req("GET", DOCS)).json).toMatchObject({ topics: false, kept: 2 });
+    answers = [done];
+    await ended(await ask("Which restic snapshots are there?", inIt()));
+    expect(last(0)).toContain("Backups.md");
+    expect(heard.join()).not.toMatch(/restic\.example|health\.example/);
+    expect((await req("PUT", DOCS, { topics: true })).json).toMatchObject({ topics: true });
+    heard.length = 0;
     answers = [done];
     const s = await ended(await ask("Which restic snapshots are there?", inIt()));
     expect(last(0)).toMatch(/1\. Backups\.md[\s\S]*2\. Restic manual, Snapshots\n {3}https:\/\/restic\.example\/docs\//);
     expect(s.turn!.docs).toMatchObject([{ fileId: backups }, { url: "https://restic.example/docs/" }]);
+    expect(s.turn!.docs).toHaveLength(2);
+    expect(heard.join()).not.toContain("health.example");
     expect((await req("PUT", DOCS, { topics: false })).json).toMatchObject({ topics: false, folder: { id: notes } });
     heard.length = 0;
     answers = [done];
@@ -694,6 +703,48 @@ describe("the documentation it goes by", () => {
     const off = (await req("PUT", DOCS, { folder: null })).json;
     expect(off.folder).toBeNull();
     expect(off.gone).toBeUndefined();
+  });
+});
+
+describe("research that is attached", () => {
+  const last = (at: number) => (JSON.parse(heard[at]!).messages as Message[]).at(-1)!.content;
+  beforeAll(async () => {
+    await person("hana");
+    for (const [title, url, text] of [["Restic manual", "https://restic.example/docs/", "# Snapshots\n\nrestic snapshots lists all of the snapshots in the repository."], ["3 Ways to Deal with a Hoarder", "https://health.example/hoarder", "# Talk\n\nWhich snapshots are there? Look at them together."]]) {
+      await db.query("insert into research (id, user_id, title) select $1, id, $2 from users where name = 'hana'", [`h-${title}`, title]);
+      await db.query("insert into research_sources (id, research_id, kind, title, url, text, hash) values ($1, $1, 'page', $2, $3, $4, $1)", [`h-${title}`, title, url, text]);
+    }
+  });
+
+  it("comes along when it is spoken of, and not because a question holds its title", async () => {
+    // A question that only happens to hold a topic's title does not bring it in either. Speaking of the research does.
+    await db.query("insert into research_turns (id, research_id, key, n, turn, size) values ('h-turn', 'h-Restic manual', 'k1', 1, $1, 10)", [JSON.stringify({ ask: "How do snapshots work?", said: "They are lists.", proposed: [], outcome: "none" })]);
+    answers = [done];
+    const said = await ended(await ask("Does the restic manual on this server mention snapshots?", inIt()));
+    expect(said.turn!.with).toBeUndefined();
+    expect(heard.join()).not.toMatch(/restic\.example|health\.example/);
+    answers = [done];
+    expect((await ended(await ask("Use my research Restic manual: how do I list snapshots?", inIt()))).turn!.with).toMatchObject([{ title: "Restic manual" }]);
+  });
+
+  it("goes along by hand while saved research is off, also with a message that waits", async () => {
+    const books = [{ id: "h-3 Ways to Deal with a Hoarder", title: "3 Ways to Deal with a Hoarder", sources: 1, fresh: true }];
+    heard.length = 0;
+    answers = [done];
+    const with1 = await ended(await ask("Which restic snapshots are there?", inIt({ brought: [{ id: "h-Restic manual", title: "Restic manual", sources: 1, fresh: true }] })));
+    expect(last(0)).toContain("restic snapshots lists all of the snapshots");
+    expect(heard.join()).not.toContain("health.example");
+    expect(with1.turn!.with).toEqual([{ id: "h-Restic manual", title: "Restic manual" }]);
+    heard.length = 0;
+    answers = [done, done];
+    const id = await ask("Which restic snapshots are there?", inIt());
+    await req("POST", `/ai/runs/${id}/say`, { say: "message", id: "m1", text: "And what does my topic say?", now: false, brought: books });
+    // The message became the next request, which is waited for as well: it must not reach into the next test.
+    const { next } = await ended(id);
+    for (const end = Date.now() + 10_000; !next && Date.now() < end && !(await db.query<{ n: string | null }>("select view->>'next' as n from ai_runs where id = $1", [id]))[0]!.n; ) await new Promise((r) => setTimeout(r, 30));
+    const after = next ?? (await db.query<{ n: string | null }>("select view->>'next' as n from ai_runs where id = $1", [id]))[0]!.n;
+    if (after) await ended(after);
+    expect(heard.join()).toContain("health.example");
   });
 });
 

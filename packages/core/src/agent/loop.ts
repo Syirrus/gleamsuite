@@ -269,7 +269,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   // Research the file goes with, and any the request speaks of by name.
   await brought.ready.current;
   if (!from) {
-    const { found: one, which } = await brought.byName(splitRequest(instruction).request, page, answering === WHICH_RESEARCH);
+    // A question about a server that happens to hold a topic's title does not ask for that topic.
+    const { found: one, which } = await brought.byName(splitRequest(instruction).request, page || !!addon, answering === WHICH_RESEARCH);
     if (which) {
       record.question = WHICH_RESEARCH;
       record.options = which;

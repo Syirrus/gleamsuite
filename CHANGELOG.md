@@ -14,7 +14,7 @@ What changed in each version, newest first. The version an install runs is shown
   - Sudo works too. Its password goes from the card straight to Sys:Admin, never to the AI, and is forgotten 15 minutes after its last use.
   - What it could not see, the app says itself, above the answer. An answer that names containers, images or services which no server said is thrown away and written again; if they are still in it, they are marked as maybe made up.
   - It knows the processor, memory, disks, graphics card and temperatures, and the health of ZFS pools and arrays.
-  - **It goes by your documentation.** Choose a folder in Drive with your notes and manuals under "What it goes by". For each question the app finds the parts that fit and gives them to the AI. Pages kept in your Re:Search topics count too, then official documentation on the web, and forums only as a hint. The card shows which file or page a command is from, and the answer lists what it went by.
+  - **It goes by your documentation.** Choose a folder in Drive with your notes and manuals under "What it goes by". For each question the app finds the parts that fit and gives them to the AI. Then comes official documentation on the web, and forums only as a hint. Pages kept in your Re:Search topics stay out unless you attach a topic or switch on "Saved research", and then only pages about the subject of your question are used. The card shows which file or page a command is from, and the answer lists what it went by.
   - **It knows TrueNAS.** It sees which version a server runs and gets a short guide for it: restart and update apps through TrueNAS and not behind its back, no `apt`, no editing of files that TrueNAS writes itself, what a healthy pool looks like. With the web switched on, it reads the official documentation for that version for everything else. The server's page shows the guide.
   - **It learns how things are done on your servers.** When something took finding out and then worked, it offers to remember how, as a skill made of the commands that ran. Tap Keep, and the next time it begins with those. When one stops working, it finds out anew and offers to update it. Read, change, switch off or delete them under "Skills".
   - **It remembers what it did in a chat:** which commands ran, what they said, what failed and what you refused. "Is it finished?" no longer starts from nothing.
@@ -30,6 +30,9 @@ What changed in each version, newest first. The version an install runs is shown
 - "No server was looked at" no longer stands above an answer that only saves a conversation as a document. Once you decided on a change, the answer does not ask you to approve it any more.
 - A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
 - On Re:Search, the Stop button ran over the edge of the message box.
+- In the app, you can attach a Re:Search topic to a message, with @ or the + button.
+- Your own messages in the app have a soft shadow.
+- In the app, a line in the accent colour could stand at both edges of a chat after typing.
 - On an iPhone, the whole app could be out of view while the keyboard was open, so you could not see what you typed.
 - In the phone app, what you dictated could end up beside and above the message box instead of in it, when the box had been open just before you tapped the microphone.
 - When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.

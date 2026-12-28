@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, RotateCw, ShieldAlert } from "lucide-react";
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, Library, RotateCw, ShieldAlert } from "lucide-react";
 import { PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
@@ -16,7 +16,7 @@ import { PlaceMap, WhereCard } from "@/components/editor/PlaceMap";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { PhotoStrip } from "@/components/editor/WebMediaView";
 import { VideoCards } from "@/components/editor/WebVideos";
-import { working, type Attached, type Chat, type ChatView } from "./chat";
+import { isTopic, working, type Attached, type Chat, type ChatView } from "./chat";
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
@@ -62,7 +62,7 @@ export function Question({ text, added, files }: { text: string; added: string[]
               <img key={f.id} src={`/api/files/${f.id}/download?inline=1`} alt={f.name} />
             ) : (
               <span key={f.id}>
-                <FileText size={15} strokeWidth={1.75} className="shrink-0" /> <span className="truncate">{f.name}</span>
+                {isTopic(f) ? <Library size={15} strokeWidth={1.75} className="shrink-0" /> : <FileText size={15} strokeWidth={1.75} className="shrink-0" />} <span className="truncate">{f.name}</span>
               </span>
             ),
           )}

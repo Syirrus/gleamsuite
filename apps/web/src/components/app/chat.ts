@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
-import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, researchTitle, splitRequest, type AddonChoice, type AIPublicConfig, type Research } from "@gleamsuite/core";
-import { MAX_QUEUED, newMessage, verdictsOf, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
+import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, MAX_BROUGHT, researchTitle, splitRequest, type AddonChoice, type AIPublicConfig, type Research } from "@gleamsuite/core";
+import { MAX_QUEUED, newMessage, verdictsOf, type Brought, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
 import { ApiError, errorMessage } from "@/lib/api";
 import { chatsOnScreen } from "@/lib/jobs";
 import { RESEARCH_CHANGED, fetchResearch, saveVerdict, type KeyedTurn } from "@/lib/research";
@@ -20,6 +20,8 @@ export interface Attached {
   name: string;
   mime?: string | null;
   kind?: string;
+  /** Of research. */
+  sources?: number;
   progress?: number;
 }
 
@@ -54,6 +56,12 @@ export interface ChatView {
   /** Decided on just now: changes are being made. */
   deciding: "apply" | "discard" | null;
 }
+
+/** Research attached with @ or the plus button. Unlike a file it is no part of Drive, and goes along as what was brought in. */
+export const isTopic = (a: Attached) => a.kind === "research";
+const topicsOf = (list: Attached[], now: Brought[] = []): Brought[] =>
+  [...now, ...list.filter((a) => isTopic(a) && !now.some((b) => b.id === a.id)).map((a) => ({ id: a.id, title: a.name, sources: a.sources ?? 0, fresh: true }))].slice(-MAX_BROUGHT);
+const idsOf = (list: Attached[]) => list.filter((a) => !isTopic(a)).map((a) => a.id);
 
 export interface AskWith {
   research: boolean;
@@ -217,8 +225,8 @@ export class Chat {
       key: (answering && previous ? `a:${previous}` : `n:${key()}`).slice(0, 64),
       folderId: this.folderId, title: this.view.addon ? ADDON_TITLE : research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, ...(this.view.addon ? { addon: this.view.addon } : {}), instruction: text, answering, turns: [], used: run?.used ?? 0,
       // What was attached before stays part of the conversation, unless it may be why the last request failed.
-      refs: [...new Set([...w.refs.map((r) => r.id), ...(run && run.ended !== "failed" ? run.refs : [])])].slice(0, MAX_ATTACHED), alsoScans: [], web: w.web, webChoice: !research && !!status?.webSearch && !status.simple, discover: false, depth: DEFAULT_SEARCH_DEPTH,
-      verdicts: [...this.verdicts], allowed: run?.allowed ?? [], opens: [...new Set([...(run?.opens ?? []), ...this.lookedAt])], handed: null, autoApply: false, research: this.view.id, keep: true, brought: run?.brought ?? [],
+      refs: [...new Set([...idsOf(w.refs), ...(run && run.ended !== "failed" ? run.refs : [])])].slice(0, MAX_ATTACHED), alsoScans: [], web: w.web, webChoice: !research && !!status?.webSearch && !status.simple, discover: false, depth: DEFAULT_SEARCH_DEPTH,
+      verdicts: [...this.verdicts], allowed: run?.allowed ?? [], opens: [...new Set([...(run?.opens ?? []), ...this.lookedAt])], handed: null, autoApply: false, research: this.view.id, keep: true, brought: topicsOf(w.refs, run?.brought),
       person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
       ...(answering && run ? { continue: run.job } : {}), ...(previous ? { previous } : {}),
     };
@@ -253,8 +261,8 @@ export class Chat {
     const message = newMessage(text);
     this.sent.set(message.id, Date.now());
     this.set({ queue: [...this.view.queue, message] });
-    const refs = [...new Set([...(this.view.run?.refs ?? []), ...w.refs.map((r) => r.id)])];
-    this.say({ say: "message", id: message.id, text, now: false, refs }, async (err) => {
+    const refs = [...new Set([...(this.view.run?.refs ?? []), ...idsOf(w.refs)])];
+    this.say({ say: "message", id: message.id, text, now: false, refs, brought: topicsOf(w.refs) }, async (err) => {
       this.sent.delete(message.id);
       this.set({ queue: this.view.queue.filter((q) => q.id !== message.id) });
       if (!(err instanceof ApiError && err.status === 409)) return this.back(text, errorMessage(err));

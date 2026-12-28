@@ -1,4 +1,4 @@
-import { docKinds, pickDocs, searchTerms, type DocText, type DocsChoice, type DocsFound, type HeldFile, type User, type UserPrefs } from "@gleamsuite/core";
+import { aboutSubject, docKinds, pickDocs, subjectOf, type DocText, type DocsChoice, type DocsFound, type HeldFile, type User, type UserPrefs } from "@gleamsuite/core";
 import { FILE_COLUMNS, requireAccess, type FileRow } from "./access";
 import { isLocalEndpoint, resolveConfig } from "./aiConfig";
 import type { Ctx } from "./auth";
@@ -8,7 +8,8 @@ import { HttpError } from "./util";
 /*
  * The documentation that Sys:Admin goes by: one folder of a person's Drive that they chose for it, and pages kept in
  * their Re:Search topics. A choice counts for the kind of AI service it was made for. Letting a model on their own
- * network read a folder does not let a service outside read it.
+ * network read a folder does not let a service outside read it. Saved research is left out until they switch it on: it
+ * can be about anything in their life.
  */
 
 const MOST_FILES = 400;
@@ -27,7 +28,7 @@ type Choice = NonNullable<UserPrefs["sysAdmin"]>;
 async function chosen(userId: string, outside: boolean): Promise<{ folder: string | null; paused: boolean; topics: boolean }> {
   const [row] = await db.query<{ own: Choice | null }>("select prefs->'sysAdmin' as own from users where id = $1", [userId]);
   const { docs, topics } = row?.own ?? {};
-  return { folder: docs?.id ?? null, paused: !!docs && outside && !docs.outside, topics: topics && topics.outside === outside ? topics.on : !outside };
+  return { folder: docs?.id ?? null, paused: !!docs && outside && !docs.outside, topics: topics?.outside === outside && topics.on };
 }
 /** Whether what a person's requests go to is outside their network. */
 export const isOutside = async (user: Pick<User, "prefs">, model?: string | null) => !isLocalEndpoint((await resolveConfig(user, model)).config);
@@ -160,9 +161,10 @@ async function textsOf(files: FileRow[], read: DocReader["text"], signal?: Abort
   return { texts: new Map(texts), waiting: left };
 }
 
-/** The pages of their topics that have the most of the words, for choosing passages from. */
-async function topicPages(userId: string, asks: string[], chat: string | null): Promise<DocText[]> {
-  const terms = [...new Set(asks.flatMap((a) => searchTerms(a)))].filter((t) => t.length >= 3).slice(0, 12);
+/** The pages of their topics that are about the subject of the question, for choosing passages from. */
+async function topicPages(userId: string, ask: string, before: string[], chat: string | null): Promise<DocText[]> {
+  const subject = subjectOf(ask, before.slice(-1));
+  const terms = (subject.names.length ? subject.names : subject.field).slice(0, 12);
   if (!terms.length) return [];
   const rows = await db.query<{ title: string; url: string; text: string; read_at: Date }>(
     `select title, url, left(text, ${DOC_CHARS}) as text, read_at from (
@@ -172,7 +174,7 @@ async function topicPages(userId: string, asks: string[], chat: string | null): 
     [userId, terms, chat],
   );
   // The same page may be kept in several topics; the one read last counts.
-  return rows.filter((r, i) => rows.findIndex((o) => o.url === r.url) === i).map((r) => ({ title: r.title || r.url, url: r.url, text: r.text, readAt: new Date(r.read_at).toISOString() }));
+  return rows.filter((r, i) => rows.findIndex((o) => o.url === r.url) === i && aboutSubject(r, subject)).map((r) => ({ title: r.title || r.url, url: r.url, text: r.text, readAt: new Date(r.read_at).toISOString() }));
 }
 
 /** Passages from a person's own documentation about something. Their own files come first, and topics fill what room is left. */
@@ -182,7 +184,7 @@ export async function findInDocs(ctx: Ctx, o: { ask: string; before?: string[]; 
   const folder = c.folder && !c.paused ? await folderOf(ctx, c.folder) : null;
   const files = folder ? (await filesIn(folder.id)).files : [];
   const before = o.before ?? [];
-  const [{ texts, waiting }, pages] = await Promise.all([textsOf(files, o.read.text, o.signal), c.topics ? topicPages(user.id, [o.ask, ...before.slice(-1)], o.chat) : []]);
+  const [{ texts, waiting }, pages] = await Promise.all([textsOf(files, o.read.text, o.signal), c.topics ? topicPages(user.id, o.ask, before, o.chat) : []]);
   let own: DocText[] = files.flatMap((f) => (texts.has(f.id) ? [{ title: f.name, fileId: f.id, kind: f.kind, text: texts.get(f.id)! }] : []));
   const held: HeldFile[] = [];
   const share = Math.round(o.chars * (pages.length ? 0.7 : 1));

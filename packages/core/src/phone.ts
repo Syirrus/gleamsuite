@@ -129,6 +129,13 @@ export function heightAbove(o: { height: number; offset: number; full: number; a
 }
 
 /**
+ * How far an iPhone really moved the page up for its keyboard. Without one it is never moved, and iOS 26 can go on
+ * telling the number of the last time (`left`) when the next one comes: believed, the app would stand below all that
+ * can be seen. Any other number is new, and true.
+ */
+export const movedUp = (o: { offset: number; left: number; keyboard: boolean }): number => (o.keyboard && Math.abs(o.offset - o.left) > 1 ? Math.max(0, o.offset) : 0);
+
+/**
  * The way from one place to another, in even steps, and its milliseconds; `near` is when it is as good as there. It
  * ends at the goal and never goes past it.
  */

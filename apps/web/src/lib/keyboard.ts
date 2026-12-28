@@ -1,5 +1,5 @@
 "use client";
-import { KEYBOARD, heightAbove, way } from "@gleamsuite/core";
+import { KEYBOARD, heightAbove, movedUp, way } from "@gleamsuite/core";
 import { rideAlong, spare } from "./glide";
 import { calm, comeFrom } from "./motion";
 import { OPENS } from "./reshape";
@@ -14,6 +14,13 @@ import { OPENS } from "./reshape";
 const KEYBOARD_PX = 120;
 /** So long the page waits for the phone to say that the keyboard has gone, after it saw that itself. */
 const TRUST_MS = 450;
+
+/** Moved up by more than this, the page is taken back: the app ends above the keyboard, so there is nothing to make way for. */
+const FAR_PX = 80;
+/** After the keyboard was called, the page looks for itself how things stand, at these moments: the phone does not always say. */
+const LOOKS_MS = [500, 1_000, 2_000];
+/** So often it is taken back for one keyboard. A phone that insists has its way, and the app goes along. */
+const TRIES = 4;
 
 const wayOf = ({ from, speed }: { from: number; speed: number }) => way(from, 0, speed, KEYBOARD.pull);
 const [UP, DOWN] = [wayOf(KEYBOARD.up), wayOf(KEYBOARD.down)];
@@ -63,6 +70,9 @@ export function followKeyboard(root: HTMLElement): () => void {
   /** Without a keyboard, for this width. */
   let full = { width: seen.width, height: seen.height };
   let trusted = 0;
+  /** How far up the phone says the page is, without a keyboard. */
+  let left = 0;
+  let tries = 0;
   const take = (height: number, y: number) => {
     const before = parseFloat(root.style.getPropertyValue("--app-h")) || height;
     const by = height - before;
@@ -99,13 +109,25 @@ export function followKeyboard(root: HTMLElement): () => void {
     if (seen.scale > 1.01) return;
     if (seen.width !== full.width) full = { width: seen.width, height: Math.max(seen.height, document.documentElement.clientHeight) };
     else if (seen.height > full.height) full.height = seen.height;
-    if (full.height - seen.height <= KEYBOARD_PX) trusted = 0;
+    const keyboard = full.height - seen.height > KEYBOARD_PX;
+    if (!keyboard) [trusted, left] = [0, seen.offsetTop];
     else if (performance.now() < trusted) return;
-    take(heightAbove({ height: seen.height, offset: seen.offsetTop, full: full.height, above: barAbove(full.height) }), seen.offsetTop);
+    // Once it has said anything else, that number counts again.
+    else if (Math.abs(seen.offsetTop - left) > 1) left = 0;
+    const offset = movedUp({ offset: seen.offsetTop, left, keyboard });
+    take(heightAbove({ height: seen.height, offset, full: full.height, above: barAbove(full.height) }), offset);
   };
+  /** How things stand now, whether or not the phone said so. */
+  const look = () => {
+    if (!writes(document.activeElement) || seen.scale > 1.01) return;
+    // Also when that is the number of the last time: it may be true again, and does no harm if it is not.
+    if (full.height - seen.height > KEYBOARD_PX && seen.offsetTop > FAR_PX && tries++ < TRIES) window.scrollTo(0, 0);
+    fit();
+  };
+  let looks: ReturnType<typeof setTimeout>[] = [];
   /* The field lost the cursor, so the keyboard is about to go. The phone says so a little later, which can be seen. */
   let check: ReturnType<typeof setTimeout> | undefined;
-  const left = () =>
+  const gone = () =>
     setTimeout(() => {
       if (!root.hasAttribute("data-keyboard") || !document.hasFocus() || writes(document.activeElement) || seen.scale > 1.01) return;
       trusted = performance.now() + TRUST_MS;
@@ -114,20 +136,28 @@ export function followKeyboard(root: HTMLElement): () => void {
       check = setTimeout(fit, TRUST_MS + 20);
     });
   const came = (e: FocusEvent) => {
-    if (!trusted || !writes(e.target as Element)) return;
+    if (!writes(e.target as Element)) return;
+    looks.forEach(clearTimeout);
+    looks = LOOKS_MS.map((ms) => setTimeout(look, ms));
+    tries = 0;
+    if (!trusted) return;
     trusted = 0;
     fit();
   };
   take(seen.height, seen.offsetTop);
   seen.addEventListener("resize", fit);
   seen.addEventListener("scroll", fit);
-  root.addEventListener("focusout", left);
+  root.addEventListener("focusout", gone);
   root.addEventListener("focusin", came);
+  // Whoever writes has to see it.
+  root.addEventListener("input", look);
   return () => {
     seen.removeEventListener("resize", fit);
     seen.removeEventListener("scroll", fit);
-    root.removeEventListener("focusout", left);
+    root.removeEventListener("focusout", gone);
     root.removeEventListener("focusin", came);
+    root.removeEventListener("input", look);
+    looks.forEach(clearTimeout);
     clearTimeout(check);
     rest();
   };

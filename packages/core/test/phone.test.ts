@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEYBOARD, approveLabel, onceDecided, dayHeading, goalOf, greeting, heightAbove, shortWhen, spring, way } from "../src/phone";
+import { KEYBOARD, approveLabel, onceDecided, dayHeading, goalOf, greeting, heightAbove, movedUp, shortWhen, spring, way } from "../src/phone";
 
 const call = (name: string, args: Record<string, unknown> = {}) => ({ id: name, name, arguments: args });
 
@@ -124,6 +124,14 @@ describe("the keyboard of a phone", () => {
     expect(heightAbove({ height: 793 - 336 - 56 - 59, offset: 0, full: 793, above: 59 })).toBe(793 - 336 - 56);
     // Moved up for the cursor, the app ends where it did.
     for (const offset of [0, 20, 47, 90]) expect(offset + heightAbove({ height: 430, offset, full: 879, above: 47 })).toBe(Math.max(477, 430 + offset));
+  });
+  it("moves the app only as far as it moved the page, and not by what it still says of the last time", () => {
+    expect(movedUp({ offset: 40, left: 0, keyboard: true })).toBe(40);
+    expect(movedUp({ offset: 433, left: 433, keyboard: true })).toBe(0);
+    expect(movedUp({ offset: 120, left: 433, keyboard: true })).toBe(120);
+    expect(movedUp({ offset: 433, left: 0, keyboard: false })).toBe(0);
+    expect(movedUp({ offset: 0, left: 0, keyboard: true })).toBe(0);
+    expect(movedUp({ offset: 0, left: 433, keyboard: true })).toBe(0);
   });
   it("is believed everywhere else", () => {
     for (const o of [

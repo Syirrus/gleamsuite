@@ -68,6 +68,8 @@ export async function addonRoutes(app: FastifyInstance) {
     if (!allowTry(user.id)) throw new HttpError(429, "Too many tries. Wait a few minutes: servers lock an account after several wrong passwords.");
     const { server } = one.parse(req.params);
     await serverAsk(user, "POST", `/${server}/unlock`, z.object({ password: z.string().min(1).max(1_000) }).strict().parse(req.body));
+    // Only wrong ones count: a command may be for eight servers.
+    allowTry.back(user.id);
     return { ok: true };
   });
   for (const step of ["connect", "confirm", "refresh"] as const) {

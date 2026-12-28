@@ -676,11 +676,11 @@ class Run {
             },
           }
         : {}),
-      run: async (name, asks, signal) => {
+      run: async (name, asks, signal, next) => {
         const { user } = await this.person();
         this.set({ running: { ask: asks.id, on: asks.serverId, server: asks.server, command: asks.command } });
         try {
-          return await callAddon(user!, choice.id, name, {}, { approved: asks, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) });
+          return await callAddon(user!, choice.id, name, {}, { approved: asks, next, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) });
         } finally {
           this.set({ running: null });
         }

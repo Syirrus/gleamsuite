@@ -67,7 +67,7 @@ inspect) printf 'r|/jellyfin|0\\nr|/adguard|812\\nr|/backup|0\\n';; esac`);
     const found = readChecks(["999\t/\u001b[31mx\u202e\n=seen", `zfs\t${"n".repeat(900)}\t5000\tON\u0007LINE\n=seen`, "=seen\nnginx.service", "c|a|Up 1 second\nr|a|1e9\n=seen", null]);
     expect(found.disks).toEqual([{ at: "/x", percent: 999 }]);
     expect(found.pools![0]).toMatchObject({ state: "online", percent: null });
-    expect(found.pools![0]!.name).toHaveLength(200);
+    expect(found.pools![0]!.name).toHaveLength(80);
     // The mark has to come last: what was cut off in the middle was not seen.
     expect(found.failed).toBeNull();
     expect(found.containers).toEqual([{ name: "a", state: "up", restarts: null }]);

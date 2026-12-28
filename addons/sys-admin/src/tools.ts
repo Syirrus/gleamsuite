@@ -114,15 +114,15 @@ const SHUT = ({ name: server, user }: Server, { why, back }: { why: string; back
   `After this command nobody could sign in to ${server} any more: ${why.replaceAll(`“${user}”`, "this user")}. ${back ? `So ${server} took the change back by itself, and everything about the way in is as it was before. The change is NOT in place. Tell the user so, and what was wrong with it.` : `${server} should take the change back by itself within a few minutes, but that could not be seen yet. Tell the user so. Do nothing more on ${server} now.`}`;
 const CHANGED = (undo: UndoShown): string => `Changed by it, with a copy kept by the app, so the user can take it back with the Undo button under your answer: ${undo.files.slice(0, 12).map((f) => `${f.path} (${f.how === "made" ? "new" : f.how})`).join(", ")}${undo.files.length > 12 ? ` and ${undo.files.length - 12} more` : ""}.`;
 
-/** `approved`: the number of a command that the person said yes to. It comes from GleamSuite, never from the AI. */
-export async function call(servers: Servers, commands: Commands, owner: string, name: string, args: Args, signal?: AbortSignal, approved?: string): Promise<Answer> {
+/** `approved`: the number of a command that the person said yes to, and `next` of those that follow it. It comes from GleamSuite, never from the AI. */
+export async function call(servers: Servers, commands: Commands, owner: string, name: string, args: Args, signal?: AbortSignal, approved?: string, next: string[] = []): Promise<Answer> {
   if (name === "run_command") {
     if (approved === undefined) {
       const server = servers.named(owner, args.server);
       const asks = await commands.ask(owner, server, args, signal);
       return { content: [{ type: "text", text: "This waits for the user's yes. Nothing ran yet." }], structuredContent: { server: server.name, serverId: server.id, ran: [], asks } };
     }
-    const { server, asking, text, code, late, cut, undo, shut } = await commands.run(owner, approved, signal);
+    const { server, asking, text, code, late, cut, undo, shut } = await commands.run(owner, approved, signal, next);
     const end = late ? "It took too long, so nobody waits for it any more. It may still run on the server, or have stopped halfway." : cut ? "It wrote more than can be taken in and was stopped." : code === 0 ? "It ended well (exit code 0)." : `It failed (exit code ${code ?? "unknown"}).`;
     const out = newest(mask(clean(text)).trim(), MOST);
     return {

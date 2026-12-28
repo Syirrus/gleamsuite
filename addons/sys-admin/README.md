@@ -66,7 +66,7 @@ Switch on **Watch this server** on its page. Sys:Admin then looks hourly, every 
 - **No AI takes part.** A program compares with the look before. Nothing on the server is changed.
 - **The notification says "A server needs a look".** The server's name and the trouble only stand in it on devices where you allowed that under Notifications.
 - **If the server refuses the key** or shows another fingerprint, the checks stop, so that it does not block the address. **Try again** on its page starts them again.
-- **What the account cannot see is not checked.** The page says what that is. Docker, for example, often needs an administrator.
+- **What the account cannot see is not checked.** The page says what that is. Docker, for example, often needs an administrator. A Docker that you stopped is not asked either, because that could start it again.
 - If the machine that runs GleamSuite is off, nobody checks. A server that runs GleamSuite itself cannot report that it is down.
 
 ## What it goes by

@@ -248,7 +248,14 @@ export class Commands {
   }
 
   /** The person said yes: runs what they saw, and only once. */
-  async run(owner: string, id: unknown, signal?: AbortSignal): Promise<{ server: Server } & CommandRan> {
+  async run(owner: string, id: unknown, signal?: AbortSignal, next: readonly string[] = []): Promise<{ server: Server } & CommandRan> {
+    // Those that follow got the same yes. They wait for this one, which may take longer than a yes or a password is good for.
+    for (const later of next) {
+      const kept = this.waiting.get(later);
+      if (!kept || kept.owner !== owner || kept.until < Date.now()) continue;
+      kept.until = Date.now() + WAITS;
+      if (kept.asking.admin) this.servers.sudoOf(this.servers.named(owner, kept.asking.serverId));
+    }
     // A second try with the same number is refused, and must not end what the first shows.
     const first = this.waiting.get(String(id))?.owner === owner;
     try {

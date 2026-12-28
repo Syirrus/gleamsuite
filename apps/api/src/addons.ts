@@ -265,11 +265,12 @@ const KEPT_DAYS = 90;
 let cleared = 0;
 
 /** Runs one tool, and writes down what ran. */
-export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: AddonAsk } = {}): Promise<AddonAnswer> {
+export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: AddonAsk; next?: readonly AddonAsk[] } = {}): Promise<AddonAnswer> {
   const { place } = await gate(user, addon);
   const tool = (await addonTools(user, addon)).find((t) => t.name === name);
   if (!tool) throw new HttpError(404, `There is no tool called ${name.slice(0, 60)} that may be used.`);
-  if (!allowCall(user.id)) throw new HttpError(429, "Too many looks at once. Wait a minute.");
+  // What the person said yes to is no model going round in circles.
+  if (!o.approved && !allowCall(user.id)) throw new HttpError(429, "Too many looks at once. Wait a minute.");
   o.signal?.throwIfAborted();
   const begun = Date.now();
   // One that changes something stands in the list before it runs: whatever happens then, it is known that it was sent.
@@ -285,7 +286,7 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
     [row, user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null]);
   if (o.approved) await write();
   try {
-    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved.id } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
+    const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved.id, next: o.next?.map((a) => a.id) ?? [] } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
     if (!got.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used.");
     const { content, structuredContent: more, isError } = got.data;
     // It never ran then: the addon says why.

@@ -85,6 +85,8 @@ export interface AddonLook {
   agreed?: boolean;
   /** It saw nothing, or not all: why. The app shows it, whatever the answer says. Without a command it never got to run there. */
   unseen?: string;
+  /** The command that did not go through there, when that is what `unseen` is about. */
+  missed?: string;
   /** Files that it changed, of which there is a copy on that server: the person can take it back. */
   undo?: AddonUndo;
   /** Nobody could sign in after it: why, and whether the server is known to have taken it back. */

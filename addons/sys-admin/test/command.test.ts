@@ -107,6 +107,27 @@ describe("as administrator", () => {
     expect(JSON.stringify(asks)).not.toContain("word$1");
   });
 
+  it("does not run out of time while the same yes is worked off on other servers", async () => {
+    await servers.unlock("ada", id, PASSWORD);
+    const { asks } = await use(cmd("echo waited", { as_admin: true }));
+    const first = (await use(cmd("echo first"))).asks;
+    const strange = (await use(cmd("echo first"))).asks;
+    const wait = (commands as any).waiting.get(asks.id);
+    const [now, sudo] = [Date.now(), servers.sudoOf.bind(servers)];
+    wait.until = now + 1_000;
+    let renewed = 0;
+    servers.sudoOf = (s) => (renewed++, sudo(s));
+    await call(servers, commands, "ada", "run_command", {}, undefined, first.id, [asks.id, "made-up"]);
+    servers.sudoOf = sudo;
+    expect(wait.until).toBeGreaterThan(now + 50 * 60_000);
+    expect(renewed).toBeGreaterThan(0);
+    // It makes nothing run, and nobody can do it for another person.
+    wait.until = now + 1_000;
+    await expect(call(servers, commands, "bob", "run_command", {}, undefined, strange.id, [asks.id])).rejects.toThrow("not waiting");
+    expect(wait.until).toBe(now + 1_000);
+    expect((await use({}, asks.id)).text).toContain("waited");
+  });
+
   it("does not hand the password on to what runs", async () => {
     await servers.unlock("ada", id, PASSWORD);
     const { asks } = await use(cmd(`ps -eo args | grep -c "[w]ord" ; printf '%s' "pass 'word\\$1"`, { as_admin: true }));

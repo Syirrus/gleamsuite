@@ -50,7 +50,10 @@ elif ${has("rc-status")}; then $T rc-status --nocolor --crashed 2>/dev/null | aw
 };
 const CONTAINERS: Look = {
   title: "Containers", shown: "docker ps -a; docker inspect",
-  script: `${T}; D=''; for c in docker podman; do ${has('"$c"')} || continue; if $T "$c" ps >/dev/null 2>&1; then D="$c"; elif [ -n "$A" ] && $T $A "$c" ps >/dev/null 2>&1; then D="$A $c"; else D=no; fi; break; done
+  script: `${T}; D=''; for c in docker podman; do ${has('"$c"')} || continue
+# Asking a Docker that somebody stopped would start it again, by way of its socket.
+if [ "$c" = docker ] && [ -d /run/systemd/system ] && systemctl is-active --quiet docker.socket 2>/dev/null && ! systemctl is-active --quiet docker.service 2>/dev/null; then D=no; break; fi
+if $T "$c" ps >/dev/null 2>&1; then D="$c"; elif [ -n "$A" ] && $T $A "$c" ps >/dev/null 2>&1; then D="$A $c"; else D=no; fi; break; done
 if [ -z "$D" ]; then ${SEEN}; elif [ "$D" != no ] && O=$($T $D ps -a --format '{{.Names}}|{{.Status}}' 2>/dev/null); then printf '%s\\n' "$O" | head -n 300 | sed 's/^/c|/'
 I=$($T $D ps -aq 2>/dev/null | head -n 300); [ -z "$I" ] || $T $D inspect --format 'r|{{.Name}}|{{.RestartCount}}' $I 2>/dev/null; ${SEEN}; fi`,
 };
@@ -60,7 +63,8 @@ const RESTART: Look = {
 };
 export const CHECKS: Look[] = [DISKS, POOLS, SERVICES, CONTAINERS, RESTART];
 
-const NAME = 200;
+/** Short: it stands in notifications, and a server may call things whatever it likes. */
+const NAME = 80;
 const nameOf = (text: string | undefined) => clean(text ?? "").replace(/\s+/g, " ").trim().slice(0, NAME);
 
 /** What came back for each of `CHECKS`, as facts. */

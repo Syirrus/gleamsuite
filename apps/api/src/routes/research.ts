@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MAX_LOOKS_KEPT, MAX_RAN_SEVERAL, MAX_SERVERS_AT_ONCE, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
+import { endsOf, MAX_LOOKS_KEPT, MAX_RAN_SEVERAL, MAX_SERVERS_AT_ONCE, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
 import { addonChoice, lookMore } from "../addons";
 import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
@@ -16,7 +16,22 @@ import { Shield, withName } from "../shield";
 import { labelledWord, lookOf, looseWord, referenceTexts } from "./ai";
 
 /** One saved question and answer; an answer is some pages long at most. */
-const TURN_CHARS = 400_000;
+const TURN_CHARS = 1_200_000;
+/** What an answer about servers can do without, rather than being lost with its way back: the longest of it first. */
+function fitted(turn: SavedTurn): string {
+  // Postgres refuses the null character in text.
+  const json = () => JSON.stringify(turn).replaceAll("\\u0000", "");
+  let text = json();
+  if (text.length > TURN_CHARS && turn.ran) {
+    turn.ran = turn.ran.map((r) => ({ ...r, text: endsOf(r.text, 600) }));
+    text = json();
+  }
+  while (text.length > TURN_CHARS && turn.counts?.length) {
+    turn.counts = turn.counts.slice(0, -1);
+    text = json();
+  }
+  return text;
+}
 /** Answers are small, so a full storage still takes a few: losing one is worse than going a little over. */
 const GRACE = 5 * 1024 * 1024;
 const MAX_CHECKS = 500;
@@ -65,7 +80,7 @@ const savedTurn = z.object({
   back: z.array(z.string().max(64)).max(500).optional(),
   open: z.boolean().optional(),
   loose: z.array(looseWord).max(400).optional(),
-  looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000), unseen: z.string().max(200).optional(), agreed: z.boolean().optional(), ...lookMore })).max(MAX_LOOKS_KEPT).optional(),
+  looks: z.array(z.object({ server: z.string().max(100), title: z.string().max(100), command: z.string().max(2_000), unseen: z.string().max(200).optional(), missed: z.string().max(2_000).optional(), agreed: z.boolean().optional(), ...lookMore })).max(MAX_LOOKS_KEPT).optional(),
   ran: z
     .array(
       z.object({
@@ -239,8 +254,7 @@ export async function researchRoutes(app: FastifyInstance) {
       for (const t of texts) ids.push((await saveSource(user.id, row.id, { kind: "file", title: t.name, fileId: t.id, text: t.text, given: given.has(t.id) || given.has(t.attached) })).id);
       if (ids.length) turn.from = [...new Set([...(turn.from ?? []), ...ids])];
     }
-    // Postgres refuses the null character in text.
-    const json = JSON.stringify(turn).replaceAll("\\u0000", "");
+    const json = fitted(turn);
     if (json.length > TURN_CHARS) throw new HttpError(413, "This answer is too long to save");
     const saved = await db.query<{ n: number }>(
       `insert into research_turns (id, research_id, key, n, turn, size, created_at)

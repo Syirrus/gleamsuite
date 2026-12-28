@@ -51,7 +51,7 @@ export interface AddonWatch {
   every: WatchEvery;
   checkedAt: string | null;
   nextAt: string | null;
-  problems: { text: string; since: string }[];
+  problems: { kind: string; text: string; since: string }[];
   unseen: string[];
   /** The last look got no answer, and the next one comes soon. */
   missed: boolean;
@@ -105,15 +105,15 @@ export function judge(before: WatchState, look: WatchLook, now: Date, watching =
     for (const [part, of] of PARTS) if (found[part] === null) seen.push(...before.problems.filter((p) => of.test(p.key)));
     for (const d of found.disks ?? []) {
       const key = `disk:${d.at}`;
-      if (d.percent > FULL || (known.has(key) && d.percent > ROOM)) seen.push({ key, text: `The disk at ${d.at} is ${d.percent}% full`, back: `The disk at ${d.at} has room again` });
+      if (d.percent > FULL || (known.has(key) && d.percent > ROOM)) seen.push({ key, text: `The disk at “${d.at}” is ${d.percent}% full`, back: `The disk at “${d.at}” has room again` });
     }
     if (found.disks) for (const key of known.keys()) if (key.startsWith("disk:") && !found.disks.some((d) => `disk:${d.at}` === key)) dropped.add(key);
     for (const p of found.pools ?? []) {
       const [key, full] = [`pool:${p.name}`, `pool:${p.name}:full`];
-      if (!p.ok) seen.push({ key, text: `The storage ${p.name} is ${p.state === "unknown" ? "not healthy" : p.state}`, back: `The storage ${p.name} is healthy again` });
-      if (p.percent !== null && (p.percent > FULL || (known.has(full) && p.percent > ROOM))) seen.push({ key: full, text: `The storage ${p.name} is ${p.percent}% full`, back: `The storage ${p.name} has room again` });
+      if (!p.ok) seen.push({ key, text: `The storage “${p.name}” is ${p.state === "unknown" ? "not healthy" : p.state}`, back: `The storage “${p.name}” is healthy again` });
+      if (p.percent !== null && (p.percent > FULL || (known.has(full) && p.percent > ROOM))) seen.push({ key: full, text: `The storage “${p.name}” is ${p.percent}% full`, back: `The storage “${p.name}” has room again` });
     }
-    for (const name of found.failed ?? []) seen.push({ key: `service:${name}`, text: `The service ${name} has failed`, back: `The service ${name} has no failure any more` });
+    for (const name of found.failed ?? []) seen.push({ key: `service:${name}`, text: `The service “${name}” has failed`, back: `The service “${name}” has no failure any more` });
     if (found.containers) {
       state.up = {};
       state.restarts = {};
@@ -124,10 +124,10 @@ export function judge(before: WatchState, look: WatchLook, now: Date, watching =
         const again = c.restarts !== null && before.restarts[c.name] !== undefined && c.restarts - before.restarts[c.name]! >= LOOPS;
         // One that is told of as stopped stays so until it runs, however long that takes.
         state.up[c.name] = c.state === "up" ? Math.min(9, ran + 1) : c.state === "stopped" ? ran : c.state === "restarting" ? MEANT_TO_RUN : 0;
-        const back = `The container ${c.name} runs again`;
-        if (c.state === "restarting" || (c.state === "up" && again)) seen.push({ key, text: `The container ${c.name} starts over and over`, back });
+        const back = `The container “${c.name}” runs again`;
+        if (c.state === "restarting" || (c.state === "up" && again)) seen.push({ key, text: `The container “${c.name}” starts over and over`, back });
         else if (c.state === "other") dropped.add(key);
-        else if (c.state === "stopped" && (ran >= MEANT_TO_RUN || known.has(key))) seen.push({ key, text: `The container ${c.name} has stopped`, back });
+        else if (c.state === "stopped" && (ran >= MEANT_TO_RUN || known.has(key))) seen.push({ key, text: `The container “${c.name}” has stopped`, back });
       }
       for (const key of known.keys()) if (key.startsWith("container:") && !found.containers.some((c) => `container:${c.name}` === key)) dropped.add(key);
     }

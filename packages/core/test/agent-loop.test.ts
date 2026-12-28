@@ -124,6 +124,54 @@ describe("the assistant's loop, with servers", () => {
     }
   });
 
+  const three = (s: ReturnType<typeof stage>, call: (server: string) => AddonAnswer, run: (ask: AddonAsk, signal: AbortSignal) => Promise<AddonAnswer>) => {
+    const chosen = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ id: `s${n}`, name: `web-${n}` }));
+    s.host.addon = {
+      choice: { id: "sys-admin", on: null, some: chosen.map((c) => c.id) }, chosen, tools: new Set(["read_server_file", RUN_COMMAND]), tokens: 10, rules: "", skills: [],
+      call: async (_name, args) => call(String(args.server)), mayRun: async () => true, run: async (_name, ask, signal) => run(ask, signal),
+    };
+    return s;
+  };
+  const on = (server: string): AddonAnswer => got("", { server, looks: [], asks: { ...asks, id: `a-${server}`, serverId: server.replace("web-", "s"), server } });
+
+  it("brings back no more from eight servers than one message can hold", async () => {
+    const s = three(stage([say("", call("read_server_file", { path: "/var/log/x" })), say("Done.")]), (server) => got("x ".repeat(12_000), { server }), async () => got(""));
+    await run(s, input("Read the logs"));
+    const [told] = toolResults(s.asked[1]!);
+    expect(told!.length).toBeLessThan(58_000);
+    for (let n = 1; n <= 8; n++) expect(told).toContain(`server="web-${n}"`);
+  });
+
+  it("knows where a command ran when it could not even be sent to the next one", async () => {
+    const s = three(stage([say("", call(RUN_COMMAND, { command: "touch x" })), say("Done.")]), on, async (ask) => {
+      if (ask.server === "web-3") throw new Error("Sys:Admin was switched off.");
+      return got("It ended well", { server: ask.server, looks: [{ server: ask.server, title: "Command", command: "touch x", agreed: true }] });
+    });
+    const record = await run(s, input("Make it"));
+    const [told] = toolResults(s.asked[1]!);
+    expect(told).toContain("It did not run on web-3: Sys:Admin was switched off.");
+    expect(told!.match(/It ended well/g)).toHaveLength(2);
+    expect(told).toContain("It did not run, because it failed on web-3 before.");
+    expect(record.looks!.map((l) => [l.server, !!l.agreed, l.missed]).slice(0, 4)).toEqual([["web-1", true, undefined], ["web-2", true, undefined], ["web-3", false, "touch x"], ["web-4", false, "touch x"]]);
+    expect(record.ran).toHaveLength(8);
+  });
+
+  it("keeps what was done on the first when it is stopped before the second begins", async () => {
+    const stop = new AbortController();
+    const s = three(stage([say("", call(RUN_COMMAND, { command: "touch x" }))]), on, async (ask, signal) => {
+      signal.throwIfAborted();
+      if (ask.server === "web-2") {
+        stop.abort();
+        signal.throwIfAborted();
+      }
+      return got("It ended well", { server: ask.server, looks: [{ server: ask.server, title: "Command", command: "touch x", agreed: true }] });
+    });
+    const record: RunRecord = { said: "", proposed: [] };
+    await expect(runLoop(s.host, input("Make it"), record, stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(record.looks).toEqual([{ server: "web-1", title: "Command", command: "touch x", agreed: true }]);
+    expect(record.ran).toHaveLength(1);
+  });
+
   it("keeps what was stopped while it ran", async () => {
     const stop = new AbortController();
     const open = { server: "web-1", title: "Command", command: "touch x", agreed: true, open: { ask: "a1", on: "s" } };

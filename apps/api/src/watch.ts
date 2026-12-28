@@ -46,7 +46,7 @@ async function shown(rows: Row[], userId: string): Promise<Map<string, AddonWatc
     const s = stateOf(r);
     return [r.place, {
       every: r.every, checkedAt: r.checked_at ? new Date(r.checked_at).toISOString() : null, nextAt: r.next_at ? new Date(r.next_at).toISOString() : null,
-      problems: s.problems.map(({ text, since }) => ({ text, since })), unseen: s.unseen, missed: s.missed === 1, refused: s.refused, devices: n!.n,
+      problems: s.problems.map(({ key, text, since }) => ({ kind: key.split(":")[0]!, text, since })), unseen: s.unseen, missed: s.missed === 1, refused: s.refused, devices: n!.n,
     }];
   }));
 }
@@ -69,7 +69,8 @@ export async function setWatch(user: User, place: string, every: WatchEvery | nu
      on conflict (user_id, addon, place) do update set every = excluded.every, claim = null,
        next_at = case when addon_watches.next_at is null then null else least(addon_watches.next_at, now() + make_interval(mins => excluded.every)) end returning *`,
     [user.id, SYS_ADMIN, place, every]);
-  return row!.checked_at ? watchOf(user, place) : checkNow(user, place);
+  // It is on, also when the first look has to wait: the clock makes it up.
+  return row!.checked_at ? watchOf(user, place) : checkNow(user, place).catch(() => watchOf(user, place));
 }
 export const dropWatch = (userId: string, place: string) => db.query("delete from addon_watches where user_id = $1 and addon = $2 and place = $3", [userId, SYS_ADMIN, place]);
 
@@ -86,18 +87,21 @@ async function lookAt(user: User, place: string): Promise<WatchLook | undefined>
   }
 }
 
-/** Writes down what came of a look, unless somebody else looked or changed something meanwhile. */
-async function settle(row: Row, look: WatchLook | undefined, watching: boolean) {
+/**
+ * Writes down what came of a look, unless somebody else looked or changed something meanwhile. What has to be told is
+ * told first: after a crash in between it comes twice rather than never.
+ */
+async function settle(row: Row, look: WatchLook | undefined, watching: boolean, tell?: (came: ReturnType<typeof judge>) => Promise<void>): Promise<void> {
   const minutes = (n: number | null) => (n === null ? "null" : `now() + make_interval(mins => ${Math.round(n)})`);
   const where = "where user_id = $1 and addon = $2 and place = $3 and claim = $4";
   const mine = [row.user_id, SYS_ADMIN, row.place, row.claim];
   if (!look) {
     await db.query(`update addon_watches set claim = null, next_at = ${minutes(LATER)} ${where}`, mine);
-    return null;
+    return;
   }
   const came = judge(stateOf(row), look, new Date(), watching);
-  const wrote = await db.query(`update addon_watches set claim = null, state = $5::jsonb, checked_at = now(), next_at = ${minutes(nextLook(came.state, row.every))} ${where} returning place`, [...mine, JSON.stringify(came.state)]);
-  return wrote.length ? came : null;
+  if (tell && (came.fresh.length || came.over.length) && (await db.query(`select 1 from addon_watches ${where}`, mine)).length) await tell(came);
+  await db.query(`update addon_watches set claim = null, state = $5::jsonb, checked_at = now(), next_at = ${minutes(nextLook(came.state, row.every))} ${where}`, [...mine, JSON.stringify(came.state)]);
 }
 
 /** By hand: the person sees what comes of it, so nothing is sent to their phone. */
@@ -115,11 +119,10 @@ async function due(app: FastifyInstance, row: Row): Promise<void> {
   const user = found && (await toUser(found));
   // Switched off, or not for this person any more: nobody looks, and nothing is lost if it comes back.
   const look = user && (await mayUse(user, SYS_ADMIN)) ? await lookAt(user, row.place) : undefined;
-  const came = await settle(row, look, false);
-  if (!came || !user || (!came.fresh.length && !came.over.length)) return;
-  const server = (await serversOf(user).catch(() => [])).find((s) => s.id === row.place);
-  if (!server) return;
-  await tellOf(app, user.id, { about: `watch:${row.place}`, url: `/m/sys-admin/${row.place}`, words: (detail) => watchWords(server.name, came.fresh, came.over, came.state.problems.length, detail) });
+  await settle(row, look, false, async (came) => {
+    const server = (await serversOf(user!).catch(() => [])).find((s) => s.id === row.place)?.name ?? "Your server";
+    await tellOf(app, user!.id, { about: `watch:${row.place}`, url: `/m/sys-admin/${row.place}`, words: (detail) => watchWords(server, came.fresh, came.over, came.state.problems.length, detail) });
+  });
 }
 
 /** Everything that is due. A row belongs to whoever moved its time on, so two servers never look twice. */

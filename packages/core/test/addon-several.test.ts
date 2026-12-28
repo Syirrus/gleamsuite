@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addonChoiceOf, askGroups, askTitle, chosenServers, commandsBlock, draftSkill, forSeveral, goodCommands, leftOut, MAX_SERVERS_AT_ONCE, ranMessages, RUN_COMMAND, serversMeant, sysAdminRules, worthKeeping, type AddonAsk, type AddonRan, type AddonSkill } from "../src";
+import { addonChoiceOf, askGroups, askTitle, chosenServers, commandsBlock, draftSkill, forSeveral, goodCommands, leftOut, MAX_SERVERS_AT_ONCE, ranMessages, RUN_COMMAND, serversMeant, stillUnseen, sysAdminRules, worthKeeping, type AddonAsk, type AddonRan, type AddonSkill } from "../src";
 
 const server = (id: string, name = id, ready = true) => ({ id, name, ready, about: null });
 const all = [server("a", "web-1"), server("b", "web-2"), server("c", "nas"), server("d", "old", false)];
@@ -28,6 +28,9 @@ describe("several servers", () => {
     expect(serversMeant("all-in-one", ["all-in-one", "nas"])).toBeNull();
     expect(serversMeant("tom and jerry", ["tom and jerry", "nas"])).toBeNull();
     expect(serversMeant(undefined, ["nas"])).toBeNull();
+    // Nor does a word at its beginning make one that was not chosen, or an exception, into all of them.
+    for (const other of ["all-in-one", "any-host", "all except web-1", "both but not the nas"]) expect(serversMeant(other, names), other).toBeNull();
+    for (const all of ["all 3 servers", "all of them", "all the chosen servers", "both", "Everything"]) expect(serversMeant(all, names), all).toEqual(names);
   });
 
   it("make the server optional in a tool only then, and put no name into it", () => {
@@ -54,10 +57,31 @@ describe("several servers", () => {
   it("have one yes for one command, with every server in the question", () => {
     const list = [asks("a", "uptime"), asks("b", "uptime"), asks("c", "uptime"), asks("a", "df"), asks("a", "df")];
     expect(askGroups(list).map((g) => g.map((a) => a.server).join())).toEqual(["a,b,c", "a", "a"]);
+    // The same title from another place is another source, and says so on the card.
+    const from = (url: string) => ({ from: { title: "Fix nginx", url } }) as Partial<AddonAsk>;
+    expect(askGroups([asks("a", "x", from("https://nginx.org/fix")), asks("b", "x", from("https://www.reddit.com/fix"))])).toHaveLength(2);
     expect(askTitle(list.slice(0, 3))).toBe("Run this command on a, b and c?");
     expect(askTitle(list.slice(0, 4))).toBe("Run these 2 commands on a, b and c?");
     expect(askTitle(["a", "b", "c", "d"].map((s) => asks(s, "uptime")))).toBe("Run this command on 4 servers?");
     expect(askTitle([asks("a", "uptime")])).toBe("Run this command on a?");
+  });
+});
+
+describe("what did not run on one of them", () => {
+  const look = (server: string, command: string, more: object = {}) => ({ server, title: "Command", command, ...more });
+  const missed = look("b", "", { missed: "upgrade it", unseen: "It failed on a before." });
+
+  it("stays under the answer, whatever else was run or looked at there", () => {
+    expect(stillUnseen([look("b", "uptime"), missed, { server: "b", title: "Memory", command: "free" }, look("b", "df")])).toEqual([missed]);
+    expect(stillUnseen([look("b", "upgrade it"), missed])).toEqual([missed]);
+    expect(stillUnseen([missed, look("b", "upgrade it", { agreed: true })])).toEqual([]);
+  });
+
+  it("is something else than a look that worked in another way", () => {
+    const blind = { server: "a", title: "Containers", command: "docker ps", unseen: "No rights." };
+    expect(stillUnseen([blind, blind])).toEqual([blind]);
+    expect(stillUnseen([blind, { ...blind, unseen: undefined }])).toEqual([]);
+    expect(stillUnseen([{ server: "a", title: "File", command: "", unseen: "Away." }, { server: "a", title: "Disks", command: "df" }])).toEqual([]);
   });
 });
 

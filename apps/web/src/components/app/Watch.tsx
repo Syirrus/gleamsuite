@@ -9,6 +9,13 @@ import { Switch } from "./PlusSheet";
 
 const EVERY: Record<WatchEvery, string> = { 60: "Hourly", 360: "6 hours", 1440: "Daily" };
 
+const ABOUT: Record<string, string> = { answers: "whether it answers reliably", disk: "how full the disks are", pool: "the storage pools and arrays", service: "the services that failed", container: "the containers that stopped or start over and over", restart: "whether it needs a restart" };
+/** Asked in the app's own words: what a server calls things must not become something the person said. */
+const asking = (problems: { kind: string }[]) => {
+  const what = [...new Set(problems.map((p) => ABOUT[p.kind] ?? "how it is doing"))];
+  return `The checks found something wrong on this server. Look at ${what.length > 1 ? `${what.slice(0, -1).join(", ")} and ${what.at(-1)}` : what[0]}. Why is that, and what can I do about it?`;
+};
+
 /** Looks at a server on a schedule, and what the last look found. */
 export function Watch({ server, onAsk }: { server: AddonServer; onAsk?: (text: string) => void }) {
   const toast = useToast();
@@ -76,7 +83,7 @@ export function Watch({ server, onAsk }: { server: AddonServer; onAsk?: (text: s
             {watch.refused && <p className="app-hint">{watch.refused}</p>}
             {watch.unseen.length > 0 && <p className="app-hint">Could not be looked at: {watch.unseen.join(", ")}.</p>}
             {!looking && onAsk && !!watch.problems.length && !watch.refused && (
-              <button type="button" className="app-chip" onClick={() => onAsk(`${watch.problems.map((p) => p.text).join(". ")}. Why is that, and what can I do about it?`)}>
+              <button type="button" className="app-chip" onClick={() => onAsk(asking(watch.problems))}>
                 Ask about this
               </button>
             )}

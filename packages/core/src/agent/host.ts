@@ -399,8 +399,8 @@ export interface RunAddon {
   offerSkill?: (draft: SkillDraft) => Promise<SkillRef | null>;
   /** A skill was gone by, and its command worked or did not. */
   usedSkill?: (id: string, worked: boolean) => void;
-  /** Runs one that they said yes to. Once it was sent off, it answers also when it is stopped: what is known of it then. */
-  run: (name: string, ask: AddonAsk, signal: AbortSignal) => Promise<AddonAnswer>;
+  /** Runs one that they said yes to; `next` are those that follow, which must not run out of time meanwhile. Once it was sent off, it answers also when it is stopped: what is known of it then. */
+  run: (name: string, ask: AddonAsk, signal: AbortSignal, next: readonly AddonAsk[]) => Promise<AddonAnswer>;
 }
 
 /** Everything a run needs from where it runs. */

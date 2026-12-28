@@ -1181,6 +1181,56 @@ describe("several servers in one question", () => {
     expect(looks.map((l: any) => [l.server, !!l.agreed])).toEqual([["web-1", true], ["web-2", true]]);
   });
 
+  describe("at the most it can be", () => {
+    const eva = { ann: "", web, all: [] as typeof all };
+    beforeAll(async () => {
+      Object.assign(eva, { ann, web, all: [...all] });
+      await person("lea");
+      all.splice(0, all.length, web, await addServer("web-2"), await addServer("web-3"));
+    });
+    afterAll(async () => {
+      ({ ann, web } = eva);
+      all.splice(0, all.length, ...eva.all);
+      await put({ who: "me" });
+    });
+
+    it("takes one answer to as many commands as can stand on a card", async () => {
+      const many = Array.from({ length: 8 }, (_, i) => ["run_command", { command: `echo ${i} >> many`, why: "For all" }] as [string, object]);
+      for (const yes of [false, true]) {
+        answers = [() => ({ calls: many }), done];
+        const id = await ask("Do all of it", inAll());
+        const { asks } = await waits(id);
+        expect(asks).toHaveLength(24);
+        expect((await say(id, asks!, yes)).status).toBe(200);
+        await ended(id);
+        expect(existsSync(path.join(dir, "home", "many"))).toBe(yes);
+      }
+    });
+
+    it("takes the right password for as many servers as can be chosen, and few wrong ones", async () => {
+      for (let i = 0; i < 9; i++) expect((await req("POST", `${S}/${all[i % 3]!.id}/unlock`, { password: "sudo-secret-77" })).status).toBe(200);
+      const said: number[] = [];
+      for (let i = 0; i < 7; i++) said.push((await req("POST", `${S}/${all[0]!.id}/unlock`, { password: "wrong" })).status);
+      expect(said).toEqual([422, 422, 422, 422, 422, 422, 429]);
+    });
+
+    it("saves an answer that brought too much without the longest of it, and never loses its way back", async () => {
+      answers = [done];
+      const s = await ended(await ask("Hello", inAll()));
+      const long = "2026-12-28 10:00:00 ".repeat(80);
+      const counts = Array.from({ length: 8 }, (_, n) => ({ title: `Counted ${n}`, server: "web-1", tables: Array.from({ length: 5 }, (_, t) => ({ id: `t${t}`, title: `T${t}`, columns: ["Day", "Requests"], rows: Array.from({ length: 500 }, (_, r) => [`${long.slice(0, 60)}${r}`, r]) })) }));
+      const looks = [{ server: "web-1", title: "Command", command: "touch x", agreed: true }];
+      const ran = Array.from({ length: 32 }, (_, i) => ({ id: `r${i}`, at: "2026-12-28T10:00:00Z", when: "28 Dec", tool: "run_command", args: {}, server: "web-1", text: "y".repeat(4_900), end: "ok" }));
+      const r = await req("PUT", `/research/${s.research!.id}/turns/too-long`, { turn: { ask: "Count", outcome: "none", said: "Counted.", looks, counts, ran } });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      const { turn } = (await recordOf(s)).turns.find((t: any) => t.key === "too-long");
+      expect(turn).toMatchObject({ said: "Counted.", looks });
+      expect(turn.ran).toHaveLength(32);
+      expect(turn.ran[0].text.length).toBeLessThan(700);
+      expect(turn.counts.length).toBeLessThan(8);
+    });
+  });
+
   it("forgets one that was removed, in chats too, and the one that is left is simply chosen", async () => {
     answers = [done];
     const s = await ended(await ask("Hello", inAll()));
@@ -1230,7 +1280,7 @@ describe("watching a server", () => {
     expect(await later()).toBe(0);
     disk(95);
     const { json } = await req("PUT", at(), { every: 60 });
-    expect(json.watch).toMatchObject({ every: 60, problems: [{ text: "The disk at / is 95% full" }], refused: null, missed: false, devices: 1 });
+    expect(json.watch).toMatchObject({ every: 60, problems: [{ text: "The disk at “/” is 95% full" }], refused: null, missed: false, devices: 1 });
     expect(json.watch.unseen).toContain("containers");
     expect(Date.parse(json.watch.nextAt) - Date.now()).toBeGreaterThan(50 * 60_000);
     // They see it on their screen, so the phone stays quiet.
@@ -1249,9 +1299,36 @@ describe("watching a server", () => {
     await later();
     // A restart in between changes nothing: it is all in the database.
     await later();
-    expect(sent.slice(1)).toMatchObject([{ title: "web-1", body: "The disk at / is 96% full." }]);
+    expect(sent.slice(1)).toMatchObject([{ title: "web-1", body: "The disk at “/” is 96% full." }]);
     expect(heard).toEqual([]);
     expect((await db.query("select 1 from addon_log where place = $1", [web.id])).length).toBe(0);
+  });
+
+  it("tells also when the name of the server cannot be had, and again after a stop on the way", async () => {
+    disk(40);
+    await later();
+    sent.length = 0;
+    // The list fails right after the look.
+    const list = servers.list.bind(servers);
+    disk(97);
+    servers.list = () => { throw new Trouble("Not now."); };
+    await later();
+    servers.list = list;
+    expect(sent).toMatchObject([{ title: "Your server", body: "The disk at “/” is 97% full." }]);
+    // Nothing is written down as told before it was.
+    disk(40);
+    const { send } = post;
+    let kept: any;
+    post.send = async (to, text) => {
+      [kept] = await db.query("select state from addon_watches where place = $1", [web.id]);
+      return send(to, text);
+    };
+    await later();
+    post.send = send;
+    expect(kept.state.problems).toHaveLength(1);
+    expect((await watch()).problems).toEqual([]);
+    disk(96);
+    await later();
   });
 
   it("is done by one GleamSuite only, when there are two", async () => {

@@ -65,8 +65,8 @@ export function openDoor(servers: Servers, undos: Undos, secret: string, log: (l
         if (!TOOLS.some((t) => t.name === name)) return no(-32602, `There is no tool called ${name.slice(0, 60)}.`);
         try {
           // The yes of the person stands beside what the AI wrote, not in it.
-          const { approved } = (params._meta ?? {}) as { approved?: unknown };
-          return answer(await call(servers, commands, owner, name, (params.arguments ?? {}) as Record<string, unknown>, signal, typeof approved === "string" ? approved : undefined));
+          const { approved, next } = (params._meta ?? {}) as { approved?: unknown; next?: unknown };
+          return answer(await call(servers, commands, owner, name, (params.arguments ?? {}) as Record<string, unknown>, signal, typeof approved === "string" ? approved : undefined, Array.isArray(next) ? next.slice(0, 40).map(String) : []));
         } catch (err) {
           if (!(err instanceof Trouble)) log(`${name} failed: ${(err as Error).stack ?? String(err)}`);
           return answer({ content: [{ type: "text", text: err instanceof Trouble ? err.message : "Something went wrong inside Sys:Admin." }], isError: true });

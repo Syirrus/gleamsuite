@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_LOOKS_KEPT, MAX_RAN, MAX_RAN_SEVERAL, leftOut, serversMeant, type AddonLook, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_LOOKS_KEPT, MAX_LOOKS_SEVERAL, MAX_RAN, MAX_RAN_SEVERAL, leftOut, serversMeant, type AddonLook, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -102,8 +102,8 @@ const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.broug
 const MAX_AGENT_ROUNDS = 8;
 /** Looks at servers that one turn may ask for, and how much each may bring at most. */
 const MAX_LOOKS_AT_ONCE = 12;
-/** The same with several servers, where one call is a look at each. */
-const MAX_LOOKS_SEVERAL = 32;
+/** What one call may bring from all its servers together: the message to the model has an end. */
+const MOST_OF_ALL = 48_000;
 const MOST_LOOKED = 24_000;
 /** Files and pages of documentation kept with one answer. */
 const MAX_DOCS = 12;
@@ -1084,7 +1084,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         signal.throwIfAborted();
         let failed: AddonAsk | null = null;
         const done: [AIToolCall, Lookup, AddonAnswer][] = [];
-        for (const [call, look, asks] of wants) {
+        for (const [i, [call, look, asks]] of wants.entries()) {
           const no = (text: string, looks: AddonLook[] = []) => {
             look.refused = yes === false ? "no" : "none";
             look.got = Promise.resolve({ server: asks.server, text, bad: true, looks, tables: [] });
@@ -1093,22 +1093,25 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           else if (failed) {
             const before = failed.serverId === asks.serverId ? "the step before it failed" : `it failed on ${failed.server} before`;
             // On another server than the one it failed on, the person has to know that nothing happened there.
-            no(`It did not run, because ${before}.`, failed.serverId === asks.serverId ? [] : [{ server: asks.server, title: "Command", command: "", unseen: `${before[0]!.toUpperCase()}${before.slice(1)}.` }]);
+            no(`It did not run, because ${before}.`, failed.serverId === asks.serverId ? [] : [{ server: asks.server, title: "Command", command: "", missed: asks.command, unseen: `${before[0]!.toUpperCase()}${before.slice(1)}.` }]);
           }
           else {
             show("looking", true);
-            const ran = addon.run(call.name, asks, signal);
+            const sent = addon.run(call.name, asks, signal, wants.slice(i + 1).map(([, , a]) => a));
+            // That it did not get through on one says nothing against what was done on the others.
+            const ran = look.server ? sent.catch((err: unknown): AddonAnswer => (signal.throwIfAborted(), { server: asks.server, text: `It did not run on ${asks.server}: ${errorMessage(err)}`, bad: true, tables: [], looks: [{ server: asks.server, title: "Command", command: "", missed: asks.command, unseen: errorMessage(err).slice(0, 200) }] })) : sent;
             look.got = ran;
             const end = await ran.catch(() => null);
             if (!end || end.bad) failed = asks;
             if (end) done.push([call, look, end]);
             // It was stopped, and may have done a part of its work: that stands in the chat all the same, with its way back, and so does what was done before it.
-            if (signal.aborted && end?.looks.length) {
+            if (signal.aborted && done.some(([, , a]) => a.looks.length)) {
               for (const d of done) {
                 remember(...d);
                 record.looks = [...(record.looks ?? []), ...d[2].looks].slice(-MAX_LOOKS_KEPT);
               }
-              show("activity", (a) => [...a, { kind: "note", text: `Stopped while it ran on ${asks.server}`, code: end.looks.map((l) => l.command) }]);
+              const last = done.at(-1)![2];
+              show("activity", (a) => [...a, { kind: "note", text: end?.looks.length ? `Stopped while it ran on ${asks.server}` : `Stopped after it ran on ${last.server}`, code: last.looks.map((l) => l.command) }]);
             }
             signal.throwIfAborted();
           }
@@ -1132,7 +1135,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         const count: AddonCount = { title: `${got.counted || "Counted"} on ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
         record.counts = [...(record.counts ?? []), count].slice(-Math.max(MAX_COUNTS, several.length));
       }
-      const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(look.server ? 1_200 : 3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, going)))) : MOST_LOOKED;
+      const most = Math.min(Math.floor(MOST_OF_ALL / each.length), status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(look.server ? 1_200 : 3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, going)))) : MOST_LOOKED);
       let result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
       const agreed = got.looks.some((l) => l.agreed);
       // What a command wrote counts also when it ended with an error.

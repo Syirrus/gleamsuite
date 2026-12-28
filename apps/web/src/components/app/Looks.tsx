@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { ChevronRight, EyeOff, FileText, Globe, Table2 } from "lucide-react";
-import { countState, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type DocSource, type FileMeta } from "@gleamsuite/core";
+import { countState, stillUnseen, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type DocSource, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { ChartView } from "@/components/sheets/ChartView";
 import { api, errorMessage } from "@/lib/api";
@@ -25,9 +25,7 @@ export function Commands({ looks }: { looks: AddonLook[] }) {
 
 /** What the app itself knows to be missing under an answer. It does not depend on the AI saying so. */
 export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDoubt }) {
-  const blind = looks.filter((l, i) => l.unseen && looks.findIndex((x) => x.server === l.server && x.title === l.title && x.unseen === l.unseen) === i);
-  // Looked again in another way, and seen after all.
-  const still = blind.filter((l) => !looks.some((x, i) => x.server === l.server && !x.unseen && (x.title === l.title || (!l.command && i > looks.indexOf(l)))));
+  const still = stillUnseen(looks);
   if (!still.length && !doubt?.unlooked && !doubt?.names?.length && !doubt?.written?.length && !doubt?.left?.length) return null;
   return (
     <div className="app-note app-unseen" data-bad role="note">
@@ -35,7 +33,7 @@ export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDou
       <div>
         {still.map((l, i) => (
           <p key={i}>
-            <b>{!l.command && l.title === "Command" ? `Did not run on ${l.server}.` : `Not seen on ${l.server}: ${l.title}.`}</b> {l.unseen}
+            <b>{l.missed !== undefined || (!l.command && l.title === "Command") ? `Did not run on ${l.server}.` : `Not seen on ${l.server}: ${l.title}.`}</b> {l.unseen}
           </p>
         ))}
         {doubt?.unlooked && <p>No server was looked at for this answer.</p>}

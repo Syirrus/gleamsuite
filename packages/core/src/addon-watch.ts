@@ -27,6 +27,10 @@ export interface WatchProblem {
   since: string;
   /** The person knows of it, so they are told when it is over. */
   told: boolean;
+  /** How bad it is, where it can get worse: how full, or what state it is in. */
+  how?: number | string;
+  /** The person does not want to hear of it: how bad it was when they said so, or true where that cannot change. */
+  ignored?: number | string | true;
 }
 
 /** What is kept from one look to the next. */
@@ -51,7 +55,8 @@ export interface AddonWatch {
   every: WatchEvery;
   checkedAt: string | null;
   nextAt: string | null;
-  problems: { kind: string; text: string; since: string }[];
+  /** `can`: it may be ignored. `ignored`: it is, until it is over or gets worse. */
+  problems: { key: string; kind: string; text: string; since: string; can: boolean; ignored: boolean }[];
   unseen: string[];
   /** The last look got no answer, and the next one comes soon. */
   missed: boolean;
@@ -74,7 +79,20 @@ const PARTS: [keyof WatchFound, RegExp, string][] = [
   ["disks", /^disk:/, "disks"], ["pools", /^pool:/, "pools and arrays"], ["failed", /^service:/, "services"], ["containers", /^container:/, "containers"], ["restart", /^restart$/, "whether a restart is needed"],
 ];
 
-type Seen = Pick<WatchProblem, "key" | "text" | "back">;
+type Seen = Pick<WatchProblem, "key" | "text" | "back" | "how">;
+
+/** A server that cannot be reached is what the checks are for: who does not want to know that switches them off. */
+export const canIgnore = (key: string) => !/^(?:answers|signin)$/.test(key);
+/** By so many points something has to fill up further before an ignored one is told after all. */
+const WORSE = 5;
+const worse = (then: WatchProblem["ignored"], now: WatchProblem["how"]) =>
+  typeof then === "number" && typeof now === "number" ? now > then && now >= Math.min(then + WORSE, 100) : typeof then === "string" && typeof now === "string" && now !== then;
+/** Ignores a problem, or takes that back. Null when there is no such problem, or it is none to be ignored. */
+export function ignoring(state: WatchState, key: string, on: boolean): WatchState | null {
+  if (!canIgnore(key) || !state.problems.some((p) => p.key === key)) return null;
+  // They have it before their eyes, so once it counts again they hear only when it is over.
+  return { ...state, problems: state.problems.map(({ ignored, ...p }) => (p.key !== key ? { ...p, ...(ignored === undefined ? {} : { ignored }) } : on ? { ...p, told: false, ignored: p.how ?? true } : { ...p, told: true })) };
+}
 
 /** Compares a look with what was known. `watching`: the person sees the result, so nothing needs to be told. */
 export function judge(before: WatchState, look: WatchLook, now: Date, watching = false): { state: WatchState; fresh: WatchProblem[]; over: WatchProblem[] } {
@@ -105,13 +123,13 @@ export function judge(before: WatchState, look: WatchLook, now: Date, watching =
     for (const [part, of] of PARTS) if (found[part] === null) seen.push(...before.problems.filter((p) => of.test(p.key)));
     for (const d of found.disks ?? []) {
       const key = `disk:${d.at}`;
-      if (d.percent > FULL || (known.has(key) && d.percent > ROOM)) seen.push({ key, text: `The disk at “${d.at}” is ${d.percent}% full`, back: `The disk at “${d.at}” has room again` });
+      if (d.percent > FULL || (known.has(key) && d.percent > ROOM)) seen.push({ key, text: `The disk at “${d.at}” is ${d.percent}% full`, back: `The disk at “${d.at}” has room again`, how: d.percent });
     }
     if (found.disks) for (const key of known.keys()) if (key.startsWith("disk:") && !found.disks.some((d) => `disk:${d.at}` === key)) dropped.add(key);
     for (const p of found.pools ?? []) {
       const [key, full] = [`pool:${p.name}`, `pool:${p.name}:full`];
-      if (!p.ok) seen.push({ key, text: `The storage “${p.name}” is ${p.state === "unknown" ? "not healthy" : p.state}`, back: `The storage “${p.name}” is healthy again` });
-      if (p.percent !== null && (p.percent > FULL || (known.has(full) && p.percent > ROOM))) seen.push({ key: full, text: `The storage “${p.name}” is ${p.percent}% full`, back: `The storage “${p.name}” has room again` });
+      if (!p.ok) seen.push({ key, text: `The storage “${p.name}” is ${p.state === "unknown" ? "not healthy" : p.state}`, back: `The storage “${p.name}” is healthy again`, how: p.state });
+      if (p.percent !== null && (p.percent > FULL || (known.has(full) && p.percent > ROOM))) seen.push({ key: full, text: `The storage “${p.name}” is ${p.percent}% full`, back: `The storage “${p.name}” has room again`, how: p.percent });
     }
     for (const name of found.failed ?? []) seen.push({ key: `service:${name}`, text: `The service “${name}” has failed`, back: `The service “${name}” has no failure any more` });
     if (found.containers) {
@@ -125,9 +143,9 @@ export function judge(before: WatchState, look: WatchLook, now: Date, watching =
         // One that is told of as stopped stays so until it runs, however long that takes.
         state.up[c.name] = c.state === "up" ? Math.min(9, ran + 1) : c.state === "stopped" ? ran : c.state === "restarting" ? MEANT_TO_RUN : 0;
         const back = `The container “${c.name}” runs again`;
-        if (c.state === "restarting" || (c.state === "up" && again)) seen.push({ key, text: `The container “${c.name}” starts over and over`, back });
+        if (c.state === "restarting" || (c.state === "up" && again)) seen.push({ key, text: `The container “${c.name}” starts over and over`, back, how: "loops" });
         else if (c.state === "other") dropped.add(key);
-        else if (c.state === "stopped" && (ran >= MEANT_TO_RUN || known.has(key))) seen.push({ key, text: `The container “${c.name}” has stopped`, back });
+        else if (c.state === "stopped" && (ran >= MEANT_TO_RUN || known.has(key))) seen.push({ key, text: `The container “${c.name}” has stopped`, back, how: "stopped" });
       }
       for (const key of known.keys()) if (key.startsWith("container:") && !found.containers.some((c) => `container:${c.name}` === key)) dropped.add(key);
     }
@@ -136,9 +154,12 @@ export function judge(before: WatchState, look: WatchLook, now: Date, watching =
 
   const often = (key: string) => state.lately.filter((t) => t.key === key).length >= OFTEN;
   const unique = seen.filter((s, i) => seen.findIndex((x) => x.key === s.key) === i);
-  state.problems = unique.map(({ key, text, back }): WatchProblem => {
+  state.problems = unique.map(({ key, text, back, how }): WatchProblem => {
     const was = known.get(key);
-    return { key, text, back, since: was?.since ?? at, told: !!was?.told || watching || !often(key) };
+    const kept = { key, text, back, since: was?.since ?? at, ...(how === undefined ? {} : { how }) };
+    if (was?.ignored !== undefined && !worse(was.ignored, how)) return { ...kept, told: false, ignored: was.ignored };
+    // One that got worse after they ignored it is always told, however often it came up today.
+    return { ...kept, told: !!was?.told || watching || was?.ignored !== undefined || !often(key) };
   });
   const fresh = watching ? [] : state.problems.filter((p) => p.told && !known.get(p.key)?.told);
   const over = watching ? [] : before.problems.filter((p) => p.told && !dropped.has(p.key) && !unique.some((s) => s.key === p.key));

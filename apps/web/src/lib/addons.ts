@@ -88,6 +88,8 @@ export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id
 const watched = (id: string, watch: AddonWatch | null) => servers.set((servers.now().data ?? []).map((s) => (s.id === id ? { ...s, watch } : s)));
 /** Has it looked at on a schedule, or not any more. The first look is made at once. */
 export const watchServer = (id: string, every: WatchEvery | null) => api<{ watch: AddonWatch | null }>(`${BASE}/${id}/watch`, { method: "PUT", body: { every } }).then((r) => watched(id, r.watch));
+/** Keeps quiet about something the checks found, until it is over or gets worse. */
+export const ignoreProblem = (id: string, key: string, on: boolean) => api<{ watch: AddonWatch | null }>(`${BASE}/${id}/watch/ignore`, { method: "PUT", body: { key, on } }).then((r) => watched(id, r.watch));
 export const checkServer = (id: string) => ask<{ watch: AddonWatch | null }>(`/${id}/watch/check`, {}).then((r) => watched(id, r.watch));
 /** The password for sudo, for the addon alone. It is tried on the server at once. */
 export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });

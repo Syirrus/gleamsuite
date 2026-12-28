@@ -1412,6 +1412,32 @@ describe("watching a server", () => {
     await later();
   });
 
+  it("keeps quiet about what the person ignores, for themselves alone", async () => {
+    const ignore = (on: boolean, key = "disk:/", as?: string) => req("PUT", `${at()}/ignore`, { key, on }, as);
+    expect(await watch()).toMatchObject({ problems: [{ key: "disk:/", can: true, ignored: false }] });
+    expect((await ignore(true, "disk:/", bob)).status).toBe(404);
+    expect((await ignore(true, "disk:/other")).status).toBe(404);
+    expect((await ignore(true)).json.watch).toMatchObject({ problems: [{ text: "The disk at “/” is 96% full", ignored: true }] });
+    await later();
+    expect(sent).toEqual([]);
+    expect(await watch()).toMatchObject({ problems: [{ ignored: true }] });
+    // A look that began before knows nothing of it, and does not undo it.
+    const look = servers.check.bind(servers);
+    await ignore(false);
+    servers.check = async (...a) => {
+      const found = await look(...a);
+      await ignore(true);
+      return found;
+    };
+    await later();
+    servers.check = look;
+    expect(await watch()).toMatchObject({ problems: [{ ignored: true }] });
+    disk(100);
+    await later();
+    expect(sent).toMatchObject([{ body: "The disk at “/” is 100% full." }]);
+    expect(await watch()).toMatchObject({ problems: [{ ignored: false }] });
+  });
+
   it("is done by one GleamSuite only, when there are two", async () => {
     await db.query("update addon_watches set next_at = now()");
     expect((await Promise.all([sweepWatches(app), sweepWatches(app), sweepWatches(app)])).sort()).toEqual([0, 0, 1]);

@@ -7,7 +7,7 @@ import { db } from "../db";
 import { chooseDocs, docsChoice } from "../docs";
 import { changeSkill, dropSkill, keepSkill, letOutside, skillsOf } from "../skills";
 import { HttpError, notFound, rateLimiter } from "../util";
-import { checkNow, dropWatch, everyOf, setWatch, watchesOf } from "../watch";
+import { checkNow, dropWatch, everyOf, ignoreProblem, setWatch, watchesOf } from "../watch";
 
 const allowTry = rateLimiter(6, 5 * 60_000);
 /** About once a second, on a few screens. */
@@ -100,6 +100,12 @@ export async function addonRoutes(app: FastifyInstance) {
     const user = await byHand(req);
     if (!allowCheck(user.id)) throw new HttpError(429, "That was often. Wait a minute.");
     return { watch: await checkNow(user, one.parse(req.params).server) };
+  });
+  app.put(`${base}/:server/watch/ignore`, async (req): Promise<{ watch: AddonWatch | null }> => {
+    const user = await byHand(req);
+    if (!allowWatch(user.id)) throw new HttpError(429, "Too often.");
+    const { key, on } = z.object({ key: z.string().min(1).max(400), on: z.boolean() }).strict().parse(req.body);
+    return { watch: await ignoreProblem(user, one.parse(req.params).server, key, on) };
   });
 
   /** What can be taken back there. Only by hand: the assistant may neither see it nor do it. */

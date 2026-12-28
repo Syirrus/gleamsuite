@@ -68,6 +68,7 @@ Switch on **Watch this server** on its page. Sys:Admin then looks hourly, every 
 | Restart | One is needed to finish updates |
 
 - **You are told once**, and once more when it is over. What comes and goes all day is told three times, then only the server's page shows it.
+- **Ignore this** keeps one problem quiet: no notification, and the server is not shown in red for it. It stands below the others with **Watch again**. You hear of it again when a disk or pool is 5 points fuller, when a pool or container is in another state, or when it was over and comes back. That a server does not answer or refuses the key cannot be ignored.
 - **No AI takes part.** A program compares with the look before. Nothing on the server is changed.
 - **The notification says "A server needs a look".** The server's name and the trouble only stand in it on devices where you allowed that under Notifications.
 - **If the server refuses the key** or shows another fingerprint, the checks stop, so that it does not block the address. **Try again** on its page starts them again.

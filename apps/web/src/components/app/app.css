@@ -132,10 +132,14 @@
 .app-running pre { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); -webkit-user-select: text; user-select: text; }
 .app-running pre > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .app-found { display: grid; justify-items: start; gap: 8px; padding: 12px 18px 12px; font-size: 0.9375rem; line-height: 1.4; }
-.app-found > p { display: flex; gap: 9px; min-width: 0; overflow-wrap: anywhere; }
-.app-found > p > svg { flex: none; margin-top: 2px; color: var(--accent); }
+.app-found p { display: flex; gap: 9px; width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.app-found p > span { min-width: 0; }
+.app-found p > .app-link { flex: none; align-self: start; margin: -10px -6px -10px auto; padding: 10px 6px; font-size: 0.875rem; line-height: 1.5; white-space: nowrap; }
+.app-found p > svg { flex: none; margin-top: 2px; color: var(--accent); }
 .app-found[data-bad] > p > svg { color: var(--danger); }
 .app-found small { color: var(--muted); }
+.app-quiet { display: grid; gap: 8px; width: 100%; margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--muted); }
+.app-quiet p > svg { color: var(--muted); }
 .app-tick { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border: 1.5px solid var(--border); border-radius: 50%; color: transparent; }
 .app-tick[data-on] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
 .app-run-on { display: grid; gap: 6px; }

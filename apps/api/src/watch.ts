@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { judge, nextLook, NOTHING_YET, SYS_ADMIN, WATCH_EVERY, watchWords, type AddonWatch, type User, type WatchEvery, type WatchLook, type WatchState } from "@gleamsuite/core";
+import { canIgnore, ignoring, judge, nextLook, NOTHING_YET, SYS_ADMIN, WATCH_EVERY, watchWords, type AddonWatch, type User, type WatchEvery, type WatchLook, type WatchState } from "@gleamsuite/core";
 import { Away, mayUse, serverAsk, serversOf } from "./addons";
 import { toUser } from "./auth";
 import { db } from "./db";
@@ -46,7 +46,7 @@ async function shown(rows: Row[], userId: string): Promise<Map<string, AddonWatc
     const s = stateOf(r);
     return [r.place, {
       every: r.every, checkedAt: r.checked_at ? new Date(r.checked_at).toISOString() : null, nextAt: r.next_at ? new Date(r.next_at).toISOString() : null,
-      problems: s.problems.map(({ key, text, since }) => ({ kind: key.split(":")[0]!, text, since })), unseen: s.unseen, missed: s.missed === 1, refused: s.refused, devices: n!.n,
+      problems: s.problems.map(({ key, text, since, ignored }) => ({ key, kind: key.split(":")[0]!, text, since, can: canIgnore(key), ignored: ignored !== undefined })), unseen: s.unseen, missed: s.missed === 1, refused: s.refused, devices: n!.n,
     }];
   }));
 }
@@ -73,6 +73,19 @@ export async function setWatch(user: User, place: string, every: WatchEvery | nu
   return row!.checked_at ? watchOf(user, place) : checkNow(user, place).catch(() => watchOf(user, place));
 }
 export const dropWatch = (userId: string, place: string) => db.query("delete from addon_watches where user_id = $1 and addon = $2 and place = $3", [userId, SYS_ADMIN, place]);
+
+/** Keeps quiet about one problem, or speaks of it again. A look that is under way does not count then: it knew nothing of this. */
+export async function ignoreProblem(user: User, place: string, key: string, on: boolean): Promise<AddonWatch | null> {
+  if (!(await mayUse(user, SYS_ADMIN))) throw notFound();
+  for (let tries = 0; tries < 5; tries++) {
+    const [row] = await db.query<Row>("select * from addon_watches where user_id = $1 and addon = $2 and place = $3", [user.id, SYS_ADMIN, place]);
+    const state = row && ignoring(stateOf(row), key, on);
+    if (!state) throw new HttpError(404, "This is over already.");
+    const done = await db.query("update addon_watches set state = $4::jsonb, claim = null where user_id = $1 and addon = $2 and place = $3 and state = $5::jsonb returning 1", [user.id, SYS_ADMIN, place, JSON.stringify(state), JSON.stringify(row.state)]);
+    if (done.length) return watchOf(user, place);
+  }
+  throw new HttpError(409, "The checks were just at it. Try again.");
+}
 
 /** One look, as the person whose server it is. Undefined when it says nothing about the server. */
 async function lookAt(user: User, place: string): Promise<WatchLook | undefined> {
@@ -121,7 +134,7 @@ async function due(app: FastifyInstance, row: Row): Promise<void> {
   const look = user && (await mayUse(user, SYS_ADMIN)) ? await lookAt(user, row.place) : undefined;
   await settle(row, look, false, async (came) => {
     const server = (await serversOf(user!).catch(() => [])).find((s) => s.id === row.place)?.name ?? "Your server";
-    await tellOf(app, user!.id, { about: `watch:${row.place}`, url: `/m/sys-admin/${row.place}`, words: (detail) => watchWords(server, came.fresh, came.over, came.state.problems.length, detail) });
+    await tellOf(app, user!.id, { about: `watch:${row.place}`, url: `/m/sys-admin/${row.place}`, words: (detail) => watchWords(server, came.fresh, came.over, came.state.problems.filter((p) => p.ignored === undefined).length, detail) });
   });
 }
 

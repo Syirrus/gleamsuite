@@ -1,9 +1,9 @@
 "use client";
 import * as React from "react";
-import { CircleAlert, CircleCheck, Radar, RefreshCw } from "lucide-react";
+import { BellOff, CircleAlert, CircleCheck, Radar, RefreshCw } from "lucide-react";
 import { shortWhen, WATCH_EVERY, type AddonServer, type WatchEvery } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
-import { checkServer, watchServer } from "@/lib/addons";
+import { checkServer, ignoreProblem, watchServer } from "@/lib/addons";
 import { errorMessage } from "@/lib/api";
 import { Switch } from "./PlusSheet";
 
@@ -19,12 +19,12 @@ const asking = (problems: { kind: string }[]) => {
 /** Looks at a server on a schedule, and what the last look found. */
 export function Watch({ server, onAsk }: { server: AddonServer; onAsk?: (text: string) => void }) {
   const toast = useToast();
-  const [busy, setBusy] = React.useState<"set" | "check" | null>(null);
+  const [busy, setBusy] = React.useState<"set" | "check" | "ignore" | null>(null);
   // The switch moves at once; the first look takes a few seconds.
   const [wanted, setWanted] = React.useState<WatchEvery | null | undefined>(undefined);
   const watch = server.watch ?? null;
   const every = wanted === undefined ? (watch?.every ?? null) : wanted;
-  const attempt = async (as: "set" | "check", what: () => Promise<unknown>) => {
+  const attempt = async (as: "set" | "check" | "ignore", what: () => Promise<unknown>) => {
     setBusy(as);
     try {
       await what();
@@ -41,7 +41,10 @@ export function Watch({ server, onAsk }: { server: AddonServer; onAsk?: (text: s
     void attempt("set", () => watchServer(server.id, to));
   };
   const looking = busy === "check" || (busy === "set" && !watch);
-  const Mark = watch?.problems.length ? CircleAlert : CircleCheck;
+  const bad = watch?.problems.filter((p) => !p.ignored) ?? [];
+  const quiet = watch?.problems.filter((p) => p.ignored) ?? [];
+  const Mark = bad.length ? CircleAlert : CircleCheck;
+  const ignore = (key: string, on: boolean) => busy || void attempt("ignore", () => ignoreProblem(server.id, key, on));
   return (
     <>
       <h2 className="app-sec">Checks</h2>
@@ -65,27 +68,46 @@ export function Watch({ server, onAsk }: { server: AddonServer; onAsk?: (text: s
           </div>
         )}
         {every && watch?.checkedAt && (
-          <div className="app-found" data-bad={watch.problems.length ? "" : undefined} aria-live="polite">
-            {watch.problems.length ? (
-              watch.problems.map((p) => (
-                <p key={p.text}>
+          <div className="app-found" data-bad={bad.length ? "" : undefined} aria-live="polite">
+            {bad.length ? (
+              bad.map((p) => (
+                <p key={p.key}>
                   <Mark size={18} strokeWidth={1.9} aria-hidden />
                   <span>
                     {p.text}. <small>Since {shortWhen(p.since).replace("Yesterday", "yesterday")}</small>
                   </span>
+                  {p.can && (
+                    <button type="button" className="app-link" aria-label={`Ignore: ${p.text}`} disabled={!!busy} onClick={() => ignore(p.key, true)}>
+                      Ignore this
+                    </button>
+                  )}
                 </p>
               ))
             ) : (
               <p>
-                <Mark size={18} strokeWidth={1.9} aria-hidden /> <span>{watch.missed ? "It did not answer just now. Sys:Admin tries again in a few minutes." : "Nothing wrong"}</span>
+                <Mark size={18} strokeWidth={1.9} aria-hidden /> <span>{watch.missed ? "It did not answer just now. Sys:Admin tries again in a few minutes." : quiet.length ? "Nothing else wrong" : "Nothing wrong"}</span>
               </p>
             )}
             {watch.refused && <p className="app-hint">{watch.refused}</p>}
             {watch.unseen.length > 0 && <p className="app-hint">Could not be looked at: {watch.unseen.join(", ")}.</p>}
-            {!looking && onAsk && !!watch.problems.length && !watch.refused && (
-              <button type="button" className="app-chip" onClick={() => onAsk(asking(watch.problems))}>
+            {!looking && onAsk && !!bad.length && !watch.refused && (
+              <button type="button" className="app-chip" onClick={() => onAsk(asking(bad))}>
                 Ask about this
               </button>
+            )}
+            {quiet.length > 0 && (
+              <div className="app-quiet">
+                {quiet.map((p) => (
+                  <p key={p.key}>
+                    <BellOff size={17} strokeWidth={1.75} aria-hidden />
+                    <span>{p.text}</span>
+                    <button type="button" className="app-link" aria-label={`Watch again: ${p.text}`} disabled={!!busy} onClick={() => ignore(p.key, false)}>
+                      Watch again
+                    </button>
+                  </p>
+                ))}
+                <small>You hear nothing of {quiet.length > 1 ? "these until one gets worse, or is over and comes back" : "this until it gets worse, or is over and comes back"}.</small>
+              </div>
             )}
           </div>
         )}

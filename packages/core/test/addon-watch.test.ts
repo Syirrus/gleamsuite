@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { judge, nextLook, NOTHING_YET, watchWords, type WatchFound, type WatchLook, type WatchState } from "../src/addon-watch";
+import { ignoring, judge, nextLook, NOTHING_YET, watchWords, type WatchFound, type WatchLook, type WatchState } from "../src/addon-watch";
 
 const FINE: WatchFound = {
   disks: [{ at: "/", percent: 40 }], pools: [{ name: "tank", state: "online", ok: true, percent: 50 }], failed: [],
@@ -87,6 +87,40 @@ describe("what is told of a server", () => {
     const seen = judge(NOTHING_YET, { found: { ...FINE, failed: ["nginx"] } }, new Date(), true);
     expect(seen).toMatchObject({ fresh: [], over: [], state: { problems: [{ key: "service:nginx" }] } });
     expect(told([{ failed: ["nginx"] }, {}], seen.state).said).toEqual(["", "The service “nginx” has no failure any more"]);
+  });
+
+  it("is quiet about what the person ignores, until it is over and comes back", () => {
+    const { state } = told([{ failed: ["console-setup", "nginx"] }]);
+    const quiet = ignoring(state, "service:console-setup", true)!;
+    const same = told([{ failed: ["console-setup", "nginx"] }, "silent", { failed: null }, { failed: ["console-setup"] }], quiet);
+    expect(same.said).toEqual(["", "", "", "The service “nginx” has no failure any more"]);
+    expect(same.state.problems).toMatchObject([{ key: "service:console-setup", ignored: true, told: false }]);
+    // Its end is no news either, and after that it is a new one.
+    expect(told([{}, { failed: ["console-setup"] }], same.state).said).toEqual(["", "The service “console-setup” has failed"]);
+    // Taken back, it counts as known: only its end is told.
+    expect(told([{ failed: ["console-setup"] }, {}], ignoring(same.state, "service:console-setup", false)!).said).toEqual(["", "The service “console-setup” has no failure any more"]);
+  });
+
+  it("speaks up when what is ignored gets worse", () => {
+    const at = (percent: number) => ({ disks: [{ at: "/", percent }] });
+    const quiet = (look: Partial<WatchFound>, key: string) => ignoring(told([{}, {}, look]).state, key, true)!;
+    expect(told([at(92), at(95), at(89), at(96), at(97)], quiet(at(91), "disk:/")).said).toEqual(["", "", "", "The disk at “/” is 96% full", ""]);
+    expect(told([at(98), at(99), at(100)], quiet(at(98), "disk:/")).said).toEqual(["", "", "The disk at “/” is 100% full"]);
+    const pool = (state: string) => ({ pools: [{ name: "tank", state, ok: false, percent: 50 }] });
+    expect(told([pool("degraded"), pool("faulted"), pool("faulted")], quiet(pool("degraded"), "pool:tank")).said).toEqual(["", "The storage “tank” is faulted", ""]);
+    expect(told([{ containers: box("stopped") }, { containers: box("restarting") }], quiet({ containers: box("stopped") }, "container:jellyfin")).said).toEqual(["", "The container “jellyfin” starts over and over"]);
+    // Also when it came up so often today that it would only be shown.
+    const flaps = told([{}, at(91), {}, at(91), {}, at(91), {}, at(91)]);
+    expect(flaps.said.at(-1)).toBe("");
+    expect(told([at(97)], ignoring(flaps.state, "disk:/", true)!).said).toEqual(["The disk at “/” is 97% full"]);
+    // The person looks on: nothing is sent, and it counts again.
+    expect(judge(quiet(at(91), "disk:/"), { found: { ...FINE, ...at(97) } }, new Date(), true)).toMatchObject({ fresh: [], state: { problems: [{ key: "disk:/", told: true }] } });
+  });
+
+  it("never lets anybody ignore that a server cannot be reached", () => {
+    expect(ignoring(told(["silent", "silent"]).state, "answers", true)).toBeNull();
+    expect(ignoring(told([{ refused: "No." }]).state, "signin", true)).toBeNull();
+    expect(ignoring(NOTHING_YET, "disk:/", true)).toBeNull();
   });
 
   it("names nothing on a lock screen unless the device may show it", () => {

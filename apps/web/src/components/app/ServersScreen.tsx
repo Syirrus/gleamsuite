@@ -23,6 +23,8 @@ interface Chats {
   next: string | null;
 }
 const fetchChats = (before?: string) => api<Chats>(`/chats?addon=${SYS_ADMIN}${before ? `&before=${encodeURIComponent(before)}` : ""}`, { prompt: true });
+/** What the checks found there, without what the person ignores. */
+const wrong = (s: AddonServer) => s.watch?.problems.filter((p) => !p.ignored) ?? [];
 /** So many are listed at first. */
 const FIRST = 6;
 
@@ -93,7 +95,7 @@ export function ServersScreen() {
                         </i>
                         <span>
                           <b>{s.name}</b>
-                          <small style={s.watch?.problems.length ? { color: "var(--danger)" } : undefined}>{s.watch?.problems.length ? `${s.watch.problems[0]!.text}${s.watch.problems.length > 1 ? `, and ${s.watch.problems.length - 1} more` : ""}` : s.ready ? [s.about?.os, wayTo(s.host)].filter(Boolean).join(" · ") : "Not connected yet. Finish setting it up."}</small>
+                          <small style={wrong(s).length ? { color: "var(--danger)" } : undefined}>{wrong(s).length ? `${wrong(s)[0]!.text}${wrong(s).length > 1 ? `, and ${wrong(s).length - 1} more` : ""}` : s.ready ? [s.about?.os, wayTo(s.host)].filter(Boolean).join(" · ") : "Not connected yet. Finish setting it up."}</small>
                         </span>
                       </button>
                       <button type="button" className="app-ic" aria-label={`${s.name}: options`} onClick={() => setManaging({ server: s })}>

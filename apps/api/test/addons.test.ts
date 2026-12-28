@@ -1065,6 +1065,75 @@ describe("an AI service outside the network", () => {
   });
 });
 
+describe("what a command wrote", () => {
+  const before = { ann: "", web: { id: "", name: "" } };
+  const output = (id: string, as = ann) => req("GET", `/addons/sys-admin/output/${id}`, undefined, as);
+  beforeAll(async () => {
+    Object.assign(before, { ann, web });
+    await person("noa");
+  });
+  afterAll(async () => {
+    ({ ann, web } = before);
+    await put({ who: "me" });
+  });
+  const ran = async (command: string) => {
+    answers = [() => ({ calls: [["run_command", { server: "web-1", command, why: "To see it" }]] }), done];
+    const id = await ask("Do it", { addon: { id: "sys-admin", on: web.id } });
+    for (const end = Date.now() + 8_000; Date.now() < end && !app.runner["active"].get(id)?.state.asks; ) await new Promise((r) => setTimeout(r, 20));
+    await req("POST", `/ai/runs/${id}/say`, { say: "run", ids: app.runner["active"].get(id)!.state.asks!.map((a) => a.id), yes: true });
+    const s = await ended(id);
+    return { s, looks: (await req("GET", `/research/${s.research!.id}`)).json.turns[0].turn.looks };
+  };
+
+  it("can be read by its person, whole, while the AI gets it shortened", async () => {
+    const { s, looks } = await ran("seq 1 9000; echo DB_PASSWORD=hunter2hunter2; exit 4");
+    const { id, n } = looks[0].wrote;
+    const { status, json } = await output(id);
+    expect(status).toBe(200);
+    const out = json.outputs.find((o: any) => o.n === n);
+    expect(out).toMatchObject({ cut: false, code: 4 });
+    expect(out.text).toMatch(/^1\n2\n/);
+    expect(out.text).toContain("\n9000\n");
+    expect(out.text).not.toContain("hunter2");
+    expect(JSON.parse(heard[1]!).messages.at(-1).content.length).toBeLessThan(out.text.length);
+    // It stands in no answer and in no list, only where it is.
+    expect(JSON.stringify(looks)).not.toContain("9000\\n");
+    const [entry] = (await req("GET", `${S}/${web.id}/ran`)).json.ran;
+    expect(entry.looks[0].wrote).toEqual({ id, n });
+    expect(JSON.stringify(entry)).not.toContain("DB_PASSWORD=[");
+    // Nobody else gets it, an admin neither, and it goes with the chat.
+    expect((await output(id, before.ann)).status).toBe(404);
+    await req("PATCH", `/research/${s.research!.id}`, { trashed: true });
+    expect((await output(id)).status).toBe(200);
+    expect((await req("DELETE", `/research/${s.research!.id}`)).status).toBe(200);
+    expect((await output(id)).status).toBe(404);
+    expect(await db.query("select 1 from addon_output where log_id = $1", [id])).toEqual([]);
+    expect((await req("GET", `${S}/${web.id}/ran`)).json.ran[0].looks[0].command).toContain("seq 1 9000");
+  });
+
+  it("is kept of looks as well, and gone with the server", async () => {
+    answers = [() => look(["memory", "disks"]), done];
+    const s = await ended(await ask("How is it doing?", { addon: { id: "sys-admin", on: web.id } }));
+    const seen = s.turn!.looks!.filter((l) => l.wrote);
+    expect(seen.length).toBeGreaterThan(0);
+    const { json } = await output(seen[0]!.wrote!.id);
+    for (const l of seen) expect(json.outputs.find((o: any) => o.n === l.wrote!.n).text.length).toBeGreaterThan(0);
+    expect(json.outputs[0]).not.toHaveProperty("code");
+    const extra = await addServer("web-9");
+    await db.query("update addon_log set place = $1 where id = $2", [extra.id, seen[0]!.wrote!.id]);
+    await req("DELETE", `${S}/${extra.id}`);
+    expect((await output(seen[0]!.wrote!.id)).status).toBe(404);
+  });
+
+  it("does not cost the answer when it cannot be kept", async () => {
+    await db.query("alter table addon_output rename to addon_output_away");
+    const { s, looks } = await ran("echo still here");
+    await db.query("alter table addon_output_away rename to addon_output");
+    expect(s.turn!.said).toBe("That is what I found.");
+    expect((await output(looks[0].wrote.id)).json.error).toContain("not kept any more");
+  });
+});
+
 describe("several servers in one question", () => {
   const before = { ann: "", web: { id: "", name: "" } };
   const all: { id: string; name: string }[] = [];

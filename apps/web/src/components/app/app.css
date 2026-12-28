@@ -208,6 +208,27 @@
 .app-acts { display: flex; margin: -10px 0 0 -12px; color: var(--muted); }
 .app-acts .app-ic { width: 44px; height: 44px; }
 .app-ic[aria-pressed="true"] { color: var(--accent); }
+.app-act { display: flex; align-items: center; gap: 7px; height: 44px; padding: 0 12px; border-radius: 999px; font-size: 0.9375rem; font-weight: 550; transition: background 0.2s; }
+.app-act:active { background: var(--surface-2); }
+.app-term-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding-bottom: 14px; }
+.app-term-top h2 { padding-bottom: 3px; }
+.app-term-top p { padding: 0 6px; color: var(--muted); font-size: 0.9375rem; line-height: 1.4; overflow-wrap: anywhere; }
+.app-term-top > .app-ic { margin-top: -7px; }
+.app-sheet-place[data-side] .app-term-top { padding-right: 44px; }
+.app-term { min-width: 0; margin-bottom: 12px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); }
+.app-term > button { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 48px; padding: 11px 14px 11px 15px; border-radius: 17px; color: var(--muted); text-align: left; }
+.app-term > button > span { min-width: 0; }
+.app-term > button > svg { flex: none; }
+.app-term > button small { display: block; margin-bottom: 2px; font-size: 0.8125rem; font-weight: 600; }
+.app-term code, .app-term pre { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.55; }
+.app-term code { display: -webkit-box; overflow: hidden; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.app-term code::before { content: "$ "; color: var(--accent); }
+.app-term pre { margin: 0; padding: 12px 15px; overflow-x: auto; border-top: 1px solid var(--border); white-space: pre; tab-size: 4; overscroll-behavior-x: contain; -webkit-user-select: text; user-select: text; }
+.app-term pre[data-wrap] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-term > p { padding: 10px 15px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.875rem; line-height: 1.4; }
+.app-term > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 5px 0 15px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.8125rem; }
+.app-term > footer > [data-bad] { color: var(--danger); }
+.app-term > footer .app-ic { width: 42px; height: 42px; }
 .app-look { display: flex; align-items: center; gap: 7px; min-height: 40px; margin-top: 6px; color: var(--accent); font-weight: 600; }
 .app-note { display: flex; gap: 10px; padding: 12px 16px; border-radius: 18px; background: var(--surface-2); font-size: 0.9375rem; line-height: 1.45; }
 .app-note[data-bad] { background: color-mix(in srgb, var(--danger) 11%, var(--bg)); }
@@ -444,7 +465,7 @@
 .app[data-desk] :is(input, textarea).app-field, .app[data-desk] .app-box textarea { font-size: max(16px, 0.9375rem); }
 @media (hover: hover) and (pointer: fine) {
   .app[data-desk] .app-box textarea, .app-sheet-place[data-side] .app-field { font-size: 0.9375rem; }
-  .app[data-desk] :is(.app-row, .app-chip, .app-ic):hover, .app-sheet-place[data-side] :is(.app-row, .app-ic, .app-pick:not([aria-checked="true"])):hover { background: var(--surface-2); }
+  .app[data-desk] :is(.app-row, .app-chip, .app-ic, .app-act):hover, .app-sheet-place[data-side] :is(.app-row, .app-ic, .app-pick:not([aria-checked="true"])):hover { background: var(--surface-2); }
 }
 .app[data-desk] .app-row { min-height: 58px; }
 /* The box to write in is at the bottom. */

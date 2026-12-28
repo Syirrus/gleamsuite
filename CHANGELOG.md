@@ -11,6 +11,7 @@ What changed in each version, newest first. The version an install runs is shown
   - **You are not locked out.** After a change to SSH, the firewall, the network or accounts it signs in once more. If that fails, the server takes the change back by itself.
   - **Deleting, users, the firewall and the like take Face ID**, a fingerprint or your password. So does a command that hides what it runs.
   - **You see what a command writes while it runs**, and how long it has been at it. Passwords and keys are taken out before that, and only the screen gets it.
+  - **Read what the commands wrote.** Tap Output under an answer to see it as a terminal would show it, straight from the server. So you can check what the AI made of it.
   - **One question for several servers.** Tick up to 8 with "Choose several", and GleamSuite asks each of them itself. If one could not be reached or was left out, you are told, whatever the AI writes. A command shows once with the servers below it, needs one yes, runs on one after the other and stops at the first where it fails. Undo and the sudo password stay separate for each.
   - **It can watch a server.** Switch on "Watch this server" on its page, hourly, every 6 hours or daily. You get a notification when it does not answer, a disk or pool is over 90% full, a pool or array is not healthy, a service failed, a container stopped or starts over and over, or a restart is needed. You are told once, and once more when it is over. No AI takes part in this.
   - A command that you stop while it runs stays in the answer, with its Undo.

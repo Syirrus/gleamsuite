@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonWatch, type DocsChoice, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonWatch, type DocsChoice, type User } from "@gleamsuite/core";
 import { addonsFor, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
 import { getCtx, notSure, requireAdmin, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
@@ -156,6 +156,17 @@ export async function addonRoutes(app: FastifyInstance) {
     const user = await own(req);
     await dropSkill(user, skill.parse(req.params).skill);
     return all(user);
+  });
+
+  /** What the commands of one call wrote, for the person whose servers they are. */
+  app.get("/addons/sys-admin/output/:id", async (req): Promise<{ outputs: (AddonOutput & { n: number })[] }> => {
+    const user = await byHand(req);
+    if (!(await mayUse(user, SYS_ADMIN))) throw notFound();
+    const { id } = z.object({ id: z.string().max(64) }).parse(req.params);
+    const rows = await db.query<{ n: number; text: string; cut: boolean; ended: { code: number | null } | null }>(
+      "select o.n, o.text, o.cut, o.ended from addon_output o join addon_log l on l.id = o.log_id where l.id = $1 and l.user_id = $2 and l.addon = $3 order by o.n", [id, user.id, SYS_ADMIN]);
+    if (!rows.length) throw new HttpError(404, "This is not kept any more. It goes after 90 days, and with its chat.");
+    return { outputs: rows.map(({ n, text, cut, ended }) => ({ n, text, cut, ...(ended ? { code: ended.code } : {}) })) };
   });
 
   /** What ran on one server, newest first. */

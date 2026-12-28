@@ -586,6 +586,20 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     id: "028_addon_some",
     sql: "alter table research add column addon_some jsonb",
   },
+  {
+    // What commands wrote, for the person to read again. It goes with the entry in the list of what ran, and with the chat.
+    id: "029_addon_output",
+    sql: `create table addon_output (
+      log_id text not null references addon_log(id) on delete cascade,
+      n integer not null,
+      research_id text references research(id) on delete cascade,
+      text text not null,
+      cut boolean not null,
+      ended jsonb,
+      primary key (log_id, n)
+    );
+    create index addon_output_of on addon_output(research_id)`,
+  },
 ];
 
 export let db: Db;

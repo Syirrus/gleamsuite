@@ -87,6 +87,8 @@ export interface AddonLook {
   unseen?: string;
   /** The command that did not go through there, when that is what `unseen` is about. */
   missed?: string;
+  /** Where what it wrote is kept, for as long as it is: see `AddonOutput`. */
+  wrote?: { id: string; n: number };
   /** Files that it changed, of which there is a copy on that server: the person can take it back. */
   undo?: AddonUndo;
   /** Nobody could sign in after it: why, and whether the server is known to have taken it back. */
@@ -104,6 +106,14 @@ export interface AddonUndo {
 export interface AddonRunning {
   seconds: number;
   lines: string[];
+}
+/** What one command wrote, without passwords, for the person to read. The AI got its own copy, shortened. */
+export interface AddonOutput {
+  text: string;
+  /** Only the end is kept of it. */
+  cut: boolean;
+  /** How a command ended; null when nobody knows, and left out for a look. */
+  code?: number | null;
 }
 /** One thing that can be taken back on a server, as it stands now. */
 export interface AddonUndoNow {

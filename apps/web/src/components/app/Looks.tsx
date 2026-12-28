@@ -6,20 +6,30 @@ import { useToast } from "@gleamsuite/ui";
 import { ChartView } from "@/components/sheets/ChartView";
 import { api, errorMessage } from "@/lib/api";
 import { docPlace, useOpenDoc } from "./DocFrom";
+import { Output, withOutput } from "./Output";
 
 /* What an addon did for an answer: the commands that ran, and what it counted, as charts and a spreadsheet. */
 
 /** Exactly what ran, to be read or run again by hand. */
 export function Commands({ looks }: { looks: AddonLook[] }) {
+  const [shown, setShown] = React.useState<AddonLook | null>(null);
   return (
-    <ul className="app-commands">
-      {looks.filter((l) => l.command).map((l, i) => (
-        <li key={i}>
-          <span>{l.title}</span>
-          <code>{l.command}</code>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="app-commands">
+        {looks.filter((l) => l.command).map((l, i) => (
+          <li key={i}>
+            <span>{l.title}</span>
+            <code>{l.command}</code>
+            {l.wrote && (
+              <button type="button" className="app-link" aria-label={`Show the output of ${l.title} on ${l.server}`} onClick={() => setShown(l)}>
+                Show the output
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {shown && <Output looks={withOutput([shown])} onClose={() => setShown(null)} />}
+    </>
   );
 }
 

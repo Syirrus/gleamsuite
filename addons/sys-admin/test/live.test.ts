@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Commands } from "../src/command.ts";
-import { lastLines, Live } from "../src/live.ts";
+import { lastLines, Live, wholeOutput } from "../src/live.ts";
 import { Undos } from "../src/safe.ts";
 import { Servers } from "../src/servers.ts";
 import { call } from "../src/tools.ts";
@@ -11,6 +11,29 @@ import { Vault } from "../src/vault.ts";
 import { type FakeServer, fakeServer } from "./fake-server.ts";
 
 const pause = (ms: number) => new Promise((go) => setTimeout(go, ms));
+
+describe("the whole output", () => {
+  it("is what a terminal would show at the end", () => {
+    expect(wholeOutput("\u001b[32mok\u001b[0m\n\n  indented\n10%\r55%\r100%\ndone")).toEqual({ text: "ok\n\n  indented\n100%\ndone", cut: false });
+    expect(wholeOutput("")).toEqual({ text: "", cut: false });
+    expect(wholeOutput("a\r\nb\r\n")).toEqual({ text: "a\nb", cut: false });
+  });
+
+  it("has no passwords or keys in it, also where a line was written over", () => {
+    const key = `-----BEGIN OPENSSH PRIVATE KEY-----\n${"b3BlbnNzaC1rZXktdjEAAAAA\n".repeat(6)}-----END OPENSSH PRIVATE KEY-----`;
+    const { text } = wholeOutput(`DB_PASSWORD=hunter2hunter2\nbefore\n${key}\nafter\nAPI_TOKEN=abcdef0123456789abcdef\rok\n`);
+    expect(text).not.toMatch(/hunter2|b3Blbn|abcdef0123/);
+    expect(text).toMatch(/before\n.*private key.*\nafter/);
+  });
+
+  it("keeps the end of very much, as whole lines", () => {
+    const { text, cut } = wholeOutput(Array.from({ length: 40_000 }, (_, i) => `line ${i}`).join("\n"));
+    expect(cut).toBe(true);
+    expect(text.length).toBeLessThanOrEqual(100_000);
+    expect(text).toMatch(/^line \d+\n/);
+    expect(text.endsWith("line 39999")).toBe(true);
+  });
+});
 
 describe("the last lines", () => {
   const of = (text: string, secret: string | null = null) => lastLines(text, secret);

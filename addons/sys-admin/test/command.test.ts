@@ -81,6 +81,9 @@ describe("a command", () => {
     expect(r.bad).toBe(true);
     expect(r.text).toContain("It failed (exit code 3)");
     expect(r.text).not.toContain("hunter2");
+    // The person gets to read it too, and neither do they find it there.
+    expect(r.ran[0]!.wrote).toMatchObject({ cut: false, code: 3, text: expect.stringContaining("DB_PASSWORD=") });
+    expect(r.ran[0]!.wrote!.text).not.toContain("hunter2");
   });
 
   it("has nothing in it that a person cannot see", () => {

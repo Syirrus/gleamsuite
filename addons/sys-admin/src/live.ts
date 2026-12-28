@@ -33,17 +33,34 @@ interface One {
 // eslint-disable-next-line no-control-regex
 const LOOKS = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])/g;
 
+/** Each line as a terminal would leave it, without passwords. The text has to end with a line break. */
+function linesOf(text: string, secret: string | null): string[] {
+  let plain = text.replace(LOOKS, "");
+  if (secret) plain = plain.replaceAll(secret, MASK);
+  // A program that counts up goes back to the start of its line and writes over it: only the last of these is shown.
+  const over = [...plain.matchAll(/\r\n?|\n/g)].map((m) => m[0] === "\r");
+  const was = clean(plain).split("\n");
+  // The rules see all of it, also what is not shown: what stands before a secret says that it is one.
+  const lines = mask(was.join("\n"), true).split("\n");
+  lines.pop();
+  return lines.filter((line, i) => (line.trim() || !was[i]!.trim()) && !(over.length === lines.length && over[i] && i + 1 < lines.length));
+}
+
+/** Kept of what a command wrote, for the person to read afterwards. */
+const MOST_WROTE = 100_000;
+/** All that a command wrote, once it is over. Of very much only the end is left, as whole lines. */
+export function wholeOutput(text: string): { text: string; cut: boolean } {
+  const all = linesOf(`${text}\n`, null).join("\n").replace(/^\n+|\s+$/g, "");
+  if (all.length <= MOST_WROTE) return { text: all, cut: false };
+  const from = all.indexOf("\n", all.length - MOST_WROTE);
+  return { text: all.slice(from < 0 ? all.length - MOST_WROTE : from + 1), cut: true };
+}
+
 /** The last lines that are finished. One that is still being written may hold the first half of a password. */
 export function lastLines(text: string, secret: string | null): string[] {
   const end = Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r"));
   if (end < 0) return [];
-  // A program that counts up goes back to the start of its line and writes over it: only the last of these is shown.
-  let plain = text.slice(0, end + 1).replace(LOOKS, "");
-  if (secret) plain = plain.replaceAll(secret, MASK);
-  const over = [...plain.matchAll(/\r\n?|\n/g)].map((m) => m[0] === "\r");
-  const lines = mask(clean(plain), true).split("\n");
-  lines.pop();
-  const kept = lines.filter((line, i) => line.trim() && !(over.length === lines.length && over[i] && i + 1 < lines.length));
+  const kept = linesOf(text.slice(0, end + 1), secret).filter((line) => line.trim());
   // The last line of a key is short, and is known for one only by the line after it.
   if (kept.length > 1 && kept.at(-2)!.trim() === MASK && /^\s*[A-Za-z0-9+/=]+\s*$/.test(kept.at(-1)!)) kept.pop();
   return kept.slice(-LINES).map((line) => (line.length > LONGEST ? `${line.slice(0, LONGEST)}…` : line));

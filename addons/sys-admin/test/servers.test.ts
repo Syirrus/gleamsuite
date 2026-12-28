@@ -154,7 +154,12 @@ describe("looking", () => {
     const r = await use("look_at_server", { server: "WEB-01", parts: ["overview", "processes", "nonsense"] });
     expect(r.text).toMatch(/^## Overview\nSystem: /);
     expect(r.text).toContain("## Running programs");
-    expect(r.ran).toEqual([{ title: "Overview", command: expect.stringContaining("os-release") }, { title: "Running programs", command: expect.stringContaining("ps -eo") }]);
+    expect(r.ran).toEqual([
+      { title: "Overview", command: expect.stringContaining("os-release"), wrote: { text: expect.stringMatching(/^System: /) } },
+      { title: "Running programs", command: expect.stringContaining("ps -eo"), wrote: { text: expect.any(String) } },
+    ]);
+    // The person can read just what the AI was given.
+    for (const { wrote } of r.ran) expect(r.text).toContain(wrote.text);
     expect(r.server).toBe("web-01");
   });
 

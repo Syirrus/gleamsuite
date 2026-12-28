@@ -3,6 +3,7 @@ import { BLIND, checked, FILE_MOST, fileLook, findWebLog, folderLook, type Look,
 import type { Asking, Commands, UndoShown } from "./command.ts";
 import { MOST_COMMAND, MOST_MINUTES } from "./command.ts";
 import { clean } from "./clean.ts";
+import { wholeOutput } from "./live.ts";
 import { mask } from "./mask.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
@@ -18,9 +19,17 @@ export interface Tool {
   inputSchema: Record<string, unknown>;
   annotations: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
 }
+/** What came back from the server, for the person to read. The AI gets `content`. */
+export interface Wrote {
+  text: string;
+  /** Only a part of it is kept. */
+  cut?: boolean;
+  /** How a command ended; null when nobody knows. */
+  code?: number | null;
+}
 export interface Answer {
   content: { type: "text"; text: string }[];
-  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string; undo?: UndoShown; shut?: { why: string; back: boolean } }[]; counted?: string; tables?: Table[]; asks?: Asking };
+  structuredContent: { server: string; serverId: string; ran: { title: string; command: string; unseen?: string; wrote?: Wrote; undo?: UndoShown; shut?: { why: string; back: boolean } }[]; counted?: string; tables?: Table[]; asks?: Asking };
   isError?: boolean;
 }
 
@@ -99,12 +108,12 @@ const SENTENCES: ReadonlySet<string> = new Set(Object.values(BLIND));
 /** Why a look saw nothing, or not all, when it says so. */
 const unseenIn = (text: string | null | undefined): string | undefined => (text === null || text === undefined ? "Nothing came back." : text.split("\n").find((l) => SENTENCES.has(l.trim()))?.trim());
 
-/** `each`: what each look brought, when there are several. */
-const say = (server: Server, text: string, looks: Look[], tables?: Table[], each?: (string | null | undefined)[]): Answer => ({
+/** `each`: what each look brought, when there are several. `wrote`: what the person can read of each. */
+const say = (server: Server, text: string, looks: Look[], tables?: Table[], each?: (string | null | undefined)[], wrote?: (string | null)[]): Answer => ({
   content: [{ type: "text", text }],
   structuredContent: { server: server.name, serverId: server.id, ran: looks.map((l, i) => {
       const unseen = unseenIn(each ? each[i] : text);
-      return { title: l.title, command: l.shown, ...(unseen ? { unseen } : {}) };
+      return { title: l.title, command: l.shown, ...(unseen ? { unseen } : wrote?.[i] ? { wrote: { text: wrote[i]! } } : {}) };
     }), ...(tables?.length ? { counted: "Web requests", tables } : {}) },
 });
 
@@ -127,7 +136,7 @@ export async function call(servers: Servers, commands: Commands, owner: string, 
     const out = newest(mask(clean(text)).trim(), MOST);
     return {
       content: [{ type: "text", text: [...(shut ? [SHUT(server, shut)] : []), `${end}\n${out ? `It wrote:\n${out}` : "It wrote nothing."}`, ...(undo ? [CHANGED(undo)] : [])].join("\n") }],
-      structuredContent: { server: server.name, serverId: server.id, ran: [{ title: asking.admin ? "Command, as administrator" : "Command", command: asking.command, ...(undo ? { undo } : {}), ...(shut ? { shut } : {}) }] },
+      structuredContent: { server: server.name, serverId: server.id, ran: [{ title: asking.admin ? "Command, as administrator" : "Command", command: asking.command, wrote: { ...wholeOutput(text), code: late || cut ? null : code }, ...(undo ? { undo } : {}), ...(shut ? { shut } : {}) }] },
       ...(late || cut || shut || code !== 0 ? { isError: true } : {}),
     };
   }
@@ -151,21 +160,25 @@ export async function call(servers: Servers, commands: Commands, owner: string, 
       const looks: Look[] = ids.map((id) => PARTS[id]);
       const { parts, late } = await servers.look(server, looks, { seconds: ids.includes("disk_use") ? 90 : 40, bytes: 600_000, signal });
       const each = Math.floor(MOST / ids.length);
-      const text = looks.map((l, i) => `## ${l.title}\n${parts[i] === null ? (late ? "This took too long and was stopped." : "Nothing came back.") : oldest(mask(clean(parts[i])), each) || "Nothing."}`).join("\n\n");
-      return say(server, text, looks, undefined, looks.map((_, i) => (parts[i] === null && late ? "This took too long and was stopped." : parts[i])));
+      const wrote = parts.map((part) => (part === null ? null : oldest(mask(clean(part)), each)));
+      const text = looks.map((l, i) => `## ${l.title}\n${wrote[i] === null ? (late ? "This took too long and was stopped." : "Nothing came back.") : wrote[i] || "Nothing."}`).join("\n\n");
+      return say(server, text, looks, undefined, looks.map((_, i) => (parts[i] === null && late ? "This took too long and was stopped." : parts[i])), wrote);
     }
     case "read_server_log": {
       const look = logLook(args, args.path ? await real(args.path) : undefined);
       const { text, late } = await one(look, 45);
-      return say(server, newest(text, MOST) || (late ? "This took too long and was stopped. Ask for less, for example with since." : "No lines like that."), [look]);
+      const wrote = newest(text, MOST);
+      return say(server, wrote || (late ? "This took too long and was stopped. Ask for less, for example with since." : "No lines like that."), [look], undefined, undefined, [wrote]);
     }
     case "read_server_file": {
       const look = fileLook(args, await real(args.path));
-      return say(server, oldest(look.pick((await one(look, 30, FILE_MOST + 10_000, true)).text).trim(), MOST), [look]);
+      const text = oldest(look.pick((await one(look, 30, FILE_MOST + 10_000, true)).text).trim(), MOST);
+      return say(server, text, [look], undefined, undefined, [text]);
     }
     case "list_server_folder": {
       const look = folderLook(args);
-      return say(server, oldest((await one(look)).text, MOST) || "The folder is empty.", [look]);
+      const text = oldest((await one(look)).text, MOST);
+      return say(server, text || "The folder is empty.", [look], undefined, undefined, [text]);
     }
     case "count_web_log": {
       let look: Look;

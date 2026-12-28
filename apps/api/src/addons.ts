@@ -220,6 +220,7 @@ const cell = z.union([z.number(), text(300)]);
 const undoFiles = z.array(z.object({ path: text(900), how: z.enum(["changed", "removed", "made"]) })).max(40);
 /** What more there is to a command that changed something. */
 export const lookMore = {
+  wrote: z.object({ id: z.string().max(64), n: z.number().int().min(0).max(100) }).optional(),
   undo: z.object({ id: z.string().max(64), on: z.string().max(100), files: undoFiles }).optional(),
   shut: z.object({ why: text(400), back: z.boolean() }).optional(),
   open: z.object({ ask: z.string().max(64), on: z.string().max(100) }).optional(),
@@ -236,6 +237,7 @@ const answered = z.object({
           z.object({
             title: text(100), command: text(2_000), unseen: text(200).optional(), shut: lookMore.shut,
             undo: z.object({ id: z.string().max(64), files: undoFiles }).optional(),
+            wrote: z.object({ text: text(110_000), cut: z.boolean().default(false), code: z.number().int().nullable().optional() }).optional(),
           }),
         )
         .max(20),
@@ -284,6 +286,13 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
     `insert into addon_log (id, user_id, addon, place, tool, looks, ok, ms, research_id) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (select id from research where id = $9 and user_id = $2))
      on conflict (id) do update set place = excluded.place, looks = excluded.looks, ok = excluded.ok, ms = excluded.ms`,
     [row, user.id, addon, server, name, JSON.stringify(looks), ok, Date.now() - begun, o.chat ?? null]);
+  let wrote: { n: number; text: string; cut: boolean; ended: { code: number | null } | null }[] = [];
+  // It belongs to the chat, and is not kept for one that was deleted meanwhile.
+  const keep = () => db.query(
+    `insert into addon_output (log_id, n, research_id, text, cut, ended)
+     select $1, w.n, r.id, w.text, w.cut, w.ended from jsonb_to_recordset($2::jsonb) as w(n int, text text, cut boolean, ended jsonb) left join research r on r.id = $3 and r.user_id = $4
+     where $3::text is null or r.id is not null`,
+    [row, JSON.stringify(wrote).replaceAll("\\u0000", ""), o.chat ?? null, user.id]);
   if (o.approved) await write();
   try {
     const got = answered.safeParse(await rpc(place, user.id, "tools/call", { name, arguments: args, ...(o.approved ? { _meta: { approved: o.approved.id, next: o.next?.map((a) => a.id) ?? [] } } : {}) }, { seconds: o.approved ? 1_000 : 180, signal: o.signal }));
@@ -298,7 +307,8 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
       waits = true;
       return { server: more.server, text: "", bad: false, looks: [], tables: [], asks: more.asks };
     }
-    looks = (more?.ran ?? []).map((r) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}), ...(r.undo ? { undo: { ...r.undo, on: more!.serverId } } : {}), ...(r.shut ? { shut: r.shut } : {}) }));
+    looks = (more?.ran ?? []).map((r, n) => ({ server: more!.server, title: r.title, command: r.command, ...(r.unseen ? { unseen: r.unseen } : {}), ...(o.approved ? { agreed: true } : {}), ...(r.undo ? { undo: { ...r.undo, on: more!.serverId } } : {}), ...(r.shut ? { shut: r.shut } : {}), ...(r.wrote ? { wrote: { id: row, n } } : {}) }));
+    wrote = (more?.ran ?? []).flatMap(({ wrote: w }, n) => (w ? [{ n, text: w.text, cut: w.cut, ended: w.code === undefined ? null : { code: w.code } }] : []));
     ok = !isError;
     return { server: more?.server ?? null, text: content.map((c) => c.text).join("\n"), bad: !!isError, looks, counted: more?.counted, tables: (more?.tables ?? []) as AddonTable[] };
   } catch (err) {
@@ -311,6 +321,8 @@ export async function callAddon(user: User, addon: AddonId, name: string, args: 
     return { server: o.approved.server, text: `${o.signal?.aborted ? "The user stopped this while it ran" : "Nothing came back about this"}, so nobody knows how far it got. A part of it may be done. Look before you say or do anything about it.`, bad: true, looks, tables: [] };
   } finally {
     if (!waits) await write();
+    // Without it only the button leads nowhere: that is no reason to lose the answer.
+    if (wrote.length) await keep().catch(() => {});
     if (Date.now() - cleared > 24 * 3600_000) {
       cleared = Date.now();
       await db.query("delete from addon_log where at < now() - make_interval(days => $1)", [KEPT_DAYS]);

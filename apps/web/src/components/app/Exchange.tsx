@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, Library, RotateCw, ShieldAlert } from "lucide-react";
+import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, Library, RotateCw, ShieldAlert, SquareTerminal } from "lucide-react";
 import { serverNames, PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
@@ -20,6 +20,7 @@ import { isTopic, working, type Attached, type Chat, type ChatView } from "./cha
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
+import { Output, withOutput } from "./Output";
 import { RunningNow } from "./RunningNow";
 import { ShutOut, Undos } from "./Undo";
 import { Commands, Counts, NotSeen, WentBy } from "./Looks";
@@ -412,6 +413,8 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const ran = Math.max(looks.filter((l) => l.command).length, lines.reduce((n, s) => n + (s.kind === "step" ? (s.code?.length ?? 0) : 0), 0));
   const ranHere = Math.max(looks.filter((l) => l.agreed).length, lines.filter((l) => /^Ran on /.test(l.text)).length);
   const servers = [...new Set(looks.map((l) => l.server))];
+  const written = withOutput(looks);
+  const [reads, setReads] = React.useState(false);
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
   const asked = run?.asked.text ?? turn?.ask ?? "";
   const hid = busy ? run?.hid : (done?.hid ?? run?.hid);
@@ -548,7 +551,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
           </div>
         )}
         {!busy && done?.skill && <SkillCard skill={done.skill} fresh={!!run} />}
-        {!busy && (said.trim() || last) && (
+        {!busy && (said.trim() || last || written.length > 0) && (
           <div className="app-acts">
             {said.trim() && (
               <button
@@ -568,8 +571,14 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 <RotateCw size={19} strokeWidth={1.75} />
               </button>
             )}
+            {written.length > 0 && (
+              <button type="button" className="app-act" onClick={() => setReads(true)}>
+                <SquareTerminal size={19} strokeWidth={1.75} /> Output
+              </button>
+            )}
           </div>
         )}
+        {reads && <Output looks={written} onClose={() => setReads(false)} />}
       </div>
     </>
   );

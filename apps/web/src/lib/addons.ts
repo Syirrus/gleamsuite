@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type AddonWatch, type DocsChoice, type WatchEvery } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type AddonWatch, type DocsChoice, type WatchEvery } from "@gleamsuite/core";
 import { api, ApiError, errorMessage } from "./api";
 
 /*
@@ -95,6 +95,20 @@ export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id
 
 /** What a command wrote so far. Null before it begins and once it is over. */
 export const watchCommand = (id: string, ask: string) => api<{ running: AddonRunning | null }>(`${BASE}/${id}/running/${ask}`).then((r) => r.running);
+
+/** What the commands of one call wrote. It does not change any more, so it is fetched once. */
+const written = new Map<string, Promise<(AddonOutput & { n: number })[]>>();
+export async function outputOf({ id, n }: { id: string; n: number }): Promise<AddonOutput> {
+  let one = written.get(id);
+  if (!one) {
+    if (written.size > 40) written.clear();
+    written.set(id, (one = api<{ outputs: (AddonOutput & { n: number })[] }>(`/addons/${SYS_ADMIN}/output/${id}`).then((r) => r.outputs)));
+    one.catch(() => written.delete(id));
+  }
+  const found = (await one).find((o) => o.n === n);
+  if (!found) throw new Error("This is not kept any more.");
+  return found;
+}
 
 /* ---- what can be taken back ---- */
 

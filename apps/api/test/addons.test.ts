@@ -1393,6 +1393,18 @@ describe("watching a server", () => {
     servers.check = look;
   });
 
+  it("is on, and says so, also when the first look brings nothing", async () => {
+    await req("PUT", at(), { every: null });
+    const check = servers.check.bind(servers);
+    servers.check = () => Promise.resolve({ odd: true } as never);
+    const { status, json } = await req("PUT", at(), { every: 60 });
+    servers.check = check;
+    expect(status).toBe(200);
+    expect(json.watch).toMatchObject({ every: 60, checkedAt: null });
+    await later();
+    expect((await watch()).checkedAt).not.toBeNull();
+  });
+
   it("ends when it is switched off, and with the server", async () => {
     expect((await req("PUT", at(), { every: null })).json).toEqual({ watch: null });
     expect(await later()).toBe(0);

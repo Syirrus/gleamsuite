@@ -96,6 +96,7 @@ const savedTurn = z.object({
   docs: z.array(z.object({ title: z.string().max(500), fileId: z.string().max(64).optional(), kind: z.string().max(20).optional(), url: z.string().max(2_000).optional(), at: z.string().max(200).optional(), used: z.literal(true).optional() })).max(12).optional(),
   counts: z.array(addonCount).max(MAX_SERVERS_AT_ONCE).optional(),
   hid: z.array(labelledWord).max(200).optional(),
+  labelled: z.boolean().optional(),
 });
 
 /** Where someone was is never kept, nor a way that starts there: its line would show the place. */

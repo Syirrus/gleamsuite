@@ -40,6 +40,8 @@ export interface Turn extends Exchange {
   loose?: LooseWord[];
   /** Words that the AI service only got as labels while it wrote this: those that stand in it, or else one of them. */
   hid?: LabelledWord[];
+  /** All of it went through the anonymizer, and `hid` has every word of it that was hidden. Others in it the AI service has had as they are. */
+  labelled?: boolean;
 }
 
 /** What goes along with a request that was put together from more than what somebody typed. */

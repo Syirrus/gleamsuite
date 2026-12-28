@@ -253,6 +253,10 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   cover(carried?.loose);
   cover(from?.loose, true);
   record.hid = from?.hid;
+  record.labelled = guarded && (!from || !!from.labelled);
+  // Which hidden words the conversation has as labels. An answer from before that was kept, or without the anonymizer, does not say.
+  const allTold = turns.every((t) => t.labelled) && !handed && !carried;
+  const labels = () => (allTold && record.labelled && (record.hid?.length ?? 0) < MAX_HID ? { labels: [...new Set([...turns.flatMap((t) => t.hid ?? []), ...(record.hid ?? [])].map((w) => w.text))].slice(0, 2_000) } : {});
   show("hid", record.hid ?? []);
   const guard = () => {
     if (refs.length) ofFiles = true;
@@ -263,6 +267,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   const onGuard: StepWatch["onGuard"] = (g) => {
     if (g.on === false) {
       bare = true;
+      record.labelled = false;
       guard();
     }
     cover(g.loose, true);
@@ -859,7 +864,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     await host.save({
       v: 1, phase: "running", instruction, answering, input, basis: host.madeFor.current, refIds: refs, web, depth: searchDepth, messages: withoutPictures(messages),
       proposed: [...proposed], said, round, limit, verified, searches, context: guess, activity: host.now("activity"), turns: all, handed, ...guard(), ...(carried ? { carried } : {}),
-      ...(onlyAdded ? { onlyAdded } : {}), ...(closed.size ? { closed: [...closed] } : {}), ...(record.hid?.length ? { hid: record.hid } : {}),
+      ...(onlyAdded ? { onlyAdded } : {}), ...(closed.size ? { closed: [...closed] } : {}), ...(record.hid?.length ? { hid: record.hid } : {}), ...(record.labelled ? { labelled: true } : {}),
       searched: !!record.searched, found: record.found ?? [], ...(record.kept ? { kept: record.kept } : {}), ...(record.docs ? { docs: record.docs } : {}), queue: host.now("queue"), added: host.now("added"),
     });
     show("liveUsed", startAt);
@@ -869,7 +874,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), messages },
+        { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), ...labels(), messages },
         {
           signal,
           onGuard,
@@ -964,7 +969,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         if (names.length || written.length || unlooked || left.length) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(left.length ? { left } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
       }
       // Asked again after the answer, with a line added.
-      const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard() });
+      const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), ...labels() });
       if (!proposed.length && said && !record.offered && !status?.simple && !quick) {
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.

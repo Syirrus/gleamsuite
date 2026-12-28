@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
-  ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, LOOSE_FROM, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc,
+  ANONYMIZER_NOTE, Cover, FIND_SAVED_TOOL, LOOSE_FROM, HIDDEN_KINDS, MAX_HIDDEN_WORDS, MAX_LOOK_CHARS, SEARCH_WEB_TOOL, anonymizerOn, cleanHidden, findInBlocks, findPrivate, fingerprint, isEditorKind, leftKey, lookAtDoc, onlyPages,
   splitRequest, withoutSaved, type AIAgentMessage, type AIMessage, type AnonymizerSetting, type FileKind, type FileLook, type HeldBack, type HiddenIn, type HiddenKind, type HiddenList, type HiddenWord, type LookBlock, type LooseWord, type UserPrefs,
   FIND_DOCS_TOOL,
 } from "@gleamsuite/core";
@@ -188,6 +188,9 @@ export const anonymizerFor = (prefs: UserPrefs | undefined, outside: boolean): {
   return { set, on: anonymizerOn(set, outside) };
 };
 
+const EARLIER = /<earlier_conversation>[\s\S]*?<\/earlier_conversation>/g;
+const SAVED = /<saved_sources>[\s\S]*?<\/saved_sources>/g;
+
 /** What is hidden in one request of a person whose anonymizer is on. */
 export class Shield {
   private constructor(
@@ -217,12 +220,32 @@ export class Shield {
 
   /**
    * What was said before in this conversation. A word in it that went off the list with the anonymizer of its file stays
-   * hidden here: it was read, or written down, while it was.
+   * hidden here: it was read, or written down, while it was. Not what the person asks just now, nor what stands on a
+   * page of the web. `labels` are the words that the conversation has as labels, where that is known: any other one
+   * the AI service has had as it is.
    */
-  recall(texts: string[]): void {
+  recall(messages: AIAgentMessage[], asked: string, labels?: string[]): void {
     if (!this.lifted.length) return;
+    const last = messages.findLastIndex((m) => m.role === "user");
+    const own: string[] = [];
+    const said: string[] = [];
+    for (const [i, m] of messages.entries()) {
+      if (m.role === "assistant") said.push(JSON.stringify(m));
+      else if (m.role === "tool") {
+        if (m.name !== SEARCH_WEB_TOOL && !(m.name === FIND_SAVED_TOOL && onlyPages(m.content))) own.push(m.content);
+      } else {
+        const words = withoutSaved(m.content);
+        const front = m.content.slice(0, m.content.length - words.length);
+        said.push(...(front.match(EARLIER) ?? []));
+        own.push(front.replace(EARLIER, "").replace(SAVED, (b) => (onlyPages(b) ? "" : b)));
+        if (i === last) own.push(asked ? words.replace(asked, () => "") : words);
+        else said.push(words);
+      }
+    }
     const cover = new Cover(this.lifted);
-    const there = new Set(texts.flatMap((t) => cover.hits(t, true).map((h) => h.word.id)));
+    const known = labels && new Set(labels.map((t) => t.toLowerCase()));
+    const hits = (texts: string[]) => texts.flatMap((t) => cover.hits(t, true).map((h) => h.word));
+    const there = new Set([...hits(own), ...hits(said).filter((w) => !known || known.has(w.text.toLowerCase()))].map((w) => w.id));
     this.words = [...this.words, ...this.lifted.filter((w) => there.has(w.id) && !this.words.some((o) => o.id === w.id))];
   }
 
@@ -317,7 +340,8 @@ export function guarded(provider: AIProvider, cover: Cover): AIProvider {
         ...(own !== undefined && cover.cover(own, true) === own ? { providerData } : {}),
       } as M;
     }
-    return { ...m, content: cover.cover(m.content) };
+    // A page of the web may hold a word of the list by chance.
+    return { ...m, content: cover.cover(m.content, false, m.role === "tool" && m.name === SEARCH_WEB_TOOL) };
   };
   return {
     id: provider.id,

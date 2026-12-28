@@ -123,6 +123,8 @@ export interface SavedTurn {
   loose?: LooseWord[];
   /** Words that the AI service only got as labels while it wrote this: those that stand in it, or else one of them. */
   hid?: LabelledWord[];
+  /** All of it went through the anonymizer, and `hid` has every word of it that was hidden. */
+  labelled?: boolean;
 }
 
 /** Research that goes with a file: what the file was made from, and what its own assistant looked up for it. */

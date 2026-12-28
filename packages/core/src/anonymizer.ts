@@ -331,6 +331,7 @@ export interface HiddenHit {
 export class Cover {
   /** What each label stands for. */
   private readonly texts = new Map<string, string>();
+  private readonly labelled = new Map<string, HiddenWord>();
   private readonly terms = new Map<string, Term>();
   /** By their first word, or first digit, so that a long list costs nothing where none of it stands. */
   private readonly sought = new Map<string, Sought[]>();
@@ -352,6 +353,7 @@ export class Cover {
     };
     const add = (term: Term) => {
       this.texts.set(term.label.slice(1, -1).toLowerCase(), term.text);
+      this.labelled.set(term.label.slice(1, -1).toLowerCase(), term.word);
       const digits = numberOf(term.text);
       if (DIGITS.has(term.word.kind) && digits.length >= 5 && !/\p{L}/u.test(term.text)) {
         const abroad = /^\s*(?:\+|00)/.test(term.text) ? COUNTRY.exec(digits)?.[0].length : 0;
@@ -523,6 +525,12 @@ export class Cover {
   /** The label for exactly this way of writing. */
   /** The words that a label was put in the place of. */
   private readonly went = new Set<HiddenWord>();
+  private readonly told = new Set<HiddenWord>();
+  private note(word: HiddenWord): void {
+    if (this.told.has(word)) return;
+    this.told.add(word);
+    this.went.add(word);
+  }
 
   private labelFor(term: Term, raw: string): string {
     const text = written(raw);
@@ -574,8 +582,8 @@ export class Cover {
     });
   }
 
-  /** The text as the AI service gets it. */
-  cover(text: string, typed = false): string {
+  /** The text as the AI service gets it. `aside`: what is hidden in it is only worth telling once the model uses it. */
+  cover(text: string, typed = false, aside = false): string {
     if (!this.terms.size || !text) return text;
     // What already looks like a label in the text would come back as somebody's name.
     let out = text.includes("[") ? text.replace(LABEL, (m) => this.another(`Word\u0000${m}`, "Word", m)) : text;
@@ -584,14 +592,17 @@ export class Cover {
         const end = /[).,;:!?\]}*_]+$/.exec(m)?.[0] ?? "";
         const address = m.slice(0, m.length - end.length);
         const term = address.includes("@") && !address.includes("/") ? this.termOf(address) : undefined;
-        if (term) return this.went.add(term.word) && this.labelFor(term, address) + end;
+        if (term) {
+          if (!aside) this.note(term.word);
+          return this.labelFor(term, address) + end;
+        }
         return this.tells(address) ? this.another(`Link\u0000${address}`, "Link", address) + end : m;
       });
     }
     let covered = "";
     let done = 0;
     for (const { at, end, term } of this.find(out, typed)) {
-      this.went.add(term.word);
+      if (!aside) this.note(term.word);
       covered += out.slice(done, at) + this.labelFor(term, out.slice(at, end));
       done = end;
     }
@@ -619,6 +630,8 @@ export class Cover {
         continue;
       }
       clear = m.index;
+      const word = this.labelled.get(keyOf(m[1]!, m[2]!));
+      if (word) this.note(word);
       if (Number(m[2]) >= LOOSE_FROM) this.returned.add(keyOf(m[1]!, m[2]!));
       out += text.slice(at, m.index) + (json ? JSON.stringify(known).slice(1, -1) : known);
       at = m.index + m[0].length;

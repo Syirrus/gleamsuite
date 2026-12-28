@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { languageOf } from "../src/language";
-import { aboutLooks, asksForAll, broughtBlock, namesSubject, pickAnswers, pickSaved, savedAnswer, savedBlock, withSaved, withoutSaved, withoutTitles, type SavedAnswer, type SavedText } from "../src/saved-sources";
+import { aboutLooks, asksForAll, broughtBlock, namesSubject, onlyPages, pickAnswers, pickSaved, savedAnswer, savedBlock, withSaved, withoutSaved, withoutTitles, type SavedAnswer, type SavedText } from "../src/saved-sources";
 import { MAKE_FROM_RESEARCH, meansAtHand, researchNamed } from "../src/research";
 
 const filler = (n: number, about: string) => Array.from({ length: n }, (_, i) => `Paragraph ${i} of the introduction talks at some length about ${about} and the people who take part in it, without saying anything that matters for the question at hand, because it is only there to make the text a long one.`).join("\n");
@@ -251,5 +251,23 @@ describe("research that is brought in", () => {
     expect(researchNamed("Use my facelift research", asked)).toHaveLength(1);
     expect(meansAtHand(MAKE_FROM_RESEARCH.slides)).toBe(true);
     expect(meansAtHand("Use my facelift research")).toBe(false);
+  });
+});
+
+describe("whether what was kept is from the web alone", () => {
+  const page = { id: "a", kind: "web" as const, title: "News", url: "https://news.example/a", text: "Fire at the mill.\n\n- One\n- Two", whole: true };
+  const none = { others: [], fits: true };
+  it("knows pages from files, also where a file is only named", () => {
+    expect(onlyPages(savedBlock({ ...none, found: [page] }, { web: true }))).toBe(true);
+    expect(onlyPages(savedAnswer({ ...none, found: [page] }, "fire", true))).toBe(true);
+    expect(onlyPages(savedBlock({ ...none, found: [page], others: [{ id: "b", kind: "web", title: "More", url: "https://news.example/b" }] }, { web: true }))).toBe(true);
+    const file = { id: "c", kind: "file" as const, title: "Story", fileId: "f" };
+    expect(onlyPages(savedBlock({ ...none, found: [page], others: [file] }, { web: true }))).toBe(false);
+    expect(onlyPages(savedBlock({ ...none, found: [page, { ...file, text: "At the mill.", whole: true }] }, { web: true }))).toBe(false);
+    // One that came from neither place that is known.
+    expect(onlyPages(savedBlock({ ...none, found: [page, { ...file, fileId: undefined, text: "At the mill.", whole: true }] }, { web: true }))).toBe(false);
+  });
+  it("takes what was answered in other research for the person's own", () => {
+    expect(onlyPages(broughtBlock({ ...none, found: [page], answers: [{ research: "Mill", n: 1, at: "2026-05-01T00:00:00Z", ask: "Who?", said: "Nobody." }] }, { titles: ["Mill"], module: "docs", web: true }))).toBe(false);
   });
 });

@@ -21,10 +21,15 @@ const namesDoc = (said: string, d: DocSource) => {
   return (!!d.url && said.includes(d.url)) || text.includes(name) || (plain.length >= 6 && text.includes(plain));
 };
 /** Of the words that only went as labels, those that stand in an exchange. With none of them, one still tells that there were some. */
-function hidIn(text: string, hid: LabelledWord[]): LabelledWord[] {
+function hidIn(text: string, hid: LabelledWord[], one = true): LabelledWord[] {
   const there = new Set(new Cover(hid.map((w) => ({ ...w, id: `${w.kind} ${w.n}` }))).hits(text, true).map((h) => h.word.id));
   const own = hid.filter((w) => there.has(`${w.kind} ${w.n}`));
-  return own.length ? own.slice(0, 200) : hid.slice(0, 1);
+  return own.length || !one ? own.slice(0, 200) : hid.slice(0, 1);
+}
+/** Whether an exchange says of every hidden word in it that it was one: also in its commands, its questions and the like. */
+function allSaid(turn: Turn, hid: LabelledWord[]): boolean {
+  const { hid: kept, ...all } = turn;
+  return hid.length < 200 && (!hid.length || hidIn(JSON.stringify(all), hid, false).every((w) => kept?.some((k) => k.kind === w.kind && k.n === w.n)));
 }
 /** Words of a sentence about the conversation itself, such as "Your second question was…". */
 const OF_THE_TALK = /\b(?:you asked|your (?:\w+ )?(?:question|request)s?|i (?:said|answered|told)|(?:my|no) (?:\w+ )?answers?|(?:this|our) conversation|if you'?d like|(?:deine|ihre) (?:\w+ )?frage|(?:meine|unser(?:em)?) (?:\w+ )?(?:antwort|gespräch)|ta question|votre question|ma réponse|tu pregunta|mi respuesta)\b/i;
@@ -90,7 +95,7 @@ export function turnOf(record: RunRecord, o: {
   const nothingRead = o.sourced && !record.with && o.done && !from.length && !record.found?.length && !record.map && !record.read && !o.attached;
   const alone = nothingRead && !record.proposed.length && !record.question && unbacked(record.said, o.outline, o.turns) ? (record.kept ? "nothing" : "none") : undefined;
   const seen = (record.found ?? []).filter((r, i, all) => !r.source && r.snippet && all.findIndex((x) => x.url === r.url) === i).slice(0, 20).map((r) => ({ title: r.title, url: r.url, snippet: r.snippet.slice(0, 500), ...(r.date ? { date: r.date } : {}) }));
-  return {
+  const turn: Turn = {
     key: o.key,
     ...(from.length ? { from } : {}),
     ...(seen.length ? { seen } : {}),
@@ -118,4 +123,5 @@ export function turnOf(record: RunRecord, o: {
     ...(record.loose?.length ? { loose: record.loose } : {}),
     ...(record.hid?.length ? { hid: hidIn(`${o.asked}\n\n${record.said}`, record.hid) } : {}),
   };
+  return record.labelled && allSaid(turn, record.hid ?? []) ? { ...turn, labelled: true } : turn;
 }

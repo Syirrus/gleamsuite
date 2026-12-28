@@ -369,7 +369,8 @@ const TAGS = new RegExp(`<(?=\\s*/?\\s*(?:${[...FRONT, "server_output", "handoff
 /** Text from anywhere else must not be able to open or close such a block, nor one that a tool answers with. */
 export const withoutFrontTags = (text: string) => text.replace(TAGS, "‹");
 const day = (at: string) => new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-const place = (s: SavedSource) => s.url ?? (s.fileId ? "a file of the user's own, as it was then" : "");
+const OWN_FILE = "a file of the user's own";
+const place = (s: SavedSource) => s.url ?? (s.fileId ? `${OWN_FILE}, as it was then` : "");
 
 const written = (found: SavedPassages[]) =>
   found.map((s, i) => {
@@ -379,9 +380,14 @@ const written = (found: SavedPassages[]) =>
 /** Marked as material, in a block that the material itself cannot close. */
 const enclosed = (parts: string[]) => `<saved_sources>\n${withoutFrontTags(parts.join("\n\n"))}\n</saved_sources>`;
 
+const ANSWERED = "What was asked and answered in the research";
+/** Whether a block of saved sources, or what the tool found in them, holds nothing but pages of the web. In doubt it does not. */
+export const onlyPages = (block: string): boolean =>
+  !block.includes(OWN_FILE) && !block.includes(ANSWERED) && (block.match(/^ {3}(?:All of its text|Passages from it, word for word):$/gm)?.length ?? 0) <= (block.match(/^ {3}https?:\/\/\S+$/gm)?.length ?? 0);
+
 const answered = (answers: SavedAnswer[]) => {
   const of = [...new Set(answers.map((a) => a.research))];
-  return of.map((title) => `What was asked and answered in the research "${title}":\n\n${answers.filter((a) => a.research === title).map((a) => `Question ${a.n} (${day(a.at)}): ${a.ask.trim()}\nAnswer${a.bare ? " (given without any source, so not to be relied on)" : a.cut ? " (its first part)" : ""}: ${a.said.trim()}`).join("\n\n")}`);
+  return of.map((title) => `${ANSWERED} "${title}":\n\n${answers.filter((a) => a.research === title).map((a) => `Question ${a.n} (${day(a.at)}): ${a.ask.trim()}\nAnswer${a.bare ? " (given without any source, so not to be relied on)" : a.cut ? " (its first part)" : ""}: ${a.said.trim()}`).join("\n\n")}`);
 };
 
 /** A small model stops at the first source that has an answer, and the next one may say something else. */
@@ -417,7 +423,7 @@ export const broughtLine = (titles: string[], tool: boolean): string =>
 
 /** The passages that go with a request, as the model reads them. `web` says it may search, `tool` that it may look again. */
 export function savedBlock(pick: SavedPick, { web, tool = true }: { web: boolean; tool?: boolean }): string {
-  const others = pick.others.slice(0, 20).map((s) => `- ${s.title}${s.language ? ` [in ${s.language}]` : ""}${s.url ? ` ${s.url}` : ""}`);
+  const others = pick.others.slice(0, 20).map((s) => `- ${s.title}${s.language ? ` [in ${s.language}]` : ""} ${s.url ?? `(${OWN_FILE})`}`);
   const more = pick.others.length > 20 ? `\n- and ${pick.others.length - 20} more` : "";
   const block = enclosed([
     ...written(pick.found),

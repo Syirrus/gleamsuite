@@ -677,6 +677,8 @@ const agentStepBody = z
     open: z.boolean().optional(),
     /** the words it covered without asking so far, */
     loose: z.array(looseWord).max(400).optional(),
+    /** the hidden words that the conversation so far has as labels, where all of it is known to, */
+    labels: z.array(z.string().max(MAX_HIDDEN_CHARS)).max(2_000).optional(),
     /** and the files whose text is in the request itself. */
     uses: z.array(z.string().max(64)).max(REF_FILES).optional(),
     /** The background task this step belongs to: it is in a step until this ends, and its context is counted. */
@@ -750,9 +752,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
     if (body.open === undefined && body.messages.some((m) => m.role === "assistant" && m.content)) throw new HttpError(409, "GleamSuite was updated while this page was open. Reload the page, then ask again.");
     if (body.open) throw new HttpError(409, "The anonymizer was switched on while the assistant worked, so the rest was not sent: what it read until then was not checked for private words. Ask again.");
     await shield.learn(typed);
-    // All but what the person asks just now.
-    const last = body.messages.findLastIndex((m) => m.role === "user");
-    shield.recall(body.messages.map((m, i) => (i === last ? m.content.replace(typed.at(-1)!, () => "") : JSON.stringify(m))));
+    shield.recall(body.messages as AIAgentMessage[], typed.at(-1) ?? "", body.labels);
     if (target) await mayGoOpen(shield, target.file);
     for (const used of body.uses ?? []) {
       const { file } = await requireAccess(ctx, used, "viewer");

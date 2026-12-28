@@ -437,6 +437,78 @@ describe("what is hidden, and where", () => {
   });
 });
 
+describe("a word that went off the list with its file", () => {
+  let ann = "";
+  beforeAll(async () => {
+    ann = cookie;
+    cookie = await signIn("gus");
+    await hide(["Rosalind Marsh", "person"], ["Harrow Mill", "place"]);
+    const story = await makeDoc("Story", "It is at Harrow Mill.");
+    await looked(story);
+    const { words } = (await req("GET", "/anonymizer")).json as { words: { id: string; text: string }[] };
+    expect((await req("POST", "/anonymizer/forget", { id: story, words: words.filter((w) => w.text === "Harrow Mill").map((w) => w.id) })).status).toBe(200);
+  });
+  afterAll(() => {
+    cookie = ann;
+  });
+  it("does not come back because a page of the web has the word", async () => {
+    const news = (text: string) => [
+      { role: "user", content: "What is going on today?" }, { role: "assistant", content: "", toolCalls: [{ id: "a", name: "search_web", arguments: { query: "news" } }] },
+      { role: "tool", toolCallId: "a", name: "search_web", content: text },
+    ];
+    const hidOf = (body: string) => (events(body) as { hid?: { text: string }[] }[]).flatMap((e) => e.hid ?? []).map((w) => w.text);
+    // Off the list, it is a word like any other. One that is still on it stays hidden, and that is told only once it is in the answer.
+    answers = [() => ({ text: "Nothing much." })];
+    expect(hidOf((await step({ messages: news("Fire at Harrow Mill. Rosalind Marsh wins.") })).body)).toEqual([]);
+    expect(all()).toContain("Fire at Harrow Mill. [Person 1] wins.");
+    answers = [() => ({ text: "[Person 1] wins, and Harrow Mill burns." })];
+    const used = await step({ messages: news("Fire at Harrow Mill. Rosalind Marsh wins.") });
+    expect(textOf(used.body)).toBe("Rosalind Marsh wins, and Harrow Mill burns.");
+    expect(hidOf(used.body)).toEqual(["Rosalind Marsh"]);
+    // Pages that were kept are no different. Files are.
+    const kept = (from: string) => [{ role: "user", content: `<saved_sources>\n1. News (read 1 May 2026)\n   ${from}\n   All of its text:\nFire at Harrow Mill.\n</saved_sources>\nRules.\n\nThe user's request:\nAnd then?` }];
+    heard.length = 0;
+    await step({ messages: kept("https://news.example/fire") });
+    expect(all()).toContain("Fire at Harrow Mill.");
+    heard.length = 0;
+    await step({ messages: kept("a file of the user's own, as it was then") });
+    expect(all()).toContain("Fire at [Place 1].");
+  });
+  it("is hidden in what was said before only where the AI had it as a label", async () => {
+    const talk = [{ role: "user", content: "What is going on?" }, { role: "assistant", content: "Harrow Mill burns." }, { role: "user", content: "Since when?" }];
+    const sent = async (more: object) => {
+      heard.length = 0;
+      await step({ messages: talk, ...more });
+      return JSON.parse(heard[0]!).messages.map((m: { content: string }) => m.content) as string[];
+    };
+    expect(await sent({ labels: [] })).toContain("Harrow Mill burns.");
+    expect(await sent({ labels: ["Harrow Mill"] })).toContain("[Place 1] burns.");
+    // Not known of an answer from before that was kept: it stays hidden.
+    expect(await sent({})).toContain("[Place 1] burns.");
+  });
+  it("goes on in a conversation that began after it was taken off", async () => {
+    const always = (text: string) => (answers = Array.from({ length: 4 }, () => () => ({ text })));
+    always("Harrow Mill burns.");
+    const first = await run("What is going on?");
+    expect(first.turn).toMatchObject({ said: "Harrow Mill burns.", labelled: true });
+    expect(first.turn!.hid).toBeUndefined();
+    heard.length = 0;
+    always("Since May.");
+    const next = await run("Since when?", { turns: [first.turn] });
+    expect(all()).toContain("Harrow Mill burns.");
+    expect(next.turn!.hid).toBeUndefined();
+    // Written while the anonymizer was off, nothing is known of it.
+    const { labelled: _, ...unknown } = first.turn!;
+    heard.length = 0;
+    always("Since May.");
+    await run("Since when?", { turns: [unknown] });
+    // The run before may still be asking what could follow, and there the word is a word like any other.
+    const own = heard.filter((h) => JSON.parse(h).messages.at(-1).content === "Since when?").join("\n");
+    expect(own).toContain("[Place 1] burns.");
+    expect(own).not.toContain("Harrow");
+  });
+});
+
 describe("other models", () => {
   it("are offered by the admin and chosen by each person, and the anonymizer follows", async () => {
     const r = await req("POST", "/settings/ai/models", { name: "Home", provider: "custom", model: "home", baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "sk-secret" });

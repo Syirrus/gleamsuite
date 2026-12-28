@@ -294,6 +294,8 @@ export interface RunRecord {
   loose?: LooseWord[];
   /** The words that the AI service only got as labels. */
   hid?: LabelledWord[];
+  /** Every step went through the anonymizer. */
+  labelled?: boolean;
 }
 
 /** What a task saves: before each step, where to pick up from; once ended, how it ended. */
@@ -338,6 +340,7 @@ export interface JobSnapshot {
   open?: boolean;
   loose?: LooseWord[];
   hid?: LabelledWord[];
+  labelled?: boolean;
   carried?: Carried;
   /** Of Drive it was told only of what the person added, and the files that they did not let it open. */
   onlyAdded?: boolean;

@@ -11,7 +11,9 @@ COPY addons/sys-admin/package.json addons/sys-admin/
 RUN npm ci --workspace @gleamsuite/web --workspace @gleamsuite/core --workspace @gleamsuite/ui --include-workspace-root
 COPY packages packages
 COPY apps/web apps/web
-RUN npm run build -w @gleamsuite/web
+# Which commit this is, for Settings.
+ARG BUILD=""
+RUN NEXT_PUBLIC_BUILD="$BUILD" npm run build -w @gleamsuite/web
 
 FROM node:24-alpine
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0

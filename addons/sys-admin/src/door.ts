@@ -80,7 +80,7 @@ export function openDoor(servers: Servers, undos: Undos, secret: string, log: (l
     const path = new URL(req.url ?? "/", "http://door").pathname;
     if (path === "/health") return [200, { ok: true }];
     if (!allowed(req)) throw new Trouble("GleamSuite and Sys:Admin have different secrets. Set the same SYSADMIN_SECRET for both.", 401);
-    if (path === "/addon") return [200, ADDON];
+    if (path === "/addon") return [200, { ...ADDON, build: process.env.GLEAMSUITE_BUILD || null }];
     const owner = String(req.headers["x-gleam-person"] ?? "");
     if (!/^[\w-]{1,100}$/.test(owner)) throw new Trouble("Nobody is said to be asking.", 400);
     const body = req.method === "GET" || req.method === "DELETE" ? {} : await bodyOf(req);

@@ -177,6 +177,18 @@ describe("switching an addon on", () => {
     expect((await req("GET", S)).status).toBe(404);
     expect((await req("POST", "/ai/runs", request("How is it?", { addon: { id: "sys-admin", on: null } }))).status).toBe(403);
     expect((await put({ on: true })).json.addons[0]).toMatchObject({ mine: true, admin: { on: true, who: "me", state: "ready" } });
+    // Which build each part is, for admins: one that cannot say counts as another.
+    const was = process.env.GLEAMSUITE_BUILD;
+    process.env.GLEAMSUITE_BUILD = "0123456789abcdef0123456789abcdef01234567";
+    try {
+      expect((await req("GET", "/builds")).json).toEqual({ parts: [{ name: "Server", build: "0123456" }, { name: "Sys:Admin", build: "0123456" }] });
+      process.env.GLEAMSUITE_BUILD = "$(id)";
+      expect((await req("GET", "/builds")).json.parts.map((p: { build: unknown }) => p.build)).toEqual([null, null]);
+      expect((await req("GET", "/builds", undefined, bob)).status).toBe(403);
+    } finally {
+      if (was === undefined) delete process.env.GLEAMSUITE_BUILD;
+      else process.env.GLEAMSUITE_BUILD = was;
+    }
     expect((await req("GET", S)).json).toEqual({ servers: [] });
   });
 

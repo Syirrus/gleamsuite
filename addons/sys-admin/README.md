@@ -40,6 +40,10 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 - **Not brought back by itself:** a VPN such as Tailscale or WireGuard that a command switches off, and removed packages such as the SSH server, sudo or Tailscale. The card says so. If that is your only way in, have another one ready first.
 - Copies stay on the server they are from: in `/var/lib/sys-admin` for commands as administrator, and in `~/.local/state/sys-admin` otherwise. Only that account can read them. The AI never gets them. Older ones are deleted with the next command after 30 days; delete the folder if you remove the server from Sys:Admin.
 
+## Removing a server
+
+Swipe it to the left in the list, or tap the three dots beside it. Sys:Admin asks first, then forgets its key, its address and the list of what ran there. Nothing changes on the server, and your chats stay.
+
 ## Several servers in one question
 
 Tap the server's name in the message box, then **Choose several**, and tick up to 8. That chat is then about all of them.

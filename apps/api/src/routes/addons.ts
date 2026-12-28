@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonWatch, type DocsChoice, type User } from "@gleamsuite/core";
-import { addonsFor, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonWatch, type DocsChoice, type PartBuild, type User } from "@gleamsuite/core";
+import { addonsFor, buildsNow, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
 import { getCtx, notSure, requireAdmin, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
 import { chooseDocs, docsChoice } from "../docs";
@@ -30,6 +30,12 @@ export async function addonRoutes(app: FastifyInstance) {
     const { all } = z.object({ all: z.literal("1").optional() }).parse(req.query);
     if (all) return { addons: await addonsFor(await requireAdmin(req), true) };
     return { addons: await addonsFor(await requireUser(req), false) };
+  });
+
+  /** Which build each part runs, for the bottom of Settings. */
+  app.get("/builds", async (req): Promise<{ parts: PartBuild[] }> => {
+    await requireAdmin(req);
+    return { parts: await buildsNow() };
   });
 
   app.put("/addons/:id", async (req): Promise<{ addons: AddonInfo[] }> => {

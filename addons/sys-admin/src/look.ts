@@ -45,6 +45,9 @@ const CPU = `{ awk -F': *' '/^(model name|Model|Hardware)[ \\t]*:/ {print $2; ex
 export const TRUENAS = `V=''; if [ -r /etc/version ] && command -v midclt >/dev/null 2>&1; then V=$(head -n 1 /etc/version | sed -E 's/^TrueNAS[- ]*//; s/^(SCALE|CORE)[- ]*//' | tr -cd 'A-Za-z0-9.-'); [ -z "$V" ] || [ "$(uname -s)" != FreeBSD ] || V="CORE $V"; fi`;
 const has = (name: string) => `command -v ${name} >/dev/null 2>&1`;
 
+/** Whatever of systemd failed, by name: not only services, a mount or a timer makes it "degraded" too. */
+const FAILED = `systemctl --no-pager --plain --no-legend list-units --state=failed 2>/dev/null | awk '{u=$1; $1=$2=$3=$4=""; sub(/^ +/, ""); print u " - " $0}' | head -n 30`;
+
 export const PARTS = {
   overview: {
     title: "Overview",
@@ -56,7 +59,7 @@ echo "Processors: $(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN), $(${CPU})"
 free -m 2>/dev/null
 awk '$1 == "size" && $3 > 1048576 {printf "Of the used memory, %d MB are the disk cache of ZFS. It is given back when programs need it, so it does not mean that memory is short.\\n", $3 / 1048576}' /proc/spl/kstat/zfs/arcstats 2>/dev/null
 echo; df -hP -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs 2>/dev/null || df -hP | grep -vE '^(tmpfs|devtmpfs|shm|none) | /(etc|proc|sys|dev)/'
-[ -d /run/systemd/system ] && echo "Services: $(systemctl is-system-running 2>/dev/null)"
+if [ -d /run/systemd/system ]; then R=$(systemctl is-system-running 2>/dev/null); echo "Services: $R"; if [ "$R" = degraded ]; then echo "Degraded because of these units of systemd, which failed. Containers and apps do not count for it:"; ${FAILED}; fi; fi
 [ -f /var/run/reboot-required ] && echo "A restart is needed to finish updates."; :`,
   },
   hardware: {
@@ -83,8 +86,8 @@ if ${has("btrfs")} && B=$($A btrfs filesystem show 2>/dev/null) && [ -n "$B" ]; 
   },
   services: {
     title: "Services",
-    shown: "systemctl list-units --type=service --state=failed,running",
-    script: `if [ -d /run/systemd/system ]; then echo "Failed:"; systemctl --no-pager --plain --no-legend list-units --type=service --state=failed; echo "Running:"; systemctl --no-pager --plain --no-legend list-units --type=service --state=running | awk '{u=$1; $1=$2=$3=$4=""; sub(/^ +/, ""); print u " - " $0}'
+    shown: "systemctl list-units --state=failed; systemctl list-units --type=service --state=running",
+    script: `if [ -d /run/systemd/system ]; then echo "Failed:"; ${FAILED}; echo "Running:"; systemctl --no-pager --plain --no-legend list-units --type=service --state=running | awk '{u=$1; $1=$2=$3=$4=""; sub(/^ +/, ""); print u " - " $0}'
 elif ${has("rc-status")}; then rc-status -a; elif ${has("service")}; then service --status-all 2>&1; else echo "No list of services on this system."; fi`,
   },
   processes: {

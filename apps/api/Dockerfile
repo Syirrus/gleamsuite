@@ -36,4 +36,7 @@ RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 USER node
 EXPOSE 4000
+# Which commit this is, for Settings.
+ARG BUILD=""
+ENV GLEAMSUITE_BUILD=$BUILD
 CMD ["node", "dist/index.js"]

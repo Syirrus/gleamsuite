@@ -52,6 +52,16 @@ export interface AddonInfo {
   };
 }
 
+/** One part of GleamSuite, and the commit its image was built from: null when it cannot say. */
+export interface PartBuild {
+  name: string;
+  build: string | null;
+  /** It does not answer. */
+  away?: boolean;
+}
+/** The short name of a commit, as GitHub shows it. */
+export const buildName = (build: string | null | undefined): string | null => (/^[0-9a-f]{7,64}$/.test(build ?? "") ? build!.slice(0, 7) : null);
+
 /** What a conversation with an addon is about: the server that was chosen, several of them, or none. */
 export interface AddonChoice {
   id: AddonId;

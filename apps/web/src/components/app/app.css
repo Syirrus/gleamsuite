@@ -381,6 +381,8 @@
 .app-slip[data-slid] .app-slip-go { position: absolute; inset: 0 0 0 100%; display: block; width: 100%; border-radius: 20px 0 0 20px; background: var(--danger); color: var(--bg); font-size: 0.75rem; font-weight: 600; line-height: 1.2; }
 .app-slip-go > span { display: grid; place-items: center; align-content: center; gap: 2px; width: 92px; height: 100%; transition: transform 0.25s var(--ease); }
 .app-slip[data-full] .app-slip-go > span { transform: scale(1.18); }
+.app-group > .app-slip + * { border-top: 1px solid var(--border); }
+.app-group .app-slip[data-slid] .app-slip-go { border-radius: 0; }
 .app-day { padding: 20px 22px 6px; color: var(--muted); font-size: 0.875rem; }
 .app-who { display: flex; align-items: center; gap: 13px; width: 100%; padding: 13px 20px calc(14px + var(--bot)); border-top: 1px solid var(--border); font-weight: 570; text-align: left; }
 .app-who > i { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 1rem; font-style: normal; }

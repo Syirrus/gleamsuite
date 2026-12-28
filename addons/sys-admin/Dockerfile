@@ -22,4 +22,7 @@ VOLUME /data
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1
+# Which commit this is, for Settings.
+ARG BUILD=""
+ENV GLEAMSUITE_BUILD=$BUILD
 CMD ["node", "src/index.ts"]

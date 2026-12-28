@@ -302,6 +302,19 @@ describe("what a server is", () => {
     expect(readAbout(said(ABOUT, "")).os).toBe(own);
     expect(said(PARTS.overview.script, null, false)).not.toContain("TrueNAS");
   });
+  it("names what failed when systemd calls itself degraded, so that nobody has to guess", () => {
+    const state = (word: string, script: string) => {
+      const at = mkdtempSync(path.join(dir, "systemd-"));
+      writeFileSync(path.join(at, "systemctl"), `#!/bin/sh\ncase "$*" in is-system-running) echo ${word}; [ ${word} = running ];; *--state=failed) echo "mnt-old.mount loaded failed failed /mnt/old";; esac\n`, { mode: 0o755 });
+      return execFileSync("sh", ["-c", script.replaceAll("/run/systemd/system", at)], { env: { PATH: `${at}:${process.env.PATH}` }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    };
+    const bad = state("degraded", PARTS.overview.script);
+    expect(bad).toMatch(/^Services: degraded\nDegraded because of .*Containers and apps do not count for it:\nmnt-old\.mount - \/mnt\/old$/m);
+    const well = state("running", PARTS.overview.script);
+    expect(well).toContain("Services: running");
+    expect(well).not.toContain("mnt-old");
+    expect(state("degraded", PARTS.services.script)).toContain("Failed:\nmnt-old.mount - /mnt/old\nRunning:");
+  });
 });
 
 describe("a server that was added before", () => {

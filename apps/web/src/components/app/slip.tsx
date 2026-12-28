@@ -10,7 +10,7 @@ import { useSwipe } from "./gestures";
 
 /*
  * Rows that go to the trash with a swipe to the left. A short one shows a button, a long one does it at once; either
- * way there is an Undo. While a row moves only the browser is at work: the list is drawn again once it is gone.
+ * way there is an Undo. What has no way back is asked about first instead, see `ask`. While a row moves only the browser is at work: the list is drawn again once it is gone.
  */
 
 /** How wide the button is, in pixels, as in app.css. */
@@ -40,8 +40,8 @@ export const rowTakes = (direction: 1 | -1, target: EventTarget | null) => {
   return !!row && (direction < 0 || row.hasAttribute("data-slid"));
 };
 
-/** `rows`: the ids in the list, in order. `put` is always the same one; without it the rows are chats. `gone` are those not to be shown any more, before the server says so too. */
-export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string[], o: { on?: boolean; put?: Put; onGone?: (id: string) => void } = {}) {
+/** `rows`: the ids in the list, in order. `put` is always the same one; without it the rows are chats. With `ask` nothing is put anywhere: the row goes back, and whoever uses this asks. `gone` are those not to be shown any more, before the server says so too. */
+export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string[], o: { on?: boolean; put?: Put; ask?: (id: string) => void; onGone?: (id: string) => void } = {}) {
   const put = o.put ?? putChat;
   const toast = useToast();
   const [gone, setGone] = React.useState<ReadonlySet<string>>(() => new Set());
@@ -107,6 +107,10 @@ export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string
   const remove = (row: HTMLElement, speed?: number) => {
     const id = row.dataset.slip!;
     if (busy.current.has(id)) return;
+    if (o.ask) {
+      close(speed && Math.max(0, -speed));
+      return o.ask(id);
+    }
     busy.current.add(id);
     if (open.current === row) open.current = null;
     row.dataset.slid = "";
@@ -192,15 +196,15 @@ export function useSlips(list: React.RefObject<HTMLElement | null>, rows: string
   return { gone, remove: go };
 }
 
-/** One such row around its own button. */
-export function Slip({ id, title, as: Tag = "div", onRemove, children }: { id: string; title: string; as?: "div" | "li"; onRemove: (row: HTMLElement) => void; children: React.ReactNode }) {
+/** One such row around its own button. `asks`: it is not moved to the trash, but removed once they said so. */
+export function Slip({ id, title, asks, as: Tag = "div", onRemove, children }: { id: string; title: string; asks?: boolean; as?: "div" | "li"; onRemove: (row: HTMLElement) => void; children: React.ReactNode }) {
   return (
     <Tag className="app-slip" data-slip={id}>
       <div className="app-slip-in">
         {children}
-        <button type="button" className="app-slip-go" aria-label={`Move ${title} to the trash`} onClick={(e) => onRemove(e.currentTarget.closest<HTMLElement>("[data-slip]")!)}>
+        <button type="button" className="app-slip-go" aria-label={asks ? `Remove ${title}` : `Move ${title} to the trash`} onClick={(e) => onRemove(e.currentTarget.closest<HTMLElement>("[data-slip]")!)}>
           <span>
-            <Trash2 size={20} strokeWidth={1.75} /> Delete
+            <Trash2 size={20} strokeWidth={1.75} /> {asks ? "Remove" : "Delete"}
           </span>
         </button>
       </div>

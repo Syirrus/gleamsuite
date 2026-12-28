@@ -14,6 +14,7 @@ What changed in each version, newest first. The version an install runs is shown
   - **Read what the commands wrote.** Tap Output under an answer to see it as a terminal would show it, straight from the server. So you can check what the AI made of it.
   - **One question for several servers.** Tick up to 8 with "Choose several", and GleamSuite asks each of them itself. If one could not be reached or was left out, you are told, whatever the AI writes. A command shows once with the servers below it, needs one yes, runs on one after the other and stops at the first where it fails. Undo and the sudo password stay separate for each.
   - **It can watch a server.** Switch on "Watch this server" on its page, hourly, every 6 hours or daily. You get a notification when it does not answer, a disk or pool is over 90% full, a pool or array is not healthy, a service failed, a container stopped or starts over and over, or a restart is needed. You are told once, and once more when it is over. No AI takes part in this.
+  - **Remove a server** with a swipe to the left or with the three dots beside it. It asks first, because the key is gone for good.
   - A command that you stop while it runs stays in the answer, with its Undo.
   - Sudo works too. Its password goes from the card straight to Sys:Admin, never to the AI, and is forgotten 15 minutes after its last use.
   - What it could not see, the app says itself, above the answer. An answer that names containers, images or services which no server said is thrown away and written again; if they are still in it, they are marked as maybe made up.
@@ -23,6 +24,7 @@ What changed in each version, newest first. The version an install runs is shown
   - **It learns how things are done on your servers.** When something took finding out and then worked, it offers to remember how, as a skill made of the commands that ran. Tap Keep, and the next time it begins with those. When one stops working, it finds out anew and offers to update it. Read, change, switch off or delete them under "Skills".
   - **It remembers what it did in a chat:** which commands ran, what they said, what failed and what you refused. "Is it finished?" no longer starts from nothing.
   - Otherwise a chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
+- **Settings shows the exact build** below the version, on the web and in the phone app, for admins. When the page, the server and Sys:Admin are not from the same build, it says which one is older and what to do.
 - **Delete files in the phone app.** Swipe a file or a folder in Drive to the left, as you do with chats. A short swipe shows the button, a long one deletes at once, and Undo brings back all that went one after another. Drive has a **Trash** view now, to restore something later or delete it forever.
 - **The anonymizer knows IP addresses and host names**, and keys that stand in a text.
 - **Re:Search on the web looks like Sys:Admin and is one page to read.** Each question is a heading with its answer below it, and earlier answers stay open instead of folding away.

@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, addonChoiceOf, chosenServers, forSeveral, MAX_SERVERS_AT_ONCE, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, addonChoiceOf, chosenServers, forSeveral, MAX_SERVERS_AT_ONCE, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, buildName, type PartBuild, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { hasDocs } from "./docs";
@@ -94,12 +94,15 @@ async function rpc(place: Place, person: string, method: string, params: unknown
 
 interface Offer {
   version: string;
+  /** The commit its image was built from; null when it cannot say, as those from before this. */
+  build: string | null;
   can: { what: string; about: string }[];
   cannot: string;
   tools: AddonTool[];
 }
 const aboutIt = z.object({
   version: z.string().max(40),
+  build: z.string().regex(/^[0-9a-f]{7,64}$/).nullable().catch(null),
   can: z.array(z.object({ what: z.string().max(60), about: z.string().max(400) })).max(6),
   cannot: z.string().max(400).default(""),
 });
@@ -200,6 +203,18 @@ export async function setAddon(user: User, addon: AddonId, o: { on?: boolean; wh
   if (o.who) s.who = o.who;
   if (o.people) s.people = (await db.query<{ id: string }>("select id from users where id = any($1::text[]) and disabled_at is null", [o.people])).map((r) => r.id);
   await setSetting(settingKey(addon), s);
+}
+
+/** Which build every part is, so that an admin sees whether an update took all of them. */
+export async function buildsNow(): Promise<PartBuild[]> {
+  const parts: PartBuild[] = [{ name: "Server", build: buildName(process.env.GLEAMSUITE_BUILD) }];
+  for (const addon of ADDON_IDS) {
+    const place = placeOf(addon);
+    if (!place) continue;
+    const offer = await offerOf(addon, place, true).catch(() => null);
+    parts.push({ name: NAMES[addon].name, build: buildName(offer?.build), ...(offer ? {} : { away: true }) });
+  }
+  return parts;
 }
 
 /* ---- its tools, for the assistant ---- */

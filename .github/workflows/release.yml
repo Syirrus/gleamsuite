@@ -83,6 +83,8 @@ jobs:
           platforms: linux/${{ matrix.arch }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.image.outputs.name) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
+          # Shown in Settings, so that anyone can see whether all parts are from the same build.
+          build-args: BUILD=${{ github.sha }}
           cache-from: type=gha,scope=release-${{ matrix.app }}-${{ matrix.arch }}
           cache-to: type=gha,scope=release-${{ matrix.app }}-${{ matrix.arch }},mode=max
       - if: env.PUBLISH == 'true'

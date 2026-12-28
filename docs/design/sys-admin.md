@@ -94,11 +94,11 @@ The first plan was to take over [ssh-mcp](https://github.com/tufantunc/ssh-mcp),
 
 ## Order of work
 
-0. **A clickable demo:** adding a server, a question, a plan with steps, a report.
-1. **Looking.** The addon, adding servers, reading, the first report in Docs and Sheets. For Linux and Docker.
-2. **Changing.** Plans, approval, live output, undo for settings files. Setting up a web server from nothing is the test.
-3. **More at once.** Several servers in one question, updates that are due, a map of the network as slides. The assistant drafts the map from what the servers know; a person corrects it, because switches and firewalls do not show up there.
-4. **Windows and macOS**, more people with their own rights, recipes for what you do often.
+0. **A clickable demo.** Done.
+1. **Looking.** Done, for Linux and Docker.
+2. **Changing.** Done, apart from live output.
+3. **What is still to come**, and how it is built without breaking what works, is in [its own plan](sys-admin-next.md): live output, scheduled checks, several servers, macOS and Windows.
+4. **Later:** a map of the network as slides, more people with their own rights.
 
 ## Open questions
 

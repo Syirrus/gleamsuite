@@ -190,7 +190,7 @@ export class Chat {
     const { info } = research;
     this.verdicts = new Map(verdictsOf(research.checks));
     const turns = research.turns.map((t) => ({ ...t.turn, key: t.key }));
-    const addon = info.addon && { ...info.addon, ...(this.chosen === undefined ? {} : { on: this.chosen }) };
+    const addon = info.addon && { ...info.addon, ...this.chosen };
     const about = { title: info.title, research: !info.chat, addon: addon ?? null, load: info.trashedAt ? ("trashed" as const) : ("ready" as const) };
     const next = open ?? this.runId;
     // Nothing was asked since: the newest answer stays as it was drawn, with its steps.
@@ -201,12 +201,12 @@ export class Chat {
     if (next && this.shown && (open || same)) this.follow(next);
   }
 
-  /** The server chosen here for what is asked next, before the chat itself knows. */
-  private chosen: string | null | undefined;
-  choose(server: string | null) {
+  /** The server chosen here for what is asked next, or several, before the chat itself knows. */
+  private chosen: AddonChoice | undefined;
+  choose(server: AddonChoice) {
     if (!this.view.addon) return;
     this.chosen = server;
-    this.set({ addon: { ...this.view.addon, on: server } });
+    this.set({ addon: server });
   }
 
   /* ---------------- asking ---------------- */

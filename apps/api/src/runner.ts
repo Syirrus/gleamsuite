@@ -643,11 +643,12 @@ class Run {
   /** The addon this chat belongs to. Its tools are called from here and nowhere else, as the person who asks. */
   private async addon(choice: AddonChoice): Promise<RunAddon> {
     const { user } = await this.person();
-    const { tools, rules, skills } = await addonStep(user!, choice, { web: this.request.web });
+    const { tools, rules, skills, chosen } = await addonStep(user!, choice, { web: this.request.web });
     const apart = [SAVE_COUNTS_TOOL, FIND_DOCS_TOOL, READ_SKILL_TOOL, SAVE_SKILL_TOOL];
     const used = new Set<string>();
     return {
       choice,
+      chosen,
       tools: new Set(tools.filter((t) => !apart.includes(t.name)).map((t) => t.name)),
       tokens: tokensOf(JSON.stringify(tools) + rules),
       rules,
@@ -1282,15 +1283,16 @@ export class Runner {
    * quick question that is gone on with becomes a chat, and a chat in which research is asked for becomes research.
    */
   private async inPlace(userId: string, q: RunRequest): Promise<RunRequest> {
-    const [row] = q.research ? await db.query<{ quick: boolean; kind: string; addon: AddonId | null; addon_on: string | null }>("select quick, kind, addon, addon_on from research where id = $1 and user_id = $2", [q.research, userId]) : [];
+    const [row] = q.research ? await db.query<{ quick: boolean; kind: string; addon: AddonId | null; addon_on: string | null; addon_some: string[] | null }>("select quick, kind, addon, addon_on, addon_some from research where id = $1 and user_id = $2", [q.research, userId]) : [];
     // A chat belongs to an addon from its first question on or never. Another server may be chosen at any time.
-    if (row) q = { ...q, addon: row.addon ? { id: row.addon, on: q.addon?.id === row.addon ? q.addon.on : row.addon_on } : undefined };
+    if (row) q = { ...q, addon: row.addon ? q.addon?.id === row.addon ? q.addon : { id: row.addon, on: row.addon_on, ...(row.addon_some ? { some: row.addon_some } : {}) } : undefined };
     if (q.addon) {
       const { user } = await this.whoIs(userId);
       if (!(await mayUse(user, q.addon.id))) throw new HttpError(403, "Sys:Admin is switched off, or you may not use it any more. Ask an admin of this workspace.");
       // What a server says was partly written by strangers, so nothing in such a chat is applied unseen.
       q = { ...q, page: false, quick: false, autoApply: false, handed: null };
-      if (row && q.addon!.on !== row.addon_on) await db.query("update research set addon_on = $2 where id = $1", [q.research, q.addon!.on]);
+      const { on, some } = q.addon!;
+      if (row && (on !== row.addon_on || String(some ?? "") !== String(row.addon_some ?? ""))) await db.query("update research set addon_on = $2, addon_some = $3::jsonb where id = $1", [q.research, on, some ? JSON.stringify(some) : null]);
     }
     if (!q.page && row?.quick) await db.query("update research set quick = false, kind = 'chat' where id = $1", [q.research]);
     if (q.page && !q.quick && row?.kind === "chat") await db.query("update research set kind = 'research' where id = $1", [q.research]);

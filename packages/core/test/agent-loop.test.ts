@@ -97,7 +97,7 @@ describe("the assistant's loop, with servers", () => {
   const asks: AddonAsk = { id: "a1", serverId: "s", server: "web-1", user: "maria", command: "touch x", admin: false, why: "", warnings: [] } as never;
   const servers = (s: ReturnType<typeof stage>, call: (name: string, args: any) => AddonAnswer, run: AddonAnswer | ((signal: AbortSignal) => Promise<AddonAnswer>) = { server: "web-1", text: "", bad: false, looks: [], tables: [] }) => {
     s.host.addon = {
-      choice: { id: "sys-admin", on: "s" }, tools: new Set(["read_server_file", RUN_COMMAND]), tokens: 10, rules: "", skills: [],
+      choice: { id: "sys-admin", on: "s" }, chosen: [{ id: "s", name: "web-1" }], tools: new Set(["read_server_file", RUN_COMMAND]), tokens: 10, rules: "", skills: [],
       call: async (name, args) => call(name, args), mayRun: async () => true, run: async (_name, _ask, signal) => (typeof run === "function" ? run(signal) : run),
     };
     return s;

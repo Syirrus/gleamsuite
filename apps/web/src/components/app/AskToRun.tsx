@@ -1,11 +1,19 @@
 "use client";
 import * as React from "react";
 import { ShieldCheck, TerminalSquare, TriangleAlert, Undo2 } from "lucide-react";
-import { askTitle, pageKind, type AddonAsk } from "@gleamsuite/core";
+import { askGroups, askTitle, pageKind, serverNames, type AddonAsk } from "@gleamsuite/core";
 import { errorMessage } from "@/lib/api";
 import { showItIsYou, unlockServer } from "@/lib/addons";
 import { useApp } from "./context";
 import { docPlace, useOpenDoc } from "./DocFrom";
+
+const asWho = (a: AddonAsk) => (a.admin ? `As administrator, with sudo of “${a.user}”` : `As “${a.user}”`);
+/** What is said of a command on several servers: once when it is the same for all, else with the servers it is for. */
+function where(group: AddonAsk[], of: (a: AddonAsk) => string[]): { what: string; on: string | null }[] {
+  const all = new Map<string, string[]>();
+  for (const a of group) for (const what of new Set(of(a))) all.set(what, [...(all.get(what) ?? []), a.server]);
+  return [...all].map(([what, on]) => ({ what, on: on.length === group.length ? null : on.join(", ") }));
+}
 
 /**
  * Before a command runs on a server: exactly what would run, where, and as whom. The password for sudo goes from here
@@ -63,6 +71,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
     }
   };
   const sure = asks.some((a) => a.sure);
+  const groups = askGroups(asks);
   const missing = locked.some((a) => !open.current.has(a.serverId) && !words[a.serverId]);
   return (
     <form aria-label="A command waits for your yes" className="app-card app-run" data-in onSubmit={(e) => void go(e)}>
@@ -72,14 +81,26 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
         <TerminalSquare size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-accent" /> <span className="min-w-0 break-words">{askTitle(asks)}</span>
       </p>
       <ol className="app-card-body grid gap-4">
-        {asks.map((a, i) => (
+        {groups.map((group, i) => {
+          const a = group[0]!;
+          return (
           <li key={a.id} className="grid min-w-0 gap-2.5">
-            {asks.length > 1 && <b>Command {i + 1}</b>}
+            {groups.length > 1 && <b>Command {i + 1}</b>}
             <pre className="app-run-line">{a.command}</pre>
-            <p className="app-hint">
-              {asks.some((x) => x.serverId !== a.serverId) && `On ${a.server}. `}
-              {a.admin ? `As administrator, with sudo of “${a.user}”` : `As “${a.user}”`}
-            </p>
+            {group.length === 1 ? (
+              <p className="app-hint">
+                {asks.some((x) => x.serverId !== a.serverId) && `On ${a.server}. `}
+                {asWho(a)}
+              </p>
+            ) : (
+              <ol className="app-run-on" aria-label="Where it runs, in this order">
+                {group.map((x) => (
+                  <li key={x.id}>
+                    <b>{x.server}</b> <small>{asWho(x)}</small>
+                  </li>
+                ))}
+              </ol>
+            )}
             {a.from && (
               <p className="app-hint min-w-0 break-words">
                 From{" "}
@@ -96,27 +117,31 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
                 <span className="text-muted">The AI says:</span> {a.why}
               </p>
             )}
-            {a.warnings.map((w) => (
-              <p key={w} className="app-run-warn">
-                <TriangleAlert size={16} strokeWidth={2} aria-hidden /> <span>{w}</span>
-              </p>
-            ))}
-            {a.guarded && (
-              <p className="app-run-safe">
-                <ShieldCheck size={16} strokeWidth={2} aria-hidden /> <span>Sys:Admin then checks that it can still sign in. If not, {a.server} takes the change back by itself.</span>
-              </p>
-            )}
-            {!!a.copies?.length && (
-              <p className="app-run-safe">
-                <Undo2 size={16} strokeWidth={2} aria-hidden />{" "}
+            {where(group, (x) => x.warnings).map(({ what, on }) => (
+              <p key={what} className="app-run-warn">
+                <TriangleAlert size={16} strokeWidth={2} aria-hidden />{" "}
                 <span>
-                  A copy is made first, so you can undo what it does to {a.copies.slice(0, 3).join(", ")}
-                  {a.copies.length > 3 && ` and ${a.copies.length - 3} more`}.
+                  {on && <b>On {on}: </b>}
+                  {what}
                 </span>
               </p>
+            ))}
+            {group.some((x) => x.guarded) && (
+              <p className="app-run-safe">
+                <ShieldCheck size={16} strokeWidth={2} aria-hidden /> <span>Sys:Admin then checks that it can still sign in. If not, {serverNames(group.filter((x) => x.guarded).map((x) => x.server))} {group.length > 1 ? "will take" : "takes"} the change back by itself.</span>
+              </p>
             )}
+            {where(group, (x) => (x.copies?.length ? [`${x.copies.slice(0, 3).join(", ")}${x.copies.length > 3 ? ` and ${x.copies.length - 3} more` : ""}`] : [])).map(({ what, on }) => (
+              <p key={what} className="app-run-safe">
+                <Undo2 size={16} strokeWidth={2} aria-hidden />{" "}
+                <span>
+                  {on && <b>On {on}: </b>}A copy is made first, so you can undo what it does to {what}.
+                </span>
+              </p>
+            ))}
           </li>
-        ))}
+          );
+        })}
       </ol>
       {locked.map((a) => (
         <label key={a.serverId} className="app-run-pass">
@@ -137,7 +162,7 @@ export function AskToRun({ asks, onPick }: { asks: AddonAsk[]; onPick: (yes: boo
         )}
         {status && !status.local && <p className="app-hint">What {asks.length === 1 ? "it writes" : "they write"} goes to your AI service, which is outside your network.</p>}
         {sure && <p className="app-hint">You confirm this with Face ID, a fingerprint or your password.</p>}
-        {asks.length > 1 && <p className="app-hint">They run in this order and stop at the first that fails.</p>}
+        {asks.length > 1 && <p className="app-hint">{groups.length === 1 ? "It runs on one after the other and stops at the first where it fails." : "They run in this order and stop at the first that fails."}</p>}
         {trouble && (
           <p role="alert" className="text-danger">
             {trouble}

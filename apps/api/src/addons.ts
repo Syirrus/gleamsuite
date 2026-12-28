@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, addonChoiceOf, chosenServers, forSeveral, MAX_SERVERS_AT_ONCE, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { hasDocs } from "./docs";
@@ -357,20 +357,26 @@ async function takenBack(user: User, servers: AddonServer[]): Promise<string> {
   });
   return lines.length ? `\n\nThe user tapped Undo on: ${lines.join("; ")}. The app put the files back that a command before that had changed. So look at how they are now, and do not take that change to be in place.` : "";
 }
+/** What a chat is about, as a screen says it. */
+export const addonChoice = z
+  .object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable(), some: z.array(z.string().max(64)).max(MAX_SERVERS_AT_ONCE).optional() })
+  .transform(({ id, on, some }): AddonChoice => (some?.length ? addonChoiceOf(id, some) : { id, on }));
 export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
 
 /** What a step of the model is given in a chat of Sys:Admin: the tools, the rules with the list of servers, and what of the servers has to be hidden. */
-export async function addonStep(user: User, choice: AddonChoice, o: { model?: string | null; web: boolean }): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[]; skills: AddonSkill[] }> {
+export async function addonStep(user: User, choice: AddonChoice, o: { model?: string | null; web: boolean }): Promise<{ tools: AIToolDef[]; rules: string; words: LooseWord[]; skills: AddonSkill[]; chosen: { id: string; name: string }[] }> {
   const [tools, servers, own] = await Promise.all([addonTools(user, choice.id), serversOf(user), hasDocs(user, o.model)]);
   // A skill is made of commands, so there are none where no command can run.
   const runs = tools.some((t) => t.name === RUN_COMMAND);
   const [skills, undone] = runs ? await Promise.all([skillsFor(user, servers), takenBack(user, servers)]) : [[], ""];
+  const chosen = chosenServers(servers, choice);
   return {
+    chosen: chosen.map(({ id, name }) => ({ id, name })),
     tools: [
-      ...tools.map(({ name, description, parameters }) => ({ name, description, parameters }) as AIToolDef).map((t) => (t.name === RUN_COMMAND && (own || o.web) ? withSource(t) : t)),
+      ...tools.map(({ name, description, parameters }) => forSeveral({ name, description, parameters } as AIToolDef, chosen.length)).map((t) => (t.name === RUN_COMMAND && (own || o.web) ? withSource(t) : t)),
       ...(own ? [FIND_DOCS] : []), ...(skills.length ? [READ_SKILL] : []), ...(runs ? [SAVE_SKILL] : []), SAVE_COUNTS,
     ],
-    rules: sysAdminRules(servers, choice.on, tools.map((t) => t.name), { own, web: o.web }, skills) + undone,
+    rules: sysAdminRules(servers, chosen.map((s) => s.id), tools.map((t) => t.name), { own, web: o.web }, skills) + undone,
     words: servers.flatMap(wordsOf),
     skills,
   };

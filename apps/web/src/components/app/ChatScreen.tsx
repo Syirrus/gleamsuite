@@ -2,7 +2,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { ArrowDown, BookOpen, ChevronDown, ChevronLeft, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
-import { RESEARCH_TITLE, greeting } from "@gleamsuite/core";
+import { RESEARCH_TITLE, chosenServers, greeting, serverNames, type AddonChoice } from "@gleamsuite/core";
 import type { FileRun } from "@gleamsuite/core/agent";
 import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { useServers } from "@/lib/addons";
@@ -129,10 +129,10 @@ function Loading() {
 }
 
 /** Which server a chat of Sys:Admin is about, under its title. */
-function About({ on }: { on: string | null }) {
+function About({ choice }: { choice: AddonChoice }) {
   const { servers } = useServers();
-  const name = servers?.find((s) => s.id === on)?.name;
-  return <small>{name ? `Sys:Admin, ${name}` : "Sys:Admin"}</small>;
+  const names = chosenServers(servers ?? [], choice).map((s) => s.name);
+  return <small>{names.length ? `Sys:Admin, ${serverNames(names)}` : "Sys:Admin"}</small>;
 }
 
 export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on top of it. */ front: boolean }) {
@@ -285,7 +285,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     before.current = null;
   }, [from]);
 
-  const servers = useServerPick(view.addon ? view.addon.on : undefined, (id) => chat.choose(id));
+  const servers = useServerPick(view.addon ?? undefined, (choice) => chat.choose(choice));
   const kept = status?.research !== false;
   const unset = status?.configured === false;
   // One list with the one on its way at the end: when the server has taken it, the same place on the page goes on.
@@ -366,7 +366,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           <button type="button" className="app-bar-title" aria-label={`${view.title || "Chat"}: options`} onClick={() => setSheet("about")}>
             <span>
               {view.title}
-              {view.addon && <About on={view.addon.on} />}
+              {view.addon && <About choice={view.addon} />}
             </span>
             <ChevronDown size={16} strokeWidth={2} className="shrink-0 text-muted" />
           </button>
@@ -374,7 +374,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           <h1 className="app-bar-title">
             <span>
               {view.title}
-              {view.addon && <About on={view.addon.on} />}
+              {view.addon && <About choice={view.addon} />}
             </span>
           </h1>
         )}

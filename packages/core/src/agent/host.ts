@@ -381,6 +381,8 @@ export interface RunBrought {
 /** An addon that a run may use. The server adds its tools and rules to each step; here is what the run has to know. */
 export interface RunAddon {
   choice: AddonChoice;
+  /** The servers that were chosen and are there. With several, a call without a server is for each of them. */
+  chosen: { id: string; name: string }[];
   /** The names of its tools, and what they and the rules take of the context. */
   tools: ReadonlySet<string>;
   tokens: number;

@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { ChevronRight, MessageSquare, Plus, Server } from "lucide-react";
-import { SYS_ADMIN, shortWhen, type AddonServer, type ChatInfo } from "@gleamsuite/core";
+import { SYS_ADMIN, addonChoiceOf, chosenServers, shortWhen, type AddonChoice, type AddonServer, type ChatInfo } from "@gleamsuite/core";
 import { useServers, wayTo } from "@/lib/addons";
 import { api } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
@@ -28,7 +28,7 @@ const FIRST = 6;
 let draft = "";
 const going: Pick<Chat, "attached"> = { attached: [] };
 /** The server chosen for the next question; undefined while nobody chose. */
-let picked: string | null | undefined;
+let picked: AddonChoice | undefined;
 
 /** The start of Sys:Admin: the servers, what was asked, and a box to ask. */
 export function ServersScreen() {
@@ -47,14 +47,14 @@ export function ServersScreen() {
     return () => window.removeEventListener(RESEARCH_CHANGED, reload);
   }, [reload]);
   const ready = servers?.filter((s) => s.ready) ?? [];
-  const on = ready.length === 1 ? ready[0]!.id : picked && ready.some((s) => s.id === picked) ? picked : null;
+  const chosen = addonChoiceOf(SYS_ADMIN, (ready.length === 1 ? ready : chosenServers(ready, picked ?? { on: null })).map((s) => s.id));
   const unset = app.status?.configured === false;
-  const send = (text: string) => app.begin(text, { addon: { id: SYS_ADMIN, on }, web: !!web?.on, refs: along.take() });
-  const pick = (id: string | null) => {
-    picked = id;
+  const send = (text: string) => app.begin(text, { addon: chosen, web: !!web?.on, refs: along.take() });
+  const pick = (next: AddonChoice) => {
+    picked = next;
     again();
   };
-  const choice = useServerPick(on, pick);
+  const choice = useServerPick(chosen, pick);
   const listed = [...(chats.data?.chats ?? []), ...(more?.chats ?? [])];
   const next = more ? more.next : (chats.data?.next ?? null);
   return (
@@ -131,7 +131,7 @@ export function ServersScreen() {
           <p className="app-line">The assistant is not set up yet. An admin can connect one in Settings › AI.</p>
         ) : (
           <Composer
-            placeholder={on ? `Ask about ${ready.find((s) => s.id === on)!.name}` : "Ask about servers"} draft={{ get: () => draft, set: (t) => (draft = t) }}
+            placeholder={chosen.on ? `Ask about ${ready.find((s) => s.id === chosen.on)!.name}` : chosen.some ? `Ask about ${chosen.some.length} servers` : "Ask about servers"} draft={{ get: () => draft, set: (t) => (draft = t) }}
             disabled={!app.status || !ready.length} onSend={send} about={choice.chip} options={{ web, more: <SavedResearch /> }} {...along.box}
           />
         )}

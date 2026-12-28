@@ -59,6 +59,7 @@ export async function addonRoutes(app: FastifyInstance) {
     await dropWatch(user.id, server);
     await db.query("delete from addon_log where user_id = $1 and addon = $2 and place = $3", [user.id, SYS_ADMIN, server]);
     await db.query("update research set addon_on = null where user_id = $1 and addon = $2 and addon_on = $3", [user.id, SYS_ADMIN, server]);
+    await db.query("update research set addon_some = addon_some - $3::text where user_id = $1 and addon = $2 and addon_some is not null", [user.id, SYS_ADMIN, server]);
     return { ok: true };
   });
   /** The password for sudo. It goes to the addon and is written down nowhere, and no run ever holds it. */

@@ -581,6 +581,11 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index addon_watches_due on addon_watches(next_at)`,
   },
+  {
+    // The servers a chat is about, when several were ticked. addon_on is null then, so an older GleamSuite works out which one is meant.
+    id: "028_addon_some",
+    sql: "alter table research add column addon_some jsonb",
+  },
 ];
 
 export let db: Db;

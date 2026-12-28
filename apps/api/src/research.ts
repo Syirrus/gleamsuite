@@ -29,6 +29,8 @@ export interface ResearchRow {
   /** The addon a chat belongs to, and the server it is about. */
   addon: AddonId | null;
   addon_on: string | null;
+  /** Several of them, when they were ticked. */
+  addon_some: string[] | null;
 }
 
 /** The person's own subject. Someone else's does not exist for them. */
@@ -41,7 +43,7 @@ export async function ownResearch(userId: string, researchId: string): Promise<R
 /** The person's research, or `only` one of it. Quick questions are in no list, chats only in the trash: they have a list of their own. */
 export async function listResearch(userId: string, trashed: boolean, only?: string): Promise<ResearchInfo[]> {
   const rows = await db.query(
-    `select r.id, r.title, r.quick, r.kind, r.addon, r.addon_on, r.created_at, r.updated_at, r.trashed_at,
+    `select r.id, r.title, r.quick, r.kind, r.addon, r.addon_on, r.addon_some, r.created_at, r.updated_at, r.trashed_at,
        (select count(*)::int from research_turns t where t.research_id = r.id) as questions,
        (select count(*)::int from research_sources s where s.research_id = r.id and s.kind <> 'picture' and s.deleted_at is null) as sources,
        (coalesce((select sum(size) from research_turns t where t.research_id = r.id), 0) + coalesce((select sum(size) from research_sources s where s.research_id = r.id), 0))::float8 as bytes
@@ -59,7 +61,7 @@ export async function listResearch(userId: string, trashed: boolean, only?: stri
     bytes: Number(r.bytes),
     ...(r.quick ? { quick: true } : {}),
     ...(r.kind === "chat" ? { chat: true } : {}),
-    ...(r.addon ? { addon: { id: r.addon, on: r.addon_on ?? null } } : {}),
+    ...(r.addon ? { addon: { id: r.addon, on: r.addon_on ?? null, ...(r.addon_some ? { some: r.addon_some } : {}) } } : {}),
   }));
 }
 

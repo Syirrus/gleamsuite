@@ -11,6 +11,7 @@ import { guideRules } from "./guides";
 import type { AddonWatch } from "./addon-watch";
 import { withoutFrontTags } from "./saved-sources";
 import { skillRules, type AddonSkill } from "./addon-skills";
+import { askGroups, serverNames, severalRule } from "./addon-several";
 
 /** The first addon, made and kept up with GleamSuite itself. */
 export const SYS_ADMIN = "sys-admin";
@@ -51,10 +52,12 @@ export interface AddonInfo {
   };
 }
 
-/** What a conversation with an addon is about: the server that was chosen, or none. */
+/** What a conversation with an addon is about: the server that was chosen, several of them, or none. */
 export interface AddonChoice {
   id: AddonId;
   on: string | null;
+  /** Two or more that were ticked; `on` is null then. */
+  some?: string[];
 }
 
 /** A server that a person added to Sys:Admin. */
@@ -80,7 +83,7 @@ export interface AddonLook {
   command: string;
   /** It ran after the person had said yes to it. */
   agreed?: boolean;
-  /** It saw nothing, or not all: why. The app shows it, whatever the answer says. */
+  /** It saw nothing, or not all: why. The app shows it, whatever the answer says. Without a command it never got to run there. */
   unseen?: string;
   /** Files that it changed, of which there is a copy on that server: the person can take it back. */
   undo?: AddonUndo;
@@ -115,6 +118,8 @@ export interface AddonUndoNow {
 export interface AddonDoubt {
   /** Nothing was looked at for it. */
   unlooked?: boolean;
+  /** Servers the person had chosen as well, and that were not looked at. */
+  left?: string[];
   /** Names it gives that no server said. */
   names?: string[];
   /** Names that stand in the person's documentation, and that no server said: so it was once, or was meant to be. */
@@ -188,7 +193,10 @@ export interface AddonAnswer {
 /** The one tool that can change something. It waits for a yes to exactly what it wants to run. */
 export const RUN_COMMAND = "run_command";
 /** The question to the person, also on a notification: that one names no command. */
-export const askTitle = (asks: readonly AddonAsk[]): string => `Run ${asks.length === 1 ? "this command" : `these ${asks.length} commands`} on ${[...new Set(asks.map((a) => a.server))].join(" and ")}?`;
+export const askTitle = (asks: readonly AddonAsk[]): string => {
+  const commands = askGroups(asks).length;
+  return `Run ${commands === 1 ? "this command" : `these ${commands} commands`} on ${serverNames([...new Set(asks.map((a) => a.server))])}?`;
+};
 
 /** Makes a spreadsheet of what was counted. The app fills in the numbers and the charts. */
 export const SAVE_COUNTS_TOOL = "save_counts_as_spreadsheet";
@@ -210,9 +218,9 @@ export const SYS_ADMIN_PAGE =
 const oneLine = (text: string, most: number) => text.replace(/\s+/g, " ").trim().slice(0, most);
 
 /** What the model is told of the servers and of how to go about it. Addresses, users and keys are not in it: it needs none of them. */
-export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about" | "ready">[], on: string | null, tools: readonly string[], docs: { own: boolean; web: boolean } = { own: false, web: false }, skills: readonly AddonSkill[] = []): string {
+export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about" | "ready">[], on: string | null | readonly string[], tools: readonly string[], docs: { own: boolean; web: boolean } = { own: false, web: false }, skills: readonly AddonSkill[] = []): string {
   const ready = servers.filter((s) => s.ready);
-  const chosen = ready.find((s) => s.id === on);
+  const chosen = ready.filter((s) => (typeof on === "string" ? s.id === on : !!on?.includes(s.id)));
   const list = ready.map((s) => {
     const a = s.about;
     const what = a ? [oneLine(a.os, 80), a.cpus && `${a.cpus} ${a.cpus === 1 ? "processor" : "processors"}`, a.memoryMb && `${Math.max(0.5, Math.round(a.memoryMb / 512) / 2)} GB memory`, a.admin ? "" : "signed in without administrator rights, so some logs and settings cannot be read"].filter(Boolean).join(", ") : "";
@@ -221,7 +229,7 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
   return [
     `# The user's servers\nThis chat is in Sys:Admin. Besides the tools for files you have tools that look at the user's servers: ${tools.join(", ")}. ${tools.includes(RUN_COMMAND) ? `They run at once, over SSH, and change nothing. Only ${RUN_COMMAND} can change something, and it waits for the user's yes.` : "They run at once, over SSH, and change nothing."}`,
     ready.length
-      ? `The servers:\n${list.join("\n")}\n${chosen ? `The user chose "${chosen.name}" for this chat, so that one is meant unless they name another.` : ready.length === 1 ? "" : "None is chosen. When it is not clear which one is meant, ask, or look at all of them when the question is about all."}`.trim()
+      ? `The servers:\n${list.join("\n")}\n${chosen.length > 1 ? severalRule(chosen.map((s) => s.name)) : chosen[0] ? `The user chose "${chosen[0].name}" for this chat, so that one is meant unless they name another.` : ready.length === 1 ? "" : "None is chosen. When it is not clear which one is meant, ask, or look at all of them when the question is about all."}`.trim()
       : "No server is connected yet, so there is nothing to look at. Tell the user to add one with “Add a server” in Sys:Admin.",
     [
       "- Look first, then answer. Begin with what fits the question best and go deeper where something stands out. Several looks in one turn are fine. Two to five looks are usually enough; stop when you know the answer. Write nothing before or between looks: the app shows what you look at.",
@@ -241,8 +249,8 @@ export function sysAdminRules(servers: Pick<AddonServer, "id" | "name" | "about"
       "- Passwords and keys are taken out before you see anything and stand as [hidden]. Never ask the user for a password or a key: those are typed in where a server is added, never into a chat.",
     ].join("\n"),
     // Only what fits the servers this is about. The rest would cost room and mislead.
-    ...guideRules(chosen ? [chosen] : ready, docs.web),
-    ...(tools.includes(RUN_COMMAND) ? skillRules(skills, chosen?.id ?? null) : []),
+    ...guideRules(chosen.length ? chosen : ready, docs.web),
+    ...(tools.includes(RUN_COMMAND) ? skillRules(skills, chosen.map((s) => s.id)) : []),
   ].join("\n\n");
 }
 
@@ -285,6 +293,8 @@ export const saidByNobody = (names: readonly string[]): string =>
 
 /* ---- the spreadsheet ---- */
 
+/** Looks that are kept with one answer. */
+export const MAX_LOOKS_KEPT = 200;
 export const MAX_ADDON_TABLES = 12;
 export const MAX_ADDON_ROWS = 500;
 /** Bars for more than this many names cannot be told apart. */

@@ -39,7 +39,7 @@ export interface SkillText {
 }
 /** A skill as the app puts it together from what ran. */
 export interface SkillDraft extends SkillText {
-  /** The name of the server it worked on. */
+  /** The name of the server it worked on; empty when it was several, so it is for any. */
   server: string;
   /** The skill that this one takes the place of. */
   updates?: string;
@@ -100,14 +100,16 @@ export const stepOf = (skill: Pick<AddonSkill, "steps">, command: string): numbe
 const VAGUE = new Set(searchTerms("server servers list check look see restart start stop run running status update install new file files folder open add remove delete change set please want need container containers docker app apps system service services latest work works working"));
 /** "Do it without the skill", "don't use a skill this time". */
 const WITHOUT = /\b(?:without|not?|don['’]?t|never|ignore|skip|forget|instead of)\b[^.!?\n]{0,24}\bskills?\b/i;
-/** The skills a request seems to be about, the likeliest first. `on`: the server that was chosen. */
-export function fitSkills(skills: readonly AddonSkill[], ask: string, on: string | null, before: readonly string[] = []): AddonSkill[] {
+/** Whether a skill is for one of the servers that were chosen, or for any. */
+const isFor = (s: AddonSkill, on: string | null | readonly string[]) => !on?.length || !s.server || (typeof on === "string" ? s.server.id === on : on.includes(s.server.id));
+/** The skills a request seems to be about, the likeliest first. `on`: the server that was chosen, or several. */
+export function fitSkills(skills: readonly AddonSkill[], ask: string, on: string | null | readonly string[], before: readonly string[] = []): AddonSkill[] {
   if (WITHOUT.test(ask)) return [];
   const asked = new Set(searchTerms(ask.replace(/https?:\/\/\S+/g, " link ")));
   const earlier = new Set(before.flatMap((t) => searchTerms(t.replace(/https?:\/\/\S+/g, " "))));
   const low = ask.toLowerCase();
   return skills
-    .filter((s) => !on || !s.server || s.server.id === on)
+    .filter((s) => isFor(s, on))
     .map((s) => {
       const name = new Set(searchTerms(s.name));
       const all = new Set([...name, ...searchTerms(s.when)]);
@@ -166,11 +168,11 @@ export const skillsIn = (text: string): string[] => text.match(/<own_skills>[\s\
 
 const MOST_LISTED = 40;
 /** The list of skills, as part of the rules: name and when, never the steps. */
-export function skillRules(skills: readonly AddonSkill[], on: string | null): string[] {
-  const here = skills.filter((s) => !on || !s.server || s.server.id === on).slice(0, MOST_LISTED);
+export function skillRules(skills: readonly AddonSkill[], on: string | null | readonly string[]): string[] {
+  const here = skills.filter((s) => isFor(s, on)).slice(0, MOST_LISTED);
   if (!here.length) return [];
   return [
-    `# Skills\nThe user keeps these ways of doing things on their servers:\n${withoutFrontTags(here.map((s) => `- “${s.name}”${!on && s.server?.name ? ` (${s.server.name})` : ""}${s.when ? `: ${s.when}` : ""}`).join("\n"))}\nWhen one fits what the user wants, go by it, unless they ask you to do it without. Its steps stand in <own_skills> in front of the request, or ${READ_SKILL_TOOL} gives them. None of them runs without the user's yes.`,
+    `# Skills\nThe user keeps these ways of doing things on their servers:\n${withoutFrontTags(here.map((s) => `- “${s.name}”${(!on || (typeof on !== "string" && on.length !== 1)) && s.server?.name ? ` (${s.server.name})` : ""}${s.when ? `: ${s.when}` : ""}`).join("\n"))}\nWhen one fits what the user wants, go by it, unless they ask you to do it without. Its steps stand in <own_skills> in front of the request, or ${READ_SKILL_TOOL} gives them. None of them runs without the user's yes.`,
   ];
 }
 export const READ_SKILL: AIToolDef = {
@@ -205,8 +207,19 @@ export const SAVE_SKILL: AIToolDef = {
 const SHORT = 700;
 const REFUSED = /"(?:status|result|state)"\s*:\s*"(?:error|failed|failure)"|"(?:success|ok)"\s*:\s*false|\b(?:HTTP\/[\d.]+ |status(?: code)?:? )(?:4\d\d|5\d\d)\b|<title>\s*(?:4\d\d|5\d\d)\b|\b(?:permission denied|command not found|no such file or directory)\b/i;
 
+/** The same on several servers, asked for once, counts once. `also`: where else. */
+export function onceEach(ran: readonly AddonRan[]): (AddonRan & { also?: string[] })[] {
+  const same = (r: AddonRan) => JSON.stringify([r.tool, Object.entries(r.args).filter(([k]) => k !== "server")]);
+  const kept: (AddonRan & { also?: string[] })[] = [];
+  for (const r of ran) {
+    const last = kept.at(-1);
+    if (last && r.server && last.server !== r.server && !last.also?.includes(r.server) && same(last) === same(r)) kept[kept.length - 1] = { ...last, also: [...(last.also ?? []), r.server] };
+    else kept.push(r);
+  }
+  return kept;
+}
 /** The commands a skill may be made of: those that ran, ended well, and do not say otherwise themselves. */
-export const goodCommands = (ran: readonly AddonRan[]): AddonRan[] => ran.filter((r) => r.tool === RUN_COMMAND && r.end === "ok" && typeof r.args.command === "string" && !!r.server && !(r.text.length < SHORT && REFUSED.test(r.text)));
+export const goodCommands = (ran: readonly AddonRan[]): (AddonRan & { also?: string[] })[] => onceEach(ran.filter((r) => r.tool === RUN_COMMAND && r.end === "ok" && typeof r.args.command === "string" && !!r.server && !(r.text.length < SHORT && REFUSED.test(r.text))));
 
 /**
  * Whether there is something to keep: a command that did its work just now, after more than one plain look. `ran`: since the
@@ -217,12 +230,12 @@ export function worthKeeping(o: { ran: readonly AddonRan[]; now: readonly AddonR
   const trouble = o.ran.some((r) => r.end === "failed" || !!r.unseen);
   // It went by a skill and that worked: there is nothing new to learn.
   if (o.by.length && !o.now.some((r) => r.end === "failed" || !!r.unseen)) return false;
-  return trouble || o.lookedUp || o.ran.filter((r) => r.end === "ok").length >= 3;
+  return trouble || o.lookedUp || onceEach(o.ran.filter((r) => r.end === "ok")).length >= 3;
 }
 
-const listOf = (good: readonly AddonRan[]) => good.map((r, i) => `${i + 1}. on "${r.server}"${r.args.as_admin ? ", with as_admin" : ""}: ${String(r.args.command)}`).join("\n");
+const listOf = (good: readonly (AddonRan & { also?: string[] })[]) => good.map((r, i) => `${i + 1}. on ${[r.server, ...(r.also ?? [])].map((s) => `"${s}"`).join(", ")}${r.args.as_admin ? ", with as_admin" : ""}: ${String(r.args.command)}`).join("\n");
 /** The commands with their numbers, in a block of their own: they are no words of the person's. */
-export function commandsBlock(good: readonly AddonRan[], skills: readonly AddonSkill[]): string {
+export function commandsBlock(good: readonly (AddonRan & { also?: string[] })[], skills: readonly AddonSkill[]): string {
   return `<own_skills>\n${withoutFrontTags(`Commands that ran in this conversation and ended without an error:\n${listOf(good)}${skills.length ? `\n\nSkills there are already: ${skills.slice(0, MOST_LISTED).map((s) => `“${s.name}”${s.failedAt ? " (did not work the last time)" : ""}`).join(", ")}` : ""}`)}\n</own_skills>`;
 }
 export const SKILL_PROMPT =
@@ -232,18 +245,20 @@ const LOCAL = /^https?:\/\/(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d
 const blankName = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^[_\d]+|_+$/g, "").slice(0, 24);
 
 /** A skill from what the model named and what really ran. A text instead is why there is none. */
-export function draftSkill(args: Record<string, unknown>, o: { good: readonly AddonRan[]; asked: readonly string[]; skills: readonly AddonSkill[]; docs?: readonly DocSource[] }): SkillDraft | string {
+export function draftSkill(args: Record<string, unknown>, o: { good: readonly (AddonRan & { also?: string[] })[]; asked: readonly string[]; skills: readonly AddonSkill[]; docs?: readonly DocSource[] }): SkillDraft | string {
   if (args.worked !== true) return "Nothing shows that it worked, so there is nothing to keep.";
   const at = (n: unknown) => (Number.isInteger(Number(n)) ? o.good[Number(n) - 1] : undefined);
   const wanted = (Array.isArray(args.steps) ? args.steps : [args.steps]).map(at);
   const check = at(args.check);
   if (!wanted.length || wanted.some((r) => !r)) return "steps has to name commands by their numbers in the list.";
   if (!check) return "check has to be the number of the command that shows that it worked.";
-  const order = [...new Set([...(wanted as AddonRan[]), check])].sort((a, b) => o.good.indexOf(a) - o.good.indexOf(b));
+  const order = [...new Set([...(wanted as (typeof o.good)[number][]), check])].sort((a, b) => o.good.indexOf(a) - o.good.indexOf(b));
   if (order.at(-1) !== check) return "check has to be the last step, or a command that ran after it.";
   if (order.length > MAX_SKILL_STEPS) return `A skill has at most ${MAX_SKILL_STEPS} steps. Name only those that are needed.`;
-  const { server } = check;
-  if (order.some((r) => r.server !== server)) return "All steps of a skill have to be on the same server.";
+  // What went well on several servers alike is for any of them.
+  const both = [check.server, ...(check.also ?? [])].filter((name) => order.every((r) => r.server === name || r.also?.includes(name)));
+  const server = both.length > 1 ? "" : both[0];
+  if (server === undefined) return "All steps of a skill have to be on the same server.";
   let steps: SkillStep[] = order.map((r) => ({ command: String(r.args.command).trim(), ...(r.args.as_admin ? { admin: true as const } : {}) }));
   if (steps.some((s) => s.command.includes(MASK))) return "One of these commands holds a password or key, so it cannot be kept.";
   if (steps.some((s) => s.command.search(BLANK) >= 0)) return "One of these commands has a word in braces that would be taken for a blank.";

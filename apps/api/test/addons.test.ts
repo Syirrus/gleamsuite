@@ -1065,6 +1065,134 @@ describe("an AI service outside the network", () => {
   });
 });
 
+describe("several servers in one question", () => {
+  const before = { ann: "", web: { id: "", name: "" } };
+  const all: { id: string; name: string }[] = [];
+  const inAll = (more: object = {}) => ({ addon: { id: "sys-admin", on: null, some: all.map((s) => s.id) }, ...more });
+  const run = (command: string, more: object = {}): Answer => ({ calls: [["run_command", { command, why: "For all", ...more }]] });
+  const waits = async (id: string): Promise<RunState> => {
+    for (const end = Date.now() + 8_000; ; await new Promise((r) => setTimeout(r, 20))) {
+      const view = app.runner["active"].get(id)?.state ?? (await app.runner.view(id))!.state;
+      if (view.asks || view.ended || Date.now() > end) return view;
+    }
+  };
+  const say = (id: string, asks: { id: string }[], yes: boolean) => req("POST", `/ai/runs/${id}/say`, { say: "run", ids: asks.map((a) => a.id), yes });
+  const recordOf = async (s: RunState) => (await req("GET", `/research/${s.research!.id}`)).json;
+
+  beforeAll(async () => {
+    Object.assign(before, { ann, web });
+    await person("eva");
+    all.push(web, await addServer("web-2"), await addServer("web-3"));
+  });
+  afterAll(async () => {
+    ({ ann, web } = before);
+    await put({ who: "me" });
+  });
+
+  it("asks each of them, though the model calls the tool once, and keeps the choice with the chat", async () => {
+    answers = [() => ({ calls: [["look_at_server", { parts: ["memory"] }]] }), done];
+    const s = await ended(await ask("Is there enough memory?", inAll()));
+    const tool = JSON.parse(heard[0]!).tools.map((t: any) => t.function).find((t: any) => t.name === "look_at_server");
+    expect(tool.parameters.required).toEqual(["parts"]);
+    const told = JSON.parse(heard[1]!).messages.at(-1).content as string;
+    for (const { name } of all) expect(told).toContain(`<server_output server="${name}">`);
+    const { info, turns } = await recordOf(s);
+    expect(info.addon).toEqual({ id: "sys-admin", on: null, some: all.map((x) => x.id) });
+    expect(new Set(turns[0].turn.looks.map((l: any) => l.server))).toEqual(new Set(["web-1", "web-2", "web-3"]));
+    expect(turns[0].turn.doubt).toBeUndefined();
+    // The next question gets it back, and goes to the same servers without being told.
+    answers = [() => ({ calls: [["look_at_server", { parts: ["memory"], server: "web-2" }]] }), done];
+    const next = await ended(await ask("And web-2 in detail?", { research: s.research!.id }));
+    expect(JSON.parse(heard[2]!).messages.filter((m: any) => m.role === "tool")).toHaveLength(3);
+    expect(next.activity.filter((a) => a.text.startsWith("Looked at")).map((a) => a.text)).toEqual(["Looked at web-2"]);
+    // Another choice counts from the next question on.
+    answers = [done];
+    await ended(await ask("Thanks", { research: s.research!.id, addon: { id: "sys-admin", on: all[1]!.id } }));
+    expect((await recordOf(s)).info.addon).toEqual({ id: "sys-admin", on: all[1]!.id });
+  });
+
+  it("says which one could not be reached, and which one was left out", async () => {
+    const look = servers.look.bind(servers);
+    servers.look = ((server: { name: string }, ...rest: unknown[]) => (server.name === "web-2" ? Promise.reject(new Trouble("It did not answer.")) : (look as any)(server, ...rest))) as typeof servers.look;
+    answers = [() => ({ calls: [["look_at_server", { parts: ["memory"] }]] }), done];
+    const s = await ended(await ask("Is there enough memory now?", inAll()));
+    servers.look = look;
+    const told = JSON.parse(heard[1]!).messages.at(-1).content as string;
+    expect(told).toContain("Tell the user that web-2 could not be looked at");
+    expect(told).toContain('<server_output server="web-3">');
+    const { looks } = (await recordOf(s)).turns[0].turn;
+    expect(looks.find((l: any) => l.server === "web-2")).toMatchObject({ title: "Overview", command: "", unseen: "It did not answer." });
+    answers = [() => ({ calls: [["look_at_server", { parts: ["memory"], server: "web-3" }]] }), done];
+    const one = await ended(await ask("Is there enough memory?", inAll()));
+    expect((await recordOf(one)).turns[0].turn.doubt).toEqual({ left: ["web-1", "web-2"] });
+  });
+
+  it("waits for one yes to exactly those servers, runs one after the other, and stops where it fails", async () => {
+    // The three are one machine here: the second mkdir finds the folder.
+    answers = [() => run("mkdir once"), done];
+    const id = await ask("Make the folder everywhere", inAll());
+    const { asks } = await waits(id);
+    expect(asks!.map((a) => [a.server, a.command])).toEqual([["web-1", "mkdir once"], ["web-2", "mkdir once"], ["web-3", "mkdir once"]]);
+    // A yes to two of the three is none.
+    await say(id, asks!.slice(0, 2), true);
+    expect(existsSync(path.join(dir, "home", "once"))).toBe(false);
+    await say(id, asks!, true);
+    const s = await ended(id);
+    const told = JSON.parse(heard[1]!).messages.at(-1).content as string;
+    expect(told).toContain("It did not run, because it failed on web-2 before.");
+    expect(s.activity.map((a) => a.text)).toEqual(expect.arrayContaining(["Ran on web-1", "Ran on web-2, and failed", "Did not run on web-3"]));
+    const { looks } = (await recordOf(s)).turns[0].turn;
+    expect(looks.map((l: any) => [l.server, !!l.agreed, l.unseen])).toEqual([["web-1", true, undefined], ["web-2", true, undefined], ["web-3", false, "It failed on web-2 before."]]);
+    expect(await db.query("select 1 from addon_log where place = $1 and tool = 'run_command' and looks::text like '%mkdir once%'", [all[2]!.id])).toEqual([]);
+  });
+
+  it("runs nowhere after a no", async () => {
+    answers = [() => run("touch nowhere"), done];
+    const id = await ask("Touch it", inAll());
+    const { asks } = await waits(id);
+    await say(id, asks!, false);
+    await ended(id);
+    expect(existsSync(path.join(dir, "home", "nowhere"))).toBe(false);
+    expect((JSON.parse(heard[1]!).messages.at(-1).content as string).match(/The user said no/g)).toHaveLength(3);
+  });
+
+  it("can be taken back on one of them alone", async () => {
+    const file = path.join(dir, "etc", "several.conf");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "a\n");
+    answers = [() => run(`echo b >> ${file}`), done];
+    const id = await ask("Add a line", inAll());
+    await say(id, (await waits(id)).asks!, true);
+    const { looks } = (await recordOf(await ended(id))).turns[0].turn;
+    expect(looks.map((l: any) => l.undo?.on)).toEqual(all.map((s) => s.id));
+    expect(readFileSync(file, "utf8")).toBe("a\nb\nb\nb\n");
+    expect((await req("POST", `${S}/${all[2]!.id}/undo`, { undo: looks[2].undo.id })).json).toEqual({ undone: true });
+    expect(readFileSync(file, "utf8")).toBe("a\nb\nb\n");
+  });
+
+  it("keeps what was done when it is stopped on the way", async () => {
+    answers = [() => run("test -e first && sleep 20; touch first"), done];
+    const id = await ask("Go", inAll());
+    await say(id, (await waits(id)).asks!, true);
+    for (const end = Date.now() + 8_000; Date.now() < end && app.runner["active"].get(id)?.state.running?.server !== "web-2"; ) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 200));
+    await req("POST", `/ai/runs/${id}/stop`);
+    const { looks } = (await recordOf(await ended(id))).turns[0].turn;
+    expect(looks.map((l: any) => [l.server, !!l.agreed])).toEqual([["web-1", true], ["web-2", true]]);
+  });
+
+  it("forgets one that was removed, in chats too, and the one that is left is simply chosen", async () => {
+    answers = [done];
+    const s = await ended(await ask("Hello", inAll()));
+    expect((await req("DELETE", `${S}/${all[2]!.id}`)).status).toBe(200);
+    expect((await recordOf(s)).info.addon.some).toEqual([all[0]!.id, all[1]!.id]);
+    expect((await req("DELETE", `${S}/${all[1]!.id}`)).status).toBe(200);
+    answers = [done];
+    await ended(await ask("And now?", { research: s.research!.id }));
+    expect(heard.at(-1)).toContain('The user chose \\"web-1\\" for this chat');
+  });
+});
+
 describe("watching a server", () => {
   const before = { ann: "", web: { id: "", name: "" }, send: post.send };
   const sent: { title: string; body: string; url: string; about: string }[] = [];

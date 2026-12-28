@@ -4,7 +4,7 @@
  */
 import {
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
-  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_RAN, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
+  COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_LOOKS_KEPT, MAX_RAN, MAX_RAN_SEVERAL, leftOut, serversMeant, type AddonLook, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
 import { HISTORY_TOOLS, SCAN_POLL, errorMessage, fetchRoute, findPassages, readHistory, readScans, rough, scanUnfinished, together } from "./calls";
 import { correctionsIn, fileSources, gather, webSources } from "./evidence";
@@ -102,11 +102,22 @@ const ownIds = (pick: SavedPick): string[] => pick.found.flatMap((s) => (s.broug
 const MAX_AGENT_ROUNDS = 8;
 /** Looks at servers that one turn may ask for, and how much each may bring at most. */
 const MAX_LOOKS_AT_ONCE = 12;
+/** The same with several servers, where one call is a look at each. */
+const MAX_LOOKS_SEVERAL = 32;
 const MOST_LOOKED = 24_000;
 /** Files and pages of documentation kept with one answer. */
 const MAX_DOCS = 12;
 /** Counts that are kept with one answer: this week and last week, or two servers. */
 const MAX_COUNTS = 3;
+
+/** One call to a server. With several servers a call of the model is one for each, with that server in its arguments. */
+interface Lookup {
+  server?: string;
+  args: Record<string, unknown>;
+  got: Promise<AddonAnswer>;
+  /** `no`: the person said no. `none`: it never came to run. */
+  refused?: "no" | "none";
+}
 
 /** What does not fit goes from the middle: of a log the end matters most, of a list its beginning. */
 function fitLook(text: string, most: number): string {
@@ -519,7 +530,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     }
   }
   if (addon?.skills.length && !from) {
-    const fit = fitSkills(addon.skills, splitRequest(instruction).request, addon.choice.on, turns.slice(-2).map((t) => splitRequest(t.ask).request));
+    const fit = fitSkills(addon.skills, splitRequest(instruction).request, addon.chosen.map((s) => s.id), turns.slice(-2).map((t) => splitRequest(t.ask).request));
     const block = fit.length ? skillsBlock(fit) : "";
     const room = status?.contextTokens ? plan() : null;
     if (block && (!room || (room.fits && room.free > tokensOf(block)))) {
@@ -593,20 +604,21 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   const serverSaid: string[] = [];
   /** The part of it that may go into a search: not what a tool only repeats of what the model gave it. */
   const serverTold: string[] = [];
-  const toldBy = (call: AIToolCall, got: AddonAnswer) => {
-    const given = Object.values(call.arguments).flatMap((v) => (typeof v === "string" && v.trim().length > 2 ? [v.trim()] : [])).sort((a, b) => b.length - a.length);
+  const toldBy = (args: Record<string, unknown>, got: AddonAnswer) => {
+    const given = Object.values(args).flatMap((v) => (typeof v === "string" && v.trim().length > 2 ? [v.trim()] : [])).sort((a, b) => b.length - a.length);
     if (!got.bad || got.looks.some((l) => l.agreed)) serverTold.push(given.reduce((text, v) => text.replaceAll(v, " "), got.text));
   };
   let docLooks = 0;
-  /** Commands that the person said no to, and those that never came to run. */
-  const refused = new Map<AIToolCall, "no" | "none">();
+  /** The servers that a question is about, when they are several. */
+  const several = addon && addon.chosen.length > 1 ? addon.chosen.map((s) => s.name) : [];
+  const mostRan = several.length ? MAX_RAN_SEVERAL : MAX_RAN;
   /** Steps of skills that failed and did not work since, as “skill step”. */
   const broken = new Set<string>();
-  const remember = (call: AIToolCall, got: AddonAnswer) => {
-    const { [COMMAND_SOURCE]: _source, why: _why, ...args } = call.arguments;
+  const remember = (call: AIToolCall, look: Lookup, got: AddonAnswer) => {
+    const { [COMMAND_SOURCE]: _source, why: _why, ...args } = look.args;
     const unseen = got.looks.flatMap((l) => (l.unseen ? [`${l.title}: ${l.unseen}`] : [])).join(" ");
-    record.ran = [...(record.ran ?? []), ranOf({ id: newCallId(), now: new Date(), zone: host.person.zone, tool: call.name, args, server: got.server ?? "", text: got.text, unseen, end: refused.get(call) ?? (got.bad ? "failed" : "ok") })].slice(-MAX_RAN);
-    const command = call.name === RUN_COMMAND && !refused.has(call) && got.server ? String(args.command ?? "") : "";
+    record.ran = [...(record.ran ?? []), ranOf({ id: newCallId(), now: new Date(), zone: host.person.zone, tool: call.name, args, server: got.server ?? "", text: got.text, unseen, end: look.refused ?? (got.bad ? "failed" : "ok") })].slice(-mostRan);
+    const command = call.name === RUN_COMMAND && !look.refused && got.server ? String(args.command ?? "") : "";
     const by = command ? skillOf(addon!.skills, got.server!, command) : undefined;
     if (!by) return;
     if (!record.by?.some((s) => s.id === by.id)) record.by = [...(record.by ?? []), { id: by.id, name: by.name }].slice(-6);
@@ -948,7 +960,8 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         const looked = messages.some((m, i) => i >= earlier.length && m.role === "tool" && addon.tools.has(m.name)) || turns.some((t) => t.ran?.some((r) => (r.end === "ok" || r.end === "failed") && Date.now() - Date.parse(r.at) < FRESH_MS));
         // Saving what was said, or changing a file, is not about how a server is now.
         const unlooked = !looked && !proposed.length;
-        if (names.length || written.length || unlooked) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
+        const left = unlooked || !record.ran?.length ? [] : leftOut(several, new Set([...record.ran, ...turns.flatMap((t) => t.ran ?? [])].map((r) => r.server)), splitRequest(instruction).request);
+        if (names.length || written.length || unlooked || left.length) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(left.length ? { left } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
       }
       // Asked again after the answer, with a line added.
       const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard() });
@@ -1026,20 +1039,32 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     if (host.madeFor.current && agent.basis?.() !== host.madeFor.current) agent.resume?.(host.madeFor.current);
     let asked = false;
     // Looks at servers run beside each other: each is a command of its own, and none waits for another.
-    const lookups = new Map<AIToolCall, Promise<AddonAnswer>>();
+    const lookups = new Map<AIToolCall, Lookup[]>();
+    let going = 0;
     if (addon) {
       for (const call of step.toolCalls) {
-        if (!addon.tools.has(call.name) || "__invalid" in call.arguments || lookups.size >= MAX_LOOKS_AT_ONCE) continue;
-        const { [COMMAND_SOURCE]: _source, ...args } = call.arguments;
-        const look = addon.call(call.name, call.name === RUN_COMMAND ? args : call.arguments, signal);
-        look.catch(() => {});
-        lookups.set(call, look);
+        if (!addon.tools.has(call.name) || "__invalid" in call.arguments) continue;
+        const names = serversMeant(call.arguments.server, several);
+        const count = names?.length ?? 1;
+        if (going + count > (several.length ? MAX_LOOKS_SEVERAL : MAX_LOOKS_AT_ONCE)) continue;
+        going += count;
+        const { [COMMAND_SOURCE]: _source, ...plain } = call.arguments;
+        const given = call.name === RUN_COMMAND ? plain : call.arguments;
+        const look = (server?: string): Lookup => {
+          const args = server ? { ...given, server } : given;
+          const got = addon.call(call.name, args, signal);
+          // One of several that cannot be reached is part of the answer, and does not hold up the others.
+          return { args, got: server ? got.then((a) => ({ ...a, server: a.server ?? server }), (err: unknown) => (signal.throwIfAborted(), { server, text: errorMessage(err), bad: true, looks: [], tables: [] })) : got };
+        };
+        const each = names ? names.map((name) => ({ server: name, ...look(name) })) : [look()];
+        for (const l of each) l.got.catch(() => {});
+        lookups.set(call, each);
       }
       if (lookups.size) show("looking", true);
       // What wants to run waits for the person. They see all of a turn at once, and it runs in order.
-      const wants: [AIToolCall, AddonAsk][] = [];
-      for (const [call, look] of lookups) {
-        const got = await look.catch(() => null);
+      const wants: [AIToolCall, Lookup, AddonAsk][] = [];
+      for (const [call, look] of [...lookups].flatMap(([c, each]) => each.map((l) => [c, l] as const))) {
+        const got = await look.got.catch(() => null);
         if (!got?.asks) continue;
         // What the model names as its source is shown only when it is one that was read here.
         const pages: DocSource[] = [...(record.found ?? []), ...turns.flatMap((t) => t.sources ?? [])].map(({ title, url }) => ({ title, url }));
@@ -1051,27 +1076,38 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           record.docs = [...(record.docs ?? []).filter((d) => !same(d)), { ...plain, used: true as const }].slice(-MAX_DOCS);
           got.asks = { ...got.asks, from: plain };
         }
-        wants.push([call, got.asks]);
+        wants.push([call, look, got.asks]);
       }
       if (wants.length) {
         show("looking", false);
-        const yes = await addon.mayRun(wants.map(([, a]) => a), signal);
+        const yes = await addon.mayRun(wants.map(([, , a]) => a), signal);
         signal.throwIfAborted();
-        let failed = false;
-        for (const [call, asks] of wants) {
-          const no = (text: string): Promise<AddonAnswer> => (refused.set(call, yes === false ? "no" : "none"), Promise.resolve({ server: asks.server, text, bad: true, looks: [], tables: [] }));
-          if (!yes) lookups.set(call, no(yes === null ? "The user did not answer, so it did not run." : "The user said no, so it did not run. Do not try it in another way. Ask them in one sentence what they want instead."));
-          else if (failed) lookups.set(call, no("It did not run, because the step before it failed."));
+        let failed: AddonAsk | null = null;
+        const done: [AIToolCall, Lookup, AddonAnswer][] = [];
+        for (const [call, look, asks] of wants) {
+          const no = (text: string, looks: AddonLook[] = []) => {
+            look.refused = yes === false ? "no" : "none";
+            look.got = Promise.resolve({ server: asks.server, text, bad: true, looks, tables: [] });
+          };
+          if (!yes) no(yes === null ? "The user did not answer, so it did not run." : "The user said no, so it did not run. Do not try it in another way. Ask them in one sentence what they want instead.");
+          else if (failed) {
+            const before = failed.serverId === asks.serverId ? "the step before it failed" : `it failed on ${failed.server} before`;
+            // On another server than the one it failed on, the person has to know that nothing happened there.
+            no(`It did not run, because ${before}.`, failed.serverId === asks.serverId ? [] : [{ server: asks.server, title: "Command", command: "", unseen: `${before[0]!.toUpperCase()}${before.slice(1)}.` }]);
+          }
           else {
             show("looking", true);
             const ran = addon.run(call.name, asks, signal);
-            lookups.set(call, ran);
+            look.got = ran;
             const end = await ran.catch(() => null);
-            failed = !end || end.bad;
-            // It was stopped, and may have done a part of its work: that stands in the chat all the same, with its way back.
+            if (!end || end.bad) failed = asks;
+            if (end) done.push([call, look, end]);
+            // It was stopped, and may have done a part of its work: that stands in the chat all the same, with its way back, and so does what was done before it.
             if (signal.aborted && end?.looks.length) {
-              remember(call, end);
-              record.looks = [...(record.looks ?? []), ...end.looks].slice(-60);
+              for (const d of done) {
+                remember(...d);
+                record.looks = [...(record.looks ?? []), ...d[2].looks].slice(-MAX_LOOKS_KEPT);
+              }
               show("activity", (a) => [...a, { kind: "note", text: `Stopped while it ran on ${asks.server}`, code: end.looks.map((l) => l.command) }]);
             }
             signal.throwIfAborted();
@@ -1080,6 +1116,44 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         show("looking", true);
       }
     }
+    /** Takes in what came back from one server: for the answer, for the person, and as the model reads it. */
+    const take = async (call: AIToolCall, look: Lookup, each: readonly Lookup[]): Promise<string> => {
+      const got = await look.got;
+      // It never got as far as a look there. The person hears that from the app, whatever the answer says.
+      if (look.server && got.bad && !got.looks.length && !look.refused) {
+        const others = await Promise.all(each.map((l) => l.got.catch(() => null)));
+        const title = call.name === RUN_COMMAND ? "Command" : ([...new Set(others.find((o) => o?.looks.length)?.looks.map((l) => l.title))].join(", ").slice(0, 100) || "What was asked");
+        got.looks = [{ server: got.server ?? look.server, title, command: "", unseen: got.text.replace(/\s+/g, " ").trim().slice(0, 200) }];
+      }
+      remember(call, look, got);
+      record.read = true;
+      record.looks = [...(record.looks ?? []), ...got.looks].slice(-MAX_LOOKS_KEPT);
+      if (got.tables.length) {
+        const count: AddonCount = { title: `${got.counted || "Counted"} on ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
+        record.counts = [...(record.counts ?? []), count].slice(-Math.max(MAX_COUNTS, several.length));
+      }
+      const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(look.server ? 1_200 : 3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, going)))) : MOST_LOOKED;
+      let result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
+      const agreed = got.looks.some((l) => l.agreed);
+      // What a command wrote counts also when it ended with an error.
+      if (got.bad && agreed) {
+        /* it says so itself */
+      } else if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}${look.server && !look.refused ? `\nTell the user that ${look.server} could not be looked at, and why.` : ""}`;
+      else result += blindNote(got.looks);
+      serverSaid.push(got.text);
+      toldBy(look.args, got);
+      const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
+      if (agreed || (got.bad && call.name === RUN_COMMAND)) {
+        show("activity", (a) => [...a, agreed
+          ? { kind: got.bad ? "note" : "step", text: got.bad ? `Ran on ${got.server}, and failed` : `Ran on ${got.server}`, detail: what, code: got.looks.map((l) => l.command) }
+          : { kind: "note", text: look.server ? `Did not run on ${got.server}` : "Did not run a command", detail: got.text.split(". ")[0]!.slice(0, 200) }]);
+      } else show("activity", (a) => [...a, got.bad
+        ? { kind: "note", text: got.server ? `Could not see this on ${got.server}` : "Could not look", detail: (got.looks[0]?.command ? what : got.looks[0]?.unseen) || got.text.slice(0, 300), ...(got.looks[0]?.command ? { code: got.looks.map((l) => l.command) } : {}) }
+        : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) },
+        ...got.looks.flatMap((l) => (l.unseen && !got.bad ? [{ kind: "note" as const, text: `Not seen: ${l.title}`, detail: l.unseen }] : []))]);
+      if (!got.bad && got.server) show("evidence", (e) => gather(e, [{ title: `${got.server}: ${what}`, text: got.text }]));
+      return result;
+    };
     for (const call of step.toolCalls) {
       let result = "";
       if (!OF_NO_FILE.has(call.name)) ofFiles = true;
@@ -1124,35 +1198,11 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           show("cannot", (c) => [...c, reason]);
           result = "Noted, and the user has been told. Do not attempt a workaround for this part. Carry on with any other parts of the request, then reply with a short summary.";
         } else if (addon?.tools.has(call.name)) {
-          const got = await lookups.get(call);
-          if (got) remember(call, got);
-          if (!got) throw new Error(`Too many looks in one turn. Ask for at most ${MAX_LOOKS_AT_ONCE}, then go on from what they show.`);
-          record.read = true;
-          record.looks = [...(record.looks ?? []), ...got.looks].slice(-60);
-          if (got.tables.length) {
-            const count: AddonCount = { title: `${got.counted || "Counted"} on ${got.server ?? ""}`, server: got.server ?? "", tables: got.tables };
-            record.counts = [...(record.counts ?? []), count].slice(-MAX_COUNTS);
-          }
-          const most = status?.contextTokens ? Math.min(MOST_LOOKED, Math.max(3_000, Math.round((status.contextTokens * 1.2) / Math.max(1, lookups.size)))) : MOST_LOOKED;
-          result = got.server ? addonBlock(got.server, fitLook(got.text, most)) : got.text;
-          const agreed = got.looks.some((l) => l.agreed);
-          // What a command wrote counts also when it ended with an error.
-          if (got.bad && agreed) {
-            /* it says so itself */
-          } else if (got.bad) result = `This did not work, so you know nothing of what you wanted to see here. ${result}`;
-          else result += blindNote(got.looks);
-          serverSaid.push(got.text);
-          toldBy(call, got);
-          const what = [...new Set(got.looks.map((l) => l.title))].join(", ");
-          if (agreed || (got.bad && call.name === RUN_COMMAND)) {
-            show("activity", (a) => [...a, agreed
-              ? { kind: got.bad ? "note" : "step", text: got.bad ? `Ran on ${got.server}, and failed` : `Ran on ${got.server}`, detail: what, code: got.looks.map((l) => l.command) }
-              : { kind: "note", text: "Did not run a command", detail: got.text.split(". ")[0]!.slice(0, 200) }]);
-          } else show("activity", (a) => [...a, got.bad
-            ? { kind: "note", text: got.server ? `Could not see this on ${got.server}` : "Could not look", detail: what || got.text.slice(0, 300), ...(got.looks.length ? { code: got.looks.map((l) => l.command) } : {}) }
-            : { kind: "step", text: `Looked at ${got.server}`, detail: what, code: got.looks.map((l) => l.command) },
-            ...got.looks.flatMap((l) => (l.unseen && !got.bad ? [{ kind: "note" as const, text: `Not seen: ${l.title}`, detail: l.unseen }] : []))]);
-          if (!got.bad && got.server) show("evidence", (e) => gather(e, [{ title: `${got.server}: ${what}`, text: got.text }]));
+          const each = lookups.get(call);
+          if (!each) throw new Error(`Too many looks in one turn. Ask for at most ${several.length ? Math.floor(MAX_LOOKS_SEVERAL / several.length) : MAX_LOOKS_AT_ONCE}, then go on from what they show.`);
+          const answers: string[] = [];
+          for (const look of each) answers.push(await take(call, look, each));
+          result = answers.join("\n\n");
         } else if (call.name === FIND_DOCS_TOOL && addon?.docs) {
           const query = String(call.arguments.query ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
           if (!query) throw new Error("query is empty.");

@@ -28,6 +28,8 @@ export interface AddonRan {
 /** Kept of one call, and of one question. */
 const KEPT_CHARS = 4_000;
 export const MAX_RAN = 14;
+/** With several servers each has its own answer to one call. */
+export const MAX_RAN_SEVERAL = 32;
 /** What the last question's calls may take of a request, and what those of an earlier one may. */
 export const RAN_CHARS = 6_000;
 export const RAN_CHARS_EARLIER = 1_800;
@@ -69,9 +71,17 @@ function answerOf(r: AddonRan, chars: number): string {
   ].filter(Boolean).join("\n");
 }
 
+/** The last few steps of an earlier question. One look at several servers is one step, and stays whole. */
+function lastSteps(ran: readonly AddonRan[]): readonly AddonRan[] {
+  const same = (a: AddonRan, b: AddonRan) => a.tool === b.tool && a.server !== b.server && JSON.stringify({ ...a.args, server: 0 }) === JSON.stringify({ ...b.args, server: 0 });
+  let from = ran.length;
+  for (let steps = 0; from > 0; from--) if ((from === ran.length || !same(ran[from - 1]!, ran[from]!)) && ++steps > STEPS_EARLIER) break;
+  return ran.slice(from);
+}
+
 /** The calls of one question and what came back, within so many characters. */
 export function ranMessages(ran: readonly AddonRan[] | undefined, last: boolean, chars = last ? RAN_CHARS : RAN_CHARS_EARLIER): AIAgentMessage[] {
-  const kept = (ran ?? []).slice(last ? -MAX_RAN : -STEPS_EARLIER);
+  const kept = last ? (ran ?? []).slice(-MAX_RAN_SEVERAL) : lastSteps(ran ?? []);
   if (!kept.length || chars < 200) return [];
   // Short ones are given whole, and the long ones share what is left.
   let left = chars;

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
+import { addonChoice } from "../addons";
+import { MAX_ATTACHED, MAX_BROUGHT } from "@gleamsuite/core";
 import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
 import { looseWord } from "./ai";
@@ -48,7 +49,7 @@ const request = z.object({
   page: z.boolean(),
   quick: z.boolean(),
   chat: z.boolean().optional(),
-  addon: z.object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable() }).optional(),
+  addon: addonChoice.optional(),
   instruction: z.string().trim().min(1).max(60_000),
   answering: z.string().max(4_000).nullable(),
   turns: z.array(turn).max(2_000),

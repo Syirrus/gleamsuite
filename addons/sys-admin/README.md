@@ -39,6 +39,16 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 - **Not brought back by itself:** a VPN such as Tailscale or WireGuard that a command switches off, and removed packages such as the SSH server, sudo or Tailscale. The card says so. If that is your only way in, have another one ready first.
 - Copies stay on the server they are from: in `/var/lib/sys-admin` for commands as administrator, and in `~/.local/state/sys-admin` otherwise. Only that account can read them. The AI never gets them. Older ones are deleted with the next command after 30 days; delete the folder if you remove the server from Sys:Admin.
 
+## Several servers in one question
+
+Tap the server's name in the message box, then **Choose several**, and tick up to 8. That chat is then about all of them.
+
+- **Every one is asked.** GleamSuite itself goes to each server, side by side. The AI only says once what to look at. It can still go deeper on a single one.
+- **What is missing is said.** If a server does not answer, or was left out, that stands under the answer, whatever the AI writes.
+- **A command needs one yes** for exactly the servers on the card. It runs on one after the other and stops at the first where it fails, so a mistake does not reach all of them.
+- **Each server keeps its own** warnings, sudo password and Undo.
+- **Any server** is the choice when you name the server in your question: the AI works out which one you mean.
+
 ## Watching a server
 
 Switch on **Watch this server** on its page. Sys:Admin then looks hourly, every 6 hours or daily, and GleamSuite sends a notification when something is wrong.

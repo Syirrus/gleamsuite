@@ -136,6 +136,11 @@
 .app-found > p > svg { flex: none; margin-top: 2px; color: var(--accent); }
 .app-found[data-bad] > p > svg { color: var(--danger); }
 .app-found small { color: var(--muted); }
+.app-tick { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border: 1.5px solid var(--border); border-radius: 50%; color: transparent; }
+.app-tick[data-on] { border-color: var(--accent); background: var(--accent); color: var(--accent-fg); }
+.app-run-on { display: grid; gap: 6px; }
+.app-run-on > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; }
+.app-run-on small { color: var(--muted); font-size: 0.8125rem; }
 .app-run-pass { display: grid; gap: 8px; padding: 4px 18px 9px; }
 .app-run-pass > span { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .app-unseen { margin-block: 2px 12px; overflow-wrap: anywhere; }

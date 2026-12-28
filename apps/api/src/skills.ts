@@ -45,7 +45,8 @@ export const skillsFor = async (user: User, servers?: readonly { id: string; nam
 /** Writes down a skill that is offered under an answer. */
 export async function offerSkill(user: User, chat: string | null, { server, updates, ...skill }: SkillDraft): Promise<SkillRef | null> {
   const place = (await serversOf(user)).find((s) => s.name === server)?.id;
-  if (!place) return null;
+  // Without a name it worked on several, so it is for any.
+  if (server && !place) return null;
   await db.query("delete from addon_skills where user_id = $1 and not kept and created_at < now() - make_interval(days => $2)", [user.id, DRAFT_DAYS]);
   const [{ n }] = (await db.query<{ n: number }>("select count(*)::int as n from addon_skills where user_id = $1", [user.id])) as [{ n: number }];
   if (n >= MAX_SKILLS * 1.5) return null;
@@ -53,7 +54,7 @@ export async function offerSkill(user: User, chat: string | null, { server, upda
   await db.query(
     `insert into addon_skills (id, user_id, addon, place, skill, updates, research_id, outside)
      values ($1, $2, $3, $4, $5::jsonb, (select id from addon_skills where id = $6 and user_id = $2 and kept), (select id from research where id = $7 and user_id = $2), $8)`,
-    [made, user.id, SYS_ADMIN, place, JSON.stringify(skill), updates ?? null, chat, await isOutside(user)],
+    [made, user.id, SYS_ADMIN, place ?? null, JSON.stringify(skill), updates ?? null, chat, await isOutside(user)],
   );
   return { id: made, name: skill.name };
 }

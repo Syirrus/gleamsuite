@@ -13,7 +13,7 @@ import { docPlace, useOpenDoc } from "./DocFrom";
 export function Commands({ looks }: { looks: AddonLook[] }) {
   return (
     <ul className="app-commands">
-      {looks.map((l, i) => (
+      {looks.filter((l) => l.command).map((l, i) => (
         <li key={i}>
           <span>{l.title}</span>
           <code>{l.command}</code>
@@ -27,18 +27,19 @@ export function Commands({ looks }: { looks: AddonLook[] }) {
 export function NotSeen({ looks, doubt }: { looks: AddonLook[]; doubt?: AddonDoubt }) {
   const blind = looks.filter((l, i) => l.unseen && looks.findIndex((x) => x.server === l.server && x.title === l.title && x.unseen === l.unseen) === i);
   // Looked again in another way, and seen after all.
-  const still = blind.filter((l) => !looks.some((x) => x.server === l.server && x.title === l.title && !x.unseen));
-  if (!still.length && !doubt?.unlooked && !doubt?.names?.length && !doubt?.written?.length) return null;
+  const still = blind.filter((l) => !looks.some((x, i) => x.server === l.server && !x.unseen && (x.title === l.title || (!l.command && i > looks.indexOf(l)))));
+  if (!still.length && !doubt?.unlooked && !doubt?.names?.length && !doubt?.written?.length && !doubt?.left?.length) return null;
   return (
     <div className="app-note app-unseen" data-bad role="note">
       <EyeOff size={17} strokeWidth={1.9} aria-hidden />
       <div>
         {still.map((l, i) => (
           <p key={i}>
-            <b>Not seen on {l.server}: {l.title}.</b> {l.unseen}
+            <b>{!l.command && l.title === "Command" ? `Did not run on ${l.server}.` : `Not seen on ${l.server}: ${l.title}.`}</b> {l.unseen}
           </p>
         ))}
         {doubt?.unlooked && <p>No server was looked at for this answer.</p>}
+        {!!doubt?.left?.length && <p>Not looked at: {doubt.left.join(", ")}.</p>}
         {!!doubt?.names?.length && (
           <p>
             <b>May be made up:</b> {doubt.names.join(", ")}. No server said {doubt.names.length === 1 ? "this" : "these"}.

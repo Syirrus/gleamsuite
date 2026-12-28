@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, Library, RotateCw, ShieldAlert } from "lucide-react";
-import { PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
+import { serverNames, PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
 import { LookButton, ShieldNote, useCovered, useUnderlined } from "@/components/editor/Shielded";
@@ -409,7 +409,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
   const looked = run ? run.searched || run.found.length > 0 : !!steps?.searched || sources.length > 0;
   // What ran on servers. While it works, the steps have it.
   const looks = done?.looks ?? [];
-  const ran = Math.max(looks.length, lines.reduce((n, s) => n + (s.kind === "step" ? (s.code?.length ?? 0) : 0), 0));
+  const ran = Math.max(looks.filter((l) => l.command).length, lines.reduce((n, s) => n + (s.kind === "step" ? (s.code?.length ?? 0) : 0), 0));
   const ranHere = Math.max(looks.filter((l) => l.agreed).length, lines.filter((l) => /^Ran on /.test(l.text)).length);
   const servers = [...new Set(looks.map((l) => l.server))];
   const seconds = run?.seconds ?? steps?.seconds ?? 0;
@@ -446,7 +446,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
                 </>
               ) : (
                 <span>
-                  {ran ? `${didWhat(ran, ranHere)}${servers.length === 1 ? ` on ${servers[0]}` : ""}` : looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
+                  {ran ? `${didWhat(ran, ranHere)}${servers.length ? ` on ${serverNames(servers)}` : ""}` : looked ? (view.research ? "Researched" : "Looked it up") : "Looked in your files"}
                   {!busy && seconds >= 1 ? ` in ${clock(seconds)}` : ""}
                 </span>
               )

@@ -20,6 +20,7 @@ import { isTopic, working, type Attached, type Chat, type ChatView } from "./cha
 import { useApp } from "./context";
 import { FileJob } from "./FileJob";
 import { AskToRun } from "./AskToRun";
+import { RunningNow } from "./RunningNow";
 import { ShutOut, Undos } from "./Undo";
 import { Commands, Counts, NotSeen, WentBy } from "./Looks";
 import { SkillCard, WentBySkills } from "./Skills";
@@ -467,6 +468,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
             <span role="status">{doing(run!)}</span>
           </p>
         )}
+        {busy && run?.running && <RunningNow key={run.running.ask} run={run.running} />}
         {run?.held && <HeldSearch key={run.held.query} held={run.held} onPick={chat.search} />}
         {run?.opening && <AskToOpen key={run.opening.map((f) => f.id).join()} files={run.opening} onPick={chat.open} />}
         {run?.asks && <AskToRun key={run.asks.map((a) => a.id).join()} asks={run.asks} onPick={chat.run} />}

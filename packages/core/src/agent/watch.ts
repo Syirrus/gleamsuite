@@ -142,6 +142,8 @@ export interface RunState extends RunView {
   opening: AskedFile[] | null;
   /** Commands of an addon that wait for a yes. */
   asks: AddonAsk[] | null;
+  /** The command that runs at this moment. What it writes is asked for apart, and is no part of the run. */
+  running?: { ask: string; on: string; server: string; command: string } | null;
   where: { what: string; exact: boolean; problem?: string } | null;
   effects: RunEffect[];
   /** What was done with the proposed changes. */
@@ -176,10 +178,11 @@ export const openMeans = (files: AskedFile[]): string =>
     : "You did not attach them, and the AI in use is outside your network. If you allow it, what is in these files can go there, for this conversation.";
 
 /** What a run is doing at this moment, in a few words. */
-export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "looking" | "live" | "output">, asks: boolean): string {
+export function phaseOf(v: Pick<RunView, "scanning" | "waiting" | "searching" | "looking" | "live" | "output"> & Pick<RunState, "running">, asks: boolean): string {
   if (v.scanning) return `Reading the scan, page ${Math.min(v.scanning.done + 1, v.scanning.total)} of ${v.scanning.total}`;
   if (v.waiting) return "Waiting for room";
   if (asks) return "Waiting for your answer";
+  if (v.running) return "Running a command";
   if (v.looking) return "Looking at your server";
   if (v.searching) return v.searching.map ? "Looking on the map" : v.searching.deep ? "Searching and reading the top pages" : "Searching the web";
   if (v.live?.edit) return v.live.edit.name === ADD_DRAWING_TOOL ? "Drawing" : "Writing changes";

@@ -27,6 +27,7 @@ For Linux servers that take SSH, with or without Docker. Windows and macOS come 
 - **Several steps are shown together.** They run in order and stop at the first that fails.
 - **Sudo:** if it wants a password, you type it on the card. It goes to the addon's container, never to the AI, the chat or a log. The container keeps it in memory and forgets it 15 minutes after its last use.
 - **Another system behind your server:** the command may use `ssh` from there, if your server can sign in to it with a key and knows its host key. A password for the other system cannot be typed in. The other way is to add that system as a server of its own.
+- **While it runs**, the chat shows its last lines and the time it has taken. Passwords and keys are taken out first. These lines are not saved, and the AI gets the output once, at the end. Some programs write in large pieces when nobody sits at a terminal; then the lines come late.
 - **A command may take 10 minutes at most.** Nobody can type anything while it runs, so editors and installers with questions do not work.
 - **Undo for files.** The files and small folders that a command names are copied on that server before it runs. If it changed, deleted or made one of them, the answer has an Undo button, and so has the list on the server's page, for 30 days. If a file was changed again since, Undo asks first. Not covered:
   - files over 2 MB, and more than 160 files or 8 MB in one command;

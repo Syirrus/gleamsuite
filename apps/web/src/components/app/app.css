@@ -122,6 +122,15 @@
 .app-undo small { flex: none; margin-top: 1px; color: var(--muted); font-size: 0.875rem; }
 .app-undone { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
 .app-undone > svg { flex: none; color: var(--accent); }
+.app-running { display: grid; gap: 7px; padding: 12px 15px 13px; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); font-size: 0.875rem; animation: app-rise 0.3s var(--ease); }
+.app-running > * { min-width: 0; }
+.app-running > p { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); }
+.app-running > p > span { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.app-running time { flex: none; font-variant-numeric: tabular-nums; }
+.app-running code, .app-running pre { overflow: hidden; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.55; }
+.app-running code { display: -webkit-box; overflow-wrap: anywhere; white-space: pre-wrap; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.app-running pre { padding-top: 8px; border-top: 1px solid var(--border); color: var(--muted); -webkit-user-select: text; user-select: text; }
+.app-running pre > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .app-run-pass { display: grid; gap: 8px; padding: 4px 18px 9px; }
 .app-run-pass > span { font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
 .app-unseen { margin-block: 2px 12px; overflow-wrap: anywhere; }

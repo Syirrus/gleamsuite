@@ -152,8 +152,8 @@ export interface Ran {
   late: boolean;
 }
 
-/** Runs a script on the server. Its output is given piece by piece to `take` when there is one, and kept otherwise. */
-export function run(client: SshClient, script: string, o: { seconds: number; bytes: number; signal?: AbortSignal; take?: (part: Buffer) => void }): Promise<Ran> {
+/** Runs a script on the server. Its output is given piece by piece to `take` when there is one, and kept otherwise. `heard` is told of it as well. */
+export function run(client: SshClient, script: string, o: { seconds: number; bytes: number; signal?: AbortSignal; take?: (part: Buffer) => void; heard?: (part: Buffer) => void }): Promise<Ran> {
   return new Promise((resolve, reject) => {
     client.exec("env LC_ALL=C sh -s", (err, channel) => {
       if (err) return reject(new Trouble(`The server did not let a command run: ${err.message}`));
@@ -189,6 +189,7 @@ export function run(client: SshClient, script: string, o: { seconds: number; byt
         const room = o.bytes - size;
         const taken = part.length > room ? part.subarray(0, room) : part;
         size += taken.length;
+        o.heard?.(taken);
         if (o.take) o.take(taken);
         else out.push(taken);
         if (part.length > room) {

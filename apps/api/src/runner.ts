@@ -599,13 +599,13 @@ class Run {
         const lost = this.state.added.filter((a) => !read.has(a.id));
         this.record = { ...this.record, said: from.said, proposed: [...from.proposed], searched: from.searched || undefined, found: from.found, kept: from.kept, docs: from.docs, open: from.open, loose: from.loose, hid: from.hid };
         this.set({
-          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, looking: false, waiting: false, held: null, opening: null, asks: null, where: null, question: null, nextSteps: [],
+          output: from.said, activity: from.activity, staged: [...from.proposed], added: from.added ?? [], live: null, searching: null, scanning: null, looking: false, waiting: false, held: null, opening: null, asks: null, running: null, where: null, question: null, nextSteps: [],
           queue: nowFirst([...lost.map(({ id: at, text }) => ({ id: at, text, now: true })), ...this.state.queue]),
         });
       } else {
         this.record = { said: "", proposed: [] };
         // After a break before its first step, it starts afresh: only what the person said since then is kept.
-        this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, opening: null, asks: null, where: null });
+        this.set({ ...EMPTY_VIEW, used: q.used, queue: this.state.queue, held: null, opening: null, asks: null, running: null, where: null });
       }
       // On Re:Search the conversation is there from its first moment, so a page that is opened again finds this run by it.
       if (q.page || q.chat) void this.ensure(q.turns[0]?.ask ?? q.instruction);
@@ -675,7 +675,15 @@ class Run {
             },
           }
         : {}),
-      run: async (name, asks, signal) => callAddon((await this.person()).user!, choice.id, name, {}, { approved: asks, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) }),
+      run: async (name, asks, signal) => {
+        const { user } = await this.person();
+        this.set({ running: { ask: asks.id, on: asks.serverId, server: asks.server, command: asks.command } });
+        try {
+          return await callAddon(user!, choice.id, name, {}, { approved: asks, chat: this.state.research?.id ?? null, signal: AbortSignal.any([signal, this.abort.signal]) });
+        } finally {
+          this.set({ running: null });
+        }
+      },
       call: async (name, args, signal) => callAddon((await this.person()).user!, choice.id, name, args, { chat: await this.ensure(this.request.turns[0]?.ask ?? this.request.instruction), signal: AbortSignal.any([signal, this.abort.signal]) }),
     };
   }
@@ -839,7 +847,7 @@ class Run {
         })
       : null;
     // What a stopped run had proposed until then can still be looked at, and made or discarded.
-    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, looking: false, held: null, opening: null, asks: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
+    this.set({ turn, staged: record.proposed, live: null, waiting: false, scanning: null, searching: null, looking: false, held: null, opening: null, asks: null, running: null, where: null, queue: this.state.queue.map((m) => ({ ...m, now: false })) });
     const spent = this.seconds;
     await this.keep({ phase: "finish" });
     this.set({ ended: how, seconds: spent });
@@ -1212,7 +1220,7 @@ export class Runner {
       const view: RunState = {
         ...EMPTY_VIEW, id: runId, job: jobId, status: "queued", seconds: 0, next: null, title: q.title, asked: { text: q.instruction, answering: q.answering }, turns: q.turns, turn: null, ended: null, waits: null, tree: null,
         folderId: q.folderId, ...(file ? { file: { id: file.id, kind: file.kind, name: file.name, basis: "" } } : {}), ...(q.from ? { from: q.from } : {}), refs: q.refs, allowed: q.allowed, opens: q.opens ?? [], page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), ...(q.addon ? { addon: q.addon } : {}), research: q.research ? { id: q.research, title: researchTitle(q.turns[0]?.ask ?? q.instruction) } : null, problem: null,
-        brought: q.brought, held: null, opening: null, asks: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
+        brought: q.brought, held: null, opening: null, asks: null, running: null, where: null, effects: [], settled: null, used: q.used, queue: (q.queue ?? []).map((m) => ({ ...m, now: false })),
       };
       if (q.research) {
         const [row] = await query<{ title: string }>("select title from research where id = $1 and user_id = $2", [q.research, userId]);

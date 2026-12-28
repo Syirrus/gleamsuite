@@ -492,6 +492,28 @@ describe("a command on a server", () => {
     await db.query("delete from addon_log where tool = 'undo'");
   }, 40_000);
 
+  it("shows what a command writes while it runs, to its person alone, and keeps none of it", async () => {
+    const f = home("go-on");
+    answers = [() => ({ calls: [cmd(`echo first; echo DB_PASSWORD=hunter2hunter2; while [ ! -e ${f} ]; do sleep 0.1; done; echo last`)] }), done];
+    const id = await ask("Run it", inIt());
+    const { asks } = await waits(id);
+    const at = `${S}/${web.id}/running/${asks![0]!.id}`;
+    expect((await req("GET", at)).json).toEqual({ running: null });
+    await say(id, asks!, true);
+    let now: any = null;
+    for (const end = Date.now() + 8_000; !now?.lines.length && Date.now() < end; await new Promise((r) => setTimeout(r, 50))) now = (await req("GET", at)).json.running;
+    expect(now).toEqual({ seconds: expect.any(Number), lines: ["first", "DB_PASSWORD=[hidden]"] });
+    expect((await req("GET", at, undefined, bob)).status).toBeGreaterThan(399);
+    // An app that opens in the middle of it knows what to ask for; the lines themselves are nowhere.
+    expect(app.runner["active"].get(id)!.state.running).toEqual({ ask: asks![0]!.id, on: web.id, server: "web-1", command: asks![0]!.command });
+    const [row] = await db.query<{ all: string }>("select row_to_json(r)::text as all from ai_runs r where id = $1", [id]);
+    expect(row!.all.replaceAll("echo first", "")).not.toContain("first");
+    writeFileSync(f, "");
+    const s = await ended(id);
+    expect(s.running ?? null).toBeNull();
+    expect((await req("GET", at)).json).toEqual({ running: null });
+  });
+
   it("does not run after a no", async () => {
     answers = [() => ({ calls: [cmd("touch never")] }), done];
     const id = await ask("Make a file", inIt());

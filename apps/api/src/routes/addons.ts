@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonServer, type AddonSkill, type AddonUndoNow, type DocsChoice, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, MAX_SKILL_STEPS, SKILL_LIMITS, SYS_ADMIN, mask, type AddonInfo, type AddonLogEntry, type AddonLook, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type DocsChoice, type User } from "@gleamsuite/core";
 import { addonsFor, mayUse, serverAsk, serversOf, setAddon, undoOn } from "../addons";
 import { getCtx, notSure, requireAdmin, requireUser, sessionOf } from "../auth";
 import { db } from "../db";
@@ -9,6 +9,9 @@ import { changeSkill, dropSkill, keepSkill, letOutside, skillsOf } from "../skil
 import { HttpError, notFound, rateLimiter } from "../util";
 
 const allowTry = rateLimiter(6, 5 * 60_000);
+/** About once a second, on a few screens. */
+const allowWatch = rateLimiter(300, 60_000);
+const running = z.object({ running: z.object({ seconds: z.number().min(0), lines: z.array(z.string().max(1_000)).max(40) }).nullable() });
 const which = z.object({ id: z.enum(ADDON_IDS) });
 const one = z.object({ server: z.string().regex(/^[\w-]{1,64}$/) });
 
@@ -62,6 +65,14 @@ export async function addonRoutes(app: FastifyInstance) {
   for (const step of ["connect", "confirm", "refresh"] as const) {
     app.post(`${base}/:server/${step}`, async (req) => serverAsk(await byHand(req), "POST", `/${one.parse(req.params).server}/${step}`, z.record(z.string(), z.unknown()).parse(req.body ?? {})));
   }
+
+  /** What a command wrote so far, for the screen alone: it is written down nowhere, and the assistant gets the whole of it at the end. */
+  app.get(`${base}/:server/running/:ask`, async (req): Promise<{ running: AddonRunning | null }> => {
+    const user = await byHand(req);
+    if (!allowWatch(user.id)) throw new HttpError(429, "Too often.");
+    const { server, ask } = one.extend({ ask: z.string().regex(/^[\w-]{1,64}$/) }).parse(req.params);
+    return running.parse(await serverAsk(user, "GET", `/${server}/running/${ask}`, undefined, 5));
+  });
 
   /** What can be taken back there. Only by hand: the assistant may neither see it nor do it. */
   const undos = async (user: User, server: string) => (await serverAsk(user, "GET", `/${server}/undos`)).undos as (AddonUndoNow & { sure: boolean })[];

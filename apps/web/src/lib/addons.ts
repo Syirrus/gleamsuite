@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type DocsChoice } from "@gleamsuite/core";
 import { api, ApiError, errorMessage } from "./api";
 
 /*
@@ -88,6 +88,9 @@ export const refreshServer = (id: string) => ask<{ server: AddonServer }>(`/${id
 /** The password for sudo, for the addon alone. It is tried on the server at once. */
 export const unlockServer = (id: string, password: string) => ask<{ ok: true }>(`/${id}/unlock`, { password });
 export const ranOn = (id: string) => api<{ ran: AddonLogEntry[] }>(`${BASE}/${id}/ran`, { prompt: true }).then((r) => r.ran);
+
+/** What a command wrote so far. Null before it begins and once it is over. */
+export const watchCommand = (id: string, ask: string) => api<{ running: AddonRunning | null }>(`${BASE}/${id}/running/${ask}`).then((r) => r.running);
 
 /* ---- what can be taken back ---- */
 

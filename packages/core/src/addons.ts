@@ -92,6 +92,11 @@ export interface AddonUndo {
   on: string;
   files: { path: string; how: "changed" | "removed" | "made" }[];
 }
+/** A command at work: how long, and the last lines it wrote, without passwords. */
+export interface AddonRunning {
+  seconds: number;
+  lines: string[];
+}
 /** One thing that can be taken back on a server, as it stands now. */
 export interface AddonUndoNow {
   id: string;

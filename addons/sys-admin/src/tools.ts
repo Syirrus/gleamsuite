@@ -2,7 +2,7 @@ import { createGunzip } from "node:zlib";
 import { BLIND, checked, FILE_MOST, fileLook, findWebLog, folderLook, type Look, logLook, PART_IDS, type PartId, PARTS, pathOf, realLook, together, webLogLook } from "./look.ts";
 import type { Asking, Commands, UndoShown } from "./command.ts";
 import { MOST_COMMAND, MOST_MINUTES } from "./command.ts";
-import { mask } from "./mask.ts";
+import { clean, mask } from "./mask.ts";
 import type { Servers } from "./servers.ts";
 import { Trouble } from "./ssh.ts";
 import type { Server } from "./vault.ts";
@@ -85,15 +85,6 @@ export const TOOLS: Tool[] = [
 const MOST = 24_000;
 /** Read of a web server's log at most, as plain text. */
 const MOST_LOG = 400 * 1024 * 1024;
-
-/** Without colours, and without characters that nobody would see and only the AI would read. */
-export const clean = (text: string): string =>
-  text
-    // eslint-disable-next-line no-control-regex
-    .replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|[@-Z\\-_])/g, "")
-    .replace(/\r\n?/g, "\n")
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]|\p{Variation_Selector}|[\u{e0000}-\u{e0fff}]/gu, "");
 
 /** The newest part of what is too long, as whole lines. */
 function newest(text: string, most: number): string {

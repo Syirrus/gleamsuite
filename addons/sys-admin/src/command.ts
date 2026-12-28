@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Live, type Running } from "./live.ts";
 import { neverRead } from "./look.ts";
 import { disguised, onlyReads } from "./reads.ts";
 import {
@@ -145,6 +146,8 @@ export class Commands {
   private readonly waiting = new Map<string, Kept>();
   /** Where copies could not be written the last time, and why. */
   private readonly full = new Map<string, { until: number; why: string }>();
+  /** What runs at this moment, for whoever watches it. */
+  private readonly live = new Live();
   /** One undo at a time for each thing that ran. */
   private readonly undoing = new Set<string>();
   constructor(servers: Servers, undos: Undos, at: { window?: number; base?: string; etc?: string } = {}) {
@@ -238,8 +241,23 @@ export class Commands {
     return { why, back: false };
   }
 
+  /** What a command wrote so far, for the person who said yes to it. Null once it is over. */
+  running(owner: string, server: string, id: string): Running | null {
+    this.servers.named(owner, server);
+    return this.live.now(id, owner);
+  }
+
   /** The person said yes: runs what they saw, and only once. */
   async run(owner: string, id: unknown, signal?: AbortSignal): Promise<{ server: Server } & CommandRan> {
+    // A second try with the same number is refused, and must not end what the first shows.
+    const first = this.waiting.get(String(id))?.owner === owner;
+    try {
+      return await this.runs(owner, id, signal);
+    } finally {
+      if (first) this.live.end(String(id));
+    }
+  }
+  private async runs(owner: string, id: unknown, signal?: AbortSignal): Promise<{ server: Server } & CommandRan> {
     const kept = this.waiting.get(String(id));
     if (!kept || kept.owner !== owner) throw new Trouble("This command is not waiting any more, so it did not run. Ask for it again.", 409);
     this.waiting.delete(kept.asking.id);
@@ -271,8 +289,9 @@ export class Commands {
     // From here on it is seen through to its end, also when nobody waits for the answer any more.
     let ran: Awaited<ReturnType<Servers["run"]>>;
     let broke: unknown;
+    this.live.begin(asking.id, owner, password);
     try {
-      ran = await this.servers.run(server, script, { seconds: kept.minutes * 60, bytes: 400_000, signal });
+      ran = await this.servers.run(server, script, { seconds: kept.minutes * 60, bytes: 400_000, signal, heard: (part) => this.live.hear(asking.id, part) });
     } catch (err) {
       if (!doors.length) throw err;
       broke = err;

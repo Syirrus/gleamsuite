@@ -58,18 +58,22 @@ export function Presence() {
       here();
       timer = setInterval(here, EVERY_MS);
       void navigator.clearAppBadge?.().catch(() => {});
+      // A tap on a notification may have brought them here, and not have got through.
+      navigator.serviceWorker?.controller?.postMessage({ here: true });
     };
     const go = (e: MessageEvent<{ go?: string }>) => {
       const to = e.data?.go;
       // Only to a page of its own.
       if (typeof to !== "string" || !/^\/(?!\/)/.test(to)) return;
-      if (window.dispatchEvent(new CustomEvent(GO, { detail: to, cancelable: true }))) window.location.assign(to);
+      navigator.serviceWorker.controller?.postMessage({ went: to });
+      const here = window.location.pathname + window.location.search === to;
+      if (window.dispatchEvent(new CustomEvent(GO, { detail: to, cancelable: true })) && !here) window.location.assign(to);
     };
+    navigator.serviceWorker?.addEventListener("message", go);
+    navigator.serviceWorker?.startMessages();
     look();
     document.addEventListener("visibilitychange", look);
     for (const e of ["pointerdown", "pointermove", "keydown", "wheel"]) window.addEventListener(e, touch, { passive: true, capture: true });
-    navigator.serviceWorker?.addEventListener("message", go);
-    navigator.serviceWorker?.startMessages();
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", look);

@@ -290,11 +290,11 @@ With the ready-made images, remove the `#` from the `speech` service at the bott
 
 ## Addons
 
-An addon gives the assistant something more to work with. Every addon is off until an admin switches it on in **Settings > Addons** and chooses who may use it. Nobody else sees a difference.
+An addon gives the assistant something more to work with. Every addon is off until an admin switches it on in **Settings > Addons** and chooses who may use it. Nobody else sees a difference. [The list of addons](addons/README.md) says what each can and cannot do.
 
 | Addon | What it does |
 | --- | --- |
-| [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, makes a spreadsheet with charts, and runs commands once you say yes to exactly that command. |
+| [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, makes a spreadsheet with charts, and runs commands once you say yes to exactly that command. It can also check a server on a schedule and tell you when something is wrong. |
 
 An addon runs in a container of its own. For Sys:Admin, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
 

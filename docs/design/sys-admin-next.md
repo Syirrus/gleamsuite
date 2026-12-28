@@ -1,6 +1,6 @@
 # Sys:Admin, what is still to come
 
-**Status: round 1 is being built on the test branch. Live output, scheduled checks and several servers are done.** Five things round out [Sys:Admin](sys-admin.md): live output, scheduled checks, several servers in one question, macOS and Windows, and a list of addons. This says how each is built so that what works today keeps working.
+**Status: round 1 is built on the test branch and waits for a test on real servers.** Five things round out [Sys:Admin](sys-admin.md): live output, scheduled checks, several servers in one question, macOS and Windows, and a list of addons. This says how each is built so that what works today keeps working.
 
 ## Two rounds
 

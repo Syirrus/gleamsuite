@@ -1,4 +1,5 @@
-import { clean, mask, MASK } from "./mask.ts";
+import { clean } from "./clean.ts";
+import { mask, MASK } from "./mask.ts";
 
 /*
  * What a command writes while it still runs, for the person who watches. Only the last of it is held, in memory, and it

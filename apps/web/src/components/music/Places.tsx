@@ -382,12 +382,12 @@ function Copies({ album, copies, on, done }: { album: string; copies: music.Copy
   };
   return (
     <div className="mu-copies" role="radiogroup" aria-label={`${copies.length} copies of this album`}>
-      {copies.map((c, i) => {
+      {copies.map((c) => {
         const [, name = c.format, rest = ""] = /^(\S+?),?(?: (.*))?$/.exec(c.format) ?? [];
         return (
           <button key={c.id} type="button" role="radio" aria-checked={c.id === (want ?? on)} onClick={() => void choose(c.id)}>
-            <b>{name}{i === 0 && <i>Best</i>}</b>
-            <small>{[rest, c.folder].filter(Boolean).join(", ")}</small>
+            <b>{name}{c.format === copies[0]!.format && c.format !== copies.at(-1)!.format && <i>Best</i>}</b>
+            <small>{c.folder ?? rest}</small>
           </button>
         );
       })}

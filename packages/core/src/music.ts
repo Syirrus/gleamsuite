@@ -37,7 +37,7 @@ export interface Copy {
   id: string;
   format: string;
   songs: number;
-  /** Where it lies, when another copy has the same format. */
+  /** What tells its folder apart, when another copy has the same format. */
   folder: string | null;
 }
 export interface OneAlbum {

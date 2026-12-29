@@ -74,9 +74,24 @@ export interface Copy {
   /** "FLAC 16-bit, 44.1 kHz", as most of its songs are. */
   format: string;
   songs: number;
-  /** Its folder, when another copy has the same format. */
+  /** What tells its folder apart, when another copy has the same format. */
   folder: string | null;
 }
+/** What tells folders apart: "Album [HQ]" next to "Album" is "[HQ]" and "Album", and "New/Album" next to "Old/Album" is "New" and "Old". */
+export function apart(folders: string[]): string[] {
+  const parts = folders.map((f) => f.split("/").filter(Boolean));
+  // The last part of the way in which they differ.
+  const depth = Math.max(...parts.map((p) => p.length));
+  let at = -1;
+  for (let i = 1; i <= depth && at < 0; i++) if (new Set(parts.map((p) => p.at(-i) ?? "")).size === folders.length) at = i;
+  if (at < 0) return folders.map((f, n) => `${f.split("/").at(-1) || "Copy"} (${n + 1})`);
+  const names = parts.map((p) => p.at(-at) ?? "");
+  const words = names.map((n) => n.split(" "));
+  let same = 0;
+  while (words.every((w) => w[same] !== undefined && w[same] === words[0]![same])) same++;
+  return names.map((n, i) => words[i]!.slice(same).join(" ") || n || "Copy");
+}
+
 /** The copies of an album that hold the same songs, the best first. One alone is none to choose from. */
 export function copiesOf(songs: (Heard & { copy: string; twin: string })[]): Copy[] {
   const shared = new Map<string, Set<string>>();
@@ -92,9 +107,12 @@ export function copiesOf(songs: (Heard & { copy: string; twin: string })[]): Cop
     const [common, n] = [...formats].sort((a, b) => b[1] - a[1])[0]!;
     const rates = own.flatMap((s) => Number(/(\d+) kbit/.exec(s.format)?.[1]) || []);
     const format = n * 2 > own.length || !rates.length ? common : `${common.split(",")[0]}, about ${Math.round(rates.reduce((a, b) => a + b, 0) / rates.length)} kbit/s`;
-    return { id, format, songs: own.length, folder: path.posix.dirname(own[0]!.path).split("/").at(-1) || null, worth: own.reduce((sum, s) => sum + worth(s.format), 0) / own.length };
+    return { id, format, songs: own.length, folder: path.posix.dirname(own[0]!.path), worth: own.reduce((sum, s) => sum + worth(s.format), 0) / own.length };
   }).sort((a, b) => b.worth - a.worth || b.songs - a.songs);
-  return out.map(({ worth: _, folder, ...c }) => ({ ...c, folder: out.filter((o) => o.format === c.format).length > 1 ? folder : null }));
+  return out.map(({ worth: _, folder, ...c }) => {
+    const alike = out.filter((o) => o.format === c.format);
+    return { ...c, folder: alike.length > 1 ? apart(alike.map((o) => o.folder))[alike.findIndex((o) => o.id === c.id)]! : null };
+  });
 }
 /** The songs of an album with one copy chosen: from another where it lacks one. */
 export const chosen = <T extends { copy: string; twin: string; shown: number }>(songs: T[], copy?: string): T[] => {

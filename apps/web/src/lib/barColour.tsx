@@ -5,10 +5,14 @@ import { still } from "./motion";
 
 /** Higher than the 10 pixels below which an iPhone takes no notice. */
 const STRIP = 12;
+/** How much of it is seen: the round buttons of a bar begin right below. */
+const SEEN = 8;
 
 let look: (() => void) | null = null;
 /** To be called when another screen comes to the front, or its top changes colour. Waits until nothing slides. */
 export const barColour = (): void => void still().then(() => look?.());
+/** The same at once, for the player: it covers the whole screen before it has come to rest. */
+export const barColourNow = (): void => look?.();
 
 /** The screen in front, when its top has a colour of its own (`--edge`). */
 const front = (): HTMLElement | null => {
@@ -53,7 +57,7 @@ export function BarColour() {
       clearTimeout(timer);
       strip = document.createElement("div");
       strip.setAttribute("aria-hidden", "true");
-      strip.style.cssText = `position:fixed;top:0;left:0;right:0;height:${STRIP}px;z-index:2147483000;background:${colour}`;
+      strip.style.cssText = `position:fixed;top:0;left:0;right:0;height:${STRIP}px;clip-path:inset(0 0 ${STRIP - SEEN}px);pointer-events:none;z-index:2147483000;background:${colour}`;
       // The player lies above everything else in the page.
       (screen instanceof HTMLDialogElement ? screen : document.body).append(strip);
       timer = setTimeout(() => strip?.remove(), 700);

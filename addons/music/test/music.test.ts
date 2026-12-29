@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { twins, worth } from "../src/copies.ts";
+import { apart, twins, worth } from "../src/copies.ts";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
 import { Keeper } from "../src/keeper.ts";
@@ -322,6 +322,13 @@ describe("an album that is there twice", () => {
     expect([...order].reverse().sort((a, b) => worth(b) - worth(a)).map(worth)).toEqual(order.map(worth).sort((a, b) => b - a));
     expect(worth("FLAC 16-bit, 44.1 kHz")).toBeGreaterThan(worth("MP3, 320 kbit/s"));
     expect(worth("AAC, 256 kbit/s")).toBeGreaterThan(worth("MP3, 256 kbit/s"));
+  });
+  it("tells copies of the same format apart by their folders", () => {
+    expect(apart(["NIN/The Slip [2008] FLAC", "NIN/The Slip (Deluxe)"])).toEqual(["[2008] FLAC", "(Deluxe)"]);
+    expect(apart(["NIN/The Slip", "NIN/The Slip HQ"])).toEqual(["The Slip", "HQ"]);
+    expect(apart(["New/The Slip", "Old/The Slip"])).toEqual(["New", "Old"]);
+    expect(apart(["The Slip", "Old/The Slip"])).toEqual(["Copy", "Old"]);
+    expect(apart(["A", "A"])).toEqual(["A (1)", "A (2)"]);
   });
   it("shows it once, with the best copy or the chosen one", async () => {
     const own = newAt("twice");

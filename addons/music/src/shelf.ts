@@ -175,6 +175,10 @@ export class Shelf {
   files(): Map<string, { id: string; size: number; mtime: number }> {
     return new Map((this.db.prepare("select id, path, size, mtime from songs").all() as unknown as Row[]).map((r) => [r.path, { id: r.id, size: r.size, mtime: r.mtime }]));
   }
+  /** Songs whose length is not known. */
+  endless(): Set<string> {
+    return new Set((this.db.prepare("select path from songs where seconds <= 0").all() as { path: string }[]).map((r) => r.path));
+  }
   has(id: string): boolean {
     return !!this.db.prepare("select 1 from songs where id = ?").get(id);
   }

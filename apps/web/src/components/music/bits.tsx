@@ -96,7 +96,7 @@ export const SongRow = React.memo(function SongRow({ song, n, onPlay, more, chil
           <b>{song.title}</b>
           {n === undefined && <small>{song.artist}</small>}
         </span>
-        {n !== undefined && <time>{music.clock(song.seconds)}</time>}
+        {n !== undefined && <time>{song.seconds ? music.clock(song.seconds) : ""}</time>}
       </button>
       {children ?? (
         <button type="button" className="app-ic" aria-label={`More for ${song.title}`} onClick={() => setMenu(true)}>

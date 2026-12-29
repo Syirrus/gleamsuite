@@ -29,6 +29,7 @@ What changed in each version, newest first. The version an install runs is shown
   - A slim bar while something plays. Tap it, and the cover grows to fill the screen. Swipe it down to go back, or to the side for another song.
   - It goes on while the phone is locked, with the cover and buttons on the lock screen, and pauses while you dictate.
   - A queue whose order you can change, and playlists. The queue and the place in a song move with you to another device.
+  - It counts the length of songs whose files do not say it, so that the times are right and you can move along a song on the lock screen.
   - It only reads your folder and has no way to the internet.
 - **No blank screen after a tap on a notification.** When GleamSuite does not answer at once, for example because the phone just woke up and Tailscale did not yet, the app shows "Connecting" after a moment, keeps trying by itself and opens as soon as there is an answer. A tap also leads to the right page when the app was closed.
 - **The anonymizer keeps web results apart from your files.** A word you took off the list came back as a label when a search result happened to have it, with a note about hidden names above the answer while “Hidden in this chat” said 0. Now it stays off. Where a word still on your list comes up in a search result, the note shows only if that word is in the answer.

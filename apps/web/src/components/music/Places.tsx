@@ -9,6 +9,7 @@ import { add, mixThese, playRun, playThese, type From } from "@/lib/music/player
 import { useApp } from "@/components/app/context";
 import { FindBox } from "@/components/app/FindBox";
 import { letGo, useKept } from "@/components/app/kept";
+import { barColour } from "@/lib/barColour";
 import { Failed, ListGhost, ScreenBar } from "@/components/app/parts";
 import { Sheet } from "@/components/app/Sheet";
 import { Actions, AlbumCard, Cover, GhostRow, Mosaic, PlaylistCard, Rows, SongRow, Wall, useOpen } from "./bits";
@@ -51,13 +52,24 @@ function Page({ name, tint, children }: { name: string; tint?: string | null; ch
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => watch.disconnect();
   }, [tint]);
+  // The bar of this screen and that of the phone, with the time, have the same colour as the top of the page.
+  React.useLayoutEffect(() => {
+    const view = box.current!.parentElement!;
+    if (!part) return;
+    view.style.setProperty("--edge", `color-mix(in srgb, ${tint} ${part}%, var(--bg))`);
+    barColour();
+    return () => {
+      view.style.removeProperty("--edge");
+      barColour();
+    };
+  }, [part, tint]);
   React.useLayoutEffect(() => {
     const el = box.current!;
     el.scrollTop = downs.get(name) ?? 0;
     return () => void downs.set(name, el.scrollTop);
   }, [name]);
   return (
-    <div ref={box} className="app-scroll mu-page" data-mu-scroll data-tint={part ? "" : undefined} style={part ? ({ "--c": tint, "--p": `${part}%` } as React.CSSProperties) : undefined}>
+    <div ref={box} className="app-scroll mu-page" data-mu-scroll data-tint={part ? "" : undefined}>
       {children}
     </div>
   );

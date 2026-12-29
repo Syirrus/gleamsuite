@@ -17,6 +17,8 @@ export const id3 = (tags: Record<string, string>, picture?: Buffer): Buffer => {
 };
 /** MPEG 1 layer 3, 128 kbit/s, 44.1 kHz: a frame of 417 bytes lasts 26 ms. */
 export const silence = (frames: number) => Buffer.concat(Array.from({ length: frames }, () => Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(413)])));
+/** The same at a rate that changes, 128 and 192 kbit/s, without a word on how long it is. */
+export const changing = (frames: number) => Buffer.concat(Array.from({ length: frames }, (_, n) => Buffer.concat([Buffer.from([0xff, 0xfb, n % 3 ? 0xb0 : 0x90, 0x00]), Buffer.alloc(n % 3 ? 622 : 413)])));
 export const square = (color: string, size = 300, height = size) => {
   const c = createCanvas(size, height);
   const pen = c.getContext("2d");

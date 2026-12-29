@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, sym
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
@@ -11,7 +12,7 @@ import { coverFile, look } from "../src/look.ts";
 import { Shelf, albumFolder, mainArtist } from "../src/shelf.ts";
 import { byName } from "../src/tags.ts";
 import { clean, letterOf, sortKey } from "../src/words.ts";
-import { id3, silence, square } from "./songs.ts";
+import { changing, id3, silence, square } from "./songs.ts";
 
 const base = mkdtempSync(path.join(tmpdir(), "gs-music-"));
 const root = path.join(base, "music");
@@ -273,7 +274,34 @@ describe("small things", () => {
   });
 });
 
-const ffmpeg = existsSync("/usr/bin/ffmpeg");
+describe("how long a song is", () => {
+  it("counts it where the file does not say, also for songs from before it could", async () => {
+    const own = newAt("lengths");
+    const place = path.join(base, "lengths-music", "Album");
+    mkdirSync(place, { recursive: true });
+    writeFileSync(path.join(place, "1.mp3"), Buffer.concat([id3({ TIT2: "Changes", TPE1: "Kwame" }), changing(1500)]));
+    const mine = new Shelf(own.index);
+    const again = () => look({ root: path.join(base, "lengths-music"), shelf: mine, covers: new Covers({ folder: own.covers }) });
+    const its = () => mine.songs({ offset: 0, limit: 5 }).items[0]!;
+    await again();
+    expect(its()).toMatchObject({ title: "Changes", artist: "Kwame" });
+    expect(its().seconds).toBeCloseTo((1500 * 1152) / 44100, 0);
+    const { id } = its();
+    mine.close();
+    const old = new DatabaseSync(own.index);
+    old.exec("update songs set seconds = 0; delete from facts where name = 'reads'");
+    old.close();
+    const later = new Shelf(own.index);
+    const look2 = () => look({ root: path.join(base, "lengths-music"), shelf: later, covers: new Covers({ folder: own.covers }) });
+    expect((await look2()).fresh).toBe(1);
+    expect(later.songs({ offset: 0, limit: 5 }).items[0]).toMatchObject({ id, seconds: expect.closeTo(39.2, 0) });
+    // Once only.
+    expect((await look2()).fresh).toBe(0);
+    later.close();
+  });
+});
+
+const ffmpeg = ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"].some((f) => existsSync(f));
 describe.runIf(ffmpeg)("files as other programs write them", () => {
   it("reads FLAC, AAC, ALAC, Ogg, Opus and WAV", async () => {
     const own = newAt("kinds");

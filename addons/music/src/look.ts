@@ -3,7 +3,7 @@ import path from "node:path";
 import { Covers, fits } from "./covers.ts";
 import { cannotPlay, isPicture, kindOf, plays } from "./kinds.ts";
 import { Shelf } from "./shelf.ts";
-import { pictureIn, tagsOf, untagged, type Tags } from "./tags.ts";
+import { lengthOf, pictureIn, tagsOf, untagged, type Tags } from "./tags.ts";
 import { print } from "./words.ts";
 
 /*
@@ -43,6 +43,8 @@ const SKIP = /^(?:\.|@|#(?:recycle|snapshot)$|lost\+found$|\$RECYCLE\.BIN$|Syste
 const DEEP = 24;
 const AT_ONCE = 4;
 const SLOW_MS = 30_000;
+/** Goes up when more is found out about a song than before: those that lacked it are read once more. */
+const READS = "2";
 
 async function walk(root: string, tell: (n: number) => void) {
   const files: File[] = [];
@@ -118,6 +120,7 @@ export interface LookOptions {
 export async function look({ root, shelf, covers, bad = [], tell = () => {}, reading = () => {} }: LookOptions): Promise<Found> {
   const start = Date.now();
   const known = shelf.files();
+  const unsure = shelf.fact("reads") === READS ? new Set<string>() : shelf.endless();
   tell({ step: "files", done: 0, total: 0 });
   const { files, pictures, others, closed } = await walk(root, (n) => tell({ step: "files", done: n, total: 0 }));
   // A disk that is not there leaves an empty folder. What was known stays until there is music again.
@@ -133,7 +136,7 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
     for (const f of files) {
       const was = known.get(f.path);
       if (was) {
-        if (was.size !== f.size || was.mtime !== f.mtime) fresh.push({ ...f, id: was.id });
+        if (was.size !== f.size || was.mtime !== f.mtime || unsure.has(f.path)) fresh.push({ ...f, id: was.id });
         continue;
       }
       const key = `${f.size} ${f.mtime} ${kindOf(f.path)}`;
@@ -177,6 +180,7 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
     if (!skip.has(f.path)) {
       reading(f.path, true);
       tags = await soon(tagsOf(path.join(root, f.path), f.path, kindOf(f.path))).catch(() => tags);
+      if (!tags.seconds) tags = { ...tags, ...(await soon(lengthOf(path.join(root, f.path), kindOf(f.path))).catch(() => ({}))) };
       reading(f.path, false);
     }
     waiting.push({ path: f.path, size: f.size, mtime: f.mtime, id: f.id ?? nameFor(f.path), tags });
@@ -191,6 +195,7 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
   });
   save();
   if (fresh.length || lost.size || moves) shelf.arrange();
+  shelf.note("reads", READS);
 
   /* the covers, those of the newest albums first */
   const wanted = shelf.forCovers().flatMap((a) => {

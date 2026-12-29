@@ -122,7 +122,8 @@ function element(): HTMLAudioElement {
   el.addEventListener("play", () => !primed && !now.on && set({ on: true, awake: true }));
   el.addEventListener("ended", () => !primed && has === current()?.uid && step(1, false));
   for (const name of ["timeupdate", "seeked", "durationchange"]) el.addEventListener(name, () => !primed && moved());
-  el.addEventListener("seeked", () => !primed && tellPhone());
+  // The length may come late. Without it the lock screen has no line to move along.
+  for (const name of ["seeked", "durationchange"]) el.addEventListener(name, () => !primed && tellPhone());
   el.addEventListener("error", () => !primed && el.error && has === current()?.uid && void failed());
   document.addEventListener("visibilitychange", () => (document.hidden ? keepAll() : void backAgain()));
   window.addEventListener("pagehide", keepAll);
@@ -403,7 +404,8 @@ function tellPhone() {
   s.playbackState = now.on ? "playing" : "paused";
   const { seconds, of } = place();
   try {
-    if (of) s.setPositionState({ duration: of, position: Math.min(seconds, of), playbackRate: 1 });
+    // Nothing rather than the length of the song before.
+    s.setPositionState(of ? { duration: of, position: Math.min(seconds, of), playbackRate: 1 } : undefined);
   } catch {
     /* Not while it has no length yet. */
   }

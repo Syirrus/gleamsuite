@@ -38,6 +38,8 @@ export function formatOf(kind: string, f: IAudioMetadata["format"]): string {
   return `${name}${depth}${more ? `, ${more}` : ""}`;
 }
 
+const secondsOf = (f: IAudioMetadata["format"]): number => (Number.isFinite(f.duration) ? Math.max(0, Number(f.duration!.toFixed(2))) : 0);
+
 export async function tagsOf(file: string, path: string, kind: string): Promise<Tags> {
   const { common: c, format } = await parseFile(file);
   const guess = byName(path);
@@ -53,10 +55,19 @@ export async function tagsOf(file: string, path: string, kind: string): Promise<
     year: year && year > 1000 ? year : null,
     // Many files hold several in one: the first says the most.
     genre: clean(c.genres?.[0]?.split(/[;/,|]/)[0], 60),
-    seconds: Number.isFinite(format.duration) ? Math.max(0, Number(format.duration!.toFixed(2))) : 0,
+    seconds: secondsOf(format),
     format: formatOf(kind, format),
     picture: c.picture?.length ? 1 : 0,
   };
+}
+
+/**
+ * How long a song lasts, for files that do not say so at their start: the whole file is read and its pieces counted.
+ * The rate of an MP3 that changes is only right after that as well.
+ */
+export async function lengthOf(file: string, kind: string): Promise<Pick<Tags, "seconds" | "format">> {
+  const { format } = await parseFile(file, { duration: true, skipCovers: true });
+  return { seconds: secondsOf(format), format: formatOf(kind, format) };
 }
 
 /** The picture in a file: the front cover, if it says which one that is. */

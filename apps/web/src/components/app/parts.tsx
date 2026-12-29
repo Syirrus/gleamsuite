@@ -14,7 +14,8 @@ export function ScreenBar({ title, big, root, middle, children }: { title?: stri
     const watch = new IntersectionObserver(([seen]) => el.toggleAttribute("data-past", !seen!.isIntersecting), { root: large.closest(".app-scroll"), rootMargin: `${-el.offsetHeight}px 0px 0px` });
     watch.observe(large);
     return () => watch.disconnect();
-  }, []);
+    // The title comes with what it is the title of.
+  }, [big]);
   return (
     <header ref={bar} className="app-bar">
       {desk && root ? (

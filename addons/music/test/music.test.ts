@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { twins, worth } from "../src/copies.ts";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
 import { Keeper } from "../src/keeper.ts";
@@ -298,6 +299,83 @@ describe("how long a song is", () => {
     // Once only.
     expect((await look2()).fresh).toBe(0);
     later.close();
+  });
+});
+
+describe("an album that is there twice", () => {
+  const flac = (id: string, title: string, track: number | null, seconds: number, more = {}) => ({ id, path: `A/${id}.flac`, title, disc: null, track, seconds, format: "FLAC 16-bit, 44.1 kHz", kind: "flac", ...more });
+  const mp3 = (id: string, title: string, track: number | null, seconds: number, more = {}) => ({ ...flac(id, title, track, seconds), path: `A/${id}.mp3`, format: "MP3, 320 kbit/s", kind: "mp3", ...more });
+  const pairs = (songs: ReturnType<typeof flac>[]) => twins(songs, (s) => s.path.split("/")[0] + s.kind).map((g) => g.map((s) => s.id).join("=")).sort();
+  it("knows which files are the same song", () => {
+    expect(pairs([mp3("m1", "Don’t Look Back", 1, 230), flac("f1", "Don't Look Back", 1, 231.4), mp3("m2", "Anyway", 2, 0), flac("f2", "Anyway (feat. Ana)", 2, 159)])).toEqual(["f1=m1", "f2=m2"]);
+    // Another version of it, another place on the album, another disc.
+    expect(pairs([mp3("m1", "Smile", 1, 200), flac("f1", "Smile", 1, 260)])).toEqual(["f1", "m1"]);
+    expect(pairs([mp3("m1", "Smile", 1, 200), flac("f1", "Smile (Remix)", 1, 200)])).toEqual(["f1", "m1"]);
+    expect(pairs([mp3("m1", "Smile", 1, 200), flac("f1", "Smile", 9, 200)])).toEqual(["f1", "m1"]);
+    expect(pairs([mp3("m1", "Smile", 1, 200, { disc: 2 }), flac("f1", "Smile", 1, 200)])).toEqual(["f1", "m1"]);
+    // Several that are called the same stay several.
+    expect(pairs([flac("f1", "Untitled", null, 100), flac("f2", "Untitled", null, 102), mp3("m1", "Untitled", null, 100), mp3("m2", "Untitled", null, 102)])).toEqual(["f1=m1", "f2=m2"]);
+    expect(pairs([mp3("m1", "Intro", null, 0), flac("f1", "Intro", null, 0)])).toEqual(["f1", "m1"]);
+  });
+  it("knows which sounds best", () => {
+    const order = ["FLAC 24-bit, 96 kHz", "ALAC 24-bit, 48 kHz", "FLAC 16-bit, 44.1 kHz", "MP3, 320 kbit/s", "AAC, 256 kbit/s", "Opus, 128 kbit/s", "MP3, 128 kbit/s", ""];
+    expect([...order].reverse().sort((a, b) => worth(b) - worth(a)).map(worth)).toEqual(order.map(worth).sort((a, b) => b - a));
+    expect(worth("FLAC 16-bit, 44.1 kHz")).toBeGreaterThan(worth("MP3, 320 kbit/s"));
+    expect(worth("AAC, 256 kbit/s")).toBeGreaterThan(worth("MP3, 256 kbit/s"));
+  });
+  it("shows it once, with the best copy or the chosen one", async () => {
+    const own = newAt("twice");
+    const top = path.join(base, "twice-music");
+    const put = (at: string, title: string, n: number, sound: Buffer, more: Record<string, string> = {}) => {
+      mkdirSync(path.dirname(path.join(top, at)), { recursive: true });
+      writeFileSync(path.join(top, at), Buffer.concat([id3({ TIT2: title, TPE1: "Télépop", TALB: "Angel", TRCK: String(n), TCON: "Pop", ...more }), sound]));
+    };
+    // Without an album artist, in two folders. The better one lacks a song.
+    for (const [n, t] of ["Back", "Away", "Anyway"].entries()) put(`Angel/${n + 1}.mp3`, t, n + 1, silence(200));
+    for (const [n, t] of ["Back", "Away"].entries()) put(`Angel [HQ]/${n + 1}.mp3`, t, n + 1, changing(200));
+    writeFileSync(path.join(top, "Angel/cover.png"), square("#24519c"));
+    // Called the same, by the same, with other songs: another album.
+    put("Demos/1.mp3", "Something else", 1, silence(80));
+    const mine = new Shelf(own.index);
+    await look({ root: top, shelf: mine, covers: new Covers({ folder: own.covers }) });
+    const { items } = mine.albums({ sort: "name", offset: 0, limit: 10 });
+    expect(items.map((a) => [a.title, a.songs]).sort()).toEqual([["Angel", 1], ["Angel", 3]]);
+    const id = items.find((a) => a.songs === 3)!.id;
+    const best = mine.album(id)!;
+    const [hq, plain] = best.copies;
+    expect(best.copies.map((c) => c.songs)).toEqual([2, 3]);
+    expect(best.copy).toBe(hq!.id);
+    // The picture lies with the other copy.
+    expect(best.album.cover).toMatch(/^[0-9a-f]{16}$/);
+    const seen = (copy?: string) => mine.album(id, copy)!.songs.map((s) => [s.title, Number(/(\d+) kbit/.exec(s.format)![1]) > 128]);
+    expect(seen()).toEqual([["Back", true], ["Away", true], ["Anyway", false]]);
+    expect(seen(plain!.id)).toEqual([["Back", false], ["Away", false], ["Anyway", false]]);
+    expect(seen("0000000000000000")).toEqual(seen());
+    expect(mine.run({ of: "album", id, from: 0, limit: 10, mix: true, copy: plain!.id })).toHaveLength(3);
+    // And once everywhere else.
+    expect(mine.counts()).toMatchObject({ songs: 4, albums: 2, artists: 1 });
+    expect(mine.songs({ offset: 0, limit: 10 }).items.map((s) => s.title)).toEqual(["Anyway", "Away", "Back", "Something else"]);
+    expect(mine.search("back").songs).toHaveLength(1);
+    expect(mine.run({ of: "artist", id: items[0]!.artistId, from: 0, limit: 10 })).toHaveLength(4);
+    // A playlist that has the other file keeps it.
+    const other = mine.album(id, plain!.id)!.songs[0]!;
+    expect(mine.these([other.id])).toMatchObject([{ id: other.id, title: "Back" }]);
+    // One copy goes: nothing to choose from any more, and all songs of the other are there.
+    rmSync(path.join(top, "Angel [HQ]"), { recursive: true });
+    await look({ root: top, shelf: mine, covers: new Covers({ folder: own.covers }) });
+    const left = mine.albums({ sort: "name", offset: 0, limit: 10 }).items.find((a) => a.songs === 3)!;
+    expect(mine.album(left.id)).toMatchObject({ copies: [], copy: null, songs: [{ title: "Back" }, { title: "Away" }, { title: "Anyway" }] });
+    mine.close();
+  });
+  it("opens a library from before", async () => {
+    const own = newAt("older");
+    const old = new DatabaseSync(own.index);
+    old.exec("create table songs (id text primary key, path text not null unique, size integer not null, mtime integer not null, added integer not null, title text not null, artist text not null, album_artist text not null, album text not null, together integer not null, disc integer, track integer, year integer, genre text not null, seconds real not null, format text not null, kind text not null, picture integer not null, album_id text not null default '', artist_id text not null default '', key text not null default '', letter text not null default '#', find text not null default ''); insert into songs values ('0123456789abcdef', 'A/1.mp3', 1, 1, 7, 'Kept', 'A', 'A', 'A', 0, null, 1, null, '', 9, 'MP3', 'mp3', 0, '', '', 'kept', 'K', 'kept'); pragma user_version = 1");
+    old.close();
+    const [mine, reader] = [new Shelf(own.index), new Shelf(own.index)];
+    expect(reader.counts().songs).toBe(1);
+    mine.close();
+    reader.close();
   });
 });
 

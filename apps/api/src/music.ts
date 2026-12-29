@@ -135,6 +135,23 @@ export async function dropPlaylist(user: User, list: string): Promise<void> {
   await db.query("delete from music_recent where user_id = $1 and kind = 'playlist' and ref = $2", [user.id, list]);
 }
 
+/* ---- an album that is there more than once ---- */
+
+const copyFor = async (user: User, album: string): Promise<string | undefined> => (await db.query<{ copy: string }>("select copy from music_copies where user_id = $1 and album = $2", [user.id, album]))[0]?.copy;
+const withCopy = (path: string, copy?: string) => (copy ? `${path}${path.includes("?") ? "&" : "?"}copy=${copy}` : path);
+export const albumOf = async (user: User, id: string): Promise<music.OneAlbum> => musicAsk<music.OneAlbum>(user, "GET", withCopy(`/albums/${id}`, await copyFor(user, id)));
+export const albumRun = async (user: User, id: string, query: string): Promise<{ songs: music.Song[] }> => musicAsk(user, "GET", withCopy(`/run?${query}`, await copyFor(user, id)));
+const MOST_COPIES = 5_000;
+/** The best one is what everyone has who chose none: so that one is not kept. */
+export async function chooseCopy(user: User, id: string, copy: string): Promise<void> {
+  const { copies } = await musicAsk<music.OneAlbum>(user, "GET", `/albums/${id}`);
+  const at = copies.findIndex((c) => c.id === copy);
+  if (at < 0) throw notFound();
+  if (!at) return void (await db.query("delete from music_copies where user_id = $1 and album = $2", [user.id, id]));
+  await db.query("insert into music_copies (user_id, album, copy) values ($1, $2, $3) on conflict (user_id, album) do update set copy = excluded.copy, at = now()", [user.id, id, copy]);
+  await db.query("delete from music_copies where user_id = $1 and album not in (select album from music_copies where user_id = $1 order by at desc limit $2)", [user.id, MOST_COPIES]);
+}
+
 /* ---- what plays, and what was listened to ---- */
 
 export async function nowOf(user: User): Promise<music.Now | null> {

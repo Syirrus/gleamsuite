@@ -105,6 +105,7 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
       if (!ID.test(id)) throw nothing();
       return id;
     };
+    const copy = () => (ID.test(q.get("copy") ?? "") ? q.get("copy")! : undefined);
     const there = <T>(found: T | null): T => {
       if (!found) throw nothing();
       return found;
@@ -124,7 +125,7 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
         return json(res, 200, shelf.albums({ ...some, sort: (Object.hasOwn(SORTS, sort) ? sort : "name") as Sort, ...(artist ? { artist } : {}), ...(genre ? { genre } : {}) }));
       }
       case "GET albums/:id":
-        return json(res, 200, there(shelf.album(one())));
+        return json(res, 200, there(shelf.album(one(), copy())));
       case "GET artists":
         return json(res, 200, shelf.artists(some));
       case "GET artists/:id":
@@ -138,7 +139,7 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
       case "GET run": {
         const of = q.get("of") ?? "";
         if (!["songs", "album", "artist", "genre"].includes(of)) throw nothing();
-        return json(res, 200, { songs: shelf.run({ of: of as Of, id: q.get("id") ?? "", from: n("from", 1e7, 0), limit: n("limit", 1_000, 1_000), mix: q.get("mix") === "1" }) });
+        return json(res, 200, { songs: shelf.run({ of: of as Of, id: q.get("id") ?? "", from: n("from", 1e7, 0), limit: n("limit", 1_000, 1_000), mix: q.get("mix") === "1", ...(copy() ? { copy: copy()! } : {}) }) });
       }
       case "GET search":
         return json(res, 200, shelf.search((q.get("q") ?? "").slice(0, 200)));

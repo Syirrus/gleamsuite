@@ -9,6 +9,7 @@ An optional addon for GleamSuite. It plays your own music from a folder on your 
 - **A library from the tags in your files:** albums, artists, songs, genres and a search that finds "Björk" by "bjork". Songs without tags are listed by their file names.
 - **Covers** from the files, or from a picture in the album's folder: `cover`, `front`, `folder` or `album`, as JPG, PNG or WebP.
 - **MP3, AAC and ALAC (M4A), FLAC, Ogg, Opus, WAV and AIFF.** Each file is sent as it is, in full quality. Nothing is converted.
+- **An album that is there twice shows once.** Say you have it as FLAC and as MP3, in one folder or in two: you hear the copy that sounds best, and can choose the other on the album's page. Each person chooses for themselves. The rest of the library, such as Songs and the search, always goes by the best one. No file is changed or deleted.
 - **It goes on while the phone is locked** and while you do something else in GleamSuite. Pause, next, previous and the place in the song are on the lock screen.
 - **It goes on where you were.** The queue and the place in it are kept, so you can pause on the computer and play on the phone.
 - **Playlists**, kept in GleamSuite and never in your music folder. They and the queue are each person's own; the library is the same for everyone who may use Music.

@@ -29,6 +29,7 @@ What changed in each version, newest first. The version an install runs is shown
   - A slim bar while something plays. Tap it, and the cover grows to fill the screen. Swipe it down to go back, or to the side for another song.
   - It goes on while the phone is locked, with the cover and buttons on the lock screen, and pauses while you dictate.
   - A queue whose order you can change, and playlists. The queue and the place in a song move with you to another device.
+  - An album that lies there twice, for example as FLAC and as MP3, shows once with the copy that sounds best. Tap the other one on its page to hear that instead. No file is changed.
   - It counts the length of songs whose files do not say it, so that the times are right and you can move along a song on the lock screen.
   - It only reads your folder and has no way to the internet.
 - **No blank screen after a tap on a notification.** When GleamSuite does not answer at once, for example because the phone just woke up and Tailscale did not yet, the app shows "Connecting" after a moment, keeps trying by itself and opens as soon as there is an answer. A tap also leads to the right page when the app was closed.

@@ -12,7 +12,7 @@ import { openDoor } from "../../../addons/music/src/door";
 import { Keeper } from "../../../addons/music/src/keeper";
 import { look } from "../../../addons/music/src/look";
 import { Shelf } from "../../../addons/music/src/shelf";
-import { id3, silence, square } from "../../../addons/music/test/songs";
+import { changing, id3, silence, square } from "../../../addons/music/test/songs";
 import { buildApp } from "../src/app";
 import { config } from "../src/config";
 import { db } from "../src/db";
@@ -112,6 +112,39 @@ describe("the library", () => {
     expect((await req("GET", `${M}/run?of=album&id=${items[0]!.id}`)).json.songs).toHaveLength(3);
     expect((await req("GET", `${M}/run?of=album&id=../x`)).status).toBe(400);
     expect((await req("GET", `${M}/home`)).json).toMatchObject({ state: { songs: 5, albums: 2 }, recent: [], fresh: [{}, {}] });
+  });
+  it("shows an album that is there twice once, and each person chooses the copy", async () => {
+    const root = path.join(base, "music");
+    const again = () => look({ root, shelf, covers: new Covers({ folder: path.join(base, "covers") }) });
+    for (const [folder, sound] of [["Three", silence(120)], ["Three HQ", changing(120)]] as const) {
+      mkdirSync(path.join(root, folder));
+      writeFileSync(path.join(root, folder, "1.mp3"), Buffer.concat([id3({ TIT2: "Fern", TPE1: "Zola", TPE2: "Zola", TALB: "Zebra", TRCK: "1" }), sound]));
+    }
+    await again();
+    const { items } = (await req("GET", `${M}/albums`)).json as music.MusicList<music.Album>;
+    const zebra = items.filter((a) => a.title === "Zebra");
+    expect(zebra).toMatchObject([{ songs: 1 }]);
+    const url = `${M}/albums/${zebra[0]!.id}`;
+    const see = async (as = ann) => (await req("GET", url, undefined, as)).json as music.OneAlbum;
+    const first = await see();
+    const [best, other] = first.copies;
+    expect(first).toMatchObject({ copy: best!.id, songs: [{ title: "Fern" }] });
+    expect((await req("PUT", `${url}/copy`, { copy: other!.id })).status).toBe(200);
+    const now = await see();
+    expect(now.copy).toBe(other!.id);
+    expect(now.songs.map((s) => s.id)).not.toEqual(first.songs.map((s) => s.id));
+    expect((await req("GET", `${M}/run?of=album&id=${zebra[0]!.id}`)).json.songs).toEqual(now.songs);
+    const { id: bobId } = (await db.query<{ id: string }>("select id from users where email = 'bob@example.com'"))[0]!;
+    await req("PUT", M, { who: "chosen", people: [bobId] });
+    expect((await see(bob)).copy).toBe(best!.id);
+    await req("PUT", M, { who: "me" });
+    expect((await req("PUT", `${url}/copy`, { copy: "0000000000000000" })).status).toBe(404);
+    expect((await req("PUT", `${url}/copy`, { copy: "../x" })).status).toBe(400);
+    await req("PUT", `${url}/copy`, { copy: best!.id });
+    expect((await see()).songs).toEqual(first.songs);
+    expect(await db.query("select 1 from music_copies")).toHaveLength(0);
+    for (const folder of ["Three", "Three HQ"]) rmSync(path.join(root, folder), { recursive: true });
+    await again();
   });
   it("sends songs in parts and covers to keep", async () => {
     const [song] = await songs();

@@ -22,6 +22,12 @@ It has no tools for the AI, so `addon.json` is all that an admin agrees to.
 - **Covers are drawn anew** in three sizes. Nothing but a plain JPEG made here leaves the container. Each has one colour that the screens take on, as far as text on it stays readable (`wash` in core).
 - **Songs go out as they are**, in the parts the browser asks for. Nothing is converted.
 
+## An album that is there twice
+
+`copies.ts` finds files that hold the same song: the same disc and title, the same number, and lengths that are at most five seconds apart. The songs of one kind in one folder are a copy. Two albums of the same name and artist are one when at least half of the smaller one's songs are in the other. The copy with the best format is shown, and lacks nothing that another copy has.
+
+The other files stay in the index, marked as not shown, so playlists that have them go on working. What someone chose is kept by GleamSuite (`music_copies`) and sent along when the album is asked for: the container knows no people.
+
 ## The player
 
 One audio element outside of every screen, song after song. An iPhone lets an element go on in a pocket that a finger once started, and no other. That was tried on an iPhone with a test page before anything was built: MP3, AAC, FLAC and ALAC all changed to the next song while locked, with 0.3 to 0.7 seconds between them. Without a gap it takes other means, and those stop when the screen goes off.

@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { chosen, copiesOf, copyOf, twins, type Copy } from "./copies.ts";
 import { fold, letterOf, print, sortKey } from "./words.ts";
 
 /*
@@ -98,6 +99,9 @@ const TABLES = `
   create table if not exists facts (name text primary key, value text not null);
 `;
 
+/** What came later. A library from before keeps its songs, and the next look fills these in. */
+const LATER = { copy: "text not null default ''", twin: "text not null default ''", shown: "integer not null default 1" };
+
 export const VARIOUS = "Various artists";
 export const UNKNOWN = "Unknown artist";
 /** The folder of an album: "Disc 2" inside of it counts as the album itself. */
@@ -125,6 +129,8 @@ const SONG = `select s.id, s.title, s.artist, s.artist_id as artistId, a.title a
 const ALBUM = `select a.id, a.title, a.artist, a.artist_id as artistId, a.year, a.genre, c.cover, c.tint, a.songs, a.seconds from albums a left join covers c on c.album_id = a.id`;
 const ARTIST = `select r.id, r.name, r.albums, r.songs, c.cover from artists r left join covers c on c.album_id = r.album_id`;
 
+const IN_ALBUM = "coalesce(s.disc, 1), s.track is null, s.track, s.path";
+
 export const SORTS = {
   name: { by: "a.letter = '#', a.key, a.id", letter: "letter" },
   artist: { by: "a.artist_key = '', a.artist_key, a.year, a.key, a.id", letter: null },
@@ -147,6 +153,10 @@ export class Shelf {
     // Everything in here can be read again from the music. A newer version with other tables starts afresh.
     if (was !== SHAPE) this.db.exec(["songs", "albums", "covers", "artists", "facts"].map((t) => `drop table if exists ${t};`).join("") + `pragma user_version = ${SHAPE};`);
     this.db.exec(TABLES);
+    this.together(() => {
+      const there = new Set((this.db.prepare("select name from pragma_table_info('songs')").all() as { name: string }[]).map((c) => c.name));
+      for (const [name, kind] of Object.entries(LATER)) if (!there.has(name)) this.db.exec(`alter table songs add column ${name} ${kind}`);
+    });
   }
   close(): void {
     this.db.close();
@@ -196,7 +206,7 @@ export class Shelf {
   /** Puts the songs into albums, and albums under artists. Without an album artist, the songs of one folder belong together. */
   arrange(): void {
     const rows = this.db.prepare(`select ${FIELDS.join(", ")} from songs order by path`).all() as unknown as Row[];
-    const groups = new Map<string, Row[]>();
+    let groups = new Map<string, Row[]>();
     for (const r of rows) {
       const folder = albumFolder(r.path);
       const name = r.album || folder.split("/").at(-1) || "Songs";
@@ -205,6 +215,27 @@ export class Shelf {
       if (known) known.push(r);
       else groups.set(key, [r]);
     }
+    const copy = (r: Row) => copyOf(albumFolder(r.path), r.kind);
+    const byWhom = (of: Row[]): string => {
+      const singers = new Set(of.map((r) => fold(mainArtist(r.artist))).filter(Boolean));
+      const said = most(of.map((r) => r.album_artist));
+      return said ? (/^various(?: artists?)?$|^va$/i.test(said) ? VARIOUS : said) : singers.size > 1 && (of.some((r) => r.together) || singers.size > of.length / 2) ? VARIOUS : most(of.map((r) => mainArtist(r.artist))) || UNKNOWN;
+    };
+    const called = (of: Row[]) => most(of.map((r) => r.album)) || of[0]!.path.split("/").slice(0, -1).at(-1) || "Songs";
+    /* a second copy of an album in another folder is the same album, when it has the same songs */
+    const albumsBy = new Map<string, [string, Row[]][]>();
+    for (const [key, of] of groups) {
+      const name = `${fold(called(of))}\n${fold(byWhom(of))}`;
+      const same = albumsBy.get(name) ?? [];
+      const known = same.find(([, other]) => {
+        const both = twins([...other, ...of], copy).filter((g) => g.some((r) => other.includes(r)) && g.some((r) => of.includes(r))).length;
+        return both * 2 >= Math.min(other.length, of.length);
+      });
+      if (known) known[1] = [...known[1], ...of];
+      else albumsBy.set(name, [...same, [key, of]]);
+    }
+    groups = new Map([...albumsBy.values()].flat());
+
     const artists = new Map<string, { name: string; albums: number; songs: number; album: string | null; year: number }>();
     const artistOf = (name: string) => {
       const id = print(fold(name));
@@ -214,9 +245,7 @@ export class Shelf {
     const albums: { id: string; title: string; artist: string; artistId: string; year: number | null; genre: string; added: number; rows: Row[] }[] = [];
     for (const [key, of] of groups) {
       const years = of.map((r) => r.year).filter((y): y is number => y !== null);
-      const singers = new Set(of.map((r) => fold(mainArtist(r.artist))).filter(Boolean));
-      const said = most(of.map((r) => r.album_artist));
-      const artist = said ? (/^various(?: artists?)?$|^va$/i.test(said) ? VARIOUS : said) : singers.size > 1 && (of.some((r) => r.together) || singers.size > of.length / 2) ? VARIOUS : most(of.map((r) => mainArtist(r.artist))) || UNKNOWN;
+      const artist = byWhom(of);
       const id = print(key);
       const artistId = artistOf(artist);
       const year = years.length ? Math.max(...years) : null;
@@ -225,24 +254,27 @@ export class Shelf {
       if ((year ?? 0) > a.year) [a.year, a.album] = [year ?? 0, id];
       albums.push({
         id, artist, artistId, year, genre: most(of.map((r) => r.genre)), rows: of,
-        title: most(of.map((r) => r.album)) || of[0]!.path.split("/").slice(0, -1).at(-1) || "Songs",
+        title: called(of),
         added: Math.max(...of.map((r) => r.added)),
       });
     }
     this.together(() => {
       this.db.exec("delete from albums; delete from artists");
       const album = this.db.prepare("insert into albums (id, title, key, letter, artist, artist_id, artist_key, year, genre, genre_id, added, songs, seconds, find) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-      const song = this.db.prepare("update songs set album_id = ?, artist_id = ?, key = ?, letter = ?, find = ? where id = ?");
+      const song = this.db.prepare("update songs set album_id = ?, artist_id = ?, key = ?, letter = ?, find = ?, copy = ?, twin = ?, shown = ? where id = ?");
       for (const a of albums) {
         const key = sortKey(a.title);
-        album.run(a.id, a.title, key, letterOf(key), a.artist, a.artistId, a.artist === VARIOUS || a.artist === UNKNOWN ? "" : sortKey(a.artist), a.year, a.genre || null, a.genre ? print(fold(a.genre)) : null, a.added, a.rows.length, a.rows.reduce((n, r) => n + r.seconds, 0), fold(`${a.title} ${a.artist}`));
+        const same = new Map(twins(a.rows, copy).filter((g) => g.length > 1).flatMap((g) => g.map((r, n) => [r.id, { twin: g[0]!.id, shown: n ? 0 : 1 }] as const)));
+        const heard = a.rows.filter((r) => same.get(r.id)?.shown !== 0);
+        album.run(a.id, a.title, key, letterOf(key), a.artist, a.artistId, a.artist === VARIOUS || a.artist === UNKNOWN ? "" : sortKey(a.artist), a.year, a.genre || null, a.genre ? print(fold(a.genre)) : null, a.added, heard.length, heard.reduce((n, r) => n + r.seconds, 0), fold(`${a.title} ${a.artist}`));
         for (const r of a.rows) {
           // Someone who has albums here, or the artist of the album.
           const own = print(fold(mainArtist(r.artist)));
           const artistId = artists.has(own) ? own : a.artistId;
-          artists.get(artistId)!.songs++;
+          const { twin, shown } = same.get(r.id) ?? { twin: "", shown: 1 };
+          artists.get(artistId)!.songs += shown;
           const k = sortKey(r.title);
-          song.run(a.id, artistId, k, letterOf(k), fold(`${r.title} ${r.artist}`), r.id);
+          song.run(a.id, artistId, k, letterOf(k), fold(`${r.title} ${r.artist}`), copy(r), twin, shown, r.id);
         }
       }
       const artist = this.db.prepare("insert into artists (id, name, key, letter, albums, songs, album_id, find) values (?, ?, ?, ?, ?, ?, ?, ?)");
@@ -257,7 +289,7 @@ export class Shelf {
 
   /** The albums, each with where its cover was taken from. */
   forCovers(): { id: string; source: string | null; songs: { path: string; mtime: number; picture: number }[] }[] {
-    const of = this.db.prepare("select path, mtime, picture from songs where album_id = ? order by disc, track, path");
+    const of = this.db.prepare("select path, mtime, picture from songs where album_id = ? order by shown desc, disc, track, path");
     return (this.db.prepare("select a.id, c.source from albums a left join covers c on c.album_id = a.id order by a.added desc").all() as unknown as { id: string; source: string | null }[]).map((a) => ({ ...a, songs: plain(of.all(a.id)) }));
   }
   cover(album: string, source: string, cover: string | null, tint: string | null): void {
@@ -270,7 +302,7 @@ export class Shelf {
   /* ---- for whoever asks ---- */
 
   counts(): { songs: number; albums: number; artists: number; version: number } {
-    const n = (t: string) => (this.db.prepare(`select count(*) as n from ${t}`).get() as { n: number }).n;
+    const n = (t: string) => (this.db.prepare(`select count(*) as n from ${t}${t === "songs" ? " where shown" : ""}`).get() as { n: number }).n;
     return { songs: n("songs"), albums: n("albums"), artists: n("artists"), version: Number(this.fact("version") ?? 0) };
   }
   private letters(table: string, where = "", ...args: string[]): [string, number][] {
@@ -304,17 +336,20 @@ export class Shelf {
   songs(o: { offset: number; limit: number }): List<Song> {
     return {
       total: this.counts().songs,
-      letters: this.letters("songs"),
+      letters: this.letters("songs", "where shown"),
       // The place in the order is found on the songs alone, and the rest is put to those few.
-      items: plain(this.db.prepare(`${SONG} join (select id as i, row_number() over (order by letter = '#', key, id) as n from songs order by letter = '#', key, id limit ? offset ?) p on p.i = s.id order by p.n`).all(o.limit, o.offset)),
+      items: plain(this.db.prepare(`${SONG} join (select id as i, row_number() over (order by letter = '#', key, id) as n from songs where shown order by letter = '#', key, id limit ? offset ?) p on p.i = s.id order by p.n`).all(o.limit, o.offset)),
     };
   }
   /** With a few others of its genre, not always the same ones. */
-  album(id: string): { album: Album; songs: Song[]; more: Album[] } | null {
+  album(id: string, copy?: string): { album: Album; songs: Song[]; more: Album[]; copies: Copy[]; copy: string | null } | null {
     const album = plain<Album>(this.db.prepare(`${ALBUM} where a.id = ?`).all(id))[0];
     if (!album) return null;
     const more = this.theseAlbums(this.db.prepare("select b.id from albums a join albums b on b.genre_id = a.genre_id and b.id <> a.id where a.id = ? order by random() limit 6").all(id).map((r) => String(r.id)));
-    return { album, songs: this.run({ of: "album", id, from: 0, limit: 1_000 }), more };
+    const copies = copiesOf(this.filesOf(id));
+    const own = copies.find((c) => c.id === copy);
+    const songs = this.run({ of: "album", id, from: 0, limit: 1_000, ...(own ? { copy: own.id } : {}) });
+    return { album: own ? { ...album, seconds: songs.reduce((n, s) => n + s.seconds, 0) } : album, songs, more, copies, copy: own?.id ?? copies[0]?.id ?? null };
   }
   artist(id: string): { artist: Artist; albums: Album[]; songs: Song[] } | null {
     const artist = plain<Artist>(this.db.prepare(`${ARTIST} where r.id = ?`).all(id))[0];
@@ -323,13 +358,20 @@ export class Shelf {
   genre(id: string): Genre | null {
     return this.genres().find((g) => g.id === id) ?? null;
   }
-  /** Songs to be played one after another. */
-  run(o: { of: Of; id?: string; from: number; limit: number; mix?: boolean }): Song[] {
+  private filesOf(album: string) {
+    return plain<Row & { copy: string; twin: string; shown: number }>(this.db.prepare("select id, path, title, disc, track, seconds, format, kind, copy, twin, shown from songs where album_id = ? order by path").all(album));
+  }
+  /** Songs to be played one after another. `copy`: which one of an album that is there more than once. */
+  run(o: { of: Of; id?: string; from: number; limit: number; mix?: boolean; copy?: string }): Song[] {
+    if (o.of === "album" && o.copy) {
+      const ids = JSON.stringify(chosen(this.filesOf(o.id ?? ""), o.copy).map((s) => s.id));
+      return plain(this.db.prepare(`${SONG} where s.id in (select value from json_each(?)) order by ${o.mix ? "random()" : IN_ALBUM} limit ? offset ?`).all(ids, o.limit, o.mix ? 0 : o.from));
+    }
     const [where, by, args]: [string, string, string[]] =
-      o.of === "songs" ? ["", "s.letter = '#', s.key, s.id", []]
-      : o.of === "album" ? ["where s.album_id = ?", "coalesce(s.disc, 1), s.track is null, s.track, s.path", [o.id ?? ""]]
-      : o.of === "artist" ? ["where s.artist_id = ? or a.artist_id = ?", "a.year is null, a.year desc, a.key, a.id, coalesce(s.disc, 1), s.track is null, s.track, s.path", [o.id ?? "", o.id ?? ""]]
-      : ["where a.genre_id = ?", "a.key, a.id, coalesce(s.disc, 1), s.track is null, s.track, s.path", [o.id ?? ""]];
+      o.of === "songs" ? ["where s.shown", "s.letter = '#', s.key, s.id", []]
+      : o.of === "album" ? ["where s.shown and s.album_id = ?", IN_ALBUM, [o.id ?? ""]]
+      : o.of === "artist" ? ["where s.shown and (s.artist_id = ? or a.artist_id = ?)", `a.year is null, a.year desc, a.key, a.id, ${IN_ALBUM}`, [o.id ?? "", o.id ?? ""]]
+      : ["where s.shown and a.genre_id = ?", `a.key, a.id, ${IN_ALBUM}`, [o.id ?? ""]];
     if (o.of === "songs" && !o.mix) return this.songs({ offset: o.from, limit: o.limit }).items;
     return plain(this.db.prepare(`${SONG} ${where} order by ${o.mix ? "random()" : by} limit ? offset ?`).all(...args, o.limit, o.mix ? 0 : o.from));
   }
@@ -349,7 +391,7 @@ export class Shelf {
     const all = (col: string) => words.map(() => `${col} like ? escape '\\'`).join(" and ");
     const args = words.map(like);
     const start = `${fold(q).replace(/[\\%_]/g, "\\$&")}%`;
-    const get = <T>(what: string, t: string, limit: number) => plain<T>(this.db.prepare(`${what} where ${all(`${t}.find`)} order by ${t}.find not like ? escape '\\', ${t}.key, ${t}.id limit ${limit}`).all(...args, start));
+    const get = <T>(what: string, t: string, limit: number) => plain<T>(this.db.prepare(`${what} where ${t === "s" ? "s.shown and " : ""}${all(`${t}.find`)} order by ${t}.find not like ? escape '\\', ${t}.key, ${t}.id limit ${limit}`).all(...args, start));
     return { artists: get<Artist>(ARTIST, "r", 12), albums: get<Album>(ALBUM, "a", 24), songs: get<Song>(SONG, "s", 60) };
   }
   /** Where a song lies in the folder. */

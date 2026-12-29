@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MUSIC, music, type User } from "@gleamsuite/core";
 import { isLocked, personEvenLocked } from "../auth";
 import { gate } from "../addons";
-import { addTo, changeAt, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
+import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
 import { HttpError, rateLimiter } from "../util";
 import { byHand } from "./addons";
 
@@ -53,7 +53,13 @@ export async function musicRoutes(app: FastifyInstance) {
   app.get(`${base}/artists`, async (req) => musicAsk<music.MusicList<music.Artist>>(await byHand(req), "GET", `/artists?${queryOf(page.parse(req.query))}`));
   app.get(`${base}/songs`, async (req) => musicAsk<music.MusicList<music.Song>>(await byHand(req), "GET", `/songs?${queryOf(page.parse(req.query))}`));
   app.get(`${base}/genres`, async (req) => musicAsk<{ genres: music.Genre[] }>(await byHand(req), "GET", "/genres"));
-  for (const what of ["albums", "artists", "genres"]) app.get(`${base}/${what}/:id`, async (req) => musicAsk(await byHand(req), "GET", `/${what}/${one.parse(req.params).id}`));
+  app.get(`${base}/albums/:id`, async (req) => albumOf(await byHand(req), one.parse(req.params).id));
+  app.put(`${base}/albums/:id/copy`, async (req) => {
+    const user = await byHand(req);
+    await chooseCopy(user, one.parse(req.params).id, z.object({ copy: SONG }).strict().parse(req.body).copy);
+    return { ok: true };
+  });
+  for (const what of ["artists", "genres"]) app.get(`${base}/${what}/:id`, async (req) => musicAsk(await byHand(req), "GET", `/${what}/${one.parse(req.params).id}`));
   app.get(`${base}/search`, async (req) => {
     const user = await byHand(req);
     if (!allowSearch(user.id)) throw new HttpError(429, "Too often.");
@@ -63,7 +69,8 @@ export async function musicRoutes(app: FastifyInstance) {
   app.get(`${base}/run`, async (req) => {
     const user = await byHand(req);
     const q = z.object({ of: z.enum(["songs", "album", "artist", "genre"]), id: SONG.optional(), from: z.coerce.number().int().min(0).max(1e7).default(0), mix: z.literal("1").optional() }).parse(req.query);
-    return musicAsk<{ songs: music.Song[] }>(user, "GET", `/run?${queryOf({ ...q, limit: music.MAX_QUEUE })}`);
+    const query = queryOf({ ...q, limit: music.MAX_QUEUE });
+    return q.of === "album" && q.id ? albumRun(user, q.id, query) : musicAsk<{ songs: music.Song[] }>(user, "GET", `/run?${query}`);
   });
 
   app.get(`${base}/songs/:id/file`, async (req, reply) => {

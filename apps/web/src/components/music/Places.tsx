@@ -3,9 +3,9 @@ import * as React from "react";
 import { ArrowUpDown, Disc3, Ellipsis, Folder, GripVertical, ListEnd, ListPlus, ListStart, MicVocal, PencilLine, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
 import { music } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
-import { errorMessage } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import { dropPlaylist, get, moveIn, newPlaylist, renamePlaylist, takeOut, takeState, useChanges, useLong, useMusicState, usePlaylists, type Home } from "@/lib/music/library";
-import { add, mixThese, playRun, playThese, type From } from "@/lib/music/player";
+import { add, mixThese, MUSIC_API, playRun, playThese, type From } from "@/lib/music/player";
 import { useApp } from "@/components/app/context";
 import { FindBox } from "@/components/app/FindBox";
 import { letGo, useKept } from "@/components/app/kept";
@@ -363,9 +363,41 @@ const Dots = ({ label, onClick }: { label: string; onClick: () => void }) => (
   </button>
 );
 
+/** The album is in the folder more than once: which copy is to be heard. */
+function Copies({ album, copies, on, done }: { album: string; copies: music.Copy[]; on: string | null; done: () => unknown }) {
+  const toast = useToast();
+  // Shown as chosen at once; the songs of it follow.
+  const [want, setWant] = React.useState<string | null>(null);
+  React.useEffect(() => setWant(null), [on]);
+  const choose = async (copy: string) => {
+    if (copy === (want ?? on)) return;
+    setWant(copy);
+    try {
+      await api(`${MUSIC_API}/albums/${album}/copy`, { method: "PUT", body: { copy } });
+      await done();
+    } catch (err) {
+      setWant(null);
+      toast(errorMessage(err), "error");
+    }
+  };
+  return (
+    <div className="mu-copies" role="radiogroup" aria-label={`${copies.length} copies of this album`}>
+      {copies.map((c, i) => {
+        const [, name = c.format, rest = ""] = /^(\S+?),?(?: (.*))?$/.exec(c.format) ?? [];
+        return (
+          <button key={c.id} type="button" role="radio" aria-checked={c.id === (want ?? on)} onClick={() => void choose(c.id)}>
+            <b>{name}{i === 0 && <i>Best</i>}</b>
+            <small>{[rest, c.folder].filter(Boolean).join(", ")}</small>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function AlbumPlace({ id }: { id: string }) {
   const open = useOpen();
-  const { data, error, reload } = useThing<{ album: music.Album; songs: music.Song[]; more: music.Album[] }>(`album:${id}`, `/albums/${id}`);
+  const { data, error, reload } = useThing<music.OneAlbum>(`album:${id}`, `/albums/${id}`);
   const [menu, setMenu] = React.useState<"menu" | "put" | null>(null);
   const from: From = { kind: "album", id };
   const a = data?.album;
@@ -392,6 +424,7 @@ function AlbumPlace({ id }: { id: string }) {
               </div>
               <Actions onPlay={() => playThese(data.songs, 0, from)} onMix={() => mixThese(data.songs, from)} />
             </div>
+            {data.copies?.length > 1 && <Copies album={id} copies={data.copies} on={data.copy} done={reload} />}
             <div className="mu-list">
               {data.songs.map((s, i) => (
                 <React.Fragment key={s.id}>

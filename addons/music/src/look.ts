@@ -43,8 +43,8 @@ const SKIP = /^(?:\.|@|#(?:recycle|snapshot)$|lost\+found$|\$RECYCLE\.BIN$|Syste
 const DEEP = 24;
 const AT_ONCE = 4;
 const SLOW_MS = 30_000;
-/** Goes up when more is found out about a song than before: those that lacked it are read once more. */
-const READS = "2";
+/** Goes up when more is found out than before: songs that lacked something are read once more, and all are put in order again. */
+const READS = "3";
 
 async function walk(root: string, tell: (n: number) => void) {
   const files: File[] = [];
@@ -120,7 +120,8 @@ export interface LookOptions {
 export async function look({ root, shelf, covers, bad = [], tell = () => {}, reading = () => {} }: LookOptions): Promise<Found> {
   const start = Date.now();
   const known = shelf.files();
-  const unsure = shelf.fact("reads") === READS ? new Set<string>() : shelf.endless();
+  const older = shelf.fact("reads") !== READS;
+  const unsure = older ? shelf.endless() : new Set<string>();
   tell({ step: "files", done: 0, total: 0 });
   const { files, pictures, others, closed } = await walk(root, (n) => tell({ step: "files", done: n, total: 0 }));
   // A disk that is not there leaves an empty folder. What was known stays until there is music again.
@@ -194,17 +195,17 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
     }
   });
   save();
-  if (fresh.length || lost.size || moves) shelf.arrange();
+  if (older || fresh.length || lost.size || moves) shelf.arrange();
   shelf.note("reads", READS);
 
   /* the covers, those of the newest albums first */
   const wanted = shelf.forCovers().flatMap((a) => {
-    const at = a.songs[0] && path.posix.dirname(a.songs[0].path);
-    const folder = at === "." ? "" : (at ?? "");
-    const up = path.posix.dirname(folder);
-    const beside = [folder, ...(folder && up !== "." ? [up] : [])].flatMap((f) => {
+    // That of the copy that is heard, and of another copy when that one has no picture.
+    const folders = [...new Set(a.songs.map((s) => path.posix.dirname(s.path)))].map((f) => (f === "." ? "" : f)).slice(0, 8);
+    const folder = folders[0] ?? "";
+    const beside = folders.flatMap((f) => (f && path.posix.dirname(f) !== "." ? [f, path.posix.dirname(f)] : f ? [f] : [])).flatMap((f) => {
       // Many albums in one folder: a picture there belongs to none of them.
-      const name = f === folder || /(?:cd|dis[ck])[ ._-]*\d/i.test(folder.split("/").at(-1)!) ? coverFile(pictures.get(f) ?? []) : null;
+      const name = folders.includes(f) || /(?:cd|dis[ck])[ ._-]*\d/i.test(folder.split("/").at(-1)!) ? coverFile(pictures.get(f) ?? []) : null;
       return name ? [f ? `${f}/${name}` : name] : [];
     })[0];
     const inside = a.songs.find((s) => s.picture && !skip.has(s.path));

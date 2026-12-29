@@ -629,6 +629,17 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       primary key (user_id, kind, ref)
     )`,
   },
+  {
+    // Of an album that is in the folder more than once, the copy someone chose. Without a row it is the best one.
+    id: "031_music_copies",
+    sql: `create table music_copies (
+      user_id text not null references users(id) on delete cascade,
+      album text not null,
+      copy text not null,
+      at timestamptz not null default now(),
+      primary key (user_id, album)
+    )`,
+  },
 ];
 
 export let db: Db;

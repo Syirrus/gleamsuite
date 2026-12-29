@@ -116,6 +116,13 @@
 .mu-below::before { position: absolute; inset: -30px 0 0; z-index: -1; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), color-mix(in srgb, var(--bg) 42%, transparent) 46%, var(--bg) 92%); content: ""; }
 .mu-above { margin-bottom: 9px; }
 .mu-mini { position: relative; display: flex; align-items: center; height: 64px; padding: 0 6px 0 9px; overflow: hidden; border-radius: 20px; background: color-mix(in srgb, var(--c, var(--accent)) 22%, var(--surface)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 26%, var(--border)), 0 12px 30px -18px rgb(0 0 0 / 0.5); pointer-events: auto; animation: app-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.mu-copies { display: flex; flex-wrap: wrap; gap: 3px; max-width: 620px; margin-top: 14px; padding: 3px; border-radius: 19px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.mu-copies button { flex: 1 1 40%; min-width: 0; min-height: 50px; padding: 6px 12px; border-radius: 16px; color: var(--muted); line-height: 1.3; text-align: center; transition: background 0.2s, color 0.2s; }
+.mu-copies b { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 0.9375rem; font-weight: 600; }
+.mu-copies i { padding: 1px 7px; border-radius: 8px; background: color-mix(in srgb, var(--text) 12%, transparent); font-size: 0.6875rem; font-style: normal; }
+.mu-copies small { display: block; overflow: hidden; font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
+.mu-copies [aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.16); }
+.dark .mu-copies [aria-checked="true"] { background: color-mix(in srgb, var(--text) 18%, var(--surface-2)); }
 /* Over a list it is glass, like the bar at the top. */
 .mu-below .mu-mini { background: color-mix(in srgb, color-mix(in srgb, var(--c, var(--accent)) 26%, var(--surface)) 72%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5); }
 .app-view[data-covered] .mu-below .mu-mini { -webkit-backdrop-filter: none; backdrop-filter: none; }

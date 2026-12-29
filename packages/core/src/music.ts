@@ -32,6 +32,23 @@ export interface Album {
   songs: number;
   seconds: number;
 }
+/** One of several copies of an album that are in the folder. The best comes first. */
+export interface Copy {
+  id: string;
+  format: string;
+  songs: number;
+  /** Where it lies, when another copy has the same format. */
+  folder: string | null;
+}
+export interface OneAlbum {
+  album: Album;
+  songs: Song[];
+  more: Album[];
+  /** Empty when it is there once. */
+  copies: Copy[];
+  /** The one that is shown. */
+  copy: string | null;
+}
 export interface Artist {
   id: string;
   name: string;

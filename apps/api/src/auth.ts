@@ -160,6 +160,13 @@ export async function sessionOf(req: FastifyRequest): Promise<Session | null> {
   return row ? { id: row.id, userId: row.user_id, app: row.app, lockAfter: row.lock_after, locked: row.locked, sure: row.sure } : null;
 }
 
+/** The person of a device, locked or not. Only for what may go on while a phone is locked, such as the next song. */
+export async function personEvenLocked(req: FastifyRequest): Promise<{ user: User; locked: boolean } | null> {
+  const session = await sessionOf(req);
+  const [row] = session ? await db.query("select * from users where id = $1 and disabled_at is null", [session.userId]) : [];
+  return row ? { user: await toUser(row), locked: session!.locked } : null;
+}
+
 /** Whether a session that a live connection was opened with still stands. */
 export async function standsStill(session: string): Promise<boolean> {
   return (await db.query(`select 1 from sessions s join users u on u.id = s.user_id where s.id = $1 and s.expires_at > now() and u.disabled_at is null and not ${LOCKED}`, [session])).length > 0;

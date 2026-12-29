@@ -1,11 +1,14 @@
 "use client";
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import type { Branding, User } from "@gleamsuite/core";
+import type { AddonId, Branding, User } from "@gleamsuite/core";
 import { FileScreenGhost } from "@/components/editor/FileCover";
 import { itemHref } from "@/lib/itemHref";
-import { useSysAdmin, warmServers } from "@/lib/addons";
+import { useMyAddons, warmServers } from "@/lib/addons";
 import { listResearch } from "@/lib/research";
+import { MusicOpen } from "@/components/music/bits";
+import { MusicPlace } from "@/components/music/Places";
+import { MiniBar, NowPlaying } from "@/components/music/Playing";
 import { appIsBack, openedFile, setInApp, type Covered } from "@/lib/inApp";
 import { chatOf, freshChat, keepOpen, startFresh } from "./chat";
 import { useAIStatus } from "@/lib/aiStatus";
@@ -24,7 +27,7 @@ import { followKeyboard } from "@/lib/keyboard";
 import { Slide, still, type Part } from "@/lib/motion";
 import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
-import { HOME, alreadyShown, folderPath, nav, screenOf, serverPath, useStack } from "./nav";
+import { HOME, alreadyShown, folderPath, musicPath, nav, screenOf, serverPath, useStack } from "./nav";
 import { News } from "./News";
 import { ResearchScreen } from "./ResearchScreen";
 import { ServerScreen } from "./ServerScreen";
@@ -45,6 +48,13 @@ const Screen = React.memo(function Screen({ path }: { path: string }) {
   switch (s.at) {
     case "research":
       return <ResearchScreen />;
+    case "music":
+      return (
+        <>
+          <MusicPlace path={s.path} />
+          <MiniBar always below />
+        </>
+      );
     case "servers":
       return <ServersScreen />;
     case "server":
@@ -92,11 +102,11 @@ const onLine = (fn: () => void) => {
   };
 };
 
-export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: Branding; /** This person may use Sys:Admin. */ sysAdmin: boolean }) {
+export function PhoneApp({ user, branding, addons }: { user: User; branding: Branding; /** Those this person may use. */ addons: AddonId[] }) {
   const router = useRouter();
   const stack = useStack();
   const status = useAIStatus();
-  const servers = useSysAdmin(sysAdmin);
+  const { sysAdmin: servers, music } = useMyAddons(addons);
   const online = React.useSyncExternalStore(onLine, () => navigator.onLine, () => true);
   const [menu, setMenu] = React.useState(false);
   const [, again] = React.useReducer((n: number) => n + 1, 0);
@@ -384,8 +394,11 @@ export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: B
     };
   }, [user, branding, status, online, router]);
 
+  const openMusic = React.useCallback((path?: string) => nav.open(musicPath(path)), []);
+
   return (
     <AppContext.Provider value={app}>
+      <MusicOpen.Provider value={music ? openMusic : null}>
       <div ref={root} className="app">
         <main ref={layer(0)} className="app-view" data-below={top.length > 0 || undefined}>
           <Chat key={chat.uid} chat={chat} front={!top.length} />
@@ -409,10 +422,12 @@ export function PhoneApp({ user, branding, sysAdmin }: { user: User; branding: B
           </section>
         )}
         <div ref={veil} className="app-veil" data-on={menu || undefined} onClick={() => closeMenu()} />
-        <SideMenu ref={menuBox} servers={servers} on={menu} current={chat.view.id} onClose={closeMenu} />
+        <SideMenu ref={menuBox} servers={servers} music={music} on={menu} current={chat.view.id} onClose={closeMenu} />
         <News front={top.length ? null : chat} file={front?.at === "file" ? front.id : null} />
         <EdgeStrip />
+        {music && <NowPlaying />}
       </div>
+      </MusicOpen.Provider>
     </AppContext.Provider>
   );
 }

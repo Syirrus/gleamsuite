@@ -8,6 +8,7 @@ COPY apps/web/package.json apps/web/
 COPY packages/core/package.json packages/core/
 COPY packages/ui/package.json packages/ui/
 COPY addons/sys-admin/package.json addons/sys-admin/
+COPY addons/music/package.json addons/music/
 # Without what is optional: those parts are written in C and only make the SSH library faster.
 RUN npm ci --omit=dev --omit=optional --ignore-scripts --workspace @gleamsuite/sys-admin && rm -rf node_modules/@gleamsuite node_modules/.package-lock.json
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ADDON_IDS, type AddonId, type ChatInfo } from "@gleamsuite/core";
+import { CHAT_ADDONS, type ChatAddon, type ChatInfo } from "@gleamsuite/core";
 import { requireAdmin, requireUser } from "../auth";
 import { db, setSetting } from "../db";
 import { researchOn } from "../research";
@@ -32,7 +32,7 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get("/chats", async (req): Promise<{ on: boolean; chats: ChatInfo[]; next: string | null }> => {
     const user = await requireUser(req);
     const { q, before, addon } = z
-      .object({ q: z.string().trim().max(200).optional(), addon: z.enum(ADDON_IDS).optional(), before: z.string().regex(/^[\d\-+:. ]{10,40}~[\w-]{1,64}$/).optional() })
+      .object({ q: z.string().trim().max(200).optional(), addon: z.enum(CHAT_ADDONS).optional(), before: z.string().regex(/^[\d\-+:. ]{10,40}~[\w-]{1,64}$/).optional() })
       .parse(req.query);
     // What is worked on or waits for the person. A chat is listed from its first question on, before there is an answer.
     const open = new Map(
@@ -45,7 +45,7 @@ export async function chatRoutes(app: FastifyInstance) {
       ).flatMap((r) => (r.research ? [[r.research, r.status === "asking" || r.status === "review" ? ("waiting" as const) : ("working" as const)]] : [])),
     );
     const [at, last] = before?.split("~") ?? [null, null];
-    const rows = await db.query<{ id: string; title: string; kind: string; addon: AddonId | null; updated_at: Date; stamp: string; ask: string | null; said: string | null }>(
+    const rows = await db.query<{ id: string; title: string; kind: string; addon: ChatAddon | null; updated_at: Date; stamp: string; ask: string | null; said: string | null }>(
       `select r.id, r.title, r.kind, r.addon, r.updated_at, r.updated_at::text as stamp, hit.ask, hit.said from research r
        left join lateral (
          select t.turn->>'ask' as ask, t.turn->>'said' as said from research_turns t

@@ -1,6 +1,6 @@
 import type { AddonRan } from "./addon-ran";
 import type { SkillRef } from "./addon-skills";
-import type { AddonChoice, AddonCount, AddonDoubt, AddonId, AddonLook } from "./addons";
+import type { AddonChoice, AddonCount, AddonDoubt, ChatAddon, AddonLook } from "./addons";
 import type { DocSource } from "./addon-docs";
 import type { MapView } from "./places";
 import type { WebMedia } from "./ai-tasks";
@@ -37,7 +37,7 @@ export interface ChatInfo {
   title: string;
   chat: boolean;
   /** The addon it belongs to. */
-  addon?: AddonId;
+  addon?: ChatAddon;
   updatedAt: string;
   /** Its request is worked on, or waits for the person. */
   state: "working" | "waiting" | null;

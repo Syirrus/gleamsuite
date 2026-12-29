@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { SYS_ADMIN, type AddonInfo, type AddonLogEntry, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type AddonWatch, type DocsChoice, type WatchEvery } from "@gleamsuite/core";
+import { MUSIC, SYS_ADMIN, type AddonId, type AddonInfo, type AddonLogEntry, type AddonOutput, type AddonRunning, type AddonServer, type AddonSkill, type AddonUndoNow, type AddonUsers, type AddonWatch, type DocsChoice, type WatchEvery } from "@gleamsuite/core";
 import { api, ApiError, errorMessage } from "./api";
 
 /*
@@ -8,7 +8,8 @@ import { api, ApiError, errorMessage } from "./api";
  * in every other.
  */
 
-function shared<T>(fetch: () => Promise<T>) {
+/** One copy of something for the whole page: whoever shows it hears of every change. */
+export function shared<T>(fetch: () => Promise<T>) {
   let now: { data: T | null; error: string | null } = { data: null, error: null };
   let turn = 0;
   const waiting = new Set<() => void>();
@@ -43,10 +44,11 @@ const EMPTY = { data: null, error: null };
 /* ---- which addons this person has ---- */
 
 const addons = shared(() => api<{ addons: AddonInfo[] }>("/addons").then((r) => r.addons));
-/** Whether this person may use Sys:Admin. `first` is what the page came with, so that the menu is right at once. */
-export function useSysAdmin(first: boolean): boolean {
+/** The addons this person may use. `first` is what the page came with, so that the menu is right at once. */
+export function useMyAddons(first: readonly AddonId[]): { sysAdmin: boolean; music: boolean } {
   const { data } = React.useSyncExternalStore(addons.subscribe, addons.now, () => EMPTY);
-  return data ? data.some((a) => a.id === SYS_ADMIN) : first;
+  const mine = data?.map((a) => a.id) ?? first;
+  return { sysAdmin: mine.includes(SYS_ADMIN), music: mine.includes(MUSIC) };
 }
 /** What an admin sees and sets. Every other place hears of it. */
 export const allAddons = () => api<{ addons: AddonInfo[] }>("/addons?all=1").then((r) => r.addons);
@@ -178,10 +180,13 @@ export const disk = (about: NonNullable<AddonServer["about"]>) => `${gb(about.di
 
 export const ADDON_WHO: Record<AddonUsers, string> = { me: "Only me", admins: "Admins", chosen: "Chosen people" };
 /** What is in the way, for an admin. */
-export const ADDON_STATE: Record<NonNullable<AddonInfo["admin"]>["state"], string | null> = {
+export const addonState = ({ id, name, admin }: AddonInfo): string | null => ({
   ready: null,
-  missing: "Not installed yet. It runs in a container of its own: the README says how to add it, under “Sys:Admin”.",
+  missing: `Not installed yet. It runs in a container of its own: the README says how to add it, under “${name}”.`,
   away: "Installed, but its container does not answer. Check that it runs.",
-  refused: "Its container answers, but with another SYSADMIN_SECRET than this server. Give both the same.",
+  refused: `Its container answers, but with another ${id === MUSIC ? "MUSIC_SECRET" : "SYSADMIN_SECRET"} than this server. Give both the same.`,
   changed: "It offers other tools than when you switched it on, so it stands still until you agree.",
-};
+})[admin!.state];
+/** What each person has of it for themselves. */
+export const addonOwn = (id: AddonId) => (id === MUSIC ? "Everyone sees the same music. Playlists and what plays are each person's own." : "Everyone has their own servers and keys. Nobody sees those of another, admins included.");
+export const addonHome = (id: AddonId) => (id === MUSIC ? "/music" : "/sys-admin");

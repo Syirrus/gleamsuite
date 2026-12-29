@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import type { AddonInfo } from "@gleamsuite/core";
+import { SYS_ADMIN, type AddonInfo } from "@gleamsuite/core";
 import { Desk } from "@/components/app/Desk";
 import { getBranding, requireUser, serverApi } from "@/lib/server";
 
@@ -9,6 +9,6 @@ export const metadata = { title: "Sys:Admin" };
 export default async function SysAdminPage() {
   await requireUser("/sys-admin");
   const [branding, mine] = await Promise.all([getBranding(), serverApi<{ addons: AddonInfo[] }>("/addons")]);
-  if (!mine?.addons.length) redirect("/drive");
+  if (!mine?.addons.some((a) => a.id === SYS_ADMIN)) redirect("/drive");
   return <Desk branding={branding} />;
 }

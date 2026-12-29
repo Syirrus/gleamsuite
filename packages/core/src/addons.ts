@@ -15,8 +15,13 @@ import { askGroups, serverNames, severalRule } from "./addon-several";
 
 /** The first addon, made and kept up with GleamSuite itself. */
 export const SYS_ADMIN = "sys-admin";
-export const ADDON_IDS = [SYS_ADMIN] as const;
+/** The person's own music. It gives the assistant nothing. */
+export const MUSIC = "music";
+export const ADDON_IDS = [SYS_ADMIN, MUSIC] as const;
 export type AddonId = (typeof ADDON_IDS)[number];
+/** Those that a chat can be about. */
+export const CHAT_ADDONS = [SYS_ADMIN] as const;
+export type ChatAddon = (typeof CHAT_ADDONS)[number];
 
 /** Who may use an addon: the admin who switched it on, every admin, or the people they chose. */
 export const ADDON_USERS = ["me", "admins", "chosen"] as const;
@@ -64,7 +69,7 @@ export const buildName = (build: string | null | undefined): string | null => (/
 
 /** What a conversation with an addon is about: the server that was chosen, several of them, or none. */
 export interface AddonChoice {
-  id: AddonId;
+  id: ChatAddon;
   on: string | null;
   /** Two or more that were ticked; `on` is null then. */
   some?: string[];

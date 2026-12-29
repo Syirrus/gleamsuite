@@ -600,6 +600,35 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index addon_output_of on addon_output(research_id)`,
   },
+  {
+    // Music: playlists, what plays, and what was listened to lately. Songs are the addon's names for them.
+    id: "030_music",
+    sql: `create table music_playlists (
+      id text primary key,
+      user_id text not null references users(id) on delete cascade,
+      name text not null,
+      songs jsonb not null default '[]'::jsonb,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create index music_playlists_of on music_playlists(user_id);
+    create table music_now (
+      user_id text primary key references users(id) on delete cascade,
+      songs jsonb not null,
+      before jsonb,
+      at integer not null,
+      seconds real not null,
+      repeat text not null,
+      updated_at timestamptz not null default now()
+    );
+    create table music_recent (
+      user_id text not null references users(id) on delete cascade,
+      kind text not null,
+      ref text not null,
+      at timestamptz not null default now(),
+      primary key (user_id, kind, ref)
+    )`,
+  },
 ];
 
 export let db: Db;

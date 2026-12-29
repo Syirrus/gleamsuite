@@ -69,11 +69,13 @@ services:
       CONVERT_URL: ${CONVERT_URL:-}
       SYSADMIN_URL: ${SYSADMIN_URL:-}
       SYSADMIN_SECRET: ${SYSADMIN_SECRET:-}
+      MUSIC_URL: ${MUSIC_URL:-}
+      MUSIC_SECRET: ${MUSIC_SECRET:-}
       SMTP_URL: ${SMTP_URL:-}
       MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - filedata:/data
-    networks: [default, convert, speech, sysadmin]
+    networks: [default, convert, speech, sysadmin, music]
     ports:
       - "${API_PUBLISH_PORT:-4000}:4000"
     healthcheck:
@@ -144,14 +146,41 @@ services:
     # It reaches your servers and GleamSuite's API, but not the database. No port of it is open to anyone.
     networks: [sysadmin]
 
+  # Optional addon: Music, which plays the music from one folder of this computer. Set MUSIC_SECRET, MUSIC_FOLDER and
+  # MUSIC_URL=http://music:8080 in .env, then start it with
+  #   docker compose --profile music up -d --build
+  # and switch it on in Settings > Addons.
+  music:
+    build:
+      context: .
+      dockerfile: addons/music/Dockerfile
+    profiles: ["music"]
+    restart: unless-stopped
+    mem_limit: 768m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # If the folder may only be read by a certain group, its number goes here, such as 568 for "apps" on TrueNAS.
+    group_add: ["${MUSIC_GROUP:-1000}"]
+    environment:
+      MUSIC_SECRET: ${MUSIC_SECRET:-}
+    volumes:
+      - music:/data
+      - ${MUSIC_FOLDER:-./music}:/music:ro
+    # It reaches GleamSuite's API and nothing else: no internet, no database. No port of it is open to anyone.
+    networks: [music]
+
 networks:
   convert:
     internal: true
   speech:
     internal: true
   sysadmin:
+  music:
+    internal: true
 
 volumes:
   pgdata:
   filedata:
   sysadmin:
+  music:

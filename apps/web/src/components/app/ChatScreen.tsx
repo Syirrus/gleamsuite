@@ -6,6 +6,8 @@ import { RESEARCH_TITLE, chosenServers, greeting, serverNames, type AddonChoice 
 import type { FileRun } from "@gleamsuite/core/agent";
 import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
 import { useServers } from "@/lib/addons";
+import { MusicOpen } from "@/components/music/bits";
+import { MiniBar } from "@/components/music/Playing";
 import { errorMessage } from "@/lib/api";
 import { fetchResearch, keepAsResearch, renameResearch, researchSources, saveChecked, trashResearch, type KeyedTurn } from "@/lib/research";
 import { useJobs } from "@/components/jobs/JobsHost";
@@ -285,6 +287,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     before.current = null;
   }, [from]);
 
+  const canPlay = !!React.useContext(MusicOpen) && !app.desk;
   const servers = useServerPick(view.addon ?? undefined, (choice) => chat.choose(choice));
   const kept = status?.research !== false;
   const unset = status?.configured === false;
@@ -452,6 +455,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           </ul>
         )}
         {busy && run && !app.desk && <BellOffer key={run.id} />}
+        {canPlay && <MiniBar />}
         <Composer
           placeholder={run?.question && !busy ? "Your answer" : busy ? "Add something" : view.research ? "Ask a follow-up" : view.addon ? "Ask about servers" : "Ask anything"}
           draft={{ get: () => chat.draft, set: (t) => (chat.draft = t) }}

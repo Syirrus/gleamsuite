@@ -18,7 +18,7 @@ const which = z.object({ id: z.enum(ADDON_IDS) });
 const one = z.object({ server: z.string().regex(/^[\w-]{1,64}$/) });
 
 /** What only a person does with their own hands. The assistant, whose requests come from this server too, never may. */
-async function byHand(req: FastifyRequest): Promise<User> {
+export async function byHand(req: FastifyRequest): Promise<User> {
   const user = await requireUser(req);
   if ((await getCtx(req)).run) throw new HttpError(403, "The assistant cannot do that.");
   return user;

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import {
-  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, READ_SKILL_TOOL, SAVE_COUNTS_TOOL, SAVE_SKILL_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type AddonId, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
+  CONTINUE_IN_FILE_TOOL, JOB_MIN_RESERVE, MAX_BROUGHT, PICTURE_SIDE, READ_SKILL_TOOL, SAVE_COUNTS_TOOL, SAVE_SKILL_TOOL, TEXT_SIDE, tokensOf, type AddonChoice, type ChatAddon, WALLPAPER_SIDE, cleanWallpaper, jobRequestLine, mapToKeep, researchTitle, type AIJobLive, type AIJobStatus, type AIPublicConfig, type AIReferences, type AIReferenceInfo,
   type FileKind, type MapAsk, type MapView, type User,
   FIND_DOCS_TOOL,
 } from "@gleamsuite/core";
@@ -1283,7 +1283,7 @@ export class Runner {
    * quick question that is gone on with becomes a chat, and a chat in which research is asked for becomes research.
    */
   private async inPlace(userId: string, q: RunRequest): Promise<RunRequest> {
-    const [row] = q.research ? await db.query<{ quick: boolean; kind: string; addon: AddonId | null; addon_on: string | null; addon_some: string[] | null }>("select quick, kind, addon, addon_on, addon_some from research where id = $1 and user_id = $2", [q.research, userId]) : [];
+    const [row] = q.research ? await db.query<{ quick: boolean; kind: string; addon: ChatAddon | null; addon_on: string | null; addon_some: string[] | null }>("select quick, kind, addon, addon_on, addon_some from research where id = $1 and user_id = $2", [q.research, userId]) : [];
     // A chat belongs to an addon from its first question on or never. Another server may be chosen at any time.
     if (row) q = { ...q, addon: row.addon ? q.addon?.id === row.addon ? q.addon : { id: row.addon, on: row.addon_on, ...(row.addon_some ? { some: row.addon_some } : {}) } : undefined };
     if (q.addon) {

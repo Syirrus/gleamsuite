@@ -75,6 +75,8 @@ export const config = {
     : null,
   /** The Sys:Admin addon, a container of its own. Both sides need the same secret. */
   sysAdmin: env.SYSADMIN_URL?.trim() && env.SYSADMIN_SECRET?.trim() ? { url: env.SYSADMIN_URL.trim().replace(/\/+$/, ""), secret: env.SYSADMIN_SECRET.trim() } : null,
+  /** The Music addon, a container of its own that reads one folder. */
+  music: env.MUSIC_URL?.trim() && env.MUSIC_SECRET?.trim() ? { url: env.MUSIC_URL.trim().replace(/\/+$/, ""), secret: env.MUSIC_SECRET.trim() } : null,
   maxMediaBytes: 50 * 1024 ** 2,
   /** Whether anyone may create an account once the first one exists, until an admin chooses in Settings. Off unless asked for. */
   allowSignup: env.ALLOW_SIGNUP === "true",

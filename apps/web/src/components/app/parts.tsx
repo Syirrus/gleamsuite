@@ -4,7 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { useApp } from "./context";
 
 /** The bar of a screen that lies on top of another. `big` is its large title, for when that is out of sight. */
-export function ScreenBar({ title, big, root, children }: { title?: string; big?: string; /** Nothing lies below it in the web version. */ root?: boolean; children?: React.ReactNode }) {
+export function ScreenBar({ title, big, root, middle, children }: { title?: string; big?: string; /** In place of the title. */ middle?: React.ReactNode; /** Nothing lies below it in the web version. */ root?: boolean; children?: React.ReactNode }) {
   const { back, desk } = useApp();
   const bar = React.useRef<HTMLElement>(null);
   React.useEffect(() => {
@@ -24,9 +24,9 @@ export function ScreenBar({ title, big, root, children }: { title?: string; big?
           <ChevronLeft size={26} strokeWidth={1.75} />
         </button>
       )}
-      <span className="app-bar-title" data-small={title === undefined || undefined} aria-hidden={title === undefined}>
+      {middle ? <span className="flex min-w-0 flex-1 justify-center">{middle}</span> : <span className="app-bar-title" data-small={title === undefined || undefined} aria-hidden={title === undefined}>
         <span>{title ?? big}</span>
-      </span>
+      </span>}
       {children ?? <span className="size-11 shrink-0" aria-hidden />}
     </header>
   );

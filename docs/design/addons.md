@@ -1,8 +1,8 @@
 # Addons
 
-**Status: the base is built, with [Sys:Admin](sys-admin.md) as the first addon. Only tools that read are run so far.**
+**Status: the base is built, with [Sys:Admin](sys-admin.md) as the first addon. The second is [Music](music.md), which has no tools for the AI.**
 
-GleamSuite is an office first: Drive, Docs, Sheets, Slides and Re:Search. An addon gives the assistant something more to work with, for the people who want it. Nobody else sees a difference.
+GleamSuite is an office first: Drive, Docs, Sheets, Slides and Re:Search. An addon adds something more, for the people who want it: tools for the assistant, or a screen of its own. Nobody else sees a difference.
 
 ## What people see
 

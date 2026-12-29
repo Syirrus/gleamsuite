@@ -1,12 +1,13 @@
 "use client";
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Search, Server, Settings, Star, Sun, Trash2, Users } from "lucide-react";
-import { cleanWallpaper, formatBytes, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
+import { BookSearch, Clock, HardDrive, LogOut, Monitor, Moon, Music, Search, Server, Settings, Star, Sun, Trash2, Users } from "lucide-react";
+import { cleanWallpaper, formatBytes, type AddonId, type Branding, type User, type Wallpaper } from "@gleamsuite/core";
 import { Avatar, Menu, ProgressBar, WorkspaceLogo, cn, useToast } from "@gleamsuite/ui";
 import { DRIVE_CHANGED } from "@/components/assistant/AssistantHost";
-import { useServers, useSysAdmin } from "@/lib/addons";
+import { useMyAddons, useServers } from "@/lib/addons";
 import { api, errorMessage } from "@/lib/api";
 import { useTheme } from "@/lib/theme";
 import { WALLPAPER_CHANGED, wallpaperFill } from "@/lib/wallpaper";
@@ -14,13 +15,14 @@ import { SearchList } from "./SearchList";
 import { WallpaperLayer } from "./Wallpaper";
 import { TasksSection } from "@/components/jobs/TaskList";
 import { SpeakButton, SpokenMark, useSpokenField } from "@/components/editor/DictationMark";
+import { MusicOpen } from "@/components/music/bits";
 import { useAssistant } from "@/components/assistant/context";
 import { useVoice } from "@/lib/dictation";
 import { UnsentNotice } from "@/components/editor/UnsentEdits";
 import { signOutHere } from "@/lib/signOut";
 
 const NAV = [
-  { href: "/drive", view: null, label: "My Drive", short: "My Drive", icon: HardDrive },
+  { href: "/drive", view: null, label: "My Drive", short: "Drive", icon: HardDrive },
   { href: "/search", view: null, label: "Re:Search", short: "Re:Search", icon: BookSearch },
   { href: "/drive?view=shared", view: "shared", label: "Shared with me", short: "Shared", icon: Users },
   { href: "/drive?view=recent", view: "recent", label: "Recent", short: "Recent", icon: Clock },
@@ -29,6 +31,11 @@ const NAV = [
 ];
 
 const SERVERS = { href: "/sys-admin", view: null, label: "Sys:Admin", short: "Servers", icon: Server };
+const SONGS = { href: "/music", view: null, label: "Music", short: "Music", icon: Music };
+/* Only for those who have Music. */
+const PlayerBar = dynamic(() => import("@/components/music/Playing").then((m) => m.PlayerBar), { ssr: false });
+const QueuePanel = dynamic(() => import("@/components/music/Playing").then((m) => m.QueuePanel), { ssr: false });
+const NowPlaying = dynamic(() => import("@/components/music/Playing").then((m) => m.NowPlaying), { ssr: false });
 /** The servers, under their entry in the menu while one is there. */
 function ServerList({ pathname, onCount }: { pathname: string; onCount: (shown: number) => void }) {
   const { servers } = useServers();
@@ -68,7 +75,7 @@ export const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
 
 /** Header with the workspace logo, search and account menu, plus the Drive sidebar. */
-export function AppShell({ user, branding, sysAdmin, children }: { user: User; branding: Branding; /** This person may use Sys:Admin. */ sysAdmin: boolean; children: React.ReactNode }) {
+export function AppShell({ user, branding, addons, children }: { user: User; branding: Branding; /** Those this person may use. */ addons: AddonId[]; children: React.ReactNode }) {
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
@@ -78,9 +85,20 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
   const inSettings = pathname.startsWith("/settings");
   const { home } = useAssistant();
   const atServers = pathname.startsWith("/sys-admin");
-  const hasServers = useSysAdmin(sysAdmin);
+  const { sysAdmin: hasServers, music: hasMusic } = useMyAddons(addons);
+  const atMusic = pathname.startsWith("/music");
+  const openMusic = React.useCallback(
+    (path = "") => {
+      const to = `/music${path ? `/${path}` : ""}`;
+      // Within Music the address changes and nothing is asked of the server: see MusicPage.tsx.
+      if (!window.location.pathname.startsWith("/music")) router.push(to);
+      else if (window.location.pathname !== to) window.history.pushState({ gsBelow: true }, "", to);
+    },
+    [router],
+  );
   const [listed, setListed] = React.useState(0);
-  const places = hasServers ? [...NAV.slice(0, 2), SERVERS, ...NAV.slice(2)] : NAV;
+  const places = [...NAV.slice(0, 2), ...(hasServers ? [SERVERS] : []), ...(hasMusic ? [SONGS] : []), ...NAV.slice(2)];
+  const isAt = (item: (typeof NAV)[number]): boolean | null => (item.href === SERVERS.href ? atServers : item.href === SONGS.href ? atMusic : item.href === "/search" ? atSearch(pathname) : null);
 
   // The wallpaper shows behind My Drive and Re:Search; a change anywhere (settings, the assistant) shows at once.
   const [wall, setWall] = React.useState<Wallpaper>(() => cleanWallpaper(user.wallpaper));
@@ -142,6 +160,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
 
   return (
     <UserContext.Provider value={user}>
+    <MusicOpen.Provider value={hasMusic ? openMusic : null}>
       {walled && <WallpaperLayer wall={wall} />}
       {/* The glass is also on the shell itself, so it shows from the first paint, before scripts run. Clipped, and the
           frame for hidden labels far down a list: those would make the page longer than the screen, and a link to a
@@ -202,10 +221,10 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
         </header>
 
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Drive" style={{ "--gs-more-places": `${(hasServers ? 2.4 : 0) + listed * 2.1}rem` } as React.CSSProperties} className="gs-glass hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface p-3 md:flex">
+          <nav aria-label="Drive" style={{ "--gs-more-places": `${(hasServers ? 2.4 : 0) + (hasMusic ? 2.4 : 0) + listed * 2.1}rem` } as React.CSSProperties} className="gs-glass hidden w-60 shrink-0 flex-col overflow-y-auto border-r border-border bg-surface p-3 md:flex">
             <ul className="space-y-0.5">
               {places.map((item) => {
-                const active = item === SERVERS ? atServers : item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive");
+                const active = isAt(item) ?? (!inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q") && pathname === "/drive"));
                 // Files dragged from the list can be dropped on the Trash.
                 const bin = item.view === "trash";
                 return (
@@ -255,13 +274,16 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
             {children}
             {/* Below the list: it can appear a while after the page did, and nothing above may move under the pointer. */}
             {pathname.startsWith("/drive") && <UnsentNotice userId={user.id} />}
+            {hasMusic && <PlayerBar always={atMusic} />}
           </main>
+          {hasMusic && atMusic && <QueuePanel />}
+          {hasMusic && <NowPlaying />}
         </div>
 
         {/* On phones the sidebar is replaced by a bar along the bottom. */}
         <nav aria-label="Drive" className="gs-glass flex shrink-0 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
           {places.map((item) => {
-            const active = item === SERVERS ? atServers : item.href === "/search" ? atSearch(pathname) : !inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q"));
+            const active = isAt(item) ?? (!inSettings && pathname.startsWith("/drive") && (item.view ? view === item.view : !view && !params.get("q")));
             return (
               <Link
                 key={item.label}
@@ -277,6 +299,7 @@ export function AppShell({ user, branding, sysAdmin, children }: { user: User; b
           })}
         </nav>
       </div>
+    </MusicOpen.Provider>
     </UserContext.Provider>
   );
 }

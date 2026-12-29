@@ -1,6 +1,6 @@
 import { hkdfSync } from "node:crypto";
 import { z } from "zod";
-import { ADDON_IDS, ADDON_USERS, addonChoiceOf, chosenServers, forSeveral, MAX_SERVERS_AT_ONCE, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, buildName, type PartBuild, type User } from "@gleamsuite/core";
+import { ADDON_IDS, ADDON_USERS, CHAT_ADDONS, addonChoiceOf, chosenServers, forSeveral, MAX_SERVERS_AT_ONCE, FIND_DOCS, MAX_ADDON_ROWS, MAX_ADDON_TABLES, MUSIC, READ_SKILL, RUN_COMMAND, SAVE_COUNTS, SAVE_SKILL, SYS_ADMIN, sysAdminRules, withSource, type AddonAsk, type AddonChoice, type AddonSkill, type AIToolDef, type LooseWord, type AddonAnswer, type AddonId, type ChatAddon, type AddonInfo, type AddonLook, type AddonServer, type AddonTable, type AddonTool, type AddonUndoNow, buildName, type PartBuild, type User } from "@gleamsuite/core";
 import { config } from "./config";
 import { db, getSetting, setSetting } from "./db";
 import { hasDocs } from "./docs";
@@ -14,31 +14,37 @@ import { HttpError, id, rateLimiter, sha256 } from "./util";
  * See docs/design/addons.md.
  */
 
-interface Place {
+export interface Place {
+  addon: AddonId;
   url: string;
   key: string;
 }
 /** The key is made from the secret, which itself is never sent. The addon makes the same one. */
-const doorKey = (secret: string) => Buffer.from(hkdfSync("sha256", secret, "gleamsuite/sys-admin", "door", 32)).toString("hex");
-const placeOf = (addon: AddonId): Place | null =>
-  addon === SYS_ADMIN && config.sysAdmin
-    ? { url: config.sysAdmin.url, key: doorKey(config.sysAdmin.secret) }
-    : null;
-const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = { [SYS_ADMIN]: { name: "Sys:Admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." } };
+const doorKey = (addon: AddonId, secret: string) => Buffer.from(hkdfSync("sha256", secret, `gleamsuite/${addon}`, "door", 32)).toString("hex");
+const placeOf = (addon: AddonId): Place | null => {
+  const at = addon === SYS_ADMIN ? config.sysAdmin : config.music;
+  return at && { addon, url: at.url, key: doorKey(addon, at.secret) };
+};
+const NAMES: Record<AddonId, Pick<AddonInfo, "name" | "about">> = {
+  [SYS_ADMIN]: { name: "Sys:Admin", about: "Ask about your servers. It looks at logs, services, disks and containers, and explains what it finds." },
+  [MUSIC]: { name: "Music", about: "Your own music from a folder on your server, on your phone and your computer." },
+};
+const SECRETS: Record<AddonId, string> = { [SYS_ADMIN]: "SYSADMIN_SECRET", [MUSIC]: "MUSIC_SECRET" };
 
 /* ---- asking the container ---- */
 
 const MOST_ANSWER = 4 * 1024 * 1024;
 export class Away extends HttpError {
-  constructor(readonly state: "away" | "refused") {
-    super(502, state === "refused" ? "Sys:Admin has another secret than GleamSuite. An admin has to set the same SYSADMIN_SECRET for both." : "Sys:Admin does not answer. Its container may not be running.");
+  constructor(readonly state: "away" | "refused", addon: AddonId) {
+    super(502, state === "refused" ? `${NAMES[addon].name} has another secret than GleamSuite. An admin has to set the same ${SECRETS[addon]} for both.` : `${NAMES[addon].name} does not answer. Its container may not be running.`);
   }
 }
 
-async function ask(place: Place, method: string, path: string, o: { person?: string; body?: unknown; seconds?: number; signal?: AbortSignal } = {}): Promise<{ status: number; body: any }> {
+export async function ask(place: Place, method: string, path: string, o: { person?: string; body?: unknown; seconds?: number; signal?: AbortSignal } = {}): Promise<{ status: number; body: any }> {
   const late = AbortSignal.timeout((o.seconds ?? 30) * 1000);
   let res: Response;
   const parts: Buffer[] = [];
+  const { name } = NAMES[place.addon];
   try {
     res = await fetch(`${place.url}${path}`, {
       method,
@@ -59,15 +65,15 @@ async function ask(place: Place, method: string, path: string, o: { person?: str
     }
   } catch (err) {
     if (o.signal?.aborted) throw o.signal.reason;
-    if (late.aborted) throw new HttpError(504, "Sys:Admin took too long to answer.");
-    if ((err as Error).message === "too long") throw new HttpError(502, "Sys:Admin answered with more than can be taken in.");
-    throw new Away("away");
+    if (late.aborted) throw new HttpError(504, `${name} took too long to answer.`);
+    if ((err as Error).message === "too long") throw new HttpError(502, `${name} answered with more than can be taken in.`);
+    throw new Away("away", place.addon);
   }
-  if (res.status === 401) throw new Away("refused");
+  if (res.status === 401) throw new Away("refused", place.addon);
   try {
     return { status: res.status, body: parts.length ? JSON.parse(Buffer.concat(parts).toString("utf8")) : null };
   } catch {
-    throw new Away("away");
+    throw new Away("away", place.addon);
   }
 }
 
@@ -86,7 +92,7 @@ const mcpTools = z.object({
 });
 async function rpc(place: Place, person: string, method: string, params: unknown, o: { seconds?: number; signal?: AbortSignal } = {}): Promise<unknown> {
   const { status, body } = await ask(place, "POST", "/mcp", { person, body: { jsonrpc: "2.0", id: 1, method, params }, ...o });
-  if (status !== 200 || !body || body.error || !body.result) throw new HttpError(502, typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : typeof body?.error === "string" ? body.error.slice(0, 300) : "Sys:Admin gave no answer that can be used.");
+  if (status !== 200 || !body || body.error || !body.result) throw new HttpError(502, typeof body?.error?.message === "string" ? body.error.message.slice(0, 300) : typeof body?.error === "string" ? body.error.slice(0, 300) : `${NAMES[place.addon].name} gave no answer that can be used.`);
   return body.result;
 }
 
@@ -114,10 +120,10 @@ async function offerOf(addon: AddonId, place: Place, now = false): Promise<Offer
   const known = offers.get(addon);
   if (!now && known && known.key === key && Date.now() - known.at < FRESH) return known.offer;
   const offer = (async (): Promise<Offer> => {
-    const [about, list] = await Promise.all([ask(place, "GET", "/addon", { seconds: 5 }), rpc(place, "gleamsuite", "tools/list", {}, { seconds: 5 })]);
+    const [about, list] = await Promise.all([ask(place, "GET", "/addon", { seconds: 5 }), addon === SYS_ADMIN ? rpc(place, "gleamsuite", "tools/list", {}, { seconds: 5 }) : { tools: [] }]);
     const told = aboutIt.safeParse(about.body);
     const tools = mcpTools.safeParse(list);
-    if (!told.success || !tools.success) throw new HttpError(502, "Sys:Admin gave no answer that can be used. Its version may not fit this GleamSuite.");
+    if (!told.success || !tools.success) throw new HttpError(502, `${NAMES[addon].name} gave no answer that can be used. Its version may not fit this GleamSuite.`);
     return { ...told.data, tools: tools.data.tools.map((t) => ({ name: t.name, title: t.title ?? t.name, description: t.description, parameters: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
   })();
   offers.set(addon, { at: Date.now(), key, offer });
@@ -149,7 +155,7 @@ const allowed = (user: User, s: Setting | null): s is Setting =>
 /** Whether this person may use it, without asking the container. */
 export const mayUse = async (user: User, addon: AddonId): Promise<boolean> => !!placeOf(addon) && allowed(user, await settingOf(addon));
 
-async function gate(user: User, addon: AddonId): Promise<{ place: Place; setting: Setting }> {
+export async function gate(user: User, addon: AddonId): Promise<{ place: Place; setting: Setting }> {
   const place = placeOf(addon);
   const setting = place && (await settingOf(addon));
   if (!place || !setting?.on) throw new HttpError(404, `${NAMES[addon].name} is not switched on in this workspace.`);
@@ -223,7 +229,7 @@ export async function buildsNow(): Promise<PartBuild[]> {
 const allowCall = rateLimiter(90, 60 * 1000);
 
 /** The tools the assistant may use, while they are still the ones an admin said yes to: those that read, and the one that waits for a yes each time. */
-export async function addonTools(user: User, addon: AddonId): Promise<AddonTool[]> {
+export async function addonTools(user: User, addon: ChatAddon): Promise<AddonTool[]> {
   const { place, setting } = await gate(user, addon);
   const { tools } = await offerOf(addon, place);
   if (!asApproved(tools, setting)) throw new HttpError(409, `${NAMES[addon].name} offers other tools than when it was switched on. An admin has to look at them in Settings, under Addons, before it goes on.`);
@@ -282,7 +288,7 @@ const KEPT_DAYS = 90;
 let cleared = 0;
 
 /** Runs one tool, and writes down what ran. */
-export async function callAddon(user: User, addon: AddonId, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: AddonAsk; next?: readonly AddonAsk[] } = {}): Promise<AddonAnswer> {
+export async function callAddon(user: User, addon: ChatAddon, name: string, args: Record<string, unknown>, o: { chat?: string | null; signal?: AbortSignal; approved?: AddonAsk; next?: readonly AddonAsk[] } = {}): Promise<AddonAnswer> {
   const { place } = await gate(user, addon);
   const tool = (await addonTools(user, addon)).find((t) => t.name === name);
   if (!tool) throw new HttpError(404, `There is no tool called ${name.slice(0, 60)} that may be used.`);
@@ -387,7 +393,7 @@ async function takenBack(user: User, servers: AddonServer[]): Promise<string> {
 }
 /** What a chat is about, as a screen says it. */
 export const addonChoice = z
-  .object({ id: z.enum(ADDON_IDS), on: z.string().max(64).nullable(), some: z.array(z.string().max(64)).max(MAX_SERVERS_AT_ONCE).optional() })
+  .object({ id: z.enum(CHAT_ADDONS), on: z.string().max(64).nullable(), some: z.array(z.string().max(64)).max(MAX_SERVERS_AT_ONCE).optional() })
   .transform(({ id, on, some }): AddonChoice => (some?.length ? addonChoiceOf(id, some) : { id, on }));
 export const serversOf = async (user: User): Promise<AddonServer[]> => (await serverAsk(user, "GET", "")).servers as AddonServer[];
 

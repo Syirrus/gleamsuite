@@ -1,0 +1,305 @@
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
+import { doorKey, openDoor, rangeOf } from "../src/door.ts";
+import { Keeper } from "../src/keeper.ts";
+import { coverFile, look } from "../src/look.ts";
+import { Shelf, albumFolder, mainArtist } from "../src/shelf.ts";
+import { byName } from "../src/tags.ts";
+import { clean, letterOf, sortKey } from "../src/words.ts";
+import { id3, silence, square } from "./songs.ts";
+
+const base = mkdtempSync(path.join(tmpdir(), "gs-music-"));
+const root = path.join(base, "music");
+let when = Date.now() - 86_400_000;
+const song = (at: string, tags: Record<string, string>, picture?: Buffer) => {
+  const file = path.join(root, at);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, Buffer.concat([id3(tags, picture), silence(80)]));
+  when += 1_000;
+  utimesSync(file, when / 1000, when / 1000);
+};
+const newAt = (name: string) => {
+  const covers = path.join(base, name, "covers");
+  mkdirSync(covers, { recursive: true });
+  return { root, index: path.join(base, name, "library.db"), covers };
+};
+const at = newAt("data");
+const shelf = new Shelf(at.index);
+const covers = new Covers({ folder: at.covers });
+const once = () => look({ root, shelf, covers });
+const all = () => shelf.songs({ offset: 0, limit: 200 }).items;
+
+beforeAll(async () => {
+  song("Marisol Vane/Low Tide Radio/01 Harbour.mp3", { TIT2: "Harbour Lights", TPE1: "Marisol Vane", TPE2: "Marisol Vane", TALB: "Low Tide Radio", TRCK: "1/2", TYER: "2023", TCON: "Indie" }, square("#e0532f"));
+  song("Marisol Vane/Low Tide Radio/02 Undertow.mp3", { TIT2: "Undertow", TPE1: "Marisol Vane feat. Ana", TPE2: "Marisol Vane", TALB: "Low Tide Radio", TRCK: "2/2", TYER: "2023", TCON: "Indie" });
+  // Two discs in two folders, without an album artist.
+  song("Hale/The Long Way/CD1/01.mp3", { TIT2: "Mile Marker", TPE1: "Hale", TALB: "The Long Way", TRCK: "1", TPOS: "1", TCON: "Folk" });
+  song("Hale/The Long Way/CD2/01.mp3", { TIT2: "Porchlight", TPE1: "Hale", TALB: "The Long Way", TRCK: "1", TPOS: "2", TCON: "folk" });
+  writeFileSync(path.join(root, "Hale/The Long Way/cover.jpg"), square("#24519c", 500));
+  // Many artists on one album.
+  for (const [n, who] of ["Björk", "Nova Pell", "Marisol Vane"].entries()) song(`Mixes/Summer/${n + 1}.mp3`, { TIT2: `Song by ${who}`, TPE1: who, TALB: "Summer", TRCK: String(n + 1) });
+  // Without any tags.
+  song("Lost/03 - 100% Wool.mp3", {});
+  // What is no music, or not to be looked at.
+  writeFileSync(path.join(root, "Lost/broken.mp3"), "this is no song at all");
+  writeFileSync(path.join(root, "Lost/old.wma"), "x");
+  writeFileSync(path.join(root, "notes.txt"), "x");
+  mkdirSync(path.join(root, "@eaDir"));
+  copyFileSync(path.join(root, "Lost/03 - 100% Wool.mp3"), path.join(root, "@eaDir/thumb.mp3"));
+  writeFileSync(path.join(base, "secret.mp3"), Buffer.concat([id3({ TIT2: "Outside" }), silence(10)]));
+  symlinkSync(path.join(base, "secret.mp3"), path.join(root, "Lost/link.mp3"));
+  await once();
+});
+afterAll(() => {
+  shelf.close();
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe("the library", () => {
+  it("knows songs by their tags, or by their names", () => {
+    expect(all().map((s) => s.title)).toEqual(["100% Wool", "broken", "Harbour Lights", "Mile Marker", "Porchlight", "Song by Björk", "Song by Marisol Vane", "Song by Nova Pell", "Undertow"].sort((a, b) => (/^\d/.test(a) ? 1 : /^\d/.test(b) ? -1 : a.toLowerCase() < b.toLowerCase() ? -1 : 1)));
+    const first = all().find((s) => s.title === "Harbour Lights")!;
+    expect(first).toMatchObject({ artist: "Marisol Vane", album: "Low Tide Radio", track: 1, kind: "mp3" });
+    expect(first.format).toMatch(/^MP3, 128 kbit\/s$/);
+    expect(first.seconds).toBeGreaterThan(1.5);
+    expect(first.cover).toMatch(/^[0-9a-f]{16}$/);
+  });
+  it("puts them into albums", () => {
+    const { items, letters, total } = shelf.albums({ sort: "name", offset: 0, limit: 50 });
+    expect(items.map((a) => [a.title, a.artist, a.songs, a.year])).toEqual([
+      ["The Long Way", "Hale", 2, null],
+      ["Lost", "Unknown artist", 2, null],
+      ["Low Tide Radio", "Marisol Vane", 2, 2023],
+      ["Summer", "Various artists", 3, null],
+    ]);
+    expect(total).toBe(4);
+    expect(letters).toEqual([["L", 0], ["S", 3]]);
+    const long = shelf.album(items[0]!.id)!;
+    expect(long.songs.map((s) => [s.disc, s.title])).toEqual([[1, "Mile Marker"], [2, "Porchlight"]]);
+    expect(shelf.album("0000000000000000")).toBeNull();
+    // Nothing else is folk.
+    expect(long.more).toEqual([]);
+  });
+  it("lists a singer's songs from albums by many, too", () => {
+    const { items } = shelf.artists({ offset: 0, limit: 50 });
+    expect(items.map((a) => [a.name, a.albums, a.songs])).toEqual([["Hale", 1, 2], ["Marisol Vane", 1, 3], ["Unknown artist", 1, 2], ["Various artists", 1, 2]]);
+    const vane = shelf.artist(items[1]!.id)!;
+    expect(vane.albums.map((a) => a.title)).toEqual(["Low Tide Radio"]);
+    expect(vane.songs.map((s) => s.title).sort()).toEqual(["Harbour Lights", "Song by Marisol Vane", "Undertow"]);
+  });
+  it("counts genres written in two ways as one", () => {
+    expect(shelf.genres().map((g) => [g.name.toLowerCase(), g.albums]).sort()).toEqual([["folk", 1], ["indie", 1]]);
+    expect(shelf.run({ of: "genre", id: shelf.genres().find((g) => /folk/i.test(g.name))!.id, from: 0, limit: 10 })).toHaveLength(2);
+  });
+  it("finds without accents, by every word, and takes % as it is", () => {
+    expect(shelf.search("bjork").songs.map((s) => s.title)).toEqual(["Song by Björk"]);
+    expect(shelf.search("vane under").songs.map((s) => s.title)).toEqual(["Undertow"]);
+    expect(shelf.search("100%").songs.map((s) => s.title)).toEqual(["100% Wool"]);
+    expect(shelf.search("%").songs).toHaveLength(1);
+    expect(shelf.search("marisol")).toMatchObject({ artists: [{ name: "Marisol Vane" }], albums: [{ title: "Low Tide Radio" }] });
+    expect(shelf.search("  ")).toEqual({ artists: [], albums: [], songs: [] });
+  });
+  it("plays in order or mixed", () => {
+    const { items } = shelf.songs({ offset: 2, limit: 3 });
+    expect(shelf.run({ of: "songs", from: 2, limit: 3 })).toEqual(items);
+    const mixed = shelf.run({ of: "songs", from: 5, limit: 100, mix: true });
+    expect(new Set(mixed.map((s) => s.id)).size).toBe(9);
+    const ids = [items[1]!.id, "ffffffffffffffff", items[0]!.id];
+    expect(shelf.these(ids).map((s) => s.id)).toEqual([ids[0], ids[2]]);
+  });
+  it("takes a cover from the file, or from the folder of the album", () => {
+    const [long, , low] = shelf.albums({ sort: "name", offset: 0, limit: 50 }).items;
+    expect(low!.tint).toBe("#e0532f");
+    expect(long!.tint).toMatch(/^#2[0-9a-f]5[0-9a-f]9[0-9a-f]$/);
+    for (const size of ["s", "m", "l"] as const) expect(existsSync(covers.file(long!.cover!, size))).toBe(true);
+  });
+});
+
+describe("looking again", () => {
+  it("reads nothing twice, and keeps the name of a file that moved", async () => {
+    expect(await once()).toMatchObject({ songs: 9, fresh: 0, gone: 0, others: 1, closed: 0 });
+    const before = all().find((s) => s.title === "Undertow")!;
+    renameSync(path.join(root, "Marisol Vane/Low Tide Radio/02 Undertow.mp3"), path.join(root, "Marisol Vane/Low Tide Radio/2.mp3"));
+    expect(await once()).toMatchObject({ fresh: 0, gone: 0 });
+    expect(shelf.fileOf(before.id)!.path).toBe("Marisol Vane/Low Tide Radio/2.mp3");
+    // Another song at the old place is another song.
+    song("Marisol Vane/Low Tide Radio/02 Undertow.mp3", { TIT2: "Saltbox", TPE1: "Marisol Vane", TPE2: "Marisol Vane", TALB: "Low Tide Radio", TRCK: "3" });
+    expect(await once()).toMatchObject({ songs: 10, fresh: 1 });
+    expect(shelf.album(before.albumId)!.songs.map((s) => s.title)).toEqual(["Harbour Lights", "Undertow", "Saltbox"]);
+    expect(shelf.these([before.id])[0]!.title).toBe("Undertow");
+  });
+  it("sees changed tags, a new cover and what is gone", async () => {
+    song("Marisol Vane/Low Tide Radio/02 Undertow.mp3", { TIT2: "Saltbox (Live)", TPE1: "Marisol Vane", TPE2: "Marisol Vane", TALB: "Low Tide Radio", TRCK: "3" });
+    writeFileSync(path.join(root, "Marisol Vane/Low Tide Radio/Folder.jpg"), square("#23a05a", 800, 820));
+    const old = shelf.albums({ sort: "name", offset: 2, limit: 1 }).items[0]!;
+    expect(await once()).toMatchObject({ fresh: 1, gone: 0 });
+    const now = shelf.album(old.id)!;
+    expect(now.songs.at(-1)!.title).toBe("Saltbox (Live)");
+    expect(now.album.tint).toMatch(/^#2[0-9a-f]a[0-9a-f]5[0-9a-f]$/);
+    expect(existsSync(covers.file(old.cover!, "s"))).toBe(false);
+    rmSync(path.join(root, "Marisol Vane/Low Tide Radio/02 Undertow.mp3"));
+    expect(await once()).toMatchObject({ songs: 9, gone: 1 });
+  });
+  it("forgets nothing when the disk is not there", async () => {
+    await expect(look({ root: path.join(base, "nowhere"), shelf, covers })).rejects.toMatchObject({ why: "missing" });
+    mkdirSync(path.join(base, "empty"));
+    await expect(look({ root: path.join(base, "empty"), shelf, covers })).rejects.toMatchObject({ why: "empty" });
+    expect(shelf.counts().songs).toBe(9);
+  });
+  it("runs in a process of its own", async () => {
+    const own = newAt("own");
+    const mine = new Shelf(own.index);
+    const keeper = new Keeper(mine, own, (l) => console.error(l));
+    const work = keeper.look();
+    expect(keeper.state().looking).not.toBeNull();
+    await work;
+    expect(keeper.state()).toMatchObject({ looking: null, trouble: null, last: { songs: 9, fresh: 9 } });
+    expect(mine.counts()).toMatchObject({ songs: 9, albums: 4 });
+    keeper.close();
+    mine.close();
+  });
+});
+
+describe("the door", () => {
+  const secret = "a secret that is long enough for this";
+  const keeper = new Keeper(shelf, at);
+  const door = openDoor({ shelf, covers, keeper, root, secret });
+  let url = "";
+  const ask = (p: string, o: RequestInit = {}, key = doorKey(secret)) => fetch(url + p, { ...o, headers: { authorization: `Bearer ${key}`, ...o.headers } });
+  beforeAll(async () => {
+    await new Promise<void>((done) => door.listen(0, "127.0.0.1", done));
+    url = `http://127.0.0.1:${(door.address() as AddressInfo).port}`;
+  });
+  afterAll(() => void door.close());
+
+  it("opens to GleamSuite alone", async () => {
+    expect((await fetch(`${url}/health`)).status).toBe(200);
+    for (const p of ["/addon", "/state", "/songs", `/songs/${all()[0]!.id}/file`, "/covers/0000000000000000/s"]) expect((await ask(p, {}, "wrong")).status).toBe(401);
+    expect(await (await ask("/addon")).json()).toMatchObject({ id: "music", name: "Music" });
+    expect(await (await ask("/state")).json()).toMatchObject({ songs: 9, looking: null });
+  });
+  it("sends a song whole or in parts", async () => {
+    const one = all().find((s) => s.title === "Harbour Lights")!;
+    const { size } = statSync(path.join(root, shelf.fileOf(one.id)!.path));
+    const p = `/songs/${one.id}/file`;
+    const whole = await ask(p);
+    expect([whole.status, whole.headers.get("content-type"), whole.headers.get("accept-ranges")]).toEqual([200, "audio/mpeg", "bytes"]);
+    const bytes = Buffer.from(await whole.arrayBuffer());
+    expect(bytes.length).toBe(size);
+    const part = await ask(p, { headers: { range: "bytes=100-199" } });
+    expect([part.status, part.headers.get("content-range")]).toEqual([206, `bytes 100-199/${size}`]);
+    expect(Buffer.from(await part.arrayBuffer())).toEqual(bytes.subarray(100, 200));
+    const end = await ask(p, { headers: { range: `bytes=-50` } });
+    expect(Buffer.from(await end.arrayBuffer())).toEqual(bytes.subarray(-50));
+    expect((await ask(p, { headers: { range: `bytes=${size}-` } })).status).toBe(416);
+    const head = await ask(p, { method: "HEAD" });
+    expect([head.status, head.headers.get("content-length")]).toEqual([200, String(size)]);
+    expect((await ask(p, { headers: { "if-none-match": whole.headers.get("etag")! } })).status).toBe(304);
+    expect((await ask(p, { headers: { range: "bytes=0-9", "if-range": '"another"' } })).status).toBe(200);
+  });
+  it("sends nothing from outside the folder", async () => {
+    const id = "aaaaaaaaaaaaaaaa";
+    const [row] = [...shelf.files()].map(([p, f]) => ({ p, f }));
+    for (const p of ["../secret.mp3", "Lost/link.mp3"]) {
+      shelf.db.prepare("insert or replace into songs (id, path, size, mtime, added, title, artist, album_artist, album, together, genre, seconds, format, kind, picture) values (?, ?, 1, 1, 1, 'x', '', '', '', 0, '', 0, '', 'mp3', 0)").run(id, p);
+      expect((await ask(`/songs/${id}/file`)).status).toBe(404);
+    }
+    shelf.drop(id);
+    expect(row).toBeTruthy();
+    for (const p of ["/songs/..%2f..%2fsecret/file", "/covers/..%2f..%2flibrary/s", "/covers/0000000000000000/__proto__", "/nothing"]) expect((await ask(p)).status).toBe(404);
+    expect((await ask(`/songs/${all()[0]!.id}/file`, { method: "DELETE" })).status).toBe(404);
+  });
+  it("waits for nothing that is no file", async () => {
+    const id = "bbbbbbbbbbbbbbbb";
+    execFileSync("mkfifo", [path.join(root, "Lost/pipe.mp3")]);
+    shelf.db.prepare("insert into songs (id, path, size, mtime, added, title, artist, album_artist, album, together, genre, seconds, format, kind, picture) values (?, 'Lost/pipe.mp3', 1, 1, 1, 'x', '', '', '', 0, '', 0, '', 'mp3', 0)").run(id);
+    expect((await ask(`/songs/${id}/file`)).status).toBe(404);
+    shelf.drop(id);
+    rmSync(path.join(root, "Lost/pipe.mp3"));
+  });
+  it("shows other albums of the same genre", () => {
+    const [folk, , low] = shelf.albums({ sort: "name", offset: 0, limit: 3 }).items;
+    shelf.db.prepare("update albums set genre_id = (select genre_id from albums where id = ?) where id = ?").run(folk!.id, low!.id);
+    expect(shelf.album(low!.id)!.more.map((a) => a.title)).toEqual([folk!.title]);
+  });
+  it("sends covers, lists and runs", async () => {
+    const low = shelf.albums({ sort: "name", offset: 2, limit: 1 }).items[0]!;
+    const cover = await ask(`/covers/${low.cover}/m`);
+    expect([cover.status, cover.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+    expect(sizeOf(Buffer.from(await cover.arrayBuffer()))).toEqual({ width: 640, height: 640 });
+    expect(((await (await ask(`/albums?sort=artist&limit=2`)).json()) as { items: { artist: string }[] }).items.map((a) => a.artist)).toEqual(["Hale", "Marisol Vane"]);
+    expect(((await (await ask(`/albums?sort=constructor&limit=-5&offset=x`)).json()) as { total: number }).total).toBe(4);
+    expect(((await (await ask(`/run?of=album&id=${low.id}`)).json()) as { songs: unknown[] }).songs).toHaveLength(2);
+    const ids = all().slice(0, 2).map((s) => s.id);
+    expect(((await (await ask(`/songs`, { method: "POST", body: JSON.stringify({ ids: [...ids, 7, "../x"] }) })).json()) as { songs: unknown[] }).songs).toHaveLength(2);
+    expect((await ask(`/songs`, { method: "POST", body: "{" })).status).toBe(400);
+  });
+});
+
+describe("small things", () => {
+  it("reads names, letters and folders", () => {
+    expect(byName("a/03 - Low Tide.flac")).toEqual({ title: "Low Tide", track: 3 });
+    expect(byName("a/1-07 Low_Tide.mp3")).toEqual({ title: "Low Tide", track: 7 });
+    expect(byName("a/1999.mp3")).toEqual({ title: "1999", track: null });
+    expect(byName("a/99 Luftballons.mp3")).toEqual({ title: "Luftballons", track: 99 });
+    expect([sortKey("The Beatles"), sortKey("(What's the Story)"), sortKey("The"), sortKey("Éa")]).toEqual(["beatles", "what's the story)", "the", "ea"]);
+    expect([letterOf("beatles"), letterOf("1999"), letterOf("ша")]).toEqual(["B", "#", "#"]);
+    expect([albumFolder("A/B/CD 2/x.mp3"), albumFolder("A/B/x.mp3"), albumFolder("CD1/x.mp3"), albumFolder("x.mp3")]).toEqual(["A/B", "A/B", "CD1", ""]);
+    expect([mainArtist("Anna feat. Ben"), mainArtist("Anna (ft. Ben)"), mainArtist("Little Feat")]).toEqual(["Anna", "Anna", "Little Feat"]);
+    expect(clean("a\u0000b\u202ec\n d")).toBe("a b c d");
+    expect(coverFile(["back.jpg", "Folder.jpg", "x-cover.png"])).toBe("Folder.jpg");
+    expect(coverFile(["a.jpg", "b.jpg"])).toBeNull();
+  });
+  it("knows which part of a file is meant", () => {
+    expect(rangeOf(undefined, 10)).toBeNull();
+    expect(rangeOf("bytes=0-", 10)).toEqual({ from: 0, to: 9 });
+    expect(rangeOf("bytes=5-100", 10)).toEqual({ from: 5, to: 9 });
+    expect(rangeOf("bytes=-3", 10)).toEqual({ from: 7, to: 9 });
+    expect(rangeOf("bytes=7-5", 10)).toBe("none");
+    expect(rangeOf("bytes=0-1,4-5", 10)).toBeNull();
+  });
+  it("unpacks no picture that is none, or far too large", async () => {
+    expect(fits(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>"))).toBeNull();
+    const bomb = square("#fff", 40);
+    bomb.writeUInt32BE(60_000, 16);
+    bomb.writeUInt32BE(60_000, 20);
+    expect(fits(bomb)).toBeNull();
+    expect(tintOf([10, 10, 10, 255, 30, 30, 30, 255])).toBe("#141414");
+  });
+});
+
+const ffmpeg = existsSync("/usr/bin/ffmpeg");
+describe.runIf(ffmpeg)("files as other programs write them", () => {
+  it("reads FLAC, AAC, ALAC, Ogg, Opus and WAV", async () => {
+    const own = newAt("kinds");
+    const place = path.join(base, "kinds-music", "Album");
+    mkdirSync(place, { recursive: true });
+    writeFileSync(path.join(base, "in.png"), square("#7a3fb0", 700));
+    const make = (name: string, codec: string[], cover = false) =>
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=440:r=48000:d=2", ...(cover ? ["-i", path.join(base, "in.png"), "-map", "0", "-map", "1", "-disposition:v", "attached_pic"] : []), ...codec, "-metadata", `title=In ${name}`, "-metadata", "artist=Kwame", "-metadata", "album=Kinds", "-metadata", "track=4/9", "-metadata", "genre=Soul", "-metadata", "date=2021-05-01", path.join(place, name)]);
+    make("a.flac", ["-c:a", "flac", "-sample_fmt", "s32", "-c:v", "png"], true);
+    make("b.m4a", ["-c:a", "aac", "-b:a", "128k", "-c:v", "png"], true);
+    make("c.m4a", ["-c:a", "alac"]);
+    make("d.ogg", ["-c:a", "libvorbis"]);
+    make("e.opus", ["-c:a", "libopus"]);
+    make("f.wav", ["-c:a", "pcm_s16le"]);
+    const mine = new Shelf(own.index);
+    await look({ root: path.join(base, "kinds-music"), shelf: mine, covers: new Covers({ folder: own.covers }) });
+    const songs = mine.songs({ offset: 0, limit: 20 }).items;
+    const by = (n: string) => songs.find((s) => s.title === `In ${n}`)!;
+    expect(songs.map((s) => s.title)).toEqual(["In a.flac", "In b.m4a", "In c.m4a", "In d.ogg", "In e.opus", "In f.wav"]);
+    for (const s of songs) expect(s.seconds, s.title).toBeCloseTo(2, 0);
+    expect(by("a.flac")).toMatchObject({ artist: "Kwame", album: "Kinds", track: 4, format: "FLAC 24-bit, 48 kHz" });
+    expect(by("b.m4a").format).toMatch(/^AAC, \d+ kbit\/s$/);
+    expect(by("c.m4a").format).toBe("ALAC 16-bit, 48 kHz");
+    expect(by("e.opus").format).toMatch(/^Opus/);
+    expect(by("f.wav").format).toBe("WAV 16-bit, 48 kHz");
+    expect(mine.albums({ sort: "new", offset: 0, limit: 5 }).items).toMatchObject([{ title: "Kinds", songs: 6, year: 2021, genre: "Soul", tint: "#7a3fb0" }]);
+    mine.close();
+  });
+});

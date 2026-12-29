@@ -169,6 +169,8 @@ describe("the lock", () => {
       "POST /api/auth/use", "POST /api/auth/away", "GET /api/auth/lock", "POST /api/auth/unlock", "POST /api/auth/passkeys/ask", "POST /api/auth/passkeys/signin", "POST /api/auth/code/use", "POST /api/auth/code/wait",
       // The same for every visitor: the logo, whether this server makes PDFs, and whether a share link has a password.
       "GET /api/assets/:name", "GET /api/convert/status", "GET /api/links/:token", "POST /api/links/:token/access",
+      // How far the music is, so that it goes on in a pocket: a number, for a song that has to be known. See music.test.ts.
+      "PATCH /api/addons/music/now",
     ]);
     const answers: string[] = [];
     const seen = [...new Set(routes.filter((r) => !/^(HEAD|OPTIONS)$/.test(r.method)).map((r) => `${r.method} ${r.url}`))];

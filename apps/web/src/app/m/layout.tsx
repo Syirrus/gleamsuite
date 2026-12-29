@@ -25,7 +25,7 @@ export default async function PhoneLayout({ children }: { children: React.ReactN
   if (!branding.app) redirect("/drive");
   return (
     <>
-      <PhoneApp user={user} branding={branding} sysAdmin={!!mine?.addons.length} />
+      <PhoneApp user={user} branding={branding} addons={mine?.addons.map((a) => a.id) ?? []} />
       {children}
     </>
   );

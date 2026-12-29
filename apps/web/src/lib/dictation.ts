@@ -5,6 +5,7 @@ import { choosePrefs, keptPrefs } from "./accountPrefs";
 import { runAI } from "./ai";
 import { api } from "./api";
 import { LiveSpeech } from "./liveSpeech";
+import { micIs } from "./mic";
 import { Writer, type SpeakTarget } from "./speakInto";
 import { VoiceInk } from "./voiceInk";
 
@@ -146,6 +147,7 @@ export function useDictation(options: DictationOptions) {
   const release = (s: Session) => {
     clearInterval(s.forgotten);
     s.stream?.getTracks().forEach((t) => t.stop());
+    micIs(false);
     void s.context?.close().catch(() => {});
     s.context = null;
   };
@@ -257,6 +259,7 @@ export function useDictation(options: DictationOptions) {
       }
       s.target = found;
       if (s.dropped) return found.end();
+      micIs(true);
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       s.stream = stream;
       if (s.dropped) return release(s);

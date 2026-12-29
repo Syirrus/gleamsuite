@@ -11,20 +11,23 @@ import { usePathname } from "next/navigation";
 export const HOME = "/m";
 export const chatPath = (id: string | null) => (id ? `${HOME}/c/${id}` : HOME);
 export const serverPath = (id?: string) => `${HOME}/sys-admin${id ? `/${id}` : ""}`;
+export const musicPath = (path = "") => `${HOME}/music${path ? `/${path}` : ""}`;
 export const folderPath = (id: string | null) => (id ? `${HOME}/drive/${id}` : `${HOME}/drive`);
 
-export type Screen = { at: "chat"; id: string | null } | { at: "research" } | { at: "servers" } | { at: "server"; id: string } | { at: "addons" } | { at: "drive"; folder: string | null } | { at: "file"; id: string } | { at: "settings" } | { at: "look" } | { at: "install" } | { at: "notify" } | { at: "lock" } | { at: "devices" };
+export type Screen = { at: "chat"; id: string | null } | { at: "research" } | { at: "music"; path: string } | { at: "servers" } | { at: "server"; id: string } | { at: "addons" } | { at: "drive"; folder: string | null } | { at: "file"; id: string } | { at: "settings" } | { at: "look" } | { at: "install" } | { at: "notify" } | { at: "lock" } | { at: "devices" };
 
 /** The screens behind the settings, by their address. */
 const SETTINGS: Record<string, Screen> = { appearance: { at: "look" }, notifications: { at: "notify" }, lock: { at: "lock" }, devices: { at: "devices" }, install: { at: "install" }, addons: { at: "addons" } };
 
 export function screenOf(path: string): Screen {
-  const [, , first, id] = path.split("/");
+  const [, , first, id, more] = path.split("/");
   switch (first) {
     case "c":
       return { at: "chat", id: id ?? null };
     case "research":
       return { at: "research" };
+    case "music":
+      return { at: "music", path: [id, more].filter(Boolean).join("/") };
     case "sys-admin":
       return id ? { at: "server", id } : { at: "servers" };
     case "drive":
@@ -44,6 +47,7 @@ export function stackFor(path: string): string[] {
   if (at === "chat") return [path];
   if (Object.values(SETTINGS).some((s) => s.at === at)) return [HOME, `${HOME}/settings`, path];
   if (at === "file" || ("folder" in rest && rest.folder)) return [HOME, folderPath(null), path];
+  if (at === "music" && "path" in rest && rest.path) return [HOME, musicPath(), path];
   if (at === "server") return [HOME, serverPath(), path];
   return [HOME, path];
 }

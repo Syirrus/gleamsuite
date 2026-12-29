@@ -1,4 +1,4 @@
-import { QUICK_DAYS, SOURCE_CHARS, type FileResearch, type ResearchCheck, type ResearchInfo, type ResearchSource, type ResearchSourceKind, type AddonId } from "@gleamsuite/core";
+import { QUICK_DAYS, SOURCE_CHARS, type FileResearch, type ResearchCheck, type ResearchInfo, type ResearchSource, type ResearchSourceKind, type ChatAddon } from "@gleamsuite/core";
 import { usedBytes } from "./auth";
 import { db, getSetting } from "./db";
 import { storage } from "./storage";
@@ -27,7 +27,7 @@ export interface ResearchRow {
   /** Which list it is in: a chat is kept like research, but is not among it. */
   kind: "research" | "chat";
   /** The addon a chat belongs to, and the server it is about. */
-  addon: AddonId | null;
+  addon: ChatAddon | null;
   addon_on: string | null;
   /** Several of them, when they were ticked. */
   addon_some: string[] | null;

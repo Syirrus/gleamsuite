@@ -41,6 +41,7 @@ export * from "./phone";
 export * from "./devices";
 export * from "./fonts";
 export * from "./addons";
+export * as music from "./music";
 export * from "./addon-watch";
 export * from "./addon-several";
 export * from "./addon-ran";

@@ -1,12 +1,12 @@
 "use client";
 import * as React from "react";
-import { BookOpen, Folder, Server, Settings2, SquarePen } from "lucide-react";
+import { BookOpen, Folder, Music, Server, Settings2, SquarePen } from "lucide-react";
 import { dayHeading, type ChatInfo } from "@gleamsuite/core";
 import { api } from "@/lib/api";
 import { RESEARCH_CHANGED } from "@/lib/research";
 import { still } from "@/lib/motion";
 import { FindBox } from "./FindBox";
-import { HOME, nav, serverPath } from "./nav";
+import { HOME, musicPath, nav, serverPath } from "./nav";
 import { useApp } from "./context";
 import { Slip, useSlips } from "./slip";
 
@@ -48,7 +48,7 @@ const taken = (was: List | null, got: List): List => {
 /** What it showed last, so that it is full from the first moment after coming back from a file. */
 let last: List | null = null;
 
-export const SideMenu = React.memo(function SideMenu({ on, servers, current, onClose, ref }: { on: boolean; /** The person has Sys:Admin. */ servers: boolean; current: string | null; /** `goesOn`: a screen takes its place, which is there when the menu slides away. */
+export const SideMenu = React.memo(function SideMenu({ on, servers, music, current, onClose, ref }: { on: boolean; /** The person has Sys:Admin. */ servers: boolean; music: boolean; current: string | null; /** `goesOn`: a screen takes its place, which is there when the menu slides away. */
   onClose: (goesOn?: boolean) => void; ref: React.Ref<HTMLElement> }) {
   const app = useApp();
   const [q, setQ] = React.useState("");
@@ -142,6 +142,11 @@ export const SideMenu = React.memo(function SideMenu({ on, servers, current, onC
             {servers && (
               <button type="button" className="app-nav" onClick={() => go(serverPath())}>
                 <Server size={22} strokeWidth={1.75} /> Sys:Admin
+              </button>
+            )}
+            {music && (
+              <button type="button" className="app-nav" onClick={() => go(musicPath())}>
+                <Music size={22} strokeWidth={1.75} /> Music
               </button>
             )}
           </>

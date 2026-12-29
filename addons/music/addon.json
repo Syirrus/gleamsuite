@@ -1,0 +1,9 @@
+{
+  "id": "music",
+  "name": "Music",
+  "version": "0.1.0",
+  "about": "Your own music, on your phone and your computer. It plays the files from a folder on your server.",
+  "can": [{ "what": "Play", "about": "MP3, AAC, ALAC, FLAC, Ogg, Opus and WAV, each file as it is. It goes on while the phone is locked." }, { "what": "Keep a library", "about": "Albums, artists, songs and genres from the tags in the files, with their covers." }],
+  "cannot": "It never changes, moves or deletes a music file: the folder is connected read only. It sends nothing to the internet.",
+  "needs": "A container of its own, and a folder with music that it may read."
+}

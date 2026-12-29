@@ -13,9 +13,10 @@ function scrolled(target: EventTarget | null, box: HTMLElement): boolean {
 
 /**
  * A sheet from the bottom. It is a real dialog, so the rest is out of reach meanwhile, and Escape or Android's back
- * button closes it. It can also be pulled down. On a wide page of the web version it comes in from the right.
+ * button closes it. It can also be pulled down. On a wide page of the web version it comes in from the right, or with
+ * `mid` in the middle.
  */
-export function Sheet({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
+export function Sheet({ label, onClose, mid = false, scroll, children }: { label: string; onClose: () => void; mid?: boolean; /** A long list in it goes by how far it is scrolled. */ scroll?: boolean; children: React.ReactNode | ((close: () => void) => React.ReactNode) }) {
   const place = React.useRef<HTMLDialogElement>(null);
   const veil = React.useRef<HTMLDivElement>(null);
   const box = React.useRef<HTMLDivElement>(null);
@@ -25,9 +26,11 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   });
   const [slide] = React.useState(() => new Slide(0));
   const desk = !!React.useContext(AppContext)?.desk;
-  const [side] = React.useState(() => desk && window.matchMedia("(min-width: 48rem)").matches);
+  const [wide] = React.useState(() => (desk || mid) && window.matchMedia("(min-width: 48rem)").matches);
+  const side = wide && !mid;
+  const middle = wide && mid;
   const parts = (): Part[] => [
-    { el: box.current!, pose: (at) => ({ transform: `${side ? "translateX" : "translateY"}(${at * 104}%)` }) },
+    { el: box.current!, pose: (at) => (middle ? { transform: `translateY(${at * 18}px) scale(${1 - at * 0.03})`, opacity: String(Math.max(0, 1 - at * 1.6)) } : { transform: `${side ? "translateX" : "translateY"}(${at * 104}%)` }) },
     { el: veil.current!, pose: (at) => ({ opacity: String(1 - at) }) },
   ];
   const closing = React.useRef(false);
@@ -63,7 +66,7 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
   }, [slide]);
   useSwipe(box, "y", (direction, target) => {
     const el = box.current!;
-    if (side || closing.current || direction < 0 || scrolled(target, el)) return null;
+    if (wide || closing.current || direction < 0 || scrolled(target, el)) return null;
     const size = el.offsetHeight;
     const start = slide.hold(parts());
     return {
@@ -77,13 +80,14 @@ export function Sheet({ label, onClose, children }: { label: string; onClose: ()
       aria-label={label}
       className="app-sheet-place"
       data-side={side || undefined}
+      data-mid={middle || undefined}
       onCancel={(e) => {
         e.preventDefault();
         close();
       }}
     >
       <div ref={veil} className="app-sheet-veil" onClick={close} />
-      <div ref={box} className="app-sheet">
+      <div ref={box} className="app-sheet" data-mu-scroll={scroll || undefined}>
         {/* The focus starts here and not in a field, which would bring up the keyboard. */}
         <div className="app-grab" tabIndex={-1} autoFocus />
         {side && (

@@ -1,7 +1,7 @@
 name: Release images
 
 # Builds the images people install from and puts them in GitHub's registry (ghcr.io):
-#   ghcr.io/<owner>/gleamsuite-api, -web, -converter, -speech and -sys-admin, for Intel/AMD (amd64) and ARM (arm64).
+#   ghcr.io/<owner>/gleamsuite-api, -web, -converter, -speech, -sys-admin and -music, for Intel/AMD (amd64) and ARM (arm64).
 # Runs when a version tag (v0.1.0) is pushed, or by hand from the Actions tab.
 on:
   push:
@@ -18,6 +18,10 @@ on:
         default: false
       sysadmin:
         description: "Also build the optional Sys:Admin addon"
+        type: boolean
+        default: false
+      music:
+        description: "Also build the optional Music addon"
         type: boolean
         default: false
       test:
@@ -49,7 +53,7 @@ jobs:
       fail-fast: false
       matrix:
         # A version tag builds everything; a run by hand builds the converter and the speech service only when ticked.
-        app: ${{ fromJSON(format('["api","web"{0}{1}{2}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '')) }}
+        app: ${{ fromJSON(format('["api","web"{0}{1}{2}{3}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '', (github.event_name == 'push' || inputs.music) && ',"music"' || '')) }}
         arch: [amd64, arm64]
     steps:
       - if: github.event_name != 'push' && inputs.publish
@@ -79,7 +83,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ contains(fromJSON('["converter","speech"]'), matrix.app) && format('infra/{0}', matrix.app) || '.' }}
-          file: ${{ format(contains(fromJSON('["converter","speech"]'), matrix.app) && 'infra/{0}/Dockerfile' || matrix.app == 'sys-admin' && 'addons/{0}/Dockerfile' || 'apps/{0}/Dockerfile', matrix.app) }}
+          file: ${{ format(contains(fromJSON('["converter","speech"]'), matrix.app) && 'infra/{0}/Dockerfile' || contains(fromJSON('["sys-admin","music"]'), matrix.app) && 'addons/{0}/Dockerfile' || 'apps/{0}/Dockerfile', matrix.app) }}
           platforms: linux/${{ matrix.arch }}
           outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.image.outputs.name) || 'type=cacheonly' }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -110,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: ${{ fromJSON(format('["api","web"{0}{1}{2}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '')) }}
+        app: ${{ fromJSON(format('["api","web"{0}{1}{2}{3}]', (github.event_name == 'push' || inputs.converter) && ',"converter"' || '', (github.event_name == 'push' || inputs.speech) && ',"speech"' || '', (github.event_name == 'push' || inputs.sysadmin) && ',"sys-admin"' || '', (github.event_name == 'push' || inputs.music) && ',"music"' || '')) }}
     steps:
       - uses: actions/download-artifact@v4
         with:

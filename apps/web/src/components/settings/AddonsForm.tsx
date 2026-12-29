@@ -1,23 +1,23 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { Check, CircleAlert, Minus, Server } from "lucide-react";
-import { ADDON_USERS, type AddonInfo } from "@gleamsuite/core";
+import { Check, CircleAlert, Minus, Music, Server } from "lucide-react";
+import { ADDON_USERS, MUSIC, type AddonInfo } from "@gleamsuite/core";
 import { Button, useToast } from "@gleamsuite/ui";
-import { ADDON_STATE, ADDON_WHO, setAddon } from "@/lib/addons";
+import { ADDON_WHO, addonHome, addonOwn, addonState, setAddon } from "@/lib/addons";
 import { errorMessage } from "@/lib/api";
 
 type Change = Parameters<typeof setAddon>[1];
 
 function Addon({ a, people, busy, set }: { a: AddonInfo; people: { id: string; name: string; email: string }[]; busy: boolean; set: (to: Change) => void }) {
   const s = a.admin!;
-  const wrong = ADDON_STATE[s.state];
+  const wrong = addonState(a);
   const id = React.useId();
   return (
     <section aria-labelledby={id} className="rounded-xl border border-border bg-surface">
       <div className="flex items-start gap-3.5 p-4">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent/10 text-accent">
-          <Server size={20} />
+          {a.id === MUSIC ? <Music size={20} /> : <Server size={20} />}
         </span>
         <div className="min-w-0 flex-1">
           <h2 id={id} className="flex flex-wrap items-center gap-2 text-base font-semibold">
@@ -78,7 +78,7 @@ function Addon({ a, people, busy, set }: { a: AddonInfo; people: { id: string; n
                   {!people.length && <p className="text-sm text-muted">There is nobody else here yet.</p>}
                 </div>
               )}
-              <p className="mt-2 text-xs text-muted">Everyone has their own servers and keys. Nobody sees those of another, admins included.</p>
+              <p className="mt-2 text-xs text-muted">{addonOwn(a.id)}</p>
             </fieldset>
           )}
           {s.can.length > 0 && (
@@ -105,7 +105,7 @@ function Addon({ a, people, busy, set }: { a: AddonInfo; people: { id: string; n
       )}
       {a.mine && s.state === "ready" && (
         <p className="border-t border-border px-4 py-3 text-sm">
-          <Link href="/sys-admin" className="font-medium text-accent hover:underline">
+          <Link href={addonHome(a.id)} className="font-medium text-accent hover:underline">
             Open {a.name}
           </Link>
         </p>
@@ -114,7 +114,7 @@ function Addon({ a, people, busy, set }: { a: AddonInfo; people: { id: string; n
   );
 }
 
-/** More that the assistant can do: an admin switches it on and says who may use it. */
+/** More that GleamSuite can do: an admin switches it on and says who may use it. */
 export function AddonsForm({ initial, people }: { initial: AddonInfo[]; people: { id: string; name: string; email: string }[] }) {
   const toast = useToast();
   const [all, setAll] = React.useState(initial);
@@ -131,7 +131,7 @@ export function AddonsForm({ initial, people }: { initial: AddonInfo[]; people: 
   };
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted">More that the assistant can do. Each addon runs in a container of its own and is off until you switch it on.</p>
+      <p className="text-sm text-muted">More that GleamSuite can do. Each addon runs in a container of its own and is off until you switch it on.</p>
       {all.map((a) => (
         <Addon key={a.id} a={a} people={people} busy={busy} set={(to) => void set(a, to)} />
       ))}

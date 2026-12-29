@@ -290,13 +290,14 @@ With the ready-made images, remove the `#` from the `speech` service at the bott
 
 ## Addons
 
-An addon gives the assistant something more to work with. Every addon is off until an admin switches it on in **Settings > Addons** and chooses who may use it. Nobody else sees a difference. [The list of addons](addons/README.md) says what each can and cannot do.
+An addon adds something that not everyone needs. Every addon is off until an admin switches it on in **Settings > Addons** and chooses who may use it. Nobody else sees a difference. [The list of addons](addons/README.md) says what each can and cannot do.
 
 | Addon | What it does |
 | --- | --- |
 | [Sys:Admin](addons/sys-admin/README.md) | Ask about your Linux servers. It looks at logs, services, disks and containers over SSH, explains what it finds, makes a spreadsheet with charts, and runs commands once you say yes to exactly that command. It can also check a server on a schedule and tell you when something is wrong. |
+| [Music](addons/music/README.md) | Play your own music from a folder on your server, on your phone and your computer, with a library, covers and playlists. It only reads the folder. |
 
-An addon runs in a container of its own. For Sys:Admin, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
+An addon runs in a container of its own. Its README says how to set it up. For Sys:Admin, for example, add `SYSADMIN_URL=http://sysadmin:8080` and a long random `SYSADMIN_SECRET` to `.env`, and run:
 
 ```bash
 docker compose --profile sysadmin up -d --build
@@ -362,6 +363,7 @@ Copy `.env.example` to `.env`. Everything has a development default.
 | `STT_BASE_URL`, `STT_MODEL`, `STT_API_KEY` | Optional [dictation](#dictation). Set `STT_BASE_URL` to `http://speech:8080` for the speech service that comes with GleamSuite, or to another OpenAI-compatible speech-to-text service (`/v1/audio/transcriptions`) with its model and key. Empty hides the microphone. |
 | `SPEECH_THREADS` | How many processor cores the speech service uses. Empty = as many as there are, up to 8. |
 | `SYSADMIN_URL`, `SYSADMIN_SECRET` | Optional [Sys:Admin addon](addons/sys-admin/README.md): `http://sysadmin:8080`, and a long random text that encrypts the servers' keys. Keep it the same. |
+| `MUSIC_URL`, `MUSIC_SECRET`, `MUSIC_FOLDER`, `MUSIC_GROUP` | Optional [Music addon](addons/music/README.md): `http://music:8080`, a long random text, the folder with your music, and the number of the group that may read it. |
 | `SMTP_URL`, `MAIL_FROM` | Optional outgoing mail, for example `smtp://user:pass@smtp.example.com:587`. Can also be set by an admin in Settings > Mail. Used for share notices, password reset links and emailing a file. |
 | `MAP_PLACES_URL`, `MAP_ROUTES_URL`, `MAP_TILES_URL` | Other servers for [maps in searches](#my-search), such as your own: Nominatim for places, Valhalla for routes, OpenFreeMap for the map. Empty = the free public ones. |
 | `CONVERT_URL` | Optional converter for old Office formats and Download as PDF. Set to `http://converter:8080` and start it with `docker compose --profile convert up -d --build`. |
@@ -415,6 +417,7 @@ packages/
   ui/      Component library (buttons, dialogs, menus, virtual list, WorkspaceLogo).
 addons/
   sys-admin/  Optional container that looks at servers over SSH.
+  music/      Optional container that plays music from a folder.
 infra/     Helm chart and a dev-only Compose file. The main docker-compose.yml is at the root.
 ```
 
@@ -477,6 +480,7 @@ What an installer should know:
 - **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
 - **So is the optional speech service.** It hears what people say, so it has no route to the database or the internet either, keeps no recordings and never logs what was said.
 - **The optional Sys:Admin addon holds keys to your servers.** They are encrypted, and it has no route to the database. Whoever has both its volume and `SYSADMIN_SECRET` can sign in to those servers, so keep backups of the two private.
+- **The optional Music addon only reads.** Your folder is connected read only, and it has no route to the database or the internet. When the app is locked, a device still gets the songs that were in its queue, so that music goes on in a pocket, and nothing else.
 
 ## Supporting GleamSuite
 

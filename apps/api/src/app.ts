@@ -24,6 +24,7 @@ import { deviceRoutes } from "./routes/devices";
 import { passkeyRoutes } from "./routes/passkeys";
 import { changeRoutes } from "./routes/changes";
 import { addonRoutes } from "./routes/addons";
+import { musicRoutes } from "./routes/music";
 import { chatRoutes } from "./routes/chats";
 import { researchRoutes } from "./routes/research";
 import { settingsRoutes } from "./routes/settings";
@@ -110,6 +111,7 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
       await api.register(researchRoutes);
       await api.register(chatRoutes);
       await api.register(addonRoutes);
+      await api.register(musicRoutes);
       await api.register(settingsRoutes);
       await api.register(mailRoutes);
       await api.register(translationRoutes);

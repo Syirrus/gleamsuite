@@ -4,7 +4,7 @@ What changed in each version, newest first. The version an install runs is shown
 
 ## Unreleased
 
-- **Addons.** An addon gives the assistant something more to work with. An admin switches it on in Settings › Addons and chooses who may use it. Each runs in a container of its own and is off until you install it.
+- **Addons.** An addon adds something that not everyone needs. An admin switches it on in Settings › Addons and chooses who may use it. Each runs in a container of its own and is off until you install it.
 - **Sys:Admin, the first addon.** Ask about your Linux servers: "Why is the shop slow since Monday?" The assistant looks at logs, services, disks and containers over SSH, explains what it finds and makes a spreadsheet with charts. See [its README](addons/sys-admin/README.md).
   - **It runs commands after your yes.** Say what you want, and it writes the command. You see it word for word, with the server, the user and a warning when it can delete or cut off something. It runs once you tap Run, and only that. Several steps are shown together and stop at the first that fails.
   - **Undo.** The files a command names are copied on the server first. If it changed or deleted one, tap Undo under the answer or on the server's page to put it back.
@@ -24,6 +24,12 @@ What changed in each version, newest first. The version an install runs is shown
   - **It learns how things are done on your servers.** When something took finding out and then worked, it offers to remember how, as a skill made of the commands that ran. Tap Keep, and the next time it begins with those. When one stops working, it finds out anew and offers to update it. Read, change, switch off or delete them under "Skills".
   - **It remembers what it did in a chat:** which commands ran, what they said, what failed and what you refused. "Is it finished?" no longer starts from nothing.
   - Otherwise a chat about servers knows nothing of your Drive except what you add with @ or attach, also with a model on your own network.
+- **Music, the second addon.** It plays your own music from a folder on your server, on the phone and the computer. See [its README](addons/music/README.md).
+  - A library by albums, artists, songs and genres, with covers and a search. New music is found by itself every six hours.
+  - A slim bar while something plays. Tap it, and the cover grows to fill the screen. Swipe it down to go back, or to the side for another song.
+  - It goes on while the phone is locked, with the cover and buttons on the lock screen, and pauses while you dictate.
+  - A queue whose order you can change, and playlists. The queue and the place in a song move with you to another device.
+  - It only reads your folder and has no way to the internet.
 - **No blank screen after a tap on a notification.** When GleamSuite does not answer at once, for example because the phone just woke up and Tailscale did not yet, the app shows "Connecting" after a moment, keeps trying by itself and opens as soon as there is an answer. A tap also leads to the right page when the app was closed.
 - **The anonymizer keeps web results apart from your files.** A word you took off the list came back as a label when a search result happened to have it, with a note about hidden names above the answer while “Hidden in this chat” said 0. Now it stays off. Where a word still on your list comes up in a search result, the note shows only if that word is in the answer.
 - **Settings shows the exact build** below the version, on the web and in the phone app, for admins. When the page, the server and Sys:Admin are not from the same build, it says which one is older and what to do.

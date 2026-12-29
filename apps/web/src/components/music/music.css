@@ -1,0 +1,237 @@
+/*
+ * Music, on a phone and on a computer. The rest of the look is the app's: see app.css. `--c` is the colour of a cover,
+ * and `--p` how much of it the ground takes on, so that text stays readable: see `wash` in core.
+ */
+
+.mu-page { --mu-side: 20px; padding-inline: var(--mu-side); padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+.mu-page > .mu-new, .mu-seg + .mu-page { animation: app-rise 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.mu-page[data-tint] { background: linear-gradient(color-mix(in srgb, var(--c) var(--p), var(--bg)), var(--bg) 440px); }
+.app-view:has(> .mu-page[data-tint]) > .app-bar:not([data-past])::before { opacity: 0; }
+.mu-page .app-big { padding-inline: 0; }
+.mu-page .mu-title { padding: 6px 0 14px; }
+.mu-seg { display: flex; gap: 3px; padding: 3px; border-radius: 23px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.mu-seg button { min-height: 38px; padding: 0 17px; border-radius: 20px; color: var(--muted); font-size: 0.9375rem; font-weight: 600; transition: background 0.2s, color 0.2s; }
+.mu-seg [aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgb(0 0 0 / 0.16); }
+.dark .mu-seg [aria-checked="true"] { background: color-mix(in srgb, var(--text) 18%, var(--surface-2)); }
+.mu-sect { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin: 24px 0 6px; font-size: 1.375rem; font-weight: 650; letter-spacing: -0.025em; }
+.mu-sect:first-child { margin-top: 2px; }
+.mu-sect > h2 { font: inherit; }
+.mu-small { margin: 0 0 6px; font-size: 0.875rem; font-weight: 400; letter-spacing: 0; }
+.mu-small small { color: var(--muted); font-size: inherit; }
+.mu-link { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--accent); font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; }
+.mu-foot { margin-top: 20px; }
+.mu-none { padding: 34px 14px; color: var(--muted); text-align: center; text-wrap: balance; }
+.mu-note { margin: 4px 0 20px; padding: 14px 17px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); font-size: 0.9375rem; line-height: 1.45; }
+.mu-note small { display: block; margin-top: 6px; color: var(--muted); font-size: 0.875rem; }
+.mu-note u, .mu-mini > u { display: block; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, transparent); }
+.mu-note u { height: 4px; margin-top: 10px; }
+.mu-note i, .mu-mini > u > i { display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 0; }
+.mu-set { margin-inline: 0; }
+
+/* ---------------- covers ---------------- */
+
+.mu-cv { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1; overflow: hidden; border-radius: 9px; background: color-mix(in srgb, var(--c, var(--surface-2)) 70%, var(--surface-2)); color: color-mix(in srgb, var(--text) 34%, transparent); box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 10px 22px -12px rgb(0 0 0 / 0.5); }
+.mu-cv > img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+.mu-cv > svg { width: 38%; height: 38%; }
+.mu-mix { grid-template: 1fr 1fr / 1fr 1fr; }
+.mu-mix > img { min-width: 0; min-height: 0; }
+.mu-round { border-radius: 50%; }
+.mu-wall.mu-plain { display: grid; grid-template-columns: repeat(auto-fill, minmax(max(148px, (100% - 16px) / 7), 1fr)); gap: 22px 16px; }
+.mu-al { display: block; width: 100%; min-width: 0; text-align: left; }
+.mu-al > .mu-cv { transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+.mu-al:active > .mu-cv { transform: scale(0.97); }
+.mu-al b, .mu-al small, .mu-t b, .mu-t small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mu-al b { margin-top: 9px; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; }
+.mu-al small { min-height: 1.35em; color: var(--muted); font-size: 0.875rem; line-height: 1.35; }
+.mu-rail { display: flex; gap: 16px; margin: 0 calc(-1 * var(--mu-side)); padding: 2px var(--mu-side) 16px; overflow-x: auto; scroll-padding: var(--mu-side); scroll-snap-type: x mandatory; scrollbar-width: none; }
+.mu-rail::-webkit-scrollbar, .mu-chips::-webkit-scrollbar, .mu-side-in::-webkit-scrollbar { display: none; }
+.mu-rail .mu-al { flex: 0 0 72%; max-width: 270px; scroll-snap-align: start; }
+.mu-rail .mu-cv { border-radius: 14px; }
+.mu-rail .mu-al b { font-size: 1.0625rem; }
+
+/* ---------------- lines ---------------- */
+
+.mu-chips { display: flex; gap: 8px; margin: 0 calc(-1 * var(--mu-side)) 12px; padding: 4px var(--mu-side); overflow-x: auto; scrollbar-width: none; }
+.mu-chips button { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface-2); font-size: 0.9375rem; font-weight: 550; }
+.mu-chips [aria-selected="true"] { background: var(--text); color: var(--bg); }
+.mu-r { display: flex; align-items: center; gap: 4px; min-height: 60px; }
+.mu-r + .mu-r, .mu-line:not(:first-child) > .mu-r { box-shadow: 0 -1px color-mix(in srgb, var(--border) 60%, transparent); }
+.mu-hit { display: flex; flex: 1; align-items: center; gap: 13px; min-width: 0; min-height: 60px; text-align: left; }
+.mu-hit .mu-cv, .app-row > .mu-cv { flex: none; width: 46px; border-radius: 7px; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14); }
+.mu-hit .mu-round { border-radius: 50%; }
+.mu-t { flex: 1; min-width: 0; line-height: 1.3; }
+.mu-t b { font-weight: 550; }
+.mu-t small { color: var(--muted); font-size: 0.875rem; }
+.mu-r[data-on] .mu-t b { color: var(--accent); font-weight: 650; }
+.mu-r time, .mu-n { flex: none; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.mu-n { display: grid; place-items: center; width: 24px; font-size: 0.9375rem; }
+.mu-r > .app-ic { width: 44px; height: 44px; margin-right: -8px; color: var(--muted); }
+.mu-r > .app-ic + .app-ic { margin-left: -4px; }
+.mu-over { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 7px; background: rgb(0 0 0 / 0.5); --accent: #fff; }
+.mu-eq { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 15px; }
+.mu-eq i { width: 3px; height: 100%; border-radius: 1px; background: var(--accent); transform: scaleY(0.3); transform-origin: bottom; }
+.mu-eq[data-on] i { animation: mu-eq 0.9s ease-in-out infinite alternate; }
+.mu-eq[data-on] i:nth-child(2) { animation-delay: -0.5s; animation-duration: 0.7s; }
+.mu-eq[data-on] i:nth-child(3) { animation-delay: -0.25s; }
+@keyframes mu-eq { to { transform: scaleY(1); } }
+.mu-rows { position: relative; }
+.mu-rows[data-letters] { padding-right: 22px; }
+.mu-line { position: absolute; right: 0; left: 0; }
+.mu-rows[data-letters] > .mu-line, .mu-rows[data-letters] > .mu-let { right: 22px; }
+.mu-wall > .mu-line { display: grid; column-gap: 16px; align-content: start; }
+.mu-let { position: absolute; left: 0; display: flex; align-items: flex-end; padding-bottom: 5px; color: var(--muted); font-size: 0.875rem; font-weight: 650; }
+.mu-disc { position: static; min-height: 44px; }
+.mu-az { position: sticky; top: calc(var(--bar) + 4px); z-index: 2; float: right; width: 30px; height: 0; margin-right: -34px; }
+.mu-az > div { display: flex; flex-direction: column; height: min(480px, 64dvh); color: var(--accent); font-size: 0.75rem; font-weight: 650; line-height: 1; text-align: center; touch-action: none; cursor: pointer; }
+.mu-az span { display: grid; flex: 1; place-items: center; min-height: 0; }
+.mu-gen { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.mu-gen button { position: relative; height: 98px; padding: 13px 60px 13px 14px; overflow: hidden; border-radius: 18px; background: color-mix(in srgb, var(--c, var(--accent)) 58%, #000); color: #fff; line-height: 1.25; text-align: left; vertical-align: top; }
+.mu-gen b { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 1rem; font-weight: 650; overflow-wrap: anywhere; }
+.mu-gen small { font-size: 0.8125rem; }
+.mu-gen .mu-cv { position: absolute; right: -14px; bottom: -14px; width: 74px; transform: rotate(14deg); }
+
+/* The order is changed by the grip. */
+.mu-sortable [data-line] { transition: none; }
+.mu-sortable[data-moving] [data-line] { transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+.mu-sortable[data-moving] [data-line][data-held] { z-index: 1; border-radius: 12px; background: var(--surface-2); box-shadow: 0 10px 26px -12px rgb(0 0 0 / 0.5); transition: none; }
+.mu-grip { cursor: grab; touch-action: none !important; }
+.mu-done { width: auto !important; padding: 0 16px; border-radius: 22px; font-size: 0.9375rem; font-weight: 600; }
+
+/* ---------------- one album, artist or playlist ---------------- */
+
+.mu-top { display: grid; justify-items: center; padding-top: 6px; text-align: center; }
+.mu-top > .mu-cv { width: min(66%, 270px); margin-bottom: 16px; border-radius: 14px; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 26px 50px -22px rgb(0 0 0 / 0.65); }
+.mu-top > .mu-round { width: min(46%, 190px); border-radius: 50%; }
+.mu-top h1.app-big { padding: 0 0 4px; font-size: 1.625rem; text-wrap: balance; overflow-wrap: anywhere; }
+.mu-top p { color: color-mix(in srgb, var(--text) 74%, transparent); font-size: 0.9375rem; }
+.mu-top p button { min-height: 32px; font-weight: 600; }
+.mu-act { display: flex; gap: 10px; width: 100%; max-width: 420px; margin: 16px 0 10px; }
+.mu-page > .mu-act { margin-top: 4px; }
+.mu-pill { display: flex; flex: 1; align-items: center; justify-content: center; gap: 8px; min-height: 50px; padding: 0 18px; border-radius: 25px; background: color-mix(in srgb, var(--text) 10%, transparent); font-weight: 600; white-space: nowrap; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.mu-pill:active { transform: scale(0.97); }
+.mu-pill[data-main] { background: var(--text); color: var(--bg); }
+
+/* ---------------- the slim bar ---------------- */
+
+.mu-below { position: absolute; inset: auto 0 0; z-index: 4; padding: 0 10px calc(12px + var(--bot, 0px)); pointer-events: none; }
+.mu-below::before { position: absolute; inset: -30px 0 0; z-index: -1; background: linear-gradient(color-mix(in srgb, var(--bg) 0%, transparent), var(--bg) 62%); content: ""; }
+.mu-above { margin-bottom: 9px; }
+.mu-mini { position: relative; display: flex; align-items: center; height: 64px; padding: 0 6px 0 9px; overflow: hidden; border-radius: 20px; background: color-mix(in srgb, var(--c, var(--accent)) 22%, var(--surface)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--c, var(--accent)) 26%, var(--border)), 0 12px 30px -18px rgb(0 0 0 / 0.5); pointer-events: auto; animation: app-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.mu-mini .mu-hit { gap: 12px; height: 100%; }
+.mu-mini .mu-cv { border-radius: 10px; }
+.mu-mini .mu-t small { color: color-mix(in srgb, var(--text) 74%, transparent); }
+.mu-mini > u { position: absolute; inset: auto 20px 0; height: 2.5px; }
+.mu-mini > u > i { background: var(--text); }
+.mu-mini .app-ic { width: 46px; height: 46px; }
+.mu-mini .app-ic:active { background: color-mix(in srgb, var(--text) 10%, transparent); }
+[data-mini-cover][data-away] { visibility: hidden; }
+.app-ic[data-waits] { animation: mu-waits 1s ease-in-out infinite alternate; }
+@keyframes mu-waits { to { opacity: 0.35; } }
+.mu-only-wide { display: none; }
+
+/* ---------------- the whole screen ---------------- */
+
+.mu-now { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--text); font-size: 1.0625rem; line-height: 1.5; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.mu-now::backdrop { background: none; }
+.mu-now[data-leaving] { z-index: 45; pointer-events: none; }
+.mu-now button { touch-action: manipulation; }
+.mu-now button:active { background: none; }
+.mu-now :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.mu-ground { position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--c, var(--surface-2)) var(--p, 100%), var(--bg)), color-mix(in srgb, var(--c, var(--bg)) calc(var(--p, 0%) * 0.3), var(--bg))); will-change: opacity; }
+.mu-in { position: absolute; inset: 0; display: flex; flex-direction: column; padding: calc(8px + env(safe-area-inset-top, 0px)) 26px calc(26px + env(safe-area-inset-bottom, 0px)); }
+.mu-in > header { display: grid; grid-template-columns: 46px 1fr 46px; align-items: center; margin: 0 -14px; font-size: 0.875rem; font-weight: 600; text-align: center; }
+.mu-in > header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mu-art { display: grid; flex: 1; place-items: center; min-height: 0; margin: 0 -26px; padding: 0 26px; container-type: size; }
+.mu-track { position: relative; width: min(100cqw, 100cqh - 20px); aspect-ratio: 1; will-change: transform; }
+.mu-track > .mu-cv { position: absolute; inset: 0; border-radius: 18px; box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.14), 0 34px 60px -26px rgb(0 0 0 / 0.7); }
+.mu-track > [data-side="-1"] { left: calc(-100% - 40px); right: auto; }
+.mu-track > [data-side="1"] { left: calc(100% + 40px); right: auto; }
+.mu-track:not([data-turns]) > :not([data-side="0"]) { visibility: hidden; }
+.mu-title-row { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.mu-title-row > div { flex: 1; min-width: 0; animation: app-in 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+.mu-title-row h2, .mu-title-row p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mu-title-row h2 { font-size: 1.4375rem; font-weight: 650; letter-spacing: -0.025em; line-height: 1.25; }
+.mu-title-row p, .mu-seek { color: color-mix(in srgb, var(--text) 80%, transparent); }
+.mu-title-row .app-ic { margin-right: -10px; }
+.mu-sk { margin-top: 8px; }
+.mu-seek { display: flex; flex-wrap: wrap; justify-content: space-between; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.mu-seek input { display: block; width: 100%; height: 34px; margin: 0; appearance: none; -webkit-appearance: none; background: none; cursor: pointer; touch-action: none; }
+.mu-seek input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--text) var(--p, 0%), color-mix(in srgb, var(--text) 22%, transparent) var(--p, 0%)); }
+.mu-seek input::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--text) var(--p, 0%), color-mix(in srgb, var(--text) 22%, transparent) var(--p, 0%)); }
+.mu-seek input::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -5px; border: 0; border-radius: 50%; appearance: none; -webkit-appearance: none; background: var(--text); }
+.mu-seek input::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--text); }
+.mu-ctl { display: flex; align-items: center; justify-content: center; gap: 28px; margin-top: 8px; }
+.mu-ctl .app-ic { width: 62px; height: 62px; }
+.mu-ctl .mu-main { width: 78px; height: 78px; background: var(--text) !important; color: var(--bg); }
+
+/* ---------------- sheets and the queue ---------------- */
+
+.mu-about { margin: 0 8px 8px; }
+.mu-about .mu-cv { flex: none; width: 50px; margin-right: 10px; border-radius: 9px; }
+.mu-name { display: flex; gap: 8px; margin: 2px 0 12px; }
+.mu-name .app-btn { flex: none; min-height: 50px; }
+.mu-head { display: flex; align-items: center; justify-content: space-between; min-height: 48px; }
+.mu-head h2, .app-sheet .mu-head h2 { padding: 0 6px; font-size: 1.25rem; font-weight: 650; letter-spacing: -0.02em; }
+.mu-head [aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.app-sheet .mu-r { padding-left: 6px; }
+
+/* ---------------- on a computer ---------------- */
+
+.mu-dock { position: relative; z-index: 11; flex: none; padding: 8px 14px 10px; background: var(--bg); -webkit-tap-highlight-color: transparent; }
+.gs-wall .mu-dock { background: none; }
+.mu-dock .app-ic, .mu-side .app-ic { display: grid; flex: none; place-items: center; border-radius: 50%; }
+.mu-side { display: flex; flex: none; flex-direction: column; width: 312px; padding: 12px 10px 0 16px; border-left: 1px solid var(--border); background: var(--bg); }
+.mu-side-in { flex: 1; min-height: 0; margin-right: -4px; padding: 0 4px 16px 0; overflow-y: auto; scrollbar-width: none; }
+.mu-side .mu-head .app-ic { width: 40px; height: 40px; }
+@media (max-width: 63.99rem) { .mu-side { display: none; } }
+
+@media (min-width: 48rem) {
+  .app[data-desk] .mu-page { --mu-side: 30px; padding-bottom: 40px; }
+  .app[data-desk] .mu-rail .mu-al { flex-basis: clamp(170px, 24%, 230px); }
+  .app[data-desk] .mu-wall.mu-plain { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px 20px; }
+  .app[data-desk] .mu-wall > .mu-line { column-gap: 20px; }
+  .app[data-desk] .mu-list { max-width: 860px; }
+  .app[data-desk] .mu-top { grid-template-columns: auto 1fr; justify-items: start; gap: 0 30px; margin-bottom: 16px; padding-top: 14px; text-align: left; }
+  .app[data-desk] .mu-top > .mu-cv { grid-row: 1 / 3; width: 212px; margin: 0; }
+  .app[data-desk] .mu-top > .mu-round { width: 150px; }
+  .app[data-desk] .mu-top > div:not(.mu-act) { align-self: end; }
+  .app[data-desk] .mu-top h1.app-big { font-size: 2.25rem; letter-spacing: -0.035em; }
+  .app[data-desk] .mu-top .mu-act { margin-bottom: 0; }
+  .app[data-desk] .mu-seg button { min-height: 34px; }
+  .app[data-desk] .app-find { max-width: 640px; }
+  .app[data-desk] .mu-set { max-width: 680px; }
+  .mu-mini[data-wide] { height: 72px; padding: 0 12px; }
+  .mu-mini[data-wide] .mu-hit { flex: 0 1 270px; }
+  .mu-mini[data-wide] .mu-cv { width: 50px; }
+  .mu-mini[data-wide] > u { display: none; }
+  .mu-only-wide { display: block; }
+  .mu-stretch { flex: 1; min-width: 0; margin: 0 14px; }
+  .mu-stretch .mu-seek { flex-wrap: nowrap; align-items: center; gap: 12px; }
+  .mu-stretch .mu-seek input { order: 1; flex: 1; min-width: 0; }
+  .mu-stretch .mu-seek time { min-width: 38px; }
+  .mu-stretch .mu-seek time:last-child { order: 2; text-align: right; }
+  .mu-in { display: grid; grid-template: 52px 1fr auto auto auto 1fr / 1.1fr 1fr; gap: 0 60px; max-width: 1240px; margin: auto; padding: 18px 60px 50px; }
+  .mu-in > header { grid-column: 1 / 3; margin: 0 -20px; }
+  .mu-art { grid-row: 2 / 7; margin: 0; padding: 0; }
+  .mu-title-row { grid-row: 3; margin: 0 0 14px; }
+  .mu-title-row h2 { font-size: clamp(1.75rem, 3.2vw, 2.6rem); line-height: 1.1; white-space: normal; }
+  .mu-sk { grid-row: 4; }
+  .mu-ctl { grid-row: 5; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .mu-al:hover > .mu-cv { transform: translateY(-3px); }
+  :is(.mu-mini, .mu-now, .mu-side, .mu-r) .app-ic:hover { background: color-mix(in srgb, var(--text) 9%, transparent); }
+  .mu-pill:not([data-main]):hover { background: color-mix(in srgb, var(--text) 15%, transparent); }
+  .mu-side .mu-head [aria-pressed="true"]:hover { background: var(--accent); }
+}
+/* A phone on its side. */
+@media (max-height: 480px) {
+  .mu-in { display: grid; grid-template: 46px 1fr auto auto auto / auto 1fr; gap: 0 30px; padding-bottom: 12px; }
+  .mu-in > header { grid-column: 1 / 3; }
+  .mu-art { grid-row: 2 / 6; width: min(42vw, 100dvh - 80px); margin: 0; padding: 0; }
+  .mu-title-row { grid-row: 3; margin: 0; }
+  .mu-ctl .app-ic { width: 52px; height: 52px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mu-dock *, .mu-now *, .mu-side * { animation: none !important; transition: none !important; }
+}

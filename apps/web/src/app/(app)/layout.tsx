@@ -9,7 +9,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <Suspense>
       <LeftApp />
-      <AppShell user={user} branding={branding} sysAdmin={!!mine?.addons.length}>
+      <AppShell user={user} branding={branding} addons={mine?.addons.map((a) => a.id) ?? []}>
         {children}
       </AppShell>
     </Suspense>

@@ -32,7 +32,7 @@ The other files stay in the index, marked as not shown, so playlists that have t
 
 One audio element outside of every screen, song after song. An iPhone lets an element go on in a pocket that a finger once started, and no other. That was tried on an iPhone with a test page before anything was built: MP3, AAC, FLAC and ALAC all changed to the next song while locked, with 0.3 to 0.7 seconds between them. Without a gap it takes other means, and those stop when the screen goes off.
 
-- The lock screen gets title, artist, cover, place, previous and next. The buttons for 10 seconds are taken away, so that the ones for songs have their place.
+- The lock screen gets title, artist, cover, place, previous and next. The buttons for 10 seconds are taken away, so that the ones for songs have their place. The line of the song is offered anew for each song, once it plays and has a length.
 - The queue goes to the server a moment after a change, the place every 15 seconds. Another device goes on from there, paused.
 - A song that cannot be played is left out, with a message. After four in a row it stops.
 

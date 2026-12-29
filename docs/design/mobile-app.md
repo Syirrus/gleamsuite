@@ -97,7 +97,7 @@ The app cannot choose the rate. Browsers on Android normally draw as fast as the
 
 The bar is frosted glass (`.app-bar` in `app.css`). It only blurs while something is scrolled behind it, and not on a screen that is covered by another: blurring is the most expensive thing on the page.
 
-The glass starts below the clock. The app keeps the status bar style `default`, because developers report that iOS 26 puts its own blur behind the clock with `black-translucent`. The colour there follows the theme through `apps/web/src/lib/barColour.tsx`.
+The glass starts below the clock. The app keeps the status bar style `default`, because developers report that iOS 26 puts its own blur behind the clock with `black-translucent`. The colour there follows the theme through `apps/web/src/lib/barColour.tsx`, and only the theme: an iPhone takes up to half a second for it, which shows when one screen slides over another. So every screen begins in the colour of the page at its top. One with a colour of its own, such as an album, lets it come in below the clock.
 
 ### Appearance
 

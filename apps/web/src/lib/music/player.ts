@@ -115,6 +115,7 @@ function element(): HTMLAudioElement {
     // The phone takes the buttons of its lock screen from here once something plays.
     buttons();
     tellPhone();
+    offerLine();
   });
   el.addEventListener("waiting", waits);
   // Stopped by the phone, for a call or by its own button. The end of a song counts as a pause as well.
@@ -123,7 +124,7 @@ function element(): HTMLAudioElement {
   el.addEventListener("ended", () => !primed && has === current()?.uid && step(1, false));
   for (const name of ["timeupdate", "seeked", "durationchange"]) el.addEventListener(name, () => !primed && moved());
   // The length may come late. Without it the lock screen has no line to move along.
-  for (const name of ["seeked", "durationchange"]) el.addEventListener(name, () => !primed && tellPhone());
+  for (const name of ["seeked", "durationchange"]) el.addEventListener(name, () => !primed && (tellPhone(), offerLine()));
   el.addEventListener("error", () => !primed && el.error && has === current()?.uid && void failed());
   document.addEventListener("visibilitychange", () => (document.hidden ? keepAll() : void backAgain()));
   window.addEventListener("pagehide", keepAll);
@@ -389,7 +390,28 @@ function buttons() {
   on("pause", pause);
   on("previoustrack", () => step(-1));
   on("nexttrack", () => step(1));
-  on("seekto", (d) => d.seekTime !== undefined && seek(d.seekTime));
+}
+/**
+ * The line to move along. An iPhone decides whether it can be moved when it is offered, and before a song plays the
+ * answer is no. So it is taken away and offered again once this song plays and has a length.
+ */
+let line = 0;
+let offer: ReturnType<typeof setTimeout> | undefined;
+function offerLine() {
+  const s = phone();
+  const el = element();
+  if (!s || !has || line === has || el.paused || el.readyState < 3 || !place().of) return;
+  line = has;
+  const on = (fn: MediaSessionActionHandler | null) => {
+    try {
+      s.setActionHandler("seekto", fn);
+    } catch {
+      /* This browser has no such line. */
+    }
+  };
+  on(null);
+  clearTimeout(offer);
+  offer = setTimeout(() => on((d) => typeof d.seekTime === "number" && seek(d.seekTime)), 250);
 }
 let told = 0;
 function tellPhone() {

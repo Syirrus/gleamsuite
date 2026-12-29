@@ -4,7 +4,6 @@ import { flushSync } from "react-dom";
 import { ChevronDown, Ellipsis, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
 import { music } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
-import { barColour, barColourNow } from "@/lib/barColour";
 import { Slide, type Part } from "@/lib/motion";
 import { current, drop, jump, move, onPlace, place, playingNow, restore, seek, setMixed, setRepeat, step, toggle, usePlaying, useWords, type Item, type Playing } from "@/lib/music/player";
 import { carriesOn, EdgeStrip, useSwipe } from "@/components/app/gestures";
@@ -321,8 +320,6 @@ function Whole({ song }: { song: Item }) {
   const [turn] = React.useState(() => new Slide(0.5));
   const [sheet, setSheet] = React.useState<"queue" | "song" | null>(null);
   const part = music.wash(song.tint, useDark());
-  React.useEffect(barColour, [song.tint, part]);
-  React.useEffect(() => barColour, []);
 
   /* ---- the cover grows out of the slim bar, and goes back into it ---- */
 
@@ -354,7 +351,6 @@ function Whole({ song }: { song: Item }) {
       el.close();
       el.setAttribute("open", "");
       el.dataset.leaving = "";
-      barColourNow();
     }
     slide.go(parts(), to, {
       ...o,
@@ -382,7 +378,6 @@ function Whole({ song }: { song: Item }) {
     el.focus({ preventScroll: true });
     measure();
     act.current.go(0, { from: 1 });
-    barColourNow();
     onLeave(() => act.current.close());
     // The browser's way back leads out of here first.
     const back = () => act.current.close();

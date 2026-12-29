@@ -62,8 +62,7 @@
 .app-bar::before, .app-bar::after { position: absolute; z-index: -1; content: ""; pointer-events: none; }
 .app-bar::before {
   inset: 0 0 -20px;
-  --on: var(--edge, var(--bg));
-  background: linear-gradient(var(--on), color-mix(in srgb, var(--on) 78%, transparent) 38%, color-mix(in srgb, var(--on) 46%, transparent) 74%, color-mix(in srgb, var(--on) 0%, transparent));
+  background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 78%, transparent) 38%, color-mix(in srgb, var(--bg) 46%, transparent) 74%, color-mix(in srgb, var(--bg) 0%, transparent));
   -webkit-mask-image: linear-gradient(#000 62%, transparent);
   mask-image: linear-gradient(#000 62%, transparent);
 }

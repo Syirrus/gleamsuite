@@ -24,7 +24,6 @@ import { LockScreen } from "./LockScreen";
 import { LookScreen } from "./LookScreen";
 import { names, places, tapped, warm } from "./kept";
 import { followKeyboard } from "@/lib/keyboard";
-import { barColour } from "@/lib/barColour";
 import { Slide, still, type Part } from "@/lib/motion";
 import { GO } from "@/lib/presence";
 import { usesMiles } from "@/lib/whereabouts";
@@ -252,8 +251,6 @@ export function PhoneApp({ user, branding, addons }: { user: User; branding: Bra
       live = false;
     };
   }, [menu, depth, shown]);
-
-  React.useEffect(barColour, [depth, shown]);
 
   /** On second thoughts: the file's screen turns round. Once its page is asked for, the cover sees to that. */
   const turnBack = () => {

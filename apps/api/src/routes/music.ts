@@ -1,14 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MUSIC, music, type User } from "@gleamsuite/core";
-import { isLocked, personEvenLocked } from "../auth";
+import { MUSIC, music, musicTags, type User } from "@gleamsuite/core";
+import { isLocked, personEvenLocked, requireAdmin } from "../auth";
 import { gate } from "../addons";
 import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
-import { HttpError, rateLimiter } from "../util";
+import { pictureOf } from "../musicBrainz";
+import { choicesFor, choose, findsOf, sayNo, sayYes, switchTags, sweepTags, tagState, takeAllBack, takeBack, wake } from "../musicTags";
+import { HttpError, notFound, rateLimiter } from "../util";
 import { byHand } from "./addons";
 
 const allowLook = rateLimiter(10, 10 * 60_000);
 const allowSearch = rateLimiter(300, 60_000);
+const allowAsk = rateLimiter(40, 10 * 60_000);
 const SONG = z.string().regex(/^[0-9a-f]{16}$/);
 const one = z.object({ id: SONG });
 const list = z.object({ id: z.string().regex(/^[\w-]{1,64}$/) });
@@ -82,6 +85,77 @@ export async function musicRoutes(app: FastifyInstance) {
     const user = await evenLocked(req, { cover: (req.params as { id: string }).id });
     const { id, size } = one.extend({ size: z.enum(["s", "m", "l"]) }).parse(req.params);
     return musicFile(user, `/covers/${id}/${size}`, req, reply);
+  });
+
+  /* ---- covers and tags that are looked up: for admins, since they change what everyone sees ---- */
+
+  const boss = async (req: FastifyRequest): Promise<User> => {
+    await byHand(req);
+    const user = await requireAdmin(req);
+    await gate(user, MUSIC);
+    return user;
+  };
+  const tags = `${base}/tags`;
+  const parts = z.array(z.enum(musicTags.PARTS)).min(1).max(musicTags.PARTS.length);
+  app.get(tags, async (req) => {
+    await boss(req);
+    return tagState();
+  });
+  app.put(tags, async (req) => {
+    await boss(req);
+    const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
+    await switchTags(on);
+    if (on) void sweepTags().catch((err: unknown) => app.log.warn({ err }, "covers and tags could not be looked up"));
+    return tagState();
+  });
+  app.get(`${tags}/finds`, async (req) => {
+    await boss(req);
+    const q = page.extend({ state: z.enum(["waits", "in", "none"]) }).parse(req.query);
+    return findsOf(q.state, q.offset, q.limit);
+  });
+  app.post(`${tags}/finds/:id/yes`, async (req) => {
+    await boss(req);
+    await sayYes(list.parse(req.params).id, z.object({ parts: parts.optional() }).strict().parse(req.body ?? {}).parts);
+    return tagState();
+  });
+  app.post(`${tags}/finds/:id/no`, async (req) => {
+    await boss(req);
+    await sayNo(list.parse(req.params).id);
+    return tagState();
+  });
+  app.post(`${tags}/finds/:id/undo`, async (req) => {
+    await boss(req);
+    const { album } = await takeBack(list.parse(req.params).id);
+    return { ...(await tagState()), album };
+  });
+  app.post(`${tags}/undo`, async (req) => {
+    await boss(req);
+    await takeAllBack();
+    wake();
+    return tagState();
+  });
+  /** What an album may be, by its own names or by those that someone typed. */
+  app.get(`${tags}/albums/:id`, async (req) => {
+    const user = await boss(req);
+    if (!allowAsk(user.id)) throw new HttpError(429, "That was often. Wait a few minutes.");
+    const said = z.string().max(200).transform((s) => s.trim());
+    const { title, artist } = z.object({ title: said.optional(), artist: said.optional() }).parse(req.query);
+    return choicesFor(one.parse(req.params).id, title && artist ? { title, artist } : undefined);
+  });
+  app.post(`${tags}/albums/:id`, async (req) => {
+    const user = await boss(req);
+    if (!allowAsk(user.id)) throw new HttpError(429, "That was often. Wait a few minutes.");
+    const o = z.object({ release: z.string().uuid(), parts }).strict().parse(req.body);
+    return choose(one.parse(req.params).id, o.release, o.parts);
+  });
+  /** A found cover to look at. This server fetches it, so that nobody's device asks the outside for it. */
+  app.get(`${tags}/picture`, async (req, reply) => {
+    await boss(req);
+    const { name } = z.object({ name: z.string().regex(musicTags.PICTURE) }).parse(req.query);
+    if (!(await tagState()).on) throw notFound();
+    const picture = await pictureOf(name, 250);
+    if (!picture) throw notFound();
+    return reply.header("content-type", picture.type).header("cache-control", "private, max-age=86400").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox").send(picture.body);
   });
 
   /* ---- playlists ---- */

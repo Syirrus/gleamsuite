@@ -2,7 +2,7 @@
 
 An optional addon for GleamSuite. It plays your own music from a folder on your server, on your phone and your computer, with a library, covers and playlists.
 
-**It only reads.** Your folder is connected read only, so nothing in it is ever changed, moved or deleted. It sends nothing to the internet.
+**It only reads.** Your folder is connected read only, so nothing in it is ever changed, moved or deleted. The container has no way to the internet. If an admin wants it, GleamSuite looks up missing covers and tags; that is off at first.
 
 ## What it does
 
@@ -10,12 +10,13 @@ An optional addon for GleamSuite. It plays your own music from a folder on your 
 - **Covers** from the files, or from a picture in the album's folder: `cover`, `front`, `folder` or `album`, as JPG, PNG or WebP.
 - **MP3, AAC and ALAC (M4A), FLAC, Ogg, Opus, WAV and AIFF.** Each file is sent as it is, in full quality. Nothing is converted.
 - **An album that is there twice shows once.** Say you have it as FLAC and as MP3, in one folder or in two: you hear the copy that sounds best, and can choose the other on the album's page. Each person chooses for themselves. The rest of the library, such as Songs and the search, always goes by the best one. No file is changed or deleted.
+- **Missing covers and tags** can be looked up, if an admin switches that on. See below.
 - **It goes on while the phone is locked** and while you do something else in GleamSuite. Pause, next, previous and the place in the song are on the lock screen.
 - **It goes on where you were.** The queue and the place in it are kept, so you can pause on the computer and play on the phone.
 - **Playlists**, kept in GleamSuite and never in your music folder. They and the queue are each person's own; the library is the same for everyone who may use Music.
 - **While you dictate** the music pauses, and goes on afterwards.
 
-What it does not do yet: keep songs on the phone for when it is offline, look up missing covers, or play without the short gap between two songs. WMA, APE, WavPack, DSD and files with copy protection cannot be played, because browsers do not know them. Settings in Music says how many of those there are.
+What it does not do yet: keep songs on the phone for when it is offline, know a song by its sound, or play without the short gap between two songs. WMA, APE, WavPack, DSD and files with copy protection cannot be played, because browsers do not know them. Settings in Music says how many of those there are.
 
 ## Installing it
 
@@ -58,14 +59,28 @@ When something is in the way, Music says so:
 
 A disk that is not there for a moment does not empty your library: what was found before stays listed.
 
+## Missing covers and tags
+
+An admin switches on **Look up what is missing** in Music's settings. GleamSuite then goes through the albums that lack a cover, a year, a genre, track numbers or names, a few seconds for each, and asks two free services: [MusicBrainz](https://musicbrainz.org) for the tags and the [Cover Art Archive](https://coverartarchive.org) for the covers.
+
+- **By itself it only fills gaps, and only when it is beyond doubt:** the names fit, and at least nine of ten songs are on that album and last as long. A concert or another version does not pass for the album.
+- **Everything else waits for you** under "To look at": albums that are only likely, and tags that say something else than your files. Say yes or no, or look at the others it found.
+- **For any album:** open it, tap the three dots and **Cover and tags**. Search by other names if nothing fits, and choose what to take.
+- **All of it can be taken back,** for one album or for everything.
+- **Your files stay as they are.** What was found is kept in GleamSuite, so other players do not see it. When you change a tag in a file later, the file counts.
+- **What the services see:** the names of albums and artists, and the address of your server. When files have no tags, that is the name of their folder and of the one above it. Never your music, song names or who listens. The covers you see come through GleamSuite, not from them.
+
+No AI takes part in it. Albums with no useful names in the tags or the folders are not found; search for those by hand.
+
 ## Safety
 
 - The container has no way to the internet, the database or your other files, and a file system it cannot write to, apart from its own index and covers.
+- Found covers are given to it by GleamSuite, and drawn anew in a process of its own before anyone sees them.
 - Only GleamSuite can ask it for anything. The key is made from the secret, which itself is never sent.
 - Links inside the folder are not followed, so nothing outside it can be played.
 - Files are read by a process of its own that is stopped when one of them keeps it busy. Covers are drawn anew before they reach a browser.
 - **A locked phone** still gets the songs and covers that were waiting in the queue, so that the music goes on. It gets no other song, no list and no name. Signed out, it gets nothing.
 
-Its volume holds the index and small covers only. You need no backup of it: it is read again from your music. Playlists are in GleamSuite's database and in its backup.
+Its volume holds the index and small covers only. You need no backup of it: it is read again from your music. Playlists, and the tags that were looked up, are in GleamSuite's database and in its backup.
 
 How it is built is in [the design](../../docs/design/music.md).

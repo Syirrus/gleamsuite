@@ -112,12 +112,15 @@ export interface LookOptions {
   covers: Covers;
   /** Files that stopped an earlier look: they are listed by their name alone. */
   bad?: string[];
+  /** Only puts in order what is known already, because something was looked up. The files are not gone through. */
+  quick?: boolean;
   tell?: (p: Progress) => void;
   /** What is being read at this moment, and null when it is done with it. */
   reading?: (path: string, on: boolean) => void;
 }
 
-export async function look({ root, shelf, covers, bad = [], tell = () => {}, reading = () => {} }: LookOptions): Promise<Found> {
+export async function look(o: LookOptions): Promise<Found> {
+  const { root, shelf, bad = [], tell = () => {}, reading = () => {} } = o;
   const start = Date.now();
   const known = shelf.files();
   const older = shelf.fact("reads") !== READS;
@@ -198,25 +201,51 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
   if (older || fresh.length || lost.size || moves) shelf.arrange();
   shelf.note("reads", READS);
 
-  /* the covers, those of the newest albums first */
+  await dress(o, (folder) => pictures.get(folder) ?? []);
+  return { songs: files.length, fresh: fresh.length, gone: lost.size, others, closed };
+}
+
+/** What was looked up takes its place. Covers are only drawn for albums that are new by that. */
+export async function order(o: LookOptions): Promise<void> {
+  // Without its disk no picture could be found, and all albums would seem to have none.
+  if (!(await readdir(o.root).catch(() => [])).length) throw new NoMusic("missing");
+  o.shelf.arrange();
+  const seen = new Map<string, string[]>();
+  for (const a of o.shelf.forCovers()) {
+    if (a.source !== null && !a.found && !a.source.startsWith(FOUND)) continue;
+    for (const s of a.songs) {
+      for (const f of [path.posix.dirname(s.path), path.posix.dirname(path.posix.dirname(s.path))]) {
+        if (!seen.has(f)) seen.set(f, (await readdir(path.join(o.root, f), { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile() && !SKIP.test(e.name) && isPicture(kindOf(e.name))).map((e) => e.name));
+      }
+    }
+  }
+  await dress(o, (folder) => seen.get(folder || ".") ?? null);
+}
+const FOUND = '["found"';
+
+/** The covers, those of the newest albums first. `pictures`: what lies in a folder; null when nobody looked. */
+async function dress({ root, shelf, covers, bad = [], tell = () => {}, reading = () => {} }: LookOptions, pictures: (folder: string) => string[] | null): Promise<void> {
+  const skip = new Set(bad);
   const wanted = shelf.forCovers().flatMap((a) => {
+    if (a.songs.some((s) => pictures(path.posix.dirname(s.path) === "." ? "" : path.posix.dirname(s.path)) === null)) return [];
     // That of the copy that is heard, and of another copy when that one has no picture.
     const folders = [...new Set(a.songs.map((s) => path.posix.dirname(s.path)))].map((f) => (f === "." ? "" : f)).slice(0, 8);
     const folder = folders[0] ?? "";
     const beside = folders.flatMap((f) => (f && path.posix.dirname(f) !== "." ? [f, path.posix.dirname(f)] : f ? [f] : [])).flatMap((f) => {
       // Many albums in one folder: a picture there belongs to none of them.
-      const name = folders.includes(f) || /(?:cd|dis[ck])[ ._-]*\d/i.test(folder.split("/").at(-1)!) ? coverFile(pictures.get(f) ?? []) : null;
+      const name = folders.includes(f) || /(?:cd|dis[ck])[ ._-]*\d/i.test(folder.split("/").at(-1)!) ? coverFile(pictures(f) ?? []) : null;
       return name ? [f ? `${f}/${name}` : name] : [];
     })[0];
     const inside = a.songs.find((s) => s.picture && !skip.has(s.path));
-    const source = JSON.stringify([folder ? (beside ?? null) : null, inside ? [inside.path, inside.mtime] : null]);
-    return source === a.source ? [] : [{ id: a.id, source, beside: folder ? beside : undefined, inside: inside?.path }];
+    const found = a.found && (a.found.over || (!(folder && beside) && !inside)) ? a.found : null;
+    const source = JSON.stringify(found ? ["found", found.name] : [folder ? (beside ?? null) : null, inside ? [inside.path, inside.mtime] : null]);
+    return source === a.source ? [] : [{ id: a.id, source, found, beside: folder ? beside : undefined, inside: inside?.path }];
   });
   let drawn = 0;
   await each(wanted, async (a) => {
     const at = a.beside ?? a.inside ?? "";
-    let made: { cover: string; tint: string } | null = null;
-    if (at && !skip.has(at)) {
+    let made: { cover: string; tint: string } | null = a.found;
+    if (!made && at && !skip.has(at)) {
       reading(at, true);
       made = await soon((async () => {
         const file = a.beside ? path.join(root, a.beside) : null;
@@ -236,5 +265,4 @@ export async function look({ root, shelf, covers, bad = [], tell = () => {}, rea
     shelf.note("version", String(Number(shelf.fact("version") ?? 0) + 1));
     await covers.tidy(shelf.coversInUse());
   }
-  return { songs: files.length, fresh: fresh.length, gone: lost.size, others, closed };
 }

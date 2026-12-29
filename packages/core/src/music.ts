@@ -78,6 +78,9 @@ export interface MusicState {
   looking: { step: "files" | "songs" | "covers"; done: number; total: number } | null;
   last: { at: number; songs: number; fresh: number; gone: number; others: number; closed: number } | null;
   trouble: "missing" | "closed" | "empty" | "broken" | null;
+  /** Which looked-up tags it has, and whether they are being put in their places. */
+  fixes: string | null;
+  ordering: boolean;
 }
 export interface Playlist {
   id: string;

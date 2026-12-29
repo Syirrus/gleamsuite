@@ -21,7 +21,7 @@ export interface Place {
 }
 /** The key is made from the secret, which itself is never sent. The addon makes the same one. */
 const doorKey = (addon: AddonId, secret: string) => Buffer.from(hkdfSync("sha256", secret, `gleamsuite/${addon}`, "door", 32)).toString("hex");
-const placeOf = (addon: AddonId): Place | null => {
+export const placeOf = (addon: AddonId): Place | null => {
   const at = addon === SYS_ADMIN ? config.sysAdmin : config.music;
   return at && { addon, url: at.url, key: doorKey(addon, at.secret) };
 };
@@ -134,7 +134,7 @@ async function offerOf(addon: AddonId, place: Place, now = false): Promise<Offer
 
 /* ---- who may use it ---- */
 
-interface Setting {
+export interface Setting {
   on: boolean;
   who: (typeof ADDON_USERS)[number];
   /** The admin who switched it on. */
@@ -144,7 +144,7 @@ interface Setting {
   tools: Record<string, string>;
 }
 const settingKey = (addon: AddonId) => `addon:${addon}`;
-const settingOf = (addon: AddonId) => getSetting<Setting>(settingKey(addon));
+export const settingOf = (addon: AddonId) => getSetting<Setting>(settingKey(addon));
 const printOf = (t: AddonTool) => sha256(JSON.stringify([t.name, t.title, t.description, t.parameters, t.reads]));
 const printsOf = (tools: AddonTool[]) => Object.fromEntries(tools.map((t) => [t.name, printOf(t)]));
 const asApproved = (tools: AddonTool[], s: Setting) => tools.length === Object.keys(s.tools).length && tools.every((t) => s.tools[t.name] === printOf(t));

@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { ArrowUpDown, Disc3, Ellipsis, Folder, GripVertical, ListEnd, ListPlus, ListStart, MicVocal, PencilLine, RefreshCw, Search, Settings2, Trash2 } from "lucide-react";
+import { ArrowUpDown, Disc3, Ellipsis, Folder, GripVertical, ListEnd, ListPlus, ListStart, MicVocal, PencilLine, RefreshCw, Search, Settings2, Tags, Trash2 } from "lucide-react";
 import { music } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
@@ -14,6 +14,7 @@ import { Sheet } from "@/components/app/Sheet";
 import { Actions, AlbumCard, Cover, GhostRow, Mosaic, PlaylistCard, Rows, SongRow, Wall, useOpen } from "./bits";
 import { NameField, Option, PutInto } from "./sheets";
 import { Sortable } from "./Sortable";
+import { Finds, Match, TagSettings } from "./Tags";
 import "./music.css";
 
 /* The places in Music. They are the same on a phone, where each is a screen, and on a computer, where each is a page. */
@@ -33,6 +34,8 @@ export function MusicPlace({ path }: { path: string }) {
       return <SearchPlace />;
     case "settings":
       return <SettingsPlace />;
+    case "tags":
+      return <TagsPlace />;
     default:
       return <Start />;
   }
@@ -384,6 +387,8 @@ function Copies({ album, copies, on, done }: { album: string; copies: music.Copy
 }
 
 function AlbumPlace({ id }: { id: string }) {
+  const { user } = useApp();
+  const [match, setMatch] = React.useState(false);
   const open = useOpen();
   const { data, error, reload } = useThing<music.OneAlbum>(`album:${id}`, `/albums/${id}`);
   const [menu, setMenu] = React.useState<"menu" | "put" | null>(null);
@@ -460,11 +465,23 @@ function AlbumPlace({ id }: { id: string }) {
                 >
                   Go to the artist
                 </Option>
+                {user.isAdmin && (
+                  <Option
+                    icon={Tags}
+                    onClick={() => {
+                      close();
+                      setMatch(true);
+                    }}
+                  >
+                    Cover and tags
+                  </Option>
+                )}
               </>
             )
           }
         </Sheet>
       )}
+      {match && <Match album={id} onClose={() => setMatch(false)} onDone={(now) => (now === id ? reload() : open(`album/${now}`))} />}
     </>
   );
 }
@@ -747,7 +764,21 @@ function SearchPlace() {
   );
 }
 
+function TagsPlace() {
+  const { user } = useApp();
+  return (
+    <>
+      <ScreenBar big="Covers and tags" />
+      <Page name="tags">
+        <h1 className="app-big mu-title">Covers and tags</h1>
+        {user.isAdmin ? <Finds /> : <p className="mu-none">Only admins of this workspace can do that.</p>}
+      </Page>
+    </>
+  );
+}
+
 function SettingsPlace() {
+  const { user } = useApp();
   const toast = useToast();
   const { state, error, look } = useMusicState();
   const [busy, setBusy] = React.useState(false);
@@ -797,6 +828,7 @@ function SettingsPlace() {
                 </div>
               )}
             </div>
+            {user.isAdmin && <TagSettings />}
           </>
         )}
       </Page>

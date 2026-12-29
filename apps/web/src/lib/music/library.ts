@@ -132,6 +132,20 @@ export function useMusicState(): { state: music.MusicState | null; error: string
   return { state: data, error, look: async () => takeState(await api<music.MusicState>(`${MUSIC_API}/look`, { method: "POST" })) };
 }
 
+let waiting: Promise<void> | null = null;
+/** Something was looked up or taken back: the server puts it in its place within a second or a few. */
+export function stateSoon(): Promise<void> {
+  return (waiting ??= (async () => {
+    const from = version;
+    for (let n = 0; n < 12; n++) {
+      const next = await get<music.MusicState>("/state").catch(() => null);
+      if (next) takeState(next);
+      if (next && !next.ordering && next.version !== from) return;
+      await new Promise((r) => setTimeout(r, 400 + n * 150));
+    }
+  })().finally(() => (waiting = null)));
+}
+
 /* ---- playlists ---- */
 
 const playlists = shared(() => get<{ playlists: music.Playlist[] }>("/playlists").then((r) => r.playlists));

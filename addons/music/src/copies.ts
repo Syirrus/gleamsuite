@@ -109,7 +109,7 @@ export function copiesOf(songs: (Heard & { copy: string; twin: string })[]): Cop
     const format = n * 2 > own.length || !rates.length ? common : `${common.split(",")[0]}, about ${Math.round(rates.reduce((a, b) => a + b, 0) / rates.length)} kbit/s`;
     return { id, format, songs: own.length, folder: path.posix.dirname(own[0]!.path), worth: own.reduce((sum, s) => sum + worth(s.format), 0) / own.length };
   }).sort((a, b) => b.worth - a.worth || b.songs - a.songs);
-  return out.map(({ worth: _, folder, ...c }) => {
+  return out.map(({ worth: _, folder: _f, ...c }) => {
     const alike = out.filter((o) => o.format === c.format);
     return { ...c, folder: alike.length > 1 ? apart(alike.map((o) => o.folder))[alike.findIndex((o) => o.id === c.id)]! : null };
   });

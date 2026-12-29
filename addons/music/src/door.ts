@@ -1,9 +1,10 @@
 import { hkdfSync, timingSafeEqual } from "node:crypto";
-import { constants, createReadStream, readFileSync } from "node:fs";
+import { constants, createReadStream, existsSync, readFileSync } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import path from "node:path";
 import { SIZES, type Covers, type Size } from "./covers.ts";
+import { fixesIn, PICTURE } from "./fixes.ts";
 import type { Keeper } from "./keeper.ts";
 import { KINDS } from "./kinds.ts";
 import { SORTS, type Of, type Shelf, type Sort } from "./shelf.ts";
@@ -25,15 +26,30 @@ class Trouble extends Error {
 const nothing = () => new Trouble("There is nothing here.", 404);
 
 const MOST_BODY = 200_000;
-async function idsIn(req: IncomingMessage): Promise<string[]> {
+/** Lookups for a hundred thousand songs. */
+const MOST_FIXES = 40_000_000;
+const MOST_PICTURE = 15_000_000;
+async function bodyOf(req: IncomingMessage, most: number): Promise<Buffer> {
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of req as AsyncIterable<Buffer>) {
-    if ((size += part.length) > MOST_BODY) throw new Trouble("This is too long.", 413);
+    if ((size += part.length) > most) throw new Trouble("This is too long.", 413);
     parts.push(part);
   }
+  return Buffer.concat(parts);
+}
+async function jsonIn(req: IncomingMessage, most: number): Promise<unknown> {
+  const body = await bodyOf(req, most);
   try {
-    const { ids } = JSON.parse(Buffer.concat(parts).toString("utf8")) as { ids: unknown };
+    return JSON.parse(body.toString("utf8"));
+  } catch {
+    throw new Trouble("This cannot be read.", 400);
+  }
+}
+async function idsIn(req: IncomingMessage): Promise<string[]> {
+  const body = await jsonIn(req, MOST_BODY);
+  try {
+    const { ids } = body as { ids: unknown };
     if (Array.isArray(ids)) return ids.filter((i): i is string => typeof i === "string" && ID.test(i)).slice(0, 5_000);
   } catch {
     /* said below */
@@ -147,6 +163,42 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
         return json(res, 200, { songs: shelf.these(await idsIn(req)) });
       case "POST albums":
         return json(res, 200, { albums: shelf.theseAlbums(await idsIn(req)) });
+      /* what was looked up: see fixes.ts */
+      case "GET tags":
+        return json(res, 200, { albums: shelf.gaps() });
+      case "GET tags/:id":
+        return json(res, 200, there(shelf.told(one())));
+      case "PUT fixes": {
+        const said = fixesIn(await jsonIn(req, MOST_FIXES));
+        if (!said) throw new Trouble("This cannot be read.", 400);
+        shelf.lend(said.songs);
+        return json(res, 200, { lacks: shelf.lacks() });
+      }
+      case "POST order": {
+        // Only now is it said to have them: if anything went wrong before, GleamSuite sends all of it again.
+        const said = fixesIn(await jsonIn(req, MOST_BODY));
+        if (!said) throw new Trouble("This cannot be read.", 400);
+        shelf.note("fixes", said.rev);
+        void keeper.look(true);
+        return json(res, 200, { ok: true });
+      }
+      case "GET found":
+        return json(res, 200, there(shelf.foundCover(q.get("name") ?? "")));
+      case "PUT found": {
+        const name = q.get("name") ?? "";
+        if (!PICTURE.test(name)) throw nothing();
+        const picture = await bodyOf(req, MOST_PICTURE);
+        const drawn = async () => {
+          const made = await keeper.draw(picture);
+          if (!made) throw new Trouble("This is no picture that can be used.", 422);
+          shelf.keepFound(name, made);
+          return made;
+        };
+        let made = await drawn();
+        // A look that was just tidying up took it for one that nobody needs.
+        if (!existsSync(covers.file(made.cover, "l"))) made = await drawn();
+        return json(res, 200, made);
+      }
       case "GET songs/:id/file": {
         const song = there(shelf.fileOf(one()));
         const [base, file] = await Promise.all([realpath(root), realpath(path.join(root, song.path))]).catch(() => {

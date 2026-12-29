@@ -1,4 +1,7 @@
-import { fork, type ChildProcess } from "node:child_process";
+import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Found, Progress } from "./look.ts";
 import type { Shelf } from "./shelf.ts";
@@ -15,11 +18,23 @@ export interface State {
   last: (Found & { at: number }) | null;
   /** Why there is no music, or why it cannot be looked through. */
   trouble: "missing" | "closed" | "empty" | "broken" | null;
+  /** Which lookups are in it, by the name GleamSuite gave them. */
+  fixes: string | null;
+  /** They are being put in their places. */
+  ordering: boolean;
 }
+
+const LOOKER = fileURLToPath(new URL("./looker.ts", import.meta.url));
+const FORK: ForkOptions = { execArgv: ["--disable-warning=ExperimentalWarning", "--max-old-space-size=300"], env: { PATH: process.env.PATH ?? "" }, stdio: ["ignore", "ignore", "inherit", "ipc"] };
 
 export class Keeper {
   private child: ChildProcess | null = null;
   private progress: Progress | null = null;
+  /** It only puts things in order. */
+  private quick = false;
+  private again = false;
+  private after = false;
+  private drawing: Promise<unknown> = Promise.resolve();
   private trouble: State["trouble"] = null;
   private timer: NodeJS.Timeout | null = null;
   private readonly shelf: Shelf;
@@ -41,12 +56,18 @@ export class Keeper {
   }
   state(): State {
     const last = this.shelf.fact("last");
-    return { looking: this.progress, last: last ? (JSON.parse(last) as State["last"]) : null, trouble: this.trouble };
+    return { looking: this.quick ? null : this.progress, last: last ? (JSON.parse(last) as State["last"]) : null, trouble: this.trouble, fixes: this.shelf.fact("fixes"), ordering: this.quick || this.again };
   }
 
   /** One look at a time. Asked again meanwhile, the one under way is the answer. */
-  async look(): Promise<void> {
-    if (this.progress) return;
+  async look(quick = false): Promise<void> {
+    if (this.progress) {
+      // It may be past the point where it would have seen the change.
+      if (quick) this.again = true;
+      else if (this.quick) this.after = true;
+      return;
+    }
+    this.quick = quick;
     this.progress = { step: "files", done: 0, total: 0 };
     const bad: string[] = [];
     try {
@@ -63,16 +84,42 @@ export class Keeper {
       }
     } finally {
       this.progress = null;
+      this.quick = false;
+      const [again, after] = [this.again, this.after];
+      this.again = this.after = false;
+      if (after || again) void this.look(!after);
     }
+  }
+  /** Draws a picture that was found elsewhere, in a process of its own. Null when it is none. */
+  draw(picture: Buffer): Promise<{ cover: string; tint: string } | null> {
+    const next = this.drawing.then(async () => {
+      const file = path.join(this.at.covers, `new-${randomUUID()}`);
+      await writeFile(file, picture);
+      try {
+        return await new Promise<{ cover: string; tint: string } | null>((resolve) => {
+          const child = fork(LOOKER, FORK);
+          const late = setTimeout(() => child.kill("SIGKILL"), 30_000);
+          let made: { cover: string; tint: string } | null = null;
+          child.on("message", (m: { made: typeof made }) => (made = m.made));
+          child.once("error", () => resolve(null));
+          child.once("exit", () => (clearTimeout(late), resolve(made)));
+          child.send({ ...this.at, draw: file });
+        });
+      } finally {
+        await rm(file, { force: true });
+      }
+    });
+    this.drawing = next.catch(() => {});
+    return next;
   }
   private once(bad: string[]): Promise<"done" | string[]> {
     return new Promise((resolve) => {
-      const child = fork(fileURLToPath(new URL("./looker.ts", import.meta.url)), { execArgv: ["--disable-warning=ExperimentalWarning", "--max-old-space-size=300"], env: { PATH: process.env.PATH ?? "" }, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+      const child = fork(LOOKER, FORK);
       this.child = child;
       const open = new Set<string>();
       let done = false;
       let silent = setTimeout(() => child.kill("SIGKILL"), SILENT_MS);
-      child.on("message", (m: { progress?: Progress; path?: string; on?: boolean; found?: Found; no?: "missing" | "closed" | "empty"; failed?: string }) => {
+      child.on("message", (m: { progress?: Progress; path?: string; on?: boolean; found?: Found; ordered?: boolean; no?: "missing" | "closed" | "empty"; failed?: string }) => {
         clearTimeout(silent);
         silent = setTimeout(() => child.kill("SIGKILL"), SILENT_MS);
         if (m.progress) this.progress = m.progress;
@@ -82,6 +129,7 @@ export class Keeper {
           this.shelf.note("last", JSON.stringify({ ...m.found, at: Date.now() }));
           done = true;
         }
+        if (m.ordered) done = true;
         if (m.no) [this.trouble, done] = [m.no, true];
         if (m.failed) {
           this.log(`The look failed: ${m.failed}`);
@@ -95,7 +143,7 @@ export class Keeper {
       };
       child.once("error", end);
       child.once("exit", end);
-      child.send({ ...this.at, bad });
+      child.send({ ...this.at, bad, quick: this.quick });
     });
   }
 }

@@ -640,6 +640,31 @@ const MIGRATIONS: { id: string; sql: string }[] = [
       primary key (user_id, album)
     )`,
   },
+  {
+    // What was looked up about an album, by what its files say (`mark`). `fixes` and `picture` are shown in place of the
+    // files' own, `wants` and `want_picture` wait for a yes. The files themselves are never changed.
+    id: "032_music_tags",
+    sql: `create table music_tags (
+      id text primary key,
+      mark text not null unique,
+      album text not null,
+      song text not null,
+      state text not null,
+      title text not null,
+      artist text,
+      cover text,
+      found jsonb,
+      wants jsonb not null default '[]'::jsonb,
+      want_picture text,
+      parts jsonb not null default '[]'::jsonb,
+      fixes jsonb not null default '[]'::jsonb,
+      picture text,
+      over boolean not null default false,
+      did jsonb not null default '[]'::jsonb,
+      at timestamptz not null default now()
+    );
+    create index music_tags_state on music_tags(state, at desc)`,
+  },
 ];
 
 export let db: Db;

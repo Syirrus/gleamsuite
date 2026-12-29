@@ -9,7 +9,8 @@ import { apart, twins, worth } from "../src/copies.ts";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
 import { Keeper } from "../src/keeper.ts";
-import { coverFile, look } from "../src/look.ts";
+import { fixesIn, markOf, mend } from "../src/fixes.ts";
+import { coverFile, look, order } from "../src/look.ts";
 import { Shelf, albumFolder, mainArtist } from "../src/shelf.ts";
 import { byName } from "../src/tags.ts";
 import { clean, letterOf, sortKey } from "../src/words.ts";
@@ -383,6 +384,100 @@ describe("an album that is there twice", () => {
     expect(reader.counts().songs).toBe(1);
     mine.close();
     reader.close();
+  });
+});
+
+describe("tags and covers that were looked up", () => {
+  const PIC = "release/11111111-2222-3333-4444-555555555555";
+  it("takes in only what makes sense", () => {
+    const id = "0123456789abcdef";
+    expect(fixesIn({ rev: "1", songs: [{ id, tags: { title: ["a", " b\u0000\n c "], year: [null, 2008], track: [null, "7"], genre: ["", ""], path: ["a", "../b"] }, cover: "../../x", over: 1 }] })).toEqual({ rev: "1", songs: [{ id, tags: { title: ["a", "b c"], year: [null, 2008] }, cover: null, over: false }] });
+    expect(fixesIn({ rev: "1", songs: [{ id: "x" }] })).toBeNull();
+    expect(fixesIn({ rev: "a b", songs: [] })).toBeNull();
+    expect(fixesIn(null)).toBeNull();
+    const said = { title: "a", artist: "", album: "", album_artist: "", disc: null, track: null, year: 1999, genre: "" };
+    // The file says something else by now: that counts.
+    expect(mend(said, { title: ["a", "b"], year: [null, 2008] })).toEqual({ ...said, title: "b" });
+    expect(markOf([{ id: "1", seconds: 2.1, said }, { id: "2", seconds: 3, said }])).toBe(markOf([{ id: "2", seconds: 3, said }, { id: "1", seconds: 2.2, said }]));
+  });
+  it("shows them in place of the files' own, and gives them back", async () => {
+    const own = newAt("mended");
+    const top = path.join(base, "mended-music");
+    const put = (at: string, tags: Record<string, string>, picture?: Buffer) => {
+      mkdirSync(path.dirname(path.join(top, at)), { recursive: true });
+      writeFileSync(path.join(top, at), Buffer.concat([id3(tags, picture), silence(200)]));
+    };
+    put("Hale - Long Way/01 Mile.mp3", {});
+    put("Hale - Long Way/02 Porch.mp3", {});
+    put("Whole/1.mp3", { TIT2: "Whole", TPE1: "Kwame", TPE2: "Kwame", TALB: "Whole", TRCK: "1", TYER: "2020", TCON: "Soul" }, square("#24519c"));
+    const mine = new Shelf(own.index);
+    const o = { root: top, shelf: mine, covers: new Covers({ folder: own.covers }) };
+    await look(o);
+    const [gap, ...rest] = mine.gaps();
+    expect(rest).toEqual([]);
+    expect(gap!.gaps).toEqual(["cover", "year", "genre", "names"]);
+    const told = mine.told(gap!.id)!;
+    expect(told).toMatchObject({ artist: null, mark: gap!.mark, folder: "Hale - Long Way", songs: [{ name: "01 Mile", title: "Mile", track: 1 }, { title: "Porch", track: 2 }] });
+
+    const keeper = new Keeper(mine, { ...own, root: top });
+    const picture = await keeper.draw(square("#7a3fb0", 700));
+    expect(picture).toMatchObject({ tint: "#7a3fb0" });
+    expect(await keeper.draw(Buffer.from("no picture"))).toBeNull();
+    const fixes = told.songs.map((s) => ({ id: s.id, tags: { artist: ["", "Hale"], album: ["", "The Long Way"], album_artist: ["", "Hale"], year: [null, 2019], genre: ["", "Folk"] } as Parameters<typeof mend>[1] & object, cover: PIC, over: false }));
+    mine.lend(fixes);
+    expect(mine.lacks()).toEqual([PIC]);
+    mine.keepFound(PIC, picture!);
+    expect(mine.lacks()).toEqual([]);
+    await order(o);
+    const albums = () => mine.albums({ sort: "name", offset: 0, limit: 9 }).items;
+    expect(albums()).toMatchObject([{ title: "The Long Way", artist: "Hale", year: 2019, genre: "Folk", cover: picture!.cover, songs: 2 }, { title: "Whole", tint: "#24519c" }]);
+    expect(mine.search("hale").songs).toHaveLength(2);
+    expect(mine.gaps()).toEqual([]);
+    expect(mine.told(albums()[0]!.id)).toMatchObject({ mark: gap!.mark, songs: [{ year: 2019, raw: { year: null, artist: "" } }, {}] });
+    // Another look through the files keeps them, and the picture.
+    await look(o);
+    expect(albums()[0]).toMatchObject({ title: "The Long Way", cover: picture!.cover });
+    expect(existsSync(o.covers.file(picture!.cover, "l"))).toBe(true);
+    // The file gets a tag of its own: that one counts.
+    put("Hale - Long Way/01 Mile.mp3", { TIT2: "Mile", TPE1: "Hale", TALB: "The Long Way", TPE2: "Hale", TYER: "2001" });
+    await look(o);
+    expect(mine.told(albums()[0]!.id)!.songs.map((s) => (s as { year?: number }).year).sort()).toEqual([2001, 2019]);
+    // Another picture wins only when it was said so.
+    writeFileSync(path.join(top, "Hale - Long Way/cover.png"), square("#e0532f"));
+    await look(o);
+    expect(albums()[0]!.tint).toBe("#e0532f");
+    mine.lend(fixes.map((f) => ({ ...f, over: true })));
+    await order(o);
+    expect(albums()[0]!.tint).toBe("#7a3fb0");
+    // Taken back: all is as the files have it.
+    mine.lend([]);
+    await order(o);
+    expect(albums().map((a) => [a.title, a.tint])).toEqual(expect.arrayContaining([["Hale - Long Way", "#e0532f"], ["Whole", "#24519c"]]));
+    expect(mine.told(albums().find((a) => a.title === "Hale - Long Way")!.id)!.songs.every((s) => !("raw" in s))).toBe(true);
+    mine.close();
+  });
+  it("come through the door, and are put in order there", async () => {
+    const [first] = all();
+    const key = { authorization: `Bearer ${doorKey("s".repeat(24))}` };
+    const keeper = new Keeper(shelf, at);
+    const server = openDoor({ shelf, covers, keeper, root, secret: "s".repeat(24) });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const send = (method: string, url: string, body?: string | Uint8Array<ArrayBuffer>) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${url}`, { method, headers: key, ...(body ? { body } : {}) });
+    expect((await send("PUT", "/fixes", "{}")).status).toBe(400);
+    expect(await (await send("PUT", "/fixes", JSON.stringify({ rev: "7-1", songs: [{ id: first!.id, tags: { title: [first!.title, "Renamed"] }, cover: PIC }] }))).json()).toEqual({ lacks: [PIC] });
+    expect((await send("PUT", "/found?name=../x", "x")).status).toBe(404);
+    expect((await send("PUT", `/found?name=${PIC}`, "x")).status).toBe(422);
+    const made = (await (await send("PUT", `/found?name=${PIC}`, new Uint8Array(square("#7a3fb0")))).json()) as { cover: string };
+    expect(await (await send("GET", `/found?name=${PIC}`)).json()).toEqual(made);
+    expect(((await (await send("GET", "/state")).json()) as { fixes: string | null }).fixes).toBeNull();
+    expect((await send("POST", "/order", JSON.stringify({ rev: "7-1", songs: [] }))).status).toBe(200);
+    for (let n = 0; n < 100 && !all().some((s) => s.title === "Renamed"); n++) await new Promise((r) => setTimeout(r, 50));
+    expect(all().map((s) => s.title)).toContain("Renamed");
+    expect(await (await send("GET", "/state")).json()).toMatchObject({ fixes: "7-1", looking: null });
+    expect(((await (await send("GET", "/tags")).json()) as { albums: unknown[] }).albums.length).toBeGreaterThan(0);
+    expect((await send("GET", "/tags/0000000000000000")).status).toBe(404);
+    keeper.close();
+    server.close();
   });
 });
 

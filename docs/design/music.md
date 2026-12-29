@@ -1,6 +1,6 @@
 # Music
 
-**Status: first version built, on a test branch. Offline songs, missing covers from the web and the assistant come later.**
+**Status: first version built, on a test branch. Offline songs and the assistant come later.**
 
 The second [addon](addons.md). A folder with music on the server, played on the phone and the computer. No Plex beside it, and nothing about music in GleamSuite for those who do not switch it on.
 
@@ -36,10 +36,30 @@ One audio element outside of every screen, song after song. An iPhone lets an el
 - The queue goes to the server a moment after a change, the place every 15 seconds. Another device goes on from there, paused.
 - A song that cannot be played is left out, with a message. After four in a row it stops.
 
+## Missing covers and tags
+
+Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the Cover Art Archive; the container keeps having no way out.
+
+| Part | Does | Place |
+| --- | --- | --- |
+| Rules | Whether a release is this album, and what of it goes where. No network, all tested | `packages/core/src/music-tags.ts` |
+| The services | One question a second, fixed addresses, redirects only to archive.org, limits for size and time | `apps/api/src/musicBrainz.ts` |
+| The work | One album after the other, what waits, taking back, lending it to the container | `apps/api/src/musicTags.ts`, table `music_tags` |
+| The container | Shows it in place of the files' tags | `addons/music/src/fixes.ts`, `shelf.ts` |
+
+- **An album is known by its songs and how long they last,** not by its name alone. "Beyond doubt" is: names alike, nine of ten songs found, and no length more than ten seconds off. Two albums from different years that fit equally well are for a person to tell apart.
+- **Three kinds of change.** A gap is filled, another word is asked about, and the same in other letters or another genre is only shown when someone chooses by hand.
+- **Kept with GleamSuite and lent to the container,** whose index can be thrown away at any time. Each change has the word of the file beside it. If the file says something else one day, the change does not count any more.
+- **The files' own words stay in the index** (`was`), so taking back needs no new look at the files.
+- **An album's id comes from its names.** When those change, what people listened to and the copies they chose go along to the new id.
+- **An album is looked up once** (`mark`: its files and what they say). What was not found is tried again after 60 days, or when the files change.
+- **A picture** in the file or its folder wins, unless someone chose the found one by hand.
+- No AI: choosing between close matches turned out to be a matter of counting, and so nothing about the music goes to a model.
+
 ## A locked phone
 
 GleamSuite can lock itself after a while, and then the server answers nothing. Music is the exception, because it has to go on in a pocket. A locked session gets three things: the songs in its own saved queue, the covers of those songs, and it may say how far it is. Everything else is refused, lists and names included. `apps/api/test/lock.test.ts` goes through every address, so another exception cannot come in unseen.
 
 ## Later
 
-Songs kept on the phone, covers from the web after a yes, the assistant ("play something quiet"), and playing without a gap on the computer.
+Songs kept on the phone, knowing a song by its sound (AcoustID, needs a free key and a program in the container), writing tags into the files as a separate choice, the assistant ("play something quiet"), and playing without a gap on the computer.

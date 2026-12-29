@@ -19,6 +19,7 @@ import { jobRoutes } from "./routes/jobs";
 import { runRoutes } from "./routes/runs";
 import { Runner } from "./runner";
 import { startTelling } from "./tell";
+import { startTagging } from "./musicTags";
 import { startWatching } from "./watch";
 import { deviceRoutes } from "./routes/devices";
 import { passkeyRoutes } from "./routes/passkeys";
@@ -89,6 +90,10 @@ export async function buildApp(onRoute?: (route: RouteOptions) => void) {
   let rest = () => {};
   app.addHook("onReady", async () => void (rest = startWatching(app)));
   app.addHook("preClose", async () => rest());
+  // Missing covers and tags of the music, once an admin wants them looked up.
+  let still = async () => {};
+  app.addHook("onReady", async () => void (still = startTagging(app)));
+  app.addHook("preClose", async () => still());
 
   app.get("/healthz", async () => {
     await db.query("select 1");

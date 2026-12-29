@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { chosen, copiesOf, copyOf, twins, type Copy } from "./copies.ts";
+import { markOf, mend, TAGS, type Fix, type Said } from "./fixes.ts";
 import { fold, letterOf, print, sortKey } from "./words.ts";
 
 /*
@@ -97,10 +98,12 @@ const TABLES = `
   create table if not exists covers (album_id text primary key, source text not null, cover text, tint text);
   create table if not exists artists (id text primary key, name text not null, key text not null, letter text not null, albums integer not null, songs integer not null, album_id text, find text not null);
   create table if not exists facts (name text primary key, value text not null);
+  create table if not exists fixes (song_id text primary key, tags text not null, cover text, over integer not null);
+  create table if not exists found (name text primary key, cover text not null, tint text not null);
 `;
 
 /** What came later. A library from before keeps its songs, and the next look fills these in. */
-const LATER = { copy: "text not null default ''", twin: "text not null default ''", shown: "integer not null default 1" };
+const LATER = { copy: "text not null default ''", twin: "text not null default ''", shown: "integer not null default 1", was: "text not null default ''" };
 
 export const VARIOUS = "Various artists";
 export const UNKNOWN = "Unknown artist";
@@ -144,6 +147,18 @@ const plain = <T>(rows: unknown[]): T[] => rows.map((r) => ({ ...(r as object) }
 /** For `like`, where % and _ mean something. */
 const like = (q: string) => `%${q.replace(/[\\%_]/g, "\\$&")}%`;
 
+interface Told extends Said {
+  id: string;
+  path: string;
+  seconds: number;
+  shown: number;
+  twin: string;
+  was: string;
+  album_id: string;
+}
+/** What the file itself says. */
+const saidBy = (r: { was: string } & Said): Said => (r.was ? (JSON.parse(r.was) as Said) : (Object.fromEntries(TAGS.map((t) => [t, r[t]])) as Said));
+
 export class Shelf {
   readonly db: DatabaseSync;
   constructor(file: string) {
@@ -151,7 +166,7 @@ export class Shelf {
     this.db.exec("pragma journal_mode = wal; pragma synchronous = normal; pragma busy_timeout = 10000");
     const { user_version: was } = this.db.prepare("pragma user_version").get() as { user_version: number };
     // Everything in here can be read again from the music. A newer version with other tables starts afresh.
-    if (was !== SHAPE) this.db.exec(["songs", "albums", "covers", "artists", "facts"].map((t) => `drop table if exists ${t};`).join("") + `pragma user_version = ${SHAPE};`);
+    if (was !== SHAPE) this.db.exec(["songs", "albums", "covers", "artists", "facts", "fixes", "found"].map((t) => `drop table if exists ${t};`).join("") + `pragma user_version = ${SHAPE};`);
     this.db.exec(TABLES);
     this.together(() => {
       const there = new Set((this.db.prepare("select name from pragma_table_info('songs')").all() as { name: string }[]).map((c) => c.name));
@@ -193,7 +208,7 @@ export class Shelf {
     return !!this.db.prepare("select 1 from songs where id = ?").get(id);
   }
   put(row: Row): void {
-    this.db.prepare(`insert into songs (${FIELDS.join(", ")}) values (${FIELDS.map((f) => `$${f}`).join(", ")}) on conflict (id) do update set ${FIELDS.filter((f) => f !== "id" && f !== "added").map((f) => `${f} = excluded.${f}`).join(", ")}`)
+    this.db.prepare(`insert into songs (${FIELDS.join(", ")}) values (${FIELDS.map((f) => `$${f}`).join(", ")}) on conflict (id) do update set ${FIELDS.filter((f) => f !== "id" && f !== "added").map((f) => `${f} = excluded.${f}`).join(", ")}, was = ''`)
       .run(Object.fromEntries(FIELDS.map((f) => [f, row[f]])));
   }
   moved(id: string, path: string): void {
@@ -203,9 +218,47 @@ export class Shelf {
     this.db.prepare("delete from songs where id = ?").run(id);
   }
 
+  /* ---- what was looked up ---- */
+
+  /** All of it, in place of what was there. It shows with the next `arrange`. */
+  lend(fixes: Fix[]): void {
+    this.together(() => {
+      this.db.exec("delete from fixes");
+      const put = this.db.prepare("insert or replace into fixes (song_id, tags, cover, over) values (?, ?, ?, ?)");
+      for (const f of fixes) put.run(f.id, JSON.stringify(f.tags), f.cover, f.over ? 1 : 0);
+    });
+  }
+  /** Found pictures that are asked for and not here: this container was set up anew. */
+  lacks(): string[] {
+    return (this.db.prepare("select distinct cover from fixes where cover is not null and cover not in (select name from found)").all() as { cover: string }[]).map((r) => r.cover);
+  }
+  foundCover(name: string): { cover: string; tint: string } | null {
+    return plain<{ cover: string; tint: string }>(this.db.prepare("select cover, tint from found where name = ?").all(name))[0] ?? null;
+  }
+  keepFound(name: string, made: { cover: string; tint: string }): void {
+    this.db.prepare("insert or replace into found (name, cover, tint) values (?, ?, ?)").run(name, made.cover, made.tint);
+  }
+  /** Puts what was looked up into the songs, and takes out what is not wanted any more. The files' own words are kept beside it. */
+  private mended(rows: (Row & { was: string })[]): void {
+    const fixes = new Map((this.db.prepare("select song_id, tags from fixes").all() as { song_id: string; tags: string }[]).map((f) => [f.song_id, JSON.parse(f.tags) as Fix["tags"]]));
+    const set = this.db.prepare(`update songs set ${TAGS.map((t) => `${t} = ?`).join(", ")}, was = ? where id = ?`);
+    this.together(() => {
+      for (const r of rows) {
+        if (!r.was && !fixes.has(r.id)) continue;
+        const said = saidBy(r);
+        const next = mend(said, fixes.get(r.id));
+        const was = TAGS.some((t) => next[t] !== said[t]) ? JSON.stringify(said) : "";
+        if (was === r.was && TAGS.every((t) => next[t] === r[t])) continue;
+        set.run(...TAGS.map((t) => next[t]), was, r.id);
+        Object.assign(r, next, { was });
+      }
+    });
+  }
+
   /** Puts the songs into albums, and albums under artists. Without an album artist, the songs of one folder belong together. */
   arrange(): void {
-    const rows = this.db.prepare(`select ${FIELDS.join(", ")} from songs order by path`).all() as unknown as Row[];
+    const rows = this.db.prepare(`select ${FIELDS.join(", ")}, was from songs order by path`).all() as unknown as (Row & { was: string })[];
+    this.mended(rows);
     let groups = new Map<string, Row[]>();
     for (const r of rows) {
       const folder = albumFolder(r.path);
@@ -288,15 +341,57 @@ export class Shelf {
   }
 
   /** The albums, each with where its cover was taken from. */
-  forCovers(): { id: string; source: string | null; songs: { path: string; mtime: number; picture: number }[] }[] {
+  forCovers(): { id: string; source: string | null; found: { name: string; cover: string; tint: string; over: number } | null; songs: { path: string; mtime: number; picture: number }[] }[] {
+    const found = this.db.prepare("select n.name, n.cover, n.tint, max(f.over) as over, count(*) as n from songs s join fixes f on f.song_id = s.id join found n on n.name = f.cover where s.album_id = ? group by n.name order by over desc, n desc, n.name limit 1");
     const of = this.db.prepare("select path, mtime, picture from songs where album_id = ? order by shown desc, disc, track, path");
-    return (this.db.prepare("select a.id, c.source from albums a left join covers c on c.album_id = a.id order by a.added desc").all() as unknown as { id: string; source: string | null }[]).map((a) => ({ ...a, songs: plain(of.all(a.id)) }));
+    return (this.db.prepare("select a.id, c.source from albums a left join covers c on c.album_id = a.id order by a.added desc").all() as unknown as { id: string; source: string | null }[]).map((a) => ({ ...a, found: plain<{ name: string; cover: string; tint: string; over: number }>(found.all(a.id))[0] ?? null, songs: plain(of.all(a.id)) }));
   }
   cover(album: string, source: string, cover: string | null, tint: string | null): void {
     this.db.prepare("insert into covers (album_id, source, cover, tint) values (?, ?, ?, ?) on conflict (album_id) do update set source = excluded.source, cover = excluded.cover, tint = excluded.tint").run(album, source, cover, tint);
   }
   coversInUse(): Set<string> {
-    return new Set((this.db.prepare("select distinct cover from covers where cover is not null").all() as { cover: string }[]).map((r) => r.cover));
+    return new Set((this.db.prepare("select cover from covers where cover is not null union select cover from found").all() as { cover: string }[]).map((r) => r.cover));
+  }
+
+  /* ---- for looking up what is missing ---- */
+
+  private readonly toldOf = `select s.id, s.path, s.seconds, s.shown, s.twin, s.was, s.album_id, ${TAGS.map((t) => `s.${t}`).join(", ")} from songs s`;
+  /** The albums that lack something, and what. */
+  gaps(): { id: string; mark: string; gaps: string[] }[] {
+    const by = new Map<string, Told[]>();
+    for (const r of this.db.prepare(this.toldOf).iterate() as Iterable<unknown>) {
+      const t = r as Told;
+      const of = by.get(t.album_id);
+      if (of) of.push(t);
+      else by.set(t.album_id, [t]);
+    }
+    return (this.db.prepare("select a.id, a.artist, a.year, a.genre, c.cover from albums a left join covers c on c.album_id = a.id order by a.added desc, a.id").all() as unknown as { id: string; artist: string; year: number | null; genre: string | null; cover: string | null }[]).flatMap((a) => {
+      const of = by.get(a.id) ?? [];
+      const gaps = [
+        ...(a.cover ? [] : ["cover"]),
+        ...(a.year ? [] : ["year"]),
+        ...(a.genre ? [] : ["genre"]),
+        ...(of.some((s) => s.shown && s.track === null) ? ["numbers"] : []),
+        ...(a.artist === UNKNOWN || of.some((s) => !s.album) ? ["names"] : []),
+      ];
+      return gaps.length ? [{ id: a.id, mark: markOf(of.map((s) => ({ id: s.id, seconds: s.seconds, said: saidBy(s) }))), gaps }] : [];
+    });
+  }
+  /** All that its files say, and what is shown. */
+  told(id: string) {
+    const [a] = plain<Album>(this.db.prepare(`${ALBUM} where a.id = ?`).all(id));
+    if (!a) return null;
+    const of = plain<Told>(this.db.prepare(`${this.toldOf} where s.album_id = ? order by ${IN_ALBUM}`).all(id));
+    return {
+      id, title: a.title, artist: a.artist === UNKNOWN ? null : a.artist, cover: a.cover,
+      mark: markOf(of.map((s) => ({ id: s.id, seconds: s.seconds, said: saidBy(s) }))),
+      folder: albumFolder(of[0]?.path ?? "").split("/").slice(-2).join("/"),
+      songs: of.map((s) => ({
+        id: s.id, name: s.path.split("/").at(-1)!.replace(/\.[^.]+$/, ""), seconds: s.seconds, as: s.twin || s.id,
+        ...Object.fromEntries(TAGS.map((t) => [t, s[t]])),
+        ...(s.was ? { raw: saidBy(s) } : {}),
+      })),
+    };
   }
 
   /* ---- for whoever asks ---- */

@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { FRAMES } from "./lib/frames";
 
 /** Where the visitor is going, for a page that sends them to sign in or unlock first and wants them back. */
 const pathOf = ({ nextUrl }: NextRequest) => {
@@ -29,8 +30,7 @@ export function proxy(req: NextRequest) {
     // Files that are opened from the app are worked on live, over an address of the admin's choice.
     "connect-src 'self' data: blob: ws: wss:",
     "worker-src 'self' blob:",
-    // The two players in packages/core/src/web-video.ts.
-    "frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com",
+    FRAMES,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

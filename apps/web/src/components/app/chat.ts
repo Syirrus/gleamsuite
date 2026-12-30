@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { DEFAULT_SEARCH_DEPTH, MAX_ATTACHED, MAX_BROUGHT, researchTitle, splitRequest, type AddonChoice, type AIPublicConfig, type Research } from "@gleamsuite/core";
-import { MAX_QUEUED, newMessage, verdictsOf, type Brought, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Verdict } from "@gleamsuite/core/agent";
+import { MAX_QUEUED, newMessage, verdictsOf, type Brought, type FileRun, type HeldChoice, type QueuedMessage, type RunEffect, type RunRequest, type RunState, type StepLine, type Turn, type Verdict } from "@gleamsuite/core/agent";
 import { ApiError, errorMessage } from "@/lib/api";
 import { chatsOnScreen } from "@/lib/jobs";
 import { RESEARCH_CHANGED, fetchResearch, saveVerdict, type KeyedTurn } from "@/lib/research";
@@ -67,6 +67,8 @@ export interface AskWith {
   research: boolean;
   web: boolean;
   refs: Attached[];
+  /** What the programs of the chat have to say to it: see useCode. */
+  code?: () => Promise<{ on?: string; turns: Turn[]; byHand: boolean }>;
 }
 
 const NEW: ChatView = { id: null, title: "", research: false, addon: null, load: "ready", turns: [], run: null, sending: null, queue: [], whereProblem: null, fresh: false, atOnce: false, deciding: null };
@@ -221,9 +223,10 @@ export class Chat {
     const research = w.research || this.view.research;
     if (w.refs.length) this.went.set(this.view.turns.length + (run ? 1 : 0), w.refs);
     this.set({ sending: { text, answering, problem: null }, fresh: true, ...(this.view.id ? {} : { title: this.view.title || researchTitle(splitRequest(text).request) }) });
+    const program = await w.code?.();
     const request: RunRequest = {
       key: (answering && previous ? `a:${previous}` : `n:${key()}`).slice(0, 64),
-      folderId: this.folderId, title: this.view.addon ? ADDON_TITLE : research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, ...(this.view.addon ? { addon: this.view.addon } : {}), instruction: text, answering, turns: [], used: run?.used ?? 0,
+      folderId: this.folderId, title: this.view.addon ? ADDON_TITLE : research ? "Re:Search" : "Chat", page: research, quick: false, chat: true, ...(this.view.addon ? { addon: this.view.addon } : {}), instruction: text, answering, turns: program?.byHand && !this.view.id ? program.turns : [], ...(program?.on ? { on: program.on } : {}), used: run?.used ?? 0,
       // What was attached before stays part of the conversation, unless it may be why the last request failed.
       refs: [...new Set([...idsOf(w.refs), ...(run && run.ended !== "failed" ? run.refs : [])])].slice(0, MAX_ATTACHED), alsoScans: [], web: w.web, webChoice: !research && !!status?.webSearch && !status.simple, discover: false, depth: DEFAULT_SEARCH_DEPTH,
       verdicts: [...this.verdicts], allowed: run?.allowed ?? [], opens: [...new Set([...(run?.opens ?? []), ...this.lookedAt])], handed: null, autoApply: false, research: this.view.id, keep: true, brought: topicsOf(w.refs, run?.brought),

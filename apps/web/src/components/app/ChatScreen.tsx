@@ -15,6 +15,7 @@ import { Glide, heightOf } from "@/lib/glide";
 import { comeFrom } from "@/lib/motion";
 import { OptionSwitch } from "@/components/editor/Options";
 import { takeHandoffs } from "@/lib/serverRun";
+import { useCode, CodeContext } from "@/components/code/useCode";
 import { useAttach } from "./attach";
 import { BellOffer } from "./Bell";
 import { forget, useChat, working, type Attached, type Chat } from "./chat";
@@ -27,8 +28,9 @@ import { PlusSheet } from "./PlusSheet";
 import { useServerPick } from "./ServerPick";
 import { Sheet } from "./Sheet";
 
-// Both are large and rarely needed at first.
+// These are large and rarely needed at first.
 const FactCheckDialog = dynamic(() => import("@/components/editor/FactCheck").then((m) => m.FactCheckDialog), { ssr: false });
+const CodeLayer = dynamic(() => import("@/components/code/CodeLayer").then((m) => m.CodeLayer), { ssr: false });
 const MakeDialog = dynamic(() => import("@/components/research/MakeDialog").then((m) => m.MakeDialog), { ssr: false });
 
 const STARTS = ["What did I work on this week?", "Tidy my Drive", "Write a thank-you note", "Help me plan my weekend"];
@@ -174,8 +176,13 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   const { run, sending } = view;
   const busy = working(run) || (!!sending && !sending.problem);
   const canWeb = !!status?.webSearch && !status.simple;
+  const last = run?.turn;
+  const { code, ready: program } = useCode({
+    on: !!status?.runCode && !view.addon, of: chat, turns: React.useMemo(() => (last ? [...view.turns, last] : view.turns), [view.turns, last]), busy, front, research: view.id,
+    ask: (text) => void chat.ask(text, status, { research: false, web: web && canWeb, refs: [], code: program }),
+  });
   const send = (text: string, refs: Attached[] = attach.list) => {
-    void chat.ask(text, status, { research: study, web: web && canWeb, refs });
+    void chat.ask(text, status, { research: study, web: web && canWeb, refs, code: program });
     if (refs === attach.list) attach.clear();
     setStudy(false);
   };
@@ -299,7 +306,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
       <article key={n} ref={last ? newest : undefined} className="app-turn">
         <div>
           <Exchange
-            chat={chat} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} handed={chat.handed.get(n) ?? NOBODY} files={chat.went.get(n) ?? NONE} last={last}
+            chat={chat} at={n} view={view} turn={turn} run={mine ? run : null} steps={chat.steps.get(n) ?? null} handed={chat.handed.get(n) ?? NOBODY} files={chat.went.get(n) ?? NONE} last={last}
             onAsk={onAsk} onLookUp={canWeb && last ? () => void chat.ask(run?.asked.text ?? turn?.ask ?? "", status, { research: false, web: true, refs: [] }) : null} onMake={() => setMaking(true)} onCheck={setChecking} end={last ? end : null}
           />
         </div>
@@ -354,7 +361,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
     </div>
   );
   return (
-    <>
+    <CodeContext value={code}>
       <header className="app-bar">
         {app.desk ? (
           <button type="button" className="app-ic" aria-label="Back to Sys:Admin" onClick={() => app.openServers()}>
@@ -486,6 +493,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         )}
       </footer>
       {servers.sheet}
+      {code?.open && <CodeLayer code={code} live={run?.output ?? ""} folderId={chat.folderId} />}
       {sheet === "plus" && (
         <PlusSheet attach={attach} onClose={() => setSheet(null)} />
       )}
@@ -498,7 +506,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
           onVerdict={(s, v) => chat.judge(s, v)} onAsk={(text) => (setChecking(null), send(text, []))} onClose={() => setChecking(null)}
         />
       )}
-    </>
+    </CodeContext>
   );
 }
 const NONE: Attached[] = [];

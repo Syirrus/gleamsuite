@@ -3,6 +3,7 @@
  * proposed its changes. It runs in the browser for files, and can run on the server; see `host.ts` for what it needs.
  */
 import {
+  CODE_HINT, CODE_RULES, codeAlong, codeNow, speaksOfCode, withoutPrograms,
   ASK_USER_TOOL, CANNOT_DO_TOOL, EARLIER_TAG, FIND_SAVED_TOOL, LOOK_BACK_TOOL, MAX_ATTACHED, MAX_OPENED, MAX_PHOTOS, MAX_SAVED_LOOKS, MAX_WEB_VIDEOS, CHAT_PAGE, MY_SEARCH_FOLLOW_UP, MY_SEARCH_PAGE, QUICK_ANSWER, READ_DRAWING_TOOL, READ_RESULT_TOOL, SAVE_ANSWER_TOOL, PHOTO_CARE, SCAN_CARE, SEARCH_WEB_TOOL, SUGGEST_NEXT_TOOL, TAKE_MESSAGE_TOOL, ADDED_CHAT_PAGE, addStep, addedMessage, asksForAll, asksThisFile, asksWhere, broughtBlock, broughtLine, correctionNote, distance, duration, exchangeMessages, isReadTool, joinMedia, kmBetween, mapAsk, mapNote, mediaSubject, namesSubject, nearMeAsk, onlyKind, photoPlan, planRequest, planUnknown, savedAnswer, savedBlock, savedRoom, searchAllowance, shortenResults, speaksOfResearch, splitRequest, stepReserve, tokenScale, tokensOf, withSaved, withoutSaved, wroteCall,
   COMMAND_SOURCE, CREATE_FILE_TOOL, DOCS_CHARS, FIND_DOCS_TOOL, FRESH_MS, MAX_DOC_LOOKS, MAX_LOOKS_KEPT, MAX_LOOKS_SEVERAL, MAX_RAN, MAX_RAN_SEVERAL, leftOut, serversMeant, type AddonLook, RUN_COMMAND, SAVE_COUNTS_TOOL, SYS_ADMIN_PAGE, addonBlock, blindNote, docsAnswer, docsBlock, findPrivate, namedSource, namesNotSaid, pageKind, ranOf, saidByNobody, withoutDocs, READ_SKILL_TOOL, SAVE_SKILL_TOOL, SKILL_PROMPT, commandsBlock, draftSkill, fitSkills, goodCommands, skillAnswer, skillOf, stepOf, skillsBlock, withoutSkills, worthKeeping, type SkillRef, type AddonAnswer, type AddonAsk, type AddonCount, heldNote, type LooseWord, type AIAgentMessage, type AIReferenceInfo, type AIReferences, type AIToolCall, type DocSource, type DocsFound, type HeldFile, type MapAsk, type MapView, type PlannedConversation, type SavedPick, type WebMedia, type WebResult,
 } from "../index";
@@ -341,7 +342,14 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     // Asked what the file says, the file is what the answer has to match.
     show("aboutFile", { title: "This file", text: agent.wholeText?.() ?? input.context ?? "" });
   }
-  const past: Turn[] = turns.map((t) => {
+  // A program goes along once, as it is now, and not again in every answer that changed it.
+  const codes = module === "drive" && (page || !!o.chat) && !addon && !!status?.runCode;
+  const program = codes ? codeAlong(turns, instruction, o.on) : null;
+  const code = !!program || (codes && speaksOfCode(instruction));
+  const codePart = program ? codeNow(program) : "";
+  if (codes && !code && !from) input = { ...input, meta: { ...input.meta, Programs: CODE_HINT } };
+  const past: Turn[] = turns.map((turn) => {
+    const t = codes ? { ...turn, ask: withoutPrograms(turn.ask), said: withoutPrograms(turn.said) } : turn;
     const since = told && t.outcome === "applied" ? told.fate(t.ask, t.proposed) : null;
     return since ? { ...t, since } : t;
   });
@@ -353,7 +361,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
   /** And the skills that fit it. */
   let skillsPart = "";
   const compose = () => {
-    const front = [earlierPart, told?.text ?? "", savedPart, docsPart, skillsPart].filter(Boolean).join("\n\n");
+    const front = [earlierPart, told?.text ?? "", savedPart, docsPart, skillsPart, codePart].filter(Boolean).join("\n\n");
     return front ? withSaved(front, instruction) : instruction;
   };
   /** Whether there are sources to look in, and how much of them one look may bring. */
@@ -423,7 +431,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
       request: compose(),
       ask: own,
       referenceWords: refInfo.filter((r) => r.readable).reduce((n, r) => n + r.words, 0),
-      ...(addon ? { addonTokens: addon.tokens } : {}),
+      ...(addon || code ? { addonTokens: (addon?.tokens ?? 0) + (code ? tokensOf(CODE_RULES) : 0) } : {}),
       turns: conversation,
       pictures: images.length,
       photoTokens,
@@ -874,7 +882,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
     show("shownLinks", (now) => [...new Set([...now.split("\n").filter(Boolean), ...shown])].join("\n"));
     const ask = () =>
       host.step(
-        { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), ...labels(), messages },
+        { module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...(code ? { code } : {}), ...guard(), ...labels(), messages },
         {
           signal,
           onGuard,
@@ -969,7 +977,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
         if (names.length || written.length || unlooked || left.length) record.doubt = { ...(unlooked ? { unlooked } : {}), ...(left.length ? { left } : {}), ...(names.length ? { names } : {}), ...(written.length ? { written } : {}) };
       }
       // Asked again after the answer, with a line added.
-      const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...guard(), ...labels() });
+      const stepBody = () => ({ module, fileId, ...model, ...input, ...(onlyAdded ? { onlyAdded } : {}), ...(refs.length ? { references: refs } : {}), ...(photos.length ? { photos: photos.map((p) => p.id) } : {}), ...(web ? { web: true, depth: searchDepth } : {}), ...(looksIn ? { saved: true } : {}), ...(looksBack ? { earlier: true } : {}), ...(addon ? { addon: addon.choice } : {}), ...(code ? { code } : {}), ...guard(), ...labels() });
       if (!proposed.length && said && !record.offered && !status?.simple && !quick) {
         // The reply is done; what could follow is asked for afterwards, without holding the answer up. The request
         // is the same one with a line added, so the model reuses what it has already read.

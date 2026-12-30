@@ -223,6 +223,8 @@ export interface AIPublicConfig {
   caps: AICapabilities | null;
   /** Simple mode: the assistant works with a short list of basic tools, for models that struggle with many. */
   simple: boolean;
+  /** Programs written in a chat or on Re:Search run beside it; an admin can switch this off. */
+  runCode: boolean;
   /** Searches are kept in the Research folder; an admin can switch this off. */
   research: boolean;
   /** A speech-to-text service is configured, so requests can be dictated. */

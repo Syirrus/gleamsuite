@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { endsOf, MAX_LOOKS_KEPT, MAX_RAN_SEVERAL, MAX_SERVERS_AT_ONCE, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
+import { CODE_CHARS, MOST_BY_HAND, endsOf, MAX_LOOKS_KEPT, MAX_RAN_SEVERAL, MAX_SERVERS_AT_ONCE, MAX_ADDON_ROWS, MAX_ADDON_TABLES, CORRECTION_CHARS, CORRECTION_SOURCE_CHARS, MAX_BROUGHT, RESEARCH_TITLE, aboutLooks, namesSubject, withinLook, type LookBlock, pickAnswers, pickSaved, researchTitle, withoutTitles, type FileResearch, type SavedAnswer, type SavedPick, type SavedText, type MapView, type Research, type ResearchCheck, type ResearchInfo, type SavedTurn, type WebMedia } from "@gleamsuite/core";
 import { addonChoice, lookMore } from "../addons";
 import { getCtx, holdReply, requireAdmin, requireUser } from "../auth";
 import { requireAccess } from "../access";
@@ -54,10 +54,14 @@ export const addonCount = z.object({
     )
     .max(MAX_ADDON_TABLES),
 });
+/** What a person made of a program by hand: see code.ts in core. */
+const handMade = z.array(z.object({ text: z.string().max(CODE_CHARS), of: z.string().max(80).optional() })).max(MOST_BY_HAND);
 const savedTurn = z.object({
   ask: z.string().max(60_000),
   said: z.string().max(200_000),
   proposed: z.array(line).max(200).default([]),
+  mine: handMade.optional(),
+  on: z.string().max(80).optional(),
   outcome: z.enum(["applied", "discarded", "pending", "none"]),
   added: z.array(z.string().max(40_000)).max(20).optional(),
   question: z.string().max(4_000).optional(),
@@ -266,6 +270,25 @@ export async function researchRoutes(app: FastifyInstance) {
     await db.query("update research set updated_at = $2, created_at = least(created_at, $2::timestamptz) where id = $1", [row.id, at.toISOString()]);
     if (turn.media?.length) void savePictures(user.id, row.id, params.key, turn.media).catch((err) => req.log.warn({ err }, "Pictures of a research answer could not be kept"));
     return { n: saved[0]!.n };
+  });
+
+  /** Keeps what a person made of a program by hand, with the answer it came with. All of it at once, so it can be sent again. */
+  app.put("/research/:id/turns/:key/code", { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    const user = await requireUser(req);
+    const params = z.object({ id: z.string().max(64), key: z.string().min(6).max(64) }).parse(req.params);
+    const row = await ownResearch(user.id, params.id);
+    const { mine } = z.object({ mine: handMade }).parse(req.body);
+    if (row.trashed_at) throw new HttpError(409, "This research is in the trash. Restore it to go on with it.");
+    const json = JSON.stringify({ mine }).replaceAll("\\u0000", "");
+    if (json.length > TURN_CHARS) throw new HttpError(413, "These changes are too long to keep. Save the program to your Drive instead.");
+    if ((await roomLeft(user.id)) < -GRACE) throw new HttpError(413, "Your storage is full, so this change is not saved. Delete files or old research to make room.");
+    const saved = await db.query(
+      "update research_turns set turn = turn || $3::jsonb, size = octet_length((turn || $3::jsonb)::text) where research_id = $1 and key = $2 returning n",
+      [row.id, params.key, json],
+    );
+    if (!saved[0]) throw new HttpError(404, "That answer is gone");
+    await db.query("update research set updated_at = now() where id = $1", [row.id]);
+    return { ok: true };
   });
 
   /**

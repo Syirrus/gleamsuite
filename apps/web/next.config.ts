@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { FRAMES, ROOM } from "./src/lib/frames";
 
 const config: NextConfig = {
   output: "standalone",
@@ -25,7 +26,13 @@ const config: NextConfig = {
         ],
       },
       // The app on the phone has a stricter policy, made for each page in src/proxy.ts.
-      { source: "/((?!api/|m$|m/).*)", headers: [{ key: "Content-Security-Policy", value: "frame-ancestors 'self'" }] },
+      // What a page shows in a frame goes nowhere else, whoever wrote it.
+      { source: "/((?!api/|kit/|m$|m/).*)", headers: [{ key: "Content-Security-Policy", value: `${FRAMES}; frame-ancestors 'self'` }] },
+      // The room programs run in, with an origin of its own however it is opened. See kit/frame.html.
+      {
+        source: "/kit/frame.html",
+        headers: [{ key: "Content-Security-Policy", value: ROOM }],
+      },
     ];
   },
   experimental: {

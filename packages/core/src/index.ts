@@ -35,6 +35,7 @@ export * from "./research";
 export * from "./change-log";
 export * from "./language";
 export * from "./saved-sources";
+export * from "./code";
 export * from "./conversation";
 export * from "./request-plan";
 export * from "./model-faults";

@@ -217,6 +217,8 @@ export type Show = <K extends keyof RunView>(key: K, next: RunView[K] | ((now: R
 
 /** One request to the assistant, with all that was chosen for it. */
 export interface RunInput {
+  /** The version of a program it is about, when that is not the latest: see code.ts. */
+  on?: string;
   module: AIModule;
   /** The file it works on; empty in Drive and on Re:Search. */
   fileId: string;
@@ -464,6 +466,8 @@ export interface StepBody {
   earlier?: boolean;
   /** Of Drive the context has only what the person added, as the model is outside their network. */
   onlyAdded?: boolean;
+  /** Programs are what this is about, so the rules for them go along. */
+  code?: boolean;
   /** The addon this conversation belongs to. Only taken from a run on the server. */
   addon?: AddonChoice;
   /** The model the request began with, null for everybody's. */

@@ -1,12 +1,13 @@
 "use client";
 import * as React from "react";
 import { ChevronRight, Copy, GitBranch, SearchCheck } from "lucide-react";
-import type { ResearchSource } from "@gleamsuite/core";
+import { isFix, type ResearchSource } from "@gleamsuite/core";
 import { Menu, useToast } from "@gleamsuite/ui";
 import { ReadForThis } from "@/components/research/ResearchSources";
 import { copyText } from "@/lib/clipboard";
 import { answerText, splitRequest, type Turn } from "./contextFit";
-import { StreamedMarkdown } from "./StreamedMarkdown";
+import { Fixing } from "@/components/code/Fixing";
+import { Said } from "@/components/code/Said";
 import { BareNote } from "./FactCheck";
 import { ShieldNote, useCovered } from "./Shielded";
 import { PlaceMap } from "./PlaceMap";
@@ -32,6 +33,7 @@ const LONG = 180;
 export function Question({ text, answering, first }: { text: string; answering?: string | null; /** The one the topic began with. */ first: boolean }) {
   const { request, material } = splitRequest(text);
   const Heading = first ? "h1" : "h2";
+  if (!answering && isFix(request)) return <Fixing ask={request} />;
   return (
     <header className="rs-ask" data-long={request.length > LONG || undefined}>
       {answering && <p className="line-clamp-2">Your answer to “{answering}”</p>}
@@ -142,7 +144,7 @@ interface Shared {
   onBranch?: OnBranch;
 }
 
-const Answered = React.memo(function Answered({ turn, first, sources, number, onSource, onCheck, onBranch }: Shared & { turn: Turn; first: boolean }) {
+const Answered = React.memo(function Answered({ turn, at, first, sources, number, onSource, onCheck, onBranch }: Shared & { turn: Turn; /** Its place in the conversation. */ at: number; first: boolean }) {
   const covered = useCovered([turn.ask, turn.said], turn.hid);
   const [peeks, setPeeks] = React.useState(false);
   const said = !!turn.said.trim();
@@ -174,7 +176,7 @@ const Answered = React.memo(function Answered({ turn, first, sources, number, on
             onSource({ url });
           }}
         >
-          <StreamedMarkdown text={turn.said} instead={peeks ? covered?.[1] : null} streaming={false} number={number} className="gs-answer rs-said text-text" />
+          <Said turn={at} text={turn.said} instead={peeks ? covered?.[1] : null} streaming={false} number={number} className="gs-answer rs-said text-text" />
         </div>
       ) : (
         !turn.question && !turn.proposed.length && <p className="text-sm text-muted">There was no written answer.</p>
@@ -243,7 +245,7 @@ export function PageTurns({ turns, onLook, ...shared }: Shared & { turns: Turn[]
         </button>
       )}
       {turns.slice(hidden).map((t, i) => (
-        <Answered key={t.key ?? hidden + i} turn={t} first={hidden + i === 0} {...shared} />
+        <Answered key={t.key ?? hidden + i} turn={t} at={hidden + i} first={hidden + i === 0} {...shared} />
       ))}
     </div>
   );

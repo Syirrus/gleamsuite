@@ -12,3 +12,6 @@ npm-debug.log*
 .turbo/
 .claude/
 backups/
+
+# Made by apps/web/kit/build.mjs from the packages in package-lock.json.
+apps/web/public/kit/

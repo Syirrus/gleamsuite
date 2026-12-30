@@ -51,6 +51,7 @@ const request = z.object({
   chat: z.boolean().optional(),
   addon: addonChoice.optional(),
   instruction: z.string().trim().min(1).max(60_000),
+  on: z.string().max(80).optional(),
   answering: z.string().max(4_000).nullable(),
   turns: z.array(turn).max(2_000),
   used: z.number().min(0).max(100_000_000),

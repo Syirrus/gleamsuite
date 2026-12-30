@@ -636,7 +636,7 @@ class Run {
   private input() {
     const q = this.request;
     return {
-      module: (this.state.file && MODULE_OF[this.state.file.kind]) || ("drive" as const), fileId: q.file?.id ?? "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
+      module: (this.state.file && MODULE_OF[this.state.file.kind]) || ("drive" as const), fileId: q.file?.id ?? "", page: q.page, quick: q.quick, ...(q.chat ? { chat: true } : {}), instruction: q.instruction, ...(q.on ? { on: q.on } : {}), answering: q.answering, turns: q.turns, used: q.used, alsoScans: q.alsoScans, web: q.web, webChoice: q.webChoice,
       discover: q.discover, depth: q.depth, verdicts: new Map(q.verdicts), images: this.runner.pictures.has(this.id), allowed: this.said("allowed"), opens: this.said("opens"), handed: q.handed, ...(q.carried ? { carried: q.carried } : {}),
     };
   }
@@ -843,7 +843,7 @@ class Run {
     // In a chat the question stays even when nothing came of it, to be asked again.
     const turn: Turn | null = leftSomething(record) || q.chat
       ? turnOf(record, {
-          key: this.turnKey, asked: q.instruction, taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || (!q.file && !!this.state.research), done: how === "done",
+          key: this.turnKey, asked: q.instruction, ...(q.on ? { on: q.on } : {}), taken, outcome: record.proposed.length ? "pending" : "none", turns: q.turns, sourced: q.page || !!q.chat || (!q.file && !!this.state.research), done: how === "done",
           attached: this.state.refs.length > 0, outline: tools?.getInput().context,
         })
       : null;
@@ -1311,7 +1311,7 @@ export class Runner {
     const [row] = await db.query<RunRow>("select * from ai_runs where id = $1", [runId]);
     if (!row) throw new HttpError(404, "That request is gone");
     const s = active?.state ?? row.view;
-    const { continue: _one, previous: _two, carried: _three, ...q } = row.request;
+    const { continue: _one, previous: _two, carried: _three, on: _four, ...q } = row.request;
     const { id: next } = await this.ask(row.user_id, row.links, {
       ...q, key: o.key, instruction: text, answering: s.question?.text ?? null, turns: [...q.turns, ...(s.turn ? [s.turn] : [])], used: s.used, refs: s.refs, allowed: s.allowed, opens: s.opens ?? [], handed: null, research: s.research?.id ?? null,
       brought: s.brought, queue: o.queue ?? s.queue, ...(s.question ? { continue: row.job_id } : {}),

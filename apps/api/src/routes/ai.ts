@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { FIND_DOCS_TOOL, skillsIn, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { CODE_CHARS, CODE_RULES, FIND_DOCS_TOOL, skillsIn, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -520,6 +520,7 @@ async function publicConfig(resolved: Resolved, user?: Pick<User, "prefs"> | nul
     discover: (await webSearchOn()) && discoverEngines(await webSearchSetting()).length > 0,
     simple: (await getSetting<boolean>("ai_simple")) === true,
     research: await researchOn(),
+    runCode: (await getSetting<boolean>("ai_run_code")) !== false,
     voice: !!config.stt,
     voiceLive: isLocalEndpoint(config.stt),
     refsLocalOnly: (await getSetting<boolean>("ai_refs_local")) === true,
@@ -669,6 +670,8 @@ const agentStepBody = z
     earlier: z.boolean().optional(),
     /** Of Drive the context has only what the person added to the conversation. */
     onlyAdded: z.boolean().optional(),
+    /** Programs are what it is about. */
+    code: z.boolean().optional(),
     /** The addon the conversation belongs to, and the server it is about. Only a run on this server may say so. */
     addon: addonChoice.optional(),
     /** How far it may research, scaled below to the model's context. */
@@ -691,12 +694,13 @@ const agentStepBody = z
           z.object({
             role: z.literal("user"),
             // The request itself, and the passages from saved sources that go with it.
-            content: z.string().max(80_000),
+            // A program goes along whole.
+            content: z.string().max(80_000 + CODE_CHARS),
             images: z.array(z.string().max(2_000_000).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/)).max(4 + MAX_PHOTOS).optional(),
           }),
           z.object({
             role: z.literal("assistant"),
-            content: z.string().max(60_000),
+            content: z.string().max(200_000),
             toolCalls: z.array(toolCall).max(50).optional(),
             providerData: z.unknown().optional(),
           }),
@@ -767,6 +771,7 @@ async function agentStep(ctx: Ctx, input: unknown, log: Pick<FastifyBaseLogger, 
   const heard = shield ? body.messages.flatMap((m) => (m.role === "tool" && looked.includes(m.name) ? [m.content] : m.role === "user" ? skillsIn(m.content) : [])).concat(addon ? addon.skills.map((s) => `${s.name}\n${s.when}`) : []) : [];
   let system = buildAgentSystem(body.module, { context: body.context, meta: body.meta }, simple, web, maps, !!body.onlyAdded);
   if (addon) system += `\n\n${addon.rules}`;
+  if (body.code) system += `\n\n${CODE_RULES}`;
   if (body.references?.length) {
     if ((await getSetting<boolean>("ai_refs_local")) === true && !isLocalEndpoint(config)) {
       throw new HttpError(403, "Attaching other files is switched off for AI services outside this network. Remove the attached files, or ask your admin.");
@@ -890,6 +895,7 @@ export async function aiRoutes(app: FastifyInstance) {
         refsLocalOnly: z.boolean().optional(),
         keepEarlier: z.boolean().optional(),
         photoLocation: z.boolean().optional(),
+        runCode: z.boolean().optional(),
         /** Requests in Drive and Re:Search run on the server rather than in the browser. */
         serverRuns: z.boolean().optional(),
         thinking: z.enum(THINKING).optional(),
@@ -905,6 +911,7 @@ export async function aiRoutes(app: FastifyInstance) {
     if (body.simple !== undefined) await setSetting("ai_simple", body.simple);
     if (body.keepEarlier !== undefined) await setSetting("ai_keep_earlier", body.keepEarlier);
     if (body.refsLocalOnly !== undefined) await setSetting("ai_refs_local", body.refsLocalOnly);
+    if (body.runCode !== undefined) await setSetting("ai_run_code", body.runCode);
     if (body.photoLocation !== undefined) await setSetting("ai_photo_location", body.photoLocation);
     if (body.serverRuns !== undefined) await setSetting("ai_server_runs", body.serverRuns);
     return await publicConfig(await resolveConfig());

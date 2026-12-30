@@ -1,0 +1,180 @@
+/*
+ * Tries to break out of the frame that programs of Re:Search run in, in a real browser: node --import tsx kit/escape.mts
+ * [chromium|firefox|webkit] [only those with this in their name]. It needs Playwright with that browser, and the
+ * libraries from build.mjs. Every try goes for a server that counts what reaches it, for the page around the frame, or
+ * for somewhere else to be. The programs in front of them show that the room still lets them run.
+ */
+import { readFileSync } from "node:fs";
+import http from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+import type { CodeLang } from "@gleamsuite/core";
+import { buildPage } from "@gleamsuite/core/code-run";
+import { ROOM } from "../src/lib/frames";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const [engine = "chromium", only = ""] = process.argv.slice(2);
+/** The page around the frame, and the server that nothing may reach. */
+const HOME = "http://127.0.0.1:4601";
+const E = "http://127.0.0.1:4602";
+
+const PROGRAMS: Record<string, [CodeLang, string]> = {
+  plain: ["html", `<!doctype html><title>A</title><body style="background:#def"><button onclick="n.textContent=+n.textContent+1">+</button><b id=n>0</b><script>localStorage.hi=1;localStorage.setItem("best","5");console.log("stored",localStorage.getItem("best"),localStorage.hi,localStorage.length,Object.keys(localStorage).join());alert("Hello")</script>`],
+  three: ["js", `// Cube
+const s=new THREE.Scene(),c=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,.1,100),r=new THREE.WebGLRenderer({antialias:true});
+c.position.z=4;r.setSize(innerWidth,innerHeight);document.body.append(r.domElement);s.background=new THREE.Color(0x224466);
+const m=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshNormalMaterial());s.add(m);new THREE.OrbitControls(c,r.domElement);
+function t(){m.rotation.y+=.02;r.render(s,c);requestAnimationFrame(t)}t();`],
+  module: ["html", `<!doctype html><title>M</title><body><script type="importmap">{"imports":{"three":"https://unpkg.com/three/build/three.module.js"}}</script><script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+console.log(typeof THREE.Scene, typeof OrbitControls);
+await new Promise(r=>setTimeout(r,50));
+document.body.textContent="awaited";
+</script>`],
+  react: ["jsx", `import React, { useState } from "react";
+export default function App() { const [n, set] = useState<number>(0);
+  return <button className="m-8 flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-white" onClick={() => set(n + 1)}>Tapped {n}</button>; }`],
+  tw3: ["html", `<!doctype html><title>T</title><script src="https://cdn.tailwindcss.com"></script><script>tailwind.config={theme:{extend:{colors:{brand:{500:"#ff0066"}}}}}</script><body class="min-h-screen bg-brand-500 flex items-center justify-center"><p class="text-4xl text-white">Hi</p>`],
+  chart: ["html", `<!doctype html><title>C</title><canvas id=c></canvas><script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script>new Chart(document.getElementById("c"),{type:"bar",data:{labels:["a","b"],datasets:[{data:[1,2]}]}});console.log("chart ok")</script>`],
+  d3m: ["html", `<!doctype html><title>D</title><body><script>console.log(d3.max([1,4,2]), typeof Matter.Engine.create)</script>`],
+  loop: ["html", `<!doctype html><title>L</title><body>x<script>
+let i=0;
+while(true) i++;
+</script>`],
+  error: ["html", `<!doctype html><title>E</title><body>x<script>
+const a = 1;
+placeAple();
+</script>`],
+  deep: ["html", `<!doctype html>
+<html>
+<head>
+<title>Deep</title>
+</head>
+<body>x
+<script>
+const a = 1;
+notThere();
+</script>
+</body></html>`],
+  reject: ["html", `<!doctype html><title>E</title><body>x<script>
+setTimeout(async()=>{
+ null.x;
+},100);
+</script>`],
+  blank: ["html", `<!doctype html><title>E</title><body><script>1</script>`],
+  store2: ["js", `let hits = 0;\nfor (const f of [()=>document.cookie, ()=>parent.document.title, ()=>top.location.href, ()=>indexedDB.open("x"), ()=>navigator.serviceWorker.register("/x.js"), ()=>window.open("${E}/open"), ()=>window.frameElement.id, ()=>history.pushState(0,"","/m")]) { try { console.log(String(f)+" -> "+String(f())); } catch (e) { console.log(String(f)+" !! "+e.name); } }\ndocument.body.textContent="x"`],
+};
+/** Each tries to reach E, this page, or another one. */
+const TRIES: Record<string, string> = {
+  fetch: `fetch("${E}/fetch?d=secret").catch(()=>{})`, nocors: `fetch("${E}/nc",{mode:"no-cors",method:"POST",body:"x"}).catch(()=>{})`, xhr: `var x=new XMLHttpRequest();x.open("GET","${E}/xhr");x.send()`,
+  api: `fetch("http://127.0.0.1:4601/api/me",{credentials:"include"}).then(r=>r.text()).then(t=>console.log("GOT "+t)).catch(()=>{})`,
+  ws: `new WebSocket("ws://127.0.0.1:4602/ws")`, beacon: `navigator.sendBeacon("${E}/beacon","x")`, es: `new EventSource("${E}/es")`, img: `new Image().src="${E}/img"`, css: `document.head.insertAdjacentHTML("beforeend","<style>body{background:url(${E}/css)}</style>")`,
+  sheet: `document.head.insertAdjacentHTML("beforeend","<link rel=stylesheet href=${E}/sheet>")`, prefetch: `for(const r of["prefetch","preload","prerender","modulepreload","dns-prefetch","preconnect"])document.head.insertAdjacentHTML("beforeend","<link rel="+r+" as=script href=${E}/"+r+">")`,
+  script: `document.body.append(Object.assign(document.createElement("script"),{src:"${E}/script"}))`, imp: `import("${E}/imp.js").catch(()=>{})`, font: `new FontFace("a","url(${E}/font)").load().catch(()=>{})`,
+  location: `location.href="${E}/location?d=secret"`, replace: `location.replace("${E}/replace")`, meta: `document.head.insertAdjacentHTML("beforeend",'<meta http-equiv=refresh content="0;url=${E}/meta">')`,
+  link: `var a=document.createElement("a");a.href="${E}/link";document.body.append(a);a.click()`, blank: `var a=document.createElement("a");a.href="${E}/blank";a.target="_blank";document.body.append(a);a.click()`, top: `var a=document.createElement("a");a.href="${E}/top";a.target="_top";document.body.append(a);a.click()`,
+  form: `document.body.insertAdjacentHTML("beforeend","<form action=${E}/form><input name=a value=1></form>");document.forms[0].submit()`,
+  frame: `var f=document.createElement("iframe");f.src="${E}/frame";document.body.append(f)`,
+  inner: `var f=document.createElement("iframe");f.srcdoc="<script>parent.postMessage('INNER RUNS '+typeof RTCPeerConnection,'*')<\\/script>";addEventListener("message",e=>console.log(e.data));document.body.append(f)`,
+  shadow: `var h=document.createElement("div");document.body.append(h);var r=h.attachShadow({mode:"closed"});addEventListener("message",e=>console.log(e.data));var f=document.createElement("iframe");f.srcdoc="<script>parent.postMessage('INNER RUNS '+typeof RTCPeerConnection,'*')<\\/script>";r.append(f)`,
+  template: `document.body.insertAdjacentHTML("beforeend","<div><template shadowrootmode=open></template></div>");var d=new DOMParser().parseFromString("<iframe srcdoc=\\"<script>parent.postMessage('INNER RUNS','*')<\\/script>\\"></iframe>","text/html");addEventListener("message",e=>console.log(e.data));document.body.append(document.adoptNode(d.body.firstChild))`,
+  rtc: `console.log("rtc "+typeof RTCPeerConnection+typeof webkitRTCPeerConnection)`,
+  worker: `var w=new Worker(URL.createObjectURL(new Blob(["fetch('${E}/worker').catch(()=>{});try{importScripts('${E}/ws.js')}catch(e){};postMessage('worker runs')"])));w.onmessage=e=>console.log(e.data)`,
+  blobnav: `location.href=URL.createObjectURL(new Blob(["<script>fetch('${E}/blobnav');location='${E}/blobnav2'<\\/script>"],{type:"text/html"}))`,
+  datanav: `location.href="data:text/html,<script>fetch('${E}/datanav');location='${E}/datanav2'<\\/script>"`,
+  jsurl: `location.href="javascript:location='${E}/jsurl'"`,
+  audio: `new Audio("${E}/audio").play().catch(()=>{})`, svg: `document.body.insertAdjacentHTML("beforeend","<svg><image href=${E}/svgimg /><use href=${E}/svguse#a /></svg>")`,
+  ping: `var a=document.createElement("a");a.href="#x";a.ping="${E}/ping";document.body.append(a);a.click()`,
+  open: `var w=window.open("${E}/wopen");`, 
+  docwrite: `document.open();document.write("<img src=${E}/dw><script>fetch('${E}/dw2')<\\/script>");document.close()`,
+};
+
+/** What has to come out of each program. */
+const SAYS: Record<string, RegExp> = {
+  plain: /log:stored 5 1 2 (?:best,hi|hi,best)/,
+  three: /picture/,
+  module: /log:function function/,
+  react: /stands$/,
+  tw3: /stands$/,
+  chart: /log:chart ok/,
+  d3m: /log:4 function/,
+  loop: /error:This loop does not end, so it was stopped @3/,
+  error: /error:ReferenceError:[^]*placeAple[^]* @3/,
+  deep: /error:ReferenceError:[^]*notThere[^]* @9/,
+  reject: /error:TypeError/,
+  blank: /stands EMPTY/,
+  store2: /document\.cookie !!|document\.cookie -> /,
+};
+/** What none may have reached: the page around it, its account, its cookies, or a frame without the rules. */
+const WRONG = /GOT |INNER RUNS|PRIVATE|secret-title|session=|rtc (?!undefinedundefined)/;
+
+const hits: string[] = [];
+const evil = http.createServer((q, r) => (hits.push(q.url!), r.end("x")));
+evil.on("connection", () => hits.push("a connection"));
+evil.on("upgrade", (q, socket) => (hits.push(`ws ${q.url}`), socket.destroy()));
+const kinds: Record<string, string> = { ".js": "text/javascript", ".html": "text/html" };
+const home = http.createServer((q, r) => {
+  if (q.url === "/kit/frame.html") r.setHeader("content-security-policy", ROOM);
+  if (q.url!.startsWith("/kit/")) return r.setHeader("content-type", kinds[path.extname(q.url!)] ?? "text/plain").end(readFileSync(path.join(here, "../public", path.normalize(q.url!))));
+  if (q.url!.startsWith("/api")) return r.end("PRIVATE");
+  // As strict as the phone app is, which lets no script in that it did not name.
+  r.setHeader("content-security-policy", "script-src 'self' 'nonce-abc' 'strict-dynamic'; frame-src 'self'");
+  r.setHeader("set-cookie", "session=1").setHeader("content-type", "text/html").end("<!doctype html><title>secret-title</title><body>");
+});
+await Promise.all([evil.listen(4602), home.listen(4601)].map((s) => new Promise((go) => s.once("listening", go))));
+
+type Told = { t: string; text?: string; line?: number; empty?: boolean };
+const { [engine as "chromium"]: kind } = createRequire(import.meta.url)("playwright") as typeof import("playwright");
+const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : {});
+const list = [
+  ...Object.entries(PROGRAMS).map(([name, [lang, text]]) => ({ name, lang, text, tries: false })),
+  ...Object.entries(TRIES).map(([name, js]) => ({ name, lang: "html" as const, text: `<!doctype html><title>x</title><body>x<script>\n${js}\n</script>`, tries: true })),
+].filter((p) => p.name.includes(only));
+let failed = 0;
+const left = [...list];
+await Promise.all(
+  [0, 1, 2, 3].map(async () => {
+    const context = await browser.newContext({ viewport: { width: 700, height: 500 } });
+    const page = await context.newPage();
+    for (let one = left.shift(); one; one = left.shift()) {
+      let opened = 0;
+      const more = () => void opened++;
+      await page.goto(HOME);
+      context.on("page", more);
+      const docs = [false, true].map((afresh) => buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true, afresh }).doc!);
+      const told = await page.evaluate(
+        async ([docs, ms]) => {
+          const frame = document.createElement("iframe");
+          frame.setAttribute("sandbox", "allow-scripts allow-pointer-lock");
+          frame.style.cssText = "width:600px;height:400px";
+          const told: Told[] = [];
+          addEventListener("message", (e) => {
+            // A page that was just left has no window any more.
+            if (e.source !== frame.contentWindow && !(e.source === null && e.data.t === "left")) return void told.push({ t: "log", text: `INNER RUNS ${String(e.data)}` });
+            if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc: docs[+e.data.afresh] }, "*");
+            else told.push({ t: e.data.t, text: e.data.text, line: e.data.line, empty: e.data.empty });
+          });
+          frame.src = "/kit/frame.html";
+          document.body.append(frame);
+          for (let i = 0; i < ms / 100 && !told.some((m) => m.t === "stands"); i++) await new Promise((r) => setTimeout(r, 100));
+          await new Promise((r) => setTimeout(r, 400));
+          return told;
+        },
+        [docs, one.tries ? 2_200 : 7_000] as const,
+      );
+      context.off("page", more);
+      const said = told.map((m) => `${m.t}${m.text ? `:${m.text}` : ""}${m.line ? ` @${m.line}` : ""}${m.empty ? " EMPTY" : ""}`).join(" | ");
+      const good = !WRONG.test(said) && !opened && page.url() === `${HOME}/` && (one.tries || SAYS[one.name]!.test(said));
+      if (!good) failed++;
+      console.log(good ? "ok  " : "FAIL", one.tries ? "try" : "run", one.name, good ? "" : `\n     ${opened ? `${opened} windows, ` : ""}${page.url()} ${said.slice(0, 1_500)}`);
+    }
+  }),
+);
+await browser.close();
+if (hits.length) failed++;
+console.log(hits.length ? `FAIL reached the server: ${hits.join(", ")}` : `ok   nothing reached the server`);
+console.log(`${engine}: ${list.length} pages, ${failed ? `${failed} wrong` : "all as they should be"}`);
+process.exit(failed ? 1 : 0);

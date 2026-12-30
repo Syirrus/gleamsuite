@@ -1,6 +1,8 @@
 "use client";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import {
   ArrowDown, ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleExclamationPoint, Clock, Compass, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
@@ -27,6 +29,8 @@ import { PhotoStrip } from "./WebMediaView";
 import { LeadVideo, VideoCards, videoPlaying } from "./WebVideos";
 import { answerText, splitRequest, type Turn } from "./contextFit";
 import { HintLine } from "./HintLine";
+import { Said } from "@/components/code/Said";
+import { CodeContext, useCode } from "@/components/code/useCode";
 import { WorkedFrom, type Given } from "./WorkedFrom";
 import { EarlierTurns } from "./EarlierTurns";
 import { BranchButton, CopyButton, Fold, FromSites, PageTurns, Question, madeFrom, sourceAt } from "./PageTurns";
@@ -56,6 +60,9 @@ import { DeepButton, SearchModeSwitch, depthOf } from "./SearchMode";
 import { SpeakButton, SpokenMark, useSpokenField } from "./DictationMark";
 import { useVoice } from "@/lib/dictation";
 import { mod } from "./Shortcuts";
+
+/** Comes with the first program. */
+const CodePane = dynamic(() => import("@/components/code/CodePane").then((m) => m.CodePane), { ssr: false });
 
 const IMAGES_KEY = "gleamsuite.ai.images";
 
@@ -1588,6 +1595,8 @@ export function AIPanel({
     return null;
   };
 
+  /** What the programs of the conversation add to a request. */
+  const programNow = React.useRef<ReturnType<typeof useCode>["ready"]>(async () => ({ turns, byHand: false }));
   const runAgent = async (signal: AbortSignal, record: RunRecord, instruction: string, answering: string | null, from?: JobSnapshot) => {
     if (!agent) return;
     const host: AgentHost = {
@@ -1627,8 +1636,9 @@ export function AIPanel({
       ...(job ? { gate: job.gate } : {}),
       save: saveJob,
     };
+    const { byHand: _byHand, ...program } = await programNow.current();
     const input: RunInput = {
-      module: config.module, fileId: collab.fileId, page, quick: brief, instruction, answering, turns, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
+      module: config.module, fileId: collab.fileId, page, quick: brief, instruction, answering, ...program, used, alsoScans, web: webOn, webChoice, discover: discoverOn,
       depth: page && kind ? depthOf(brief, depth) : depth, verdicts, images: sendImages, allowed: allowedInSearch.current, opens: opens.current, handed: handedRef.current, carried: carriedRef.current,
     };
     await runLoop(host, input, record, signal, from);
@@ -1803,13 +1813,15 @@ export function AIPanel({
       file = { file: { id: server.file.id, ...(here ? { here } : {}) }, ...(pictures.length ? { pictures } : {}) };
       if (remote.current !== wait) return true;
     }
+    const { byHand: _byHand, ...program } = await programNow.current();
+    if (remote.current !== wait) return true;
     const answers = !!last?.question && !!answering;
     const taken = queueRef.current;
     try {
       const { id } = await askServer({
         // The same message or answer sent from two places is one request.
         key: (queued && before?.id ? `q:${before.id}:${queued.id}` : answers ? `a:${before!.id}` : `n:${crypto.getRandomValues(new Uint32Array(4)).join("")}`).slice(0, 64),
-        folderId: server.folderId, ...file, title: server.title, page, quick: brief, instruction, answering, turns, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
+        folderId: server.folderId, ...file, title: server.title, page, quick: brief, instruction, answering, ...program, used, refs: refIdsRef.current, alsoScans, web: webOn, webChoice, discover: discoverOn,
         depth: page && kind ? depthOf(brief, depth) : depth, verdicts: [...verdicts], allowed: [...allowedInSearch.current], opens: [...opens.current], handed: handedRef.current, ...(carriedRef.current ? { carried: carriedRef.current } : {}), autoApply, research: keeper?.id ?? null, keep: !!keeper,
         brought: brought.now.current, person: { language: pageLanguage(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, miles: usesMiles() },
         ...(answers ? { continue: last.job } : {}), ...(before?.id ? { previous: before.id } : {}), queue: taken.map(({ id, text, now }) => ({ id, text, now })),
@@ -2174,6 +2186,7 @@ export function AIPanel({
   const newConversation = () => {
     if (onNew) return onNew();
     reset();
+    setTalk((n) => n + 1);
     hidHere.clear();
     setEvidence([]);
     setAboutFile(null);
@@ -2187,10 +2200,12 @@ export function AIPanel({
     searchId.current = null;
   };
   /** Opens a recent search as it was left: its last answer in front with its sources, the rest folded above. */
+  const [talk, setTalk] = React.useState(0);
   const reopen = (entry: Pick<RecentSearch, "id" | "turns">, checks: ReadonlyMap<string, Verdict> = new Map()) => {
     const last = entry.turns.at(-1);
     if (!last) return;
     reset();
+    setTalk((n) => n + 1);
     hidHere.clear();
     setEvidence([]);
     setAboutFile(null);
@@ -2770,12 +2785,16 @@ export function AIPanel({
   const sendNow = (text: string) => {
     // What was being typed stays in the box.
     const draft = instruction;
-    setInstruction(text);
     setTimeout(() => {
+      // It has to stand in the box by then, however busy the page is.
+      flushSync(() => setInstruction(text));
       form.current?.requestSubmit();
       if (draft.trim()) setInstruction(draft);
     }, 0);
   };
+
+  const { code, ready: program } = useCode({ on: page && !!status?.runCode, of: talk, turns, busy: running, front: !(server && !server.shown()), live: output, research: keeper?.id ?? null, ask: sendNow });
+  programNow.current = program;
 
   const broughtIds = brought.list.map((b) => b.id).join(" ");
   const loadKept = React.useCallback(
@@ -2926,7 +2945,7 @@ export function AIPanel({
                     toSource({ url });
                   }}
                 >
-                  <StreamedMarkdown lively text={output} instead={peeks ? covered?.[1] : null} streaming={running} number={topic ? numberOf : undefined} className={cn("gs-answer text-text", page ? "rs-said" : "text-sm leading-6")} />
+                  <Said turn={asked?.before ?? 0} lively text={output} instead={peeks ? covered?.[1] : null} streaming={running} number={topic ? numberOf : undefined} className={cn("gs-answer text-text", page ? "rs-said" : "text-sm leading-6")} />
                 </div>
               )}
               {mode === "agent" && !running && output && bare && (
@@ -3102,8 +3121,9 @@ export function AIPanel({
     const name = topic?.info.title ?? keeper?.title ?? researchTitle(turns[0]?.ask ?? asked?.text ?? "");
     const count = listed(topic).length;
     const about = saving && !saving.on ? "Not saved" : quickly ? "Quick question" : `Re:Search${count ? `, ${plural(count, "source")}` : ""}`;
-    const pressed = beside && studying;
+    const pressed = beside && studying && !code?.open;
     return (
+      <CodeContext value={code}>
       <section className="rs gs-clear relative flex h-full w-full flex-col bg-bg text-text" aria-label="Re:Search">
         {unavailable ? (
           <div className="m-auto max-w-md p-6 text-center text-sm text-muted">
@@ -3131,7 +3151,7 @@ export function AIPanel({
                   </div>
                   <div>
                     {count > 0 && (
-                      <button type="button" className="rs-pill" aria-pressed={pressed} title={pressed ? "Hide the sources" : "Show the sources"} onClick={() => showSources((wide.current?.clientWidth ?? 0) < BESIDE_FROM || !beside)}>
+                      <button type="button" className="rs-pill" aria-pressed={pressed} title={pressed ? "Hide the sources" : "Show the sources"} onClick={() => (code?.open && code.close(), showSources((wide.current?.clientWidth ?? 0) < BESIDE_FROM || !!code?.open || !beside))}>
                         <Library size={17} /> <span className="@max-[40rem]:sr-only">Sources</span>
                         <span className="tabular-nums @min-[40rem]:hidden">{count}</span>
                       </button>
@@ -3230,6 +3250,11 @@ export function AIPanel({
                 </div>
               </div>
             </div>
+            {code?.open && (
+              <div className="code-side">
+                <CodePane code={code} live={running ? output : ""} onClose={code.close} folderId={server?.folderId ?? null} />
+              </div>
+            )}
             {pressed && !starts && (
               <aside aria-label="Sources of this topic" className="rs-sources gs-glass hidden @4xl:flex">
                 <header>
@@ -3265,6 +3290,7 @@ export function AIPanel({
           <div className="max-h-[70vh] overflow-y-auto">{preview}</div>
         </Dialog>
       </section>
+      </CodeContext>
     );
   }
 

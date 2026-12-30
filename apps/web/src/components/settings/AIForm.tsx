@@ -139,6 +139,28 @@ export function AIForm({ initial, isAdmin }: { initial: AIPublicConfig; isAdmin:
           <input
             type="checkbox"
             className="mt-1"
+            checked={status.runCode}
+            disabled={busy}
+            onChange={(e) =>
+              run(async () => {
+                setStatus(await api<AIPublicConfig>("/settings/ai/mode", { method: "PUT", body: { runCode: e.target.checked } }));
+              })
+            }
+          />
+          <span>
+            <span className="font-medium">Run programs in Re:Search</span>
+            <span className="block text-muted">
+              Ask for a game, a page or a small tool, and it runs beside the chat. It runs only in the browser, in a locked frame that
+              reaches neither the internet nor anything in GleamSuite. With this off, a program in an answer is shown as code.
+            </span>
+          </span>
+        </label>
+      )}
+      {isAdmin && status.configured && (
+        <label className="flex items-start gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="mt-1"
             checked={status.photoLocation}
             disabled={busy}
             onChange={(e) =>

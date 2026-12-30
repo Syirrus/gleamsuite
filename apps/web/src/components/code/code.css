@@ -1,0 +1,132 @@
+/* Programs in a chat: the card in an answer, and the pane they run in. */
+.code-card { display: block; width: 100%; max-width: 34rem; margin-block: 14px; overflow: hidden; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); color: var(--text); text-align: left; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.code-card:active:not(:disabled) { transform: scale(0.985); }
+.code-card[data-open] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.code-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.code-card:disabled { cursor: default; }
+.code-shot { display: block; width: 100%; aspect-ratio: 16 / 9; border-bottom: 1px solid var(--border); object-fit: cover; object-position: top; animation: code-in 0.3s ease-out; }
+@keyframes code-in { from { opacity: 0; } }
+.code-tail { position: relative; display: block; height: 8.4rem; overflow: hidden; border-bottom: 1px solid var(--border); font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.75rem; line-height: 1.6; -webkit-mask-image: linear-gradient(transparent, #000 45%); mask-image: linear-gradient(transparent, #000 45%); }
+.code-tail > span { position: absolute; inset: auto 16px 12px; }
+.code-tail b { display: block; overflow: hidden; font-weight: 400; white-space: pre; }
+.code-card-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.code-card-row > span:nth-child(2) { flex: 1; min-width: 0; }
+.code-card-row b { display: block; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.code-card-row small { display: block; overflow: hidden; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.code-tile { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 13%, transparent); color: var(--accent); }
+.code-tile[data-bad] { background: color-mix(in srgb, var(--danger) 13%, transparent); color: var(--danger); }
+.code-go { flex: none; color: var(--muted); }
+
+.code-pane { position: relative; display: flex; flex-direction: column; min-width: 0; height: 100%; background: var(--bg); color: var(--text); }
+.code-pane button { transition: background-color 0.15s, color 0.15s, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+.code-pane button:active:not(:disabled) { transform: scale(0.96); }
+.code-pane button:disabled { cursor: default; opacity: 0.4; }
+.code-pane :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.code-pane > header { display: flex; align-items: center; gap: 2px; padding: 10px 10px 8px 18px; }
+.code-pane > header > div:not([class]) { flex: 1; min-width: 0; margin-right: 6px; }
+.code-pane > header b { display: block; overflow: hidden; font-size: 1rem; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.code-pane > header small, .code-pane > header > div > button { display: flex; align-items: center; gap: 3px; max-width: 100%; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; white-space: nowrap; }
+.code-pane > header > div > button:hover { color: var(--text); }
+.code-ic { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: var(--muted); }
+.code-ic:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+
+.code-stage { position: relative; flex: 1; min-height: 0; margin: 0 14px; overflow: hidden; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.code-stage > div:first-child:has(> iframe) { position: absolute; inset: 0; }
+.code-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; color-scheme: light; }
+.code-off { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 14px; color: var(--muted); }
+.code-off button { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); }
+.code-trouble { position: absolute; inset: auto 12px 12px; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg); box-shadow: 0 10px 30px -10px rgb(0 0 0 / 0.35); animation: code-rise 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes code-rise { from { opacity: 0; transform: translateY(14px); } }
+.code-what { flex: 1; min-width: 0; text-align: left; }
+.code-what:disabled { opacity: 1 !important; }
+.code-what b { display: block; font-size: 0.9375rem; font-weight: 600; line-height: 1.35; }
+.code-what span { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.code-go-btn { flex: none; min-height: 40px; margin-left: 8px; padding: 0 17px; border-radius: 20px; background: var(--accent); color: var(--accent-fg); font-size: 0.9375rem; font-weight: 600; }
+
+.code-out { position: absolute; inset: 0; padding: 8px 16px 90px; overflow-y: auto; overscroll-behavior: contain; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8125rem; line-height: 1.55; }
+.code-out li { display: flex; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.code-out li > span { flex: 1; min-width: 0; -webkit-user-select: text; user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-out li[data-bad] > span { color: var(--danger); }
+.code-out li > button { flex: none; align-self: start; color: var(--accent); font-weight: 600; }
+.code-out > p { display: grid; place-content: center; height: 100%; padding: 0 20px; color: var(--muted); font-family: var(--font-sans, inherit); font-size: 0.9375rem; text-align: center; }
+
+/* The field's letters are 16 pixels, or an iPhone zooms in; drawn smaller, they are the size code is read in. */
+.code-editor { position: absolute; inset: 0 auto auto 0; width: 123.077%; height: 123.077%; overflow: auto; overscroll-behavior: contain; font: 16px/1.6 var(--font-mono, ui-monospace, monospace); tab-size: 2; transform: scale(0.8125); transform-origin: 0 0; }
+.code-editor > div { display: grid; grid-template-columns: auto minmax(max-content, 1fr); width: max-content; min-width: 100%; padding: 14px 0 90px; }
+.code-nums { position: sticky; left: 0; z-index: 2; padding: 0 12px 0 16px; background: var(--surface); color: var(--muted); text-align: right; -webkit-user-select: none; user-select: none; white-space: pre; }
+.code-lines { position: relative; display: grid; }
+.code-lines > * { grid-area: 1 / 1; margin: 0; padding: 0 40px 0 6px; border: 0; font: inherit; white-space: pre; }
+.code-lines pre > div { min-height: 1.6em; }
+.code-lines pre > .bad { background: color-mix(in srgb, var(--danger) 17%, transparent); }
+.code-lines textarea { width: 100%; height: 100%; overflow: hidden; outline: 0 !important; background: none; caret-color: var(--text); color: transparent; resize: none; }
+.code-lines textarea::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.code-lines i, .code-tail i { font-style: normal; }
+.code-lines .c, .code-tail .c { color: light-dark(#6b7280, #9198a1); }
+.code-lines .s, .code-tail .s { color: light-dark(#0a7a3d, #7fd49b); }
+.code-lines .k, .code-tail .k { color: light-dark(#a3268f, #e79be0); }
+.code-lines .n, .code-tail .n { color: light-dark(#a84b00, #f0ae78); }
+.code-lines .f, .code-tail .f { color: light-dark(#1a5fc4, #8dbdff); }
+
+.code-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px 12px; }
+.code-seg { display: flex; flex: 0 1 330px; gap: 3px; min-width: 0; padding: 3px; border-radius: 24px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.code-seg button { position: relative; flex: 1 1 auto; min-height: 36px; padding: 0 10px; border-radius: 20px; color: var(--muted); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
+.code-seg button[aria-selected="true"] { background: light-dark(#fff, #42413b); box-shadow: 0 1px 3px rgb(0 0 0 / 0.14); color: var(--text); }
+.code-seg i { position: absolute; top: 7px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+.code-run { display: flex; flex: none; align-items: center; gap: 7px; min-height: 42px; padding: 0 17px; border-radius: 21px; background: color-mix(in srgb, var(--text) 9%, transparent); font-size: 0.9375rem; font-weight: 600; }
+.code-run[data-new] { background: var(--accent); color: var(--accent-fg); }
+.code-older { display: flex; align-items: center; gap: 8px; padding: 10px 18px 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; }
+.code-older > svg { flex: none; }
+.code-older > span { flex: 1; min-width: 0; }
+.code-older > button { flex: none; color: var(--accent); font-weight: 600; }
+
+/* Over everything by its look alone: moved to another place in the page, the program would start again. */
+.code-pane[data-full] { position: fixed; inset: 0; z-index: 60; height: auto; }
+.code-pane[data-full] .code-stage { margin: 0; border-width: 1px 0 0; border-radius: 0; }
+.code-pane[data-full] > footer { display: none; }
+
+.code-pane[data-phone] { padding-top: env(safe-area-inset-top, 0px); }
+.code-pane[data-phone] > header { padding: 6px 8px 8px 6px; touch-action: none; }
+.code-pane[data-phone] .code-ic { width: 44px; height: 44px; color: var(--text); }
+.code-pane[data-phone] .code-stage { margin: 0; border-width: 1px 0; border-radius: 0; }
+.code-pane[data-phone] .code-tools { padding: 10px 12px; }
+.code-pane[data-phone] .code-seg { flex: 1; }
+.code-pane[data-phone] .code-seg button { min-height: 44px; border-radius: 22px; }
+.code-pane[data-phone] .code-run { justify-content: center; min-width: 50px; min-height: 50px; padding: 0 15px; border-radius: 25px; }
+.code-pane[data-phone] .code-run span { display: none; }
+.code-pane[data-phone] > footer { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
+.code-ask { display: flex; align-items: center; margin: 0 12px; padding: 5px 5px 5px 18px; border: 1px solid var(--border); border-radius: 28px; background: var(--surface); }
+.code-ask input, .code-ask p { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: 0 !important; background: none; font-size: 1rem; }
+.code-ask p { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.code-ask button { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); }
+
+.code-versions li > button { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 11px 10px; border-radius: 14px; text-align: left; }
+.code-versions li > button:hover, .code-versions [aria-current] { background: var(--surface-2); }
+.code-versions svg { flex: none; margin-top: 2px; color: var(--muted); }
+.code-versions [aria-current] svg { color: var(--accent); }
+.code-versions span { min-width: 0; }
+.code-versions b { display: block; font-size: 0.9375rem; font-weight: 600; }
+.code-versions small { display: block; color: var(--muted); font-size: 0.875rem; line-height: 1.4; overflow-wrap: anywhere; }
+.code-versions h3 { padding: 16px 10px 6px; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+
+/* The phone's layer: it slides over the chat. */
+.code-layer { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 0; background: none; color: var(--text); }
+.code-layer::backdrop { background: none; }
+.code-layer > div { position: absolute; inset: var(--app-y, 0) 0 auto; height: var(--app-h, 100dvh); will-change: transform; }
+
+@media (prefers-reduced-motion: reduce) { .code-trouble, .code-shot { animation: none; } }
+.code-layer > div:focus { outline: none; }
+
+/* A mistake that went back by itself, where a question would stand. */
+.code-fixing { display: flex; align-items: flex-start; gap: 8px; padding-block: 6px 10px; color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.code-fixing > svg { flex: none; margin-top: 2px; }
+.code-fixing > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Beside the chat of the web version, or over it where there is no room for both. */
+.code-side { position: absolute; inset: 0; z-index: 30; animation: code-side 0.35s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes code-side { from { opacity: 0; transform: translateX(28px); } }
+@container (min-width: 56rem) {
+  .code-side { position: relative; inset: auto; flex: 0 0 56%; border-left: 1px solid var(--border); }
+}
+/* A frame around what fills the window would be the window's in name only. */
+.code-side:has(.code-pane[data-full]) { animation: none; }
+@media (prefers-reduced-motion: reduce) { .code-side { animation: none; } }

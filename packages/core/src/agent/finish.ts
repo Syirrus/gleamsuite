@@ -1,4 +1,4 @@
-import { Cover, checkFacts, mapToKeep, type DocSource, type LabelledWord, type AIHeldReason, type WebResult } from "../index";
+import { Cover, checkFacts, mapToKeep, programIn, withoutPrograms, type DocSource, type LabelledWord, type AIHeldReason, type WebResult } from "../index";
 import type { AgentTools, RunRecord } from "./host";
 import type { Turn } from "./turns";
 
@@ -73,6 +73,8 @@ export const leftSomething = (record: RunRecord) => !!(record.said || record.pro
 export function turnOf(record: RunRecord, o: {
   key: string;
   asked: string;
+  /** The version of a program it was asked about. */
+  on?: string;
   /** Messages that went into the request on the way. */
   taken: string[];
   outcome: NonNullable<Turn["outcome"]>;
@@ -93,7 +95,8 @@ export function turnOf(record: RunRecord, o: {
   const from = [...new Set([...(record.kept ?? []), ...(record.found ?? []).flatMap((r) => r.source ?? [])])];
   // Said by the app itself, since a model does not always admit it.
   const nothingRead = o.sourced && !record.with && o.done && !from.length && !record.found?.length && !record.map && !record.read && !o.attached;
-  const alone = nothingRead && !record.proposed.length && !record.question && unbacked(record.said, o.outline, o.turns) ? (record.kept ? "nothing" : "none") : undefined;
+  // A program shows by itself whether it is right.
+  const alone = nothingRead && !programIn(record.said) && !record.proposed.length && !record.question && unbacked(withoutPrograms(record.said), o.outline, o.turns) ? (record.kept ? "nothing" : "none") : undefined;
   const seen = (record.found ?? []).filter((r, i, all) => !r.source && r.snippet && all.findIndex((x) => x.url === r.url) === i).slice(0, 20).map((r) => ({ title: r.title, url: r.url, snippet: r.snippet.slice(0, 500), ...(r.date ? { date: r.date } : {}) }));
   const turn: Turn = {
     key: o.key,
@@ -103,6 +106,7 @@ export function turnOf(record: RunRecord, o: {
     ...(record.with ? { with: record.with } : {}),
     ...(record.back?.length ? { back: record.back.slice(0, 500) } : {}),
     ask: o.asked,
+    ...(o.on ? { on: o.on } : {}),
     ...(o.taken.length ? { added: o.taken } : {}),
     said: record.said,
     proposed: record.proposed.map((p) => p.summary),

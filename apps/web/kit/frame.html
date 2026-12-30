@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<!--
+  The locked room that programs of Re:Search run in: see packages/core/src/code-run.ts and next.config.ts. It is a page
+  of its own, since one written into the frame would take over the policy of the page around it, which lets no program
+  start. It takes one page from the window it is in, and only where the frame gave it an origin of its own.
+-->
+<script>
+const write = (doc) => {
+  document.open();
+  document.write(doc);
+  document.close();
+};
+if (parent !== window && origin === "null") addEventListener("load", () => {
+  // In a page that is written, some browsers count the lines of each script afresh. Errors are to name the right one.
+  write("\n\n\n<script>onerror = (m, u, line) => ((window.at = line), true); throw 0<\/script>");
+  onerror = null;
+  addEventListener("message", (e) => e.source === parent && typeof e.data?.doc === "string" && write(e.data.doc));
+  parent.postMessage({ gsRun: 1, t: "ready", afresh: window.at < 3 }, "*");
+});
+</script>

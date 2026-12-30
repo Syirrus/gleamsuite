@@ -1,4 +1,4 @@
-import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, messageCost, reserveOf, splitRequest, tokensOf, type AddonCount, type DocSource, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type LabelledWord, type LooseWord, type MapView, type SkillRef, type WebMedia } from "../index";
+import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutline, messageCost, reserveOf, splitRequest, tokensOf, type AddonCount, type DocSource, type AddonDoubt, type AddonLook, type AIAgentMessage, type AIModule, type Exchange, type HandMade, type LabelledWord, type LooseWord, type MapView, type SkillRef, type WebMedia } from "../index";
 
 /*
  * The conversation as the panel keeps it, and how it was fitted into the model's context before long conversations
@@ -7,6 +7,9 @@ import { IMAGE_TOKENS, agentTools, buildAgentSystem, exchangeMessages, fitOutlin
 
 /** One finished exchange with the assistant, kept so the next request can build on it. */
 export interface Turn extends Exchange {
+  /** What the person made of a program in it by hand, and the version of a program it was asked about when that was not the latest: see code.ts. */
+  mine?: HandMade[];
+  on?: string;
   /** What it is saved under in Research. */
   key?: string;
   /** Web pages the answer drew on, so it can go into a file with its sources. */
@@ -65,7 +68,7 @@ export const mayGoAgain = (t: Turn, panel: boolean): boolean => (t.open === unde
 /** Stands for an answer that stays here. */
 export const HELD_ANSWER = "(This answer is held back by the app: it was written while the user's anonymizer was off, so nobody checked it for private words. If it is needed, say that it was not sent, and that the user can ask that question again.)";
 export const heldTurn = (t: Turn): Turn => {
-  const { question: _question, offered: _offered, since: _since, ran: _ran, skill: _skill, ...rest } = t;
+  const { question: _question, offered: _offered, since: _since, ran: _ran, skill: _skill, mine: _mine, ...rest } = t;
   return { ...rest, ask: splitRequest(t.ask).request, said: HELD_ANSWER, proposed: [], outcome: "none" };
 };
 

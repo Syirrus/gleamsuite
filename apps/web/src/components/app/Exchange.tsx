@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { BookOpen, Check, ChevronRight, CircleAlert, Copy, FileText, Globe, Library, RotateCw, ShieldAlert, SquareTerminal } from "lucide-react";
-import { serverNames, PICTURE_FILE, approveLabel, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
+import { serverNames, PICTURE_FILE, approveLabel, isFix, onceDecided, splitRequest, type AIToolCall, type FileKind } from "@gleamsuite/core";
 import { headline, openMeans, openQuestion, phaseOf, type AskedFile, type FileRun, type HeldChoice, type RunState, type StepLine } from "@gleamsuite/core/agent";
 import { KindIcon } from "@/components/drive/KindIcon";
 import { LookButton, ShieldNote, useCovered, useUnderlined } from "@/components/editor/Shielded";
@@ -13,6 +13,8 @@ import type { KeyedTurn } from "@/lib/research";
 import { answerText } from "@/components/editor/contextFit";
 import { BareNote } from "@/components/editor/FactCheck";
 import { PlaceMap, WhereCard } from "@/components/editor/PlaceMap";
+import { Fixing } from "@/components/code/Fixing";
+import { Said } from "@/components/code/Said";
 import { StreamedMarkdown } from "@/components/editor/StreamedMarkdown";
 import { PhotoStrip } from "@/components/editor/WebMediaView";
 import { VideoCards } from "@/components/editor/WebVideos";
@@ -55,6 +57,7 @@ export function Question({ text, added, files }: { text: string; added: string[]
   const [whole, setWhole] = React.useState(false);
   const { request } = splitRequest(text);
   const long = request.length > LONG && !whole;
+  if (isFix(request)) return <Fixing ask={request} />;
   return (
     <>
       {files.length > 0 && (
@@ -366,6 +369,8 @@ export function Notices({ run, again }: { run: RunState; again?: (ready: string[
 
 export interface ExchangeProps {
   chat: Chat;
+  /** Its place in the chat. */
+  at: number;
   view: ChatView;
   /** Said and done, or the one that is followed. */
   turn: KeyedTurn | null;
@@ -385,7 +390,7 @@ export interface ExchangeProps {
 }
 
 /** One question and its answer: at work, just finished, or from long ago, always drawn the same. */
-export const Exchange = React.memo(function Exchange({ chat, view, turn, run, steps, files, handed, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
+export const Exchange = React.memo(function Exchange({ chat, at, view, turn, run, steps, files, handed, last, onAsk, onLookUp, onMake, onCheck, end }: ExchangeProps) {
   const toast = useToast();
   const app = useApp();
   const busy = working(run);
@@ -462,7 +467,7 @@ export const Exchange = React.memo(function Exchange({ chat, view, turn, run, st
         {!busy && said.trim() && view.addon && <NotSeen looks={looks} doubt={done?.doubt} />}
         {above.current && shows}
         {said.trim() && <ShieldNote hid={hid} peeks={peeks} onPeek={covered ? () => setPeeks(!peeks) : undefined} />}
-        {said.trim() && <div ref={answer} className="contents"><StreamedMarkdown onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} instead={peeks ? covered?.[1] : null} streaming={busy} className="gs-answer app-said text-text" /></div>}
+        {said.trim() && <div ref={answer} className="contents"><Said turn={at} onWhole={setWhole} lively={!!run} atOnce={!!run && view.atOnce} number={number} text={said} instead={peeks ? covered?.[1] : null} streaming={busy} className="gs-answer app-said text-text" /></div>}
         {!above.current && shows}
         {!busy && (whole || !said.trim()) && !!done?.counts?.length && <Counts counts={done.counts} folderId={chat.folderId} onOpen={app.openFile} />}
         {busy && said && !run!.staged.length && !/^Writing the reply$/.test(phaseOf(run!, false)) && (

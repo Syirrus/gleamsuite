@@ -61,6 +61,8 @@ export interface RunRequest {
   /** Asked in a chat of an addon, such as Sys:Admin, with the server that was chosen. */
   addon?: AddonChoice;
   instruction: string;
+  /** The version of a program it is about, when that is not the latest: see code.ts. */
+  on?: string;
   answering: string | null;
   turns: Turn[];
   used: number;

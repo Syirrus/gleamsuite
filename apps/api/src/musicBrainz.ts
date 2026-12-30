@@ -1,4 +1,5 @@
 import { musicTags as tags } from "@gleamsuite/core";
+import { version } from "../package.json";
 import { HttpError } from "./util";
 
 /*
@@ -9,7 +10,8 @@ import { HttpError } from "./util";
 
 /** Where they are. Only tests put something else here. */
 export const services = { names: "https://musicbrainz.org/ws/2", pictures: "https://coverartarchive.org", gap: 1_100, again: 5_000 };
-const AGENT = "GleamSuite music";
+/** MusicBrainz wants to know which program asks, and where to find those who make it. It says nothing of who runs it. */
+const AGENT = `GleamSuite/${version} ( https://github.com/Syirrus/gleamsuite )`;
 const MOST_WORDS = 8 * 1024 * 1024;
 const MOST_PICTURE = 15_000_000;
 

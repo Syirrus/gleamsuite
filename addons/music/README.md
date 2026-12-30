@@ -71,7 +71,7 @@ An admin switches on **Look up what is missing** in Music's settings. GleamSuite
 - **For any album:** open it, tap the three dots and **Cover and tags**. Search by other names if nothing fits, and choose what to take.
 - **All of it can be taken back,** for one album or for everything.
 - **Your files stay as they are.** What was found is kept in GleamSuite, so other players do not see it. When you change a tag in a file later, the file counts.
-- **What the services see:** the names of albums and artists, and the address of your server. When files have no tags, that is the name of their folder and of the one above it. Never your music, song names or who listens. The covers you see come through GleamSuite, not from them.
+- **What the services see:** the names of albums and artists, the address of your server, and that GleamSuite asks, with its version and project page. When files have no tags, that is the name of their folder and of the one above it. Never your music, song names or who listens. The covers you see come through GleamSuite, not from them.
 
 No AI takes part in it. Albums with no useful names in the tags or the folders are not found; search for those by hand.
 

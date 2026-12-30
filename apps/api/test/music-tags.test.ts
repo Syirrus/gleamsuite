@@ -17,6 +17,7 @@ import { id3, silence, square } from "../../../addons/music/test/songs";
 import { buildApp } from "../src/app";
 import { config } from "../src/config";
 import { db } from "../src/db";
+import { version } from "../package.json";
 import { findReleases, forget, pictureOf, releaseIn, releaseOf, services } from "../src/musicBrainz";
 import { sweepTags, wake } from "../src/musicTags";
 
@@ -172,7 +173,7 @@ describe("switched on", () => {
     expect(await finds("waits")).toMatchObject([{ title: "Night Bus", found: { title: "Night Bus", artist: "Kwame", year: 1998 }, parts: [{ part: "year", songs: 3, rows: [["", "1998"]] }] }]);
     expect(await finds("none")).toMatchObject([{ title: "At home", found: null, parts: [] }]);
     // Names went out, and nothing else.
-    expect(new Set(asked.map((a) => a.agent))).toEqual(new Set(["GleamSuite music"]));
+    expect(new Set(asked.map((a) => a.agent))).toEqual(new Set([`GleamSuite/${version} ( https://github.com/Syirrus/gleamsuite )`]));
     expect(asked.every((a) => !/ann|bob|example/i.test(a.url))).toBe(true);
     expect(asked.some((a) => a.url.includes("Full"))).toBe(false);
   });

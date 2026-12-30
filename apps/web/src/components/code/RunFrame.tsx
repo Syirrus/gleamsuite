@@ -40,7 +40,7 @@ export function RunFrame({ lang, text, name, keepAs, onTold }: { lang: CodeLang;
     let sent = false;
     let count = 0;
     const builder = import("@gleamsuite/core/code-run");
-    const start = async (afresh: boolean) => {
+    const start = async () => {
       const { buildPage } = await builder;
       if (gone || sent) return;
       let kept: Record<string, string> | undefined;
@@ -49,7 +49,7 @@ export function RunFrame({ lang, text, name, keepAs, onTold }: { lang: CodeLang;
       } catch {
         /* nothing was kept */
       }
-      const built = buildPage({ lang, text, name, kit: `${window.location.origin}/kit/`, report: true, afresh, kept });
+      const built = buildPage({ lang, text, name, kit: `${window.location.origin}/kit/`, report: true, kept });
       if (built.problem) return tell.current({ t: "error", ...built.problem });
       sent = true;
       frame.current?.contentWindow?.postMessage({ doc: built.doc }, "*");
@@ -63,8 +63,8 @@ export function RunFrame({ lang, text, name, keepAs, onTold }: { lang: CodeLang;
       // A page that was just left has no window any more.
       if (e.source !== frame.current.contentWindow) return void (e.source === null && sent && heard(e.data)?.t === "left" && tell.current({ t: "left" }));
       if (!sent) {
-        const m = e.data as { t?: unknown; afresh?: unknown } | null;
-        if (m?.t === "ready") start(m.afresh === true).catch(fail);
+        const m = e.data as { t?: unknown } | null;
+        if (m?.t === "ready") start().catch(fail);
         return;
       }
       const m = heard(e.data);

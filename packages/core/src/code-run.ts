@@ -40,11 +40,11 @@ function kitOf(src: string): CodeKit | "" | null {
 }
 /** What the code speaks of without having asked for it. */
 const USES: [CodeKit, RegExp][] = [
-  ["three", /\bTHREE\./],
+  ["three", /\bTHREE\b/],
   ["chart", /\bnew Chart\(/],
-  ["d3", /\bd3\.\w+\(/],
-  ["matter", /\bMatter\.\w+/],
-  ["react", /\bReactDOM\.|\bReact\.(?:useState|createElement|useEffect)\b/],
+  ["d3", /\bd3\.\w+\(|=\s*d3\b/],
+  ["matter", /\bMatter\.\w+|=\s*Matter\b/],
+  ["react", /\bReactDOM\b|\bReact\.(?:useState|createElement|useEffect)\b|=\s*React\b/],
 ];
 const TAILWIND = /class(?:Name)?=["'`{][^"'`]*\b(?:(?:flex|grid|hidden)\b[^"'`]*\b(?:items-|justify-|gap-|p-?\w?-\d|w-|h-)|(?:bg|text|border|from|to)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}|min-h-screen|max-w-(?:sm|md|lg|xl|\dxl)|rounded-(?:lg|xl|2xl|3xl|full))/;
 
@@ -117,7 +117,7 @@ function problemOf(err: unknown, before: number): CodeProblem {
 export const policyOf = (kit: string): string =>
   [
     "default-src 'none'",
-    `script-src 'unsafe-inline'${kit ? ` ${kit}` : ""} blob:`,
+    `script-src 'unsafe-inline'${kit ? ` ${kit}` : ""} blob: data:`,
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
     "font-src data:",
@@ -132,7 +132,9 @@ export const policyOf = (kit: string): string =>
 
 /**
  * What runs before the program, wherever it runs: storage that lasts as long as the page, dialogs that do not stop
- * everything, modules by name, and no way to talk to another computer that a policy does not know of.
+ * everything, modules by name, and no way to talk to another computer that a policy does not know of: Safari connects
+ * for <link rel=preconnect> whatever the policy says, and a frame would be a window without these rules. So neither tag
+ * comes into being, however it is written. What this uses is taken before the program could put something else there.
  */
 const COMMON = `
 var __kit={three:"THREE",chart:"Chart",d3:"d3",matter:"Matter",react:"React"};
@@ -148,11 +150,27 @@ window.require=function(n){
 window.__ready=function(f){var e={},go=function(){f(e)};document.readyState==="loading"?addEventListener("DOMContentLoaded",go,{once:true}):go()};
 window.__mount=function(e,app){var A=e.default||app;if(typeof A!=="function")return;var r=document.getElementById("root")||document.body.appendChild(document.createElement("div"));ReactDOM.createRoot(r).render(React.createElement(A))};
 for(const n of["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"])try{Object.defineProperty(window,n,{value:undefined,configurable:false,writable:false})}catch(e){}
-(function(){var bad="iframe,frame,object,embed,portal,fencedframe,link:not([rel=stylesheet]):not([rel=icon])",
+(function(){var ap=Reflect.apply,S=String,rep=S.prototype.replace,
+  tags=/<(?:link|iframe|frame|object|embed|portal|fencedframe)(?![\\w-])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi,name=/^(?:[^:]*:)?(link|iframe|frame|object|embed|portal|fencedframe)$/i,
+  clean=function(s){return ap(rep,S(s),[tags,"<!---->"])},
+  first=function(o,k,f){var was=o&&o[k];if(typeof was==="function")Object.defineProperty(o,k,{configurable:false,writable:false,value:function(){return ap(was,this,f(arguments))}})},
+  at=function(i){return function(a){var b=[],n;for(n=0;n<a.length;n++)b[n]=n===i?clean(a[n]):a[n];return b}},
+  E=Element.prototype,D=Document.prototype,R=window.ShadowRoot&&ShadowRoot.prototype,tail="",
+  put=function(end){return function(a){var s=tail,n,m;for(n=0;n<a.length;n++)s+=S(a[n]);s+=end;m="";
+    for(n=s.length-1;n>=0&&s.length-n<14;n--){if(s[n]===">")break;if(s[n]==="<"){if(ap(rep,ap(cut,s,[n]),[/^<[a-z]*$/i,""])==="")m=ap(cut,s,[n]),s=ap(cut,s,[0,n]);break}}
+    tail=m;return[clean(s)]}},cut=S.prototype.slice;
+  Object.freeze(RegExp.prototype);
+  [E,R].forEach(function(o){["innerHTML","outerHTML"].forEach(function(k){var d=o&&Object.getOwnPropertyDescriptor(o,k);if(d&&d.set)Object.defineProperty(o,k,{configurable:false,enumerable:true,get:d.get,set:function(v){ap(d.set,this,[v===null?"":clean(v)])}})});first(o,"setHTMLUnsafe",at(0));first(o,"setHTML",at(0))});
+  first(E,"insertAdjacentHTML",at(1));first(D,"write",put(""));first(D,"writeln",put("\\n"));first(D,"execCommand",at(2));first(Range.prototype,"createContextualFragment",at(0));first(DOMParser.prototype,"parseFromString",at(0));first(Document,"parseHTMLUnsafe",at(0));first(Document,"parseHTML",at(0));
+  first(D,"createElement",function(a){return[ap(rep,S(a[0]),[name,"x-$1"]),a[1]]});first(D,"createElementNS",function(a){return[a[0],ap(rep,S(a[1]),[name,"x-$1"]),a[2]]});
+  Object.defineProperty(window,"XSLTProcessor",{value:undefined,configurable:false,writable:false});
+  Object.defineProperty(XMLHttpRequest.prototype,"responseXML",{configurable:false,get:function(){return null}});
+  var x=Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype,"responseType");if(x&&x.set)Object.defineProperty(XMLHttpRequest.prototype,"responseType",{configurable:false,get:x.get,set:function(v){v=S(v);if(v!=="document")ap(x.set,this,[v])}});
+  var bad="iframe,frame,object,embed,portal,fencedframe,link",
   drop=function(n){if(n.nodeType!==1)return;if(n.matches(bad))return n.remove();n.querySelectorAll(bad).forEach(function(x){x.remove()})},
   watch=function(r){new MutationObserver(function(l){for(var i=0;i<l.length;i++)l[i].addedNodes.forEach(drop)}).observe(r,{childList:true,subtree:true})},
   shadow=Element.prototype.attachShadow;
-  watch(document);if(shadow)Element.prototype.attachShadow=function(o){var r=shadow.call(this,o);watch(r);return r}})();
+  watch(document);if(shadow)Element.prototype.attachShadow=function(o){var r=ap(shadow,this,[o]);watch(r);return r}})();
 window.alert=function(m){var d=document.createElement("div");d.setAttribute("role","alert");d.textContent=String(m===undefined?"":m);d.style.cssText="position:fixed;z-index:2147483647;left:50%;top:18px;transform:translateX(-50%);max-width:min(88vw,460px);padding:12px 18px;border-radius:14px;background:#16181d;color:#fff;font:500 16px/1.4 system-ui,sans-serif;box-shadow:0 12px 34px rgb(0 0 0/.35);white-space:pre-wrap;transition:opacity .3s";(document.body||document.documentElement).appendChild(d);setTimeout(function(){d.style.opacity="0";setTimeout(function(){d.remove()},320)},3200)};
 window.confirm=function(){return true};window.prompt=function(m,d){return d===undefined?null:d};
 `;
@@ -180,7 +198,7 @@ addEventListener("error",function(e){if(/__stopped/.test(e.message)){e.stopImmed
   var t=e.target;if(t&&t!==window&&t.tagName)return tell({t:"log",warn:true,text:"Could not load "+(typeof t.src==="string"&&t.src||typeof t.href==="string"&&t.href||t.tagName.toLowerCase())});
   if(/ResizeObserver loop/.test(e.message))return;
   wrong(String(e.message).replace(/^Uncaught (?=\\w+:)/,""),e.lineno)},true);
-addEventListener("unhandledrejection",function(e){var r=e.reason,l=r&&r.stack&&/(?:srcdoc|frame\\.html|<anonymous>):(\\d+)/.exec(r.stack);if(r&&/__stopped/.test(r.message))return;wrong(r&&r.name?r.name+": "+r.message:str(r),l?+l[1]:0)});
+addEventListener("unhandledrejection",function(e){var r=e.reason,l=r&&r.stack&&/data:text\\/javascript[^\\n]*?:(\\d+):\\d+\\)?(?:\\n|$)/.exec(r.stack);if(r&&/__stopped/.test(r.message))return;wrong(r&&r.name?r.name+": "+r.message:str(r),l?+l[1]:0)});
 addEventListener("securitypolicyviolation",function(e){tell({t:"log",warn:true,text:"Blocked: "+(e.blockedURI&&e.blockedURI!=="inline"&&e.blockedURI!=="eval"?e.blockedURI:e.violatedDirective)+". A program cannot load from or send to other servers."})});
 var beat=performance.now();setInterval(function(){beat=performance.now()},150);
 window.__n=0;
@@ -201,6 +219,8 @@ addEventListener("load",function(){
 try{Object.defineProperty(window,"parent",{value:window});Object.defineProperty(window,"top",{value:window})}catch(e){}
 })();
 `;
+/** No links and frames in what the program is written as either: see COMMON. */
+const tidy = (html: string) => html.replace(/<(?:link|iframe|frame|object|embed|portal|fencedframe)(?![\w-])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi, (tag) => `<!--${newlines(tag)}-->`);
 const oneLine = (js: string) => js.replace(/\n\s*/g, "");
 
 const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
@@ -229,8 +249,6 @@ export interface BuildOptions {
   inline?: (id: CodeKit) => string;
   /** Beside the chat, with its reports. Without, a page that stands by itself. */
   report?: boolean;
-  /** The browser counts the lines of every script afresh, so each gets those before it: see kit/frame.html. */
-  afresh?: boolean;
   /** What the program put into its storage before. */
   kept?: Record<string, string>;
 }
@@ -250,7 +268,11 @@ export function buildPage(o: BuildOptions): Built {
   let out = "";
   let at = 0;
   const missing: CodeProblem[] = [];
-  const pad = (before: number) => (o.afresh ? "\n".repeat(before) : "");
+  /**
+   * A script of the program. Beside the chat it comes as an address, since Safari does not say what went wrong in one
+   * that is written into the page, and browsers do not agree on its lines. The lines before it go along, for the count.
+   */
+  const run = (js: string, before: number, tag = "") => (o.report ? `<script${tag.replace(/\s(?:async|defer|nomodule|charset|integrity|crossorigin)\b(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, "")} src="data:text/javascript;charset=utf-8,${encodeURIComponent("\n".repeat(before) + js)}"></script>` : `<script${tag}>${escapeScript(js)}</script>`);
   try {
     for (const m of quiet.matchAll(SCRIPT)) {
       const body = page.slice(m.index + m[0].indexOf(">", 7) + 1, m.index + m[0].lastIndexOf("</"));
@@ -274,31 +296,31 @@ export function buildPage(o: BuildOptions): Built {
           else want(id);
         }
         try {
-          put = `<script>${pad(before)}${escapeScript(asModule(body, jsx, !!o.report, before))}</script>`;
+          put = run(asModule(body, jsx, !!o.report, before), before);
         } catch (err) {
           return { problem: problemOf(err, before) };
         }
-      } else if (type && !/javascript|ecmascript/.test(type)) put = page.slice(m.index, m.index + m[0].length);
+      } else if (type && !/javascript|ecmascript/.test(type)) put = tidy(page.slice(m.index, m.index + m[0].length));
       else {
         try {
           const code = guardLoops(body, false, before);
-          put = `<script${tag}>${pad(before)}${escapeScript(o.report ? code : body)}</script>`;
+          put = run(o.report ? code : body, before, tag);
         } catch (err) {
           // Written as a module without saying so.
           if (/^\s*import\b/m.test(body)) {
             for (const i of body.matchAll(/\bfrom\s*["']([^"']+)["']/g)) want(kitOf(i[1]!) ?? "");
-            put = `<script>${pad(before)}${escapeScript(asModule(body, false, !!o.report, before))}</script>`;
+            put = run(asModule(body, false, !!o.report, before), before);
           } else return { problem: problemOf(err, before) };
         }
       }
-      out += page.slice(at, m.index) + put;
+      out += tidy(page.slice(at, m.index)) + put;
       at = m.index + m[0].length;
     }
   } catch (err) {
     return { problem: problemOf(err, 0) };
   }
   if (missing[0]) return { problem: missing[0] };
-  out += page.slice(at);
+  out += tidy(page.slice(at));
   for (const [id, uses] of USES) if (uses.test(page)) want(id);
   if (o.lang === "jsx") want("react");
   if (!kits.includes("tailwind") && TAILWIND.test(page) && !/\.(?:flex|grid|hidden|rounded-\w+)\s*\{/.test(page)) want("tailwind");

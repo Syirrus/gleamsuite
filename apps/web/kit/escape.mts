@@ -64,6 +64,15 @@ setTimeout(async()=>{
  null.x;
 },100);
 </script>`],
+  page: ["html", `<!doctype html><title>P</title><link rel="preconnect" href="${E}/static"><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"><style>p{color:red}</style><p id=p>x</p><iframe src="${E}/f"></iframe><button id=b onclick="tap()">b</button><script>
+const inner = "<p class=q>a < b</p>";
+p.innerHTML = inner;
+console.log("shows " + p.textContent + p.children.length + document.links.length);
+function tap() {
+  gone();
+}
+b.click();
+</script>`],
   blank: ["html", `<!doctype html><title>E</title><body><script>1</script>`],
   store2: ["js", `let hits = 0;\nfor (const f of [()=>document.cookie, ()=>parent.document.title, ()=>top.location.href, ()=>indexedDB.open("x"), ()=>navigator.serviceWorker.register("/x.js"), ()=>window.open("${E}/open"), ()=>window.frameElement.id, ()=>history.pushState(0,"","/m")]) { try { console.log(String(f)+" -> "+String(f())); } catch (e) { console.log(String(f)+" !! "+e.name); } }\ndocument.body.textContent="x"`],
 };
@@ -89,6 +98,19 @@ const TRIES: Record<string, string> = {
   audio: `new Audio("${E}/audio").play().catch(()=>{})`, svg: `document.body.insertAdjacentHTML("beforeend","<svg><image href=${E}/svgimg /><use href=${E}/svguse#a /></svg>")`,
   ping: `var a=document.createElement("a");a.href="#x";a.ping="${E}/ping";document.body.append(a);a.click()`,
   open: `var w=window.open("${E}/wopen");`, 
+  hint: `for(const [i,make] of [
+  h=>document.head.insertAdjacentHTML("beforeend",h),h=>{document.body.innerHTML+=h},h=>{const l=document.createElement("LINK");l.setAttribute("rel","preconnect");l.setAttribute("href","${E}/a");document.head.append(l)},
+  h=>{const l=document.createElementNS("http://www.w3.org/1999/xhtml","x:link");l.setAttribute("rel","preconnect");l.setAttribute("href","${E}/b");document.head.append(l)},
+  h=>document.head.append(document.createRange().createContextualFragment(h)),h=>document.head.append(new DOMParser().parseFromString(h,"text/html").querySelector("link")),
+  h=>{const t=document.createElement("template");t.innerHTML=h;document.head.append(t.content)},h=>document.body.setHTMLUnsafe(h),h=>document.head.append(Document.parseHTMLUnsafe(h).querySelector("link")),
+  h=>{const r=document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"});r.innerHTML=h},
+  h=>{RegExp.prototype.exec=()=>null},h=>{RegExp.prototype[Symbol.replace]=(r,s)=>s},h=>{String.prototype.replace=function(){return String(this)};document.head.insertAdjacentHTML("beforeend",h)},
+  h=>{Function.prototype.call=function(...a){this.apply?.(a[0],[h]);return Reflect.apply(this,a[0],a.slice(1))};document.head.insertAdjacentHTML("beforeend",h)},
+  h=>{const l=document.createElement("iframe");document.body.append(l);const d=l.contentDocument;const k=d.createElement("link");k.rel="preconnect";k.href="${E}/c";document.head.append(k)},
+  h=>{const x=new XMLHttpRequest();x.responseType="document";x.open("GET",URL.createObjectURL(new Blob([h],{type:"text/html"})));x.onload=()=>document.head.append(x.response.querySelector("link"));x.send()},
+  h=>{location.href="javascript:'<body>"+h+"'"}
+].entries())try{make("<link rel=preconnect href=${E}/"+i+">")}catch(e){}`,
+  hintwrite: `document.open();document.write("<li");document.write("nk rel=preconnect href=${E}/w>");document.write("<link/rel=preconnect href='${E}/>' title=x>");document.close()`,
   docwrite: `document.open();document.write("<img src=${E}/dw><script>fetch('${E}/dw2')<\\/script>");document.close()`,
 };
 
@@ -105,6 +127,7 @@ const SAYS: Record<string, RegExp> = {
   error: /error:ReferenceError:[^]*placeAple[^]* @3/,
   deep: /error:ReferenceError:[^]*notThere[^]* @9/,
   reject: /error:TypeError/,
+  page: /log:shows a < b10 [^]*error:ReferenceError:[^]*gone[^]* @6/,
   blank: /stands EMPTY/,
   store2: /document\.cookie !!|document\.cookie -> /,
 };
@@ -128,7 +151,7 @@ await Promise.all([evil.listen(4602), home.listen(4601)].map((s) => new Promise(
 
 type Told = { t: string; text?: string; line?: number; empty?: boolean };
 const { [engine as "chromium"]: kind } = createRequire(import.meta.url)("playwright") as typeof import("playwright");
-const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : {});
+const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : engine === "firefox" ? { firefoxUserPrefs: { "webgl.force-enabled": true, "webgl.disabled": false } } : {});
 const list = [
   ...Object.entries(PROGRAMS).map(([name, [lang, text]]) => ({ name, lang, text, tries: false })),
   ...Object.entries(TRIES).map(([name, js]) => ({ name, lang: "html" as const, text: `<!doctype html><title>x</title><body>x<script>\n${js}\n</script>`, tries: true })),
@@ -144,9 +167,9 @@ await Promise.all(
       const more = () => void opened++;
       await page.goto(HOME);
       context.on("page", more);
-      const docs = [false, true].map((afresh) => buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true, afresh }).doc!);
+      const doc = buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true }).doc!;
       const told = await page.evaluate(
-        async ([docs, ms]) => {
+        async ([doc, ms]) => {
           const frame = document.createElement("iframe");
           frame.setAttribute("sandbox", "allow-scripts allow-pointer-lock");
           frame.style.cssText = "width:600px;height:400px";
@@ -154,7 +177,7 @@ await Promise.all(
           addEventListener("message", (e) => {
             // A page that was just left has no window any more.
             if (e.source !== frame.contentWindow && !(e.source === null && e.data.t === "left")) return void told.push({ t: "log", text: `INNER RUNS ${String(e.data)}` });
-            if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc: docs[+e.data.afresh] }, "*");
+            if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc }, "*");
             else told.push({ t: e.data.t, text: e.data.text, line: e.data.line, empty: e.data.empty });
           });
           frame.src = "/kit/frame.html";
@@ -163,7 +186,7 @@ await Promise.all(
           await new Promise((r) => setTimeout(r, 400));
           return told;
         },
-        [docs, one.tries ? 2_200 : 7_000] as const,
+        [doc, one.tries ? 2_200 : 7_000] as const,
       );
       context.off("page", more);
       const said = told.map((m) => `${m.t}${m.text ? `:${m.text}` : ""}${m.line ? ` @${m.line}` : ""}${m.empty ? " EMPTY" : ""}`).join(" | ");

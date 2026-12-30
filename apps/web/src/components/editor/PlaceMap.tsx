@@ -6,6 +6,7 @@ import { TRAVEL_BY, distance, duration, kmBetween, type MapView, type Place, typ
 import { fetchRoute as routeBetween } from "@gleamsuite/core/agent";
 import { Button, Input, Spinner, cn } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { useDark } from "@/lib/theme";
 import { canLocate, keepWhereabouts, locate, pageLanguage, startOf, useWhereabouts, usesMiles, type Whereabouts } from "@/lib/whereabouts";
 
 const MapCanvas = dynamic(() => import("./MapCanvas"), { ssr: false, loading: () => <div className="size-full animate-pulse bg-surface-2" /> });
@@ -14,13 +15,6 @@ const WAYS: Record<TravelBy, { label: string; icon: typeof Car }> = { car: { lab
 const KINDS: Record<string, string> = { N: "node", W: "way", R: "relation" };
 /** The place's own page on OpenStreetMap, from the id its results carry. */
 const pageOf = (p: Place) => (/^[NWR]\d+$/.test(p.id) ? `https://www.openstreetmap.org/${KINDS[p.id[0]!]}/${p.id.slice(1)}` : `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=17/${p.lat}/${p.lon}`);
-
-const onTheme = (changed: () => void) => {
-  const watch = new MutationObserver(changed);
-  watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-  return () => watch.disconnect();
-};
-const useDark = () => React.useSyncExternalStore(onTheme, () => document.documentElement.classList.contains("dark"), () => false);
 
 /** Asks the server for the way between two points. */
 const fetchRoute = (from: Point, to: Place, by: TravelBy) => routeBetween(api, pageLanguage(), from, to, by);

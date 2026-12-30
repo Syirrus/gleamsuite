@@ -2,9 +2,14 @@ import { CellSelection, TableMap, mergeCells, splitCell } from "@tiptap/pm/table
 import { DOMParser, Fragment, Slice, type Mark, type Node as PMNode, type Schema } from "@tiptap/pm/model";
 import { EditorState, type Transaction } from "@tiptap/pm/state";
 import type * as Y from "yjs";
-import { DOC_FONTS, PAPER_MARGINS, PAPER_SIZES, asLink, cleanDrawing, cleanPaper, describePaper, fingerprint, markdownToHtml, unwrapSingleParagraph, type AIToolCall } from "../index";
+import {
+  DOC_CHART, DOC_FONTS, PAPER_MARGINS, PAPER_SIZES, asLink, chartRows, chartWords, cleanDrawing, cleanPaper, describePaper, docChartTitle, fingerprint, isChartHeight, lookOfChart, lookWords, markdownToHtml, readDocChart, readKind, readLook, readTitle, unwrapSingleParagraph, withLook, writeDocChart,
+  type AIToolCall, type DocChart,
+} from "../index";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type AgentTools, type DrawingSource, type DrawingStore } from "../agent";
+import { cellRows, checkKind, ofWhat, saidTitle, takeNumbers, takenNumbers, type GivenNumbers, type ReadNumbers } from "../agent/charts";
 import { withoutBreaks, type HtmlNode } from "../doc-state";
+import { chartOfRows } from "../slides/chart";
 import type { PageSetup } from "./page-setup";
 import { addLine, cellNow, isSuggestion, notText, removeLine, restyled, settleSuggestions, tableAt, writeCell, type BlockStyle } from "./restructure";
 import { LINE_SPACINGS, MAX_INDENT, isVideoHost } from "./schema";
@@ -30,8 +35,12 @@ interface Block {
   to: number;
   label: string;
   text: string;
+  /** What a person knows it by, when that is not its text. */
+  said?: string;
   /** How many pictures the block holds. */
   pictures: number;
+  /** How many charts it is or holds. */
+  charts: number;
 }
 
 function label(node: PMNode): string {
@@ -60,13 +69,29 @@ function label(node: PMNode): string {
 /** So many of a document's pictures go with a request. */
 export const MAX_PICTURES = 4;
 
-/** Where each picture sits, in the order the model knows them by. */
-function picturePositions(doc: PMNode): number[] {
+/** Where each picture, or each chart, sits, in the order the model knows them by. */
+function positionsOf(doc: PMNode, type: string): number[] {
   const out: number[] = [];
   doc.descendants((node, pos) => {
-    if (node.type.name === "image") out.push(pos);
+    if (node.type.name === type) out.push(pos);
   });
   return out;
+}
+const picturePositions = (doc: PMNode): number[] => positionsOf(doc, "image");
+const chartPositions = (doc: PMNode): number[] => positionsOf(doc, DOC_CHART);
+
+/** A chart as its settings and its numbers. */
+function chartText(node: PMNode, n: number): string {
+  const chart = readDocChart(node.attrs.chart);
+  if (!chart) return `{chart ${n}: empty}`;
+  const { source } = chart;
+  const [heads, ...rows] = chartRows(chart).map((r) => JSON.stringify(r));
+  const settings = [
+    `type ${chart.kind}`, chart.title && `title ${JSON.stringify(chart.title)}`, ...lookWords(lookOfChart(chart)), chart.color && `color ${chart.color}`,
+    node.attrs.width && `width ${node.attrs.width}%`, node.attrs.align && `placed ${node.attrs.align}`, node.attrs.height && `height ${node.attrs.height}`,
+    source && `numbers from the spreadsheet ${JSON.stringify(source.name)}, tab ${JSON.stringify(source.tab)}, ${source.range}`,
+  ].filter(Boolean);
+  return [`{chart ${n}: ${settings.join(", ")}}`, `headings: ${heads}`, ...rows.map((r, i) => `row ${i + 1}: ${r}`)].join("\n");
 }
 
 /** A table row by row, so the model can name rows and columns: "row 1: Name | Price". Shaded and merged cells say so. */
@@ -111,23 +136,26 @@ function suggested(block: PMNode): string {
 function blocksOf(doc: PMNode): Block[] {
   const out: Block[] = [];
   let pictures = 0;
+  let charts = 0;
   doc.forEach((node, offset, index) => {
     let text = node.isTextblock ? wordsOf(node) : node.textBetween(0, node.content.size, "\n", (n) => (n.type.name === "hardBreak" ? "\n" : " "));
     if (node.type.name === "table") text = tableText(node);
     if (node.type.name === "taskList") text = checklist(node).map(({ node: item }) => `[${item.attrs.checked ? "x" : " "}] ${wordsOf(item.firstChild)}`).join("\n");
     if (node.type.name === "youtube") text = String(node.attrs.src ?? "");
     const mark = (n: PMNode) => {
+      if (n.type.name === DOC_CHART) text += `${text ? "\n" : ""}${chartText(n, ++charts)}`;
       if (n.type.name !== "image") return;
       pictures++;
       const alt = typeof n.attrs.alt === "string" && n.attrs.alt ? `, described as "${n.attrs.alt}"` : "";
       const look = `${n.attrs.width ? `, width ${n.attrs.width}%` : ""}${n.attrs.align ? `, placed ${n.attrs.align}` : ""}`;
       text += `${text ? " " : ""}{picture ${pictures}${alt}${look}${pictures > MAX_PICTURES ? ", not attached" : ""}}`;
     };
-    const before = pictures;
+    const before = { pictures, charts };
     mark(node);
     node.descendants(mark);
     text += suggested(node);
-    out.push({ n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text, pictures: pictures - before });
+    const chart = node.type.name === DOC_CHART ? readDocChart(node.attrs.chart) : null;
+    out.push({ ...(chart ? { said: docChartTitle(chart) || chartWords(chart.kind) } : {}), n: index + 1, from: offset, to: offset + node.nodeSize, label: label(node), text, pictures: pictures - before.pictures, charts: charts - before.charts });
   });
   return out;
 }
@@ -230,6 +258,7 @@ export interface DocAgentHost {
   readHtml: HtmlReader;
   page: PageSetupAccess;
   drawings: DrawingStore;
+  numbers?: ReadNumbers;
 }
 
 /** The tools, with the text before and after for a preview. */
@@ -272,6 +301,7 @@ function blockRun(base: Base, first: unknown, last: unknown): [Block, Block] {
 
 const HTML_TAG = /<\/?(?:table|thead|tbody|tr|td|th|div|span|img|p|br|hr|h[1-6]|ul|ol|li|a|b|i|u|strong|em|font|center|style|script|iframe|html|body|section|figure)\b[^>]*>/i;
 const PICTURE_MARKER = /\{picture \d+/i;
+const CHART_MARKER = /\{chart \d+/i;
 
 /** Text the model wants to write into the document: Markdown only, and no stand-ins for pictures. */
 function checkContent(text: string): void {
@@ -281,6 +311,7 @@ function checkContent(text: string): void {
   if (PICTURE_MARKER.test(text)) {
     fail("{picture N} is only a label in the outline, not something that can be written into the document. To resize, place or move a picture use set_picture with its number.");
   }
+  if (CHART_MARKER.test(text)) fail("{chart N} is only a label in the outline, not something that can be written into the document. Add a chart with add_chart and change one with change_chart.");
   if (HTML_TAG.test(text)) {
     fail("Raw HTML is not accepted: it would appear in the document as code. Write Markdown. To resize a picture or put it beside the text use set_picture. If the request needs something else Markdown cannot express, call cannot_do.");
   }
@@ -372,10 +403,81 @@ function placeFor(base: Base, a: Record<string, unknown>): { at: number; where: 
       fail(`block is missing. You sent ${JSON.stringify({ ...a, svg: undefined }).slice(0, 200)}. Add "block": a number from 1 to ${base.blocks.length}.`);
     }
     const b = blockAt(base, given);
-    return { at: position === "before_block" ? b.from : b.to, where: `${position === "before_block" ? "before" : "after"} block ${b.n} (${quote(b.text, 28)})` };
+    return { at: position === "before_block" ? b.from : b.to, where: `${position === "before_block" ? "before" : "after"} block ${b.n} (${quote(b.said ?? b.text, 28)})` };
   }
   return fail('position must be "start", "end", "before_block", "after_block" or "cursor".');
 }
+
+/** As `placeFor`, for something that goes between blocks at the cursor as well. */
+function spotFor(base: Base, a: Record<string, unknown>): { at: number; where: string } {
+  if (String(a.position ?? "").trim().toLowerCase() !== "cursor") return placeFor(base, a);
+  // After the block the cursor is in, or in place of an empty line's spot.
+  const b = base.blocks.find((x) => base.selection.to >= x.from && base.selection.to <= x.to);
+  return { at: !b ? base.doc.content.size : b.text ? b.to : b.from, where: "at the cursor" };
+}
+
+/** The size and place that a call gives to a picture or a chart, and both in words. */
+function placedArgs(a: Record<string, unknown>): { attrs: { width?: number; align?: string | null }; parts: string[] } {
+  const attrs: { width?: number; align?: string | null } = {};
+  const parts: string[] = [];
+  if (a.width_percent !== undefined && a.width_percent !== null) {
+    const w = Math.round(Number(a.width_percent));
+    if (!Number.isFinite(w) || w < 5 || w > 100) fail("width_percent must be a number from 5 to 100.");
+    attrs.width = w;
+    parts.push(`${w}% of the page width`);
+  }
+  if (a.placement !== undefined && a.placement !== null) {
+    const p = String(a.placement).toLowerCase().replace("centre", "center");
+    if (!["left", "right", "center", "default"].includes(p)) fail("placement must be left, right, center or default.");
+    attrs.align = p === "default" ? null : p;
+    parts.push(p === "default" ? "default placement" : p === "center" ? "centred" : `on the ${p} with text beside it`);
+  }
+  return { attrs, parts };
+}
+
+/* ------------------------------- Charts ------------------------------- */
+
+/** The texts of a table's cells, row by row; a merged cell is said in each place it covers. */
+export function tableTexts(table: PMNode): string[][] {
+  const map = TableMap.get(table);
+  return Array.from({ length: map.height }, (_, r) => Array.from({ length: map.width }, (_, c) => {
+    const cell = table.nodeAt(map.map[r * map.width + c]!)!;
+    return cell.textBetween(0, cell.content.size, " ", (n) => (n.type.name === "hardBreak" ? " " : "")).trim();
+  }));
+}
+/** The numbers a call gives or points at; null when it says nothing of them. */
+function chartNumbersArg(base: Base, a: Record<string, unknown>): GivenNumbers | null {
+  const taken = takenNumbers(a);
+  if (taken) return taken;
+  if (a.table != null) {
+    const { block } = tableOf(base, a.table);
+    const rows = tableTexts(base.doc.nodeAt(block.from)!);
+    try {
+      return { data: chartOfRows(rows), from: `the table in block ${block.n}` };
+    } catch (err) {
+      fail(`The table in block ${block.n} cannot be drawn as a chart. ${(err as Error).message}`);
+    }
+  }
+  if (a.rows == null) return null;
+  return { data: chartOfRows(cellRows(a.rows, "rows")), from: "" };
+}
+function chartAt(base: Base, value: unknown): { n: number; at: number; node: PMNode; chart: DocChart } {
+  const spots = chartPositions(base.doc);
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1 || n > spots.length) fail(spots.length ? `chart must be a number from 1 to ${spots.length}. You sent ${JSON.stringify(value)}.` : "The document has no charts. Add one with add_chart.");
+  const at = spots[n - 1]!;
+  const node = base.doc.nodeAt(at)!;
+  return { n, at, node, chart: readDocChart(node.attrs.chart) ?? fail(`Chart ${n} is empty. Delete its block and add a new one.`) };
+}
+/** A main colour; null for the usual one. */
+const chartColor = (value: unknown): string | null => (/^(?:default|theme|none)$/i.test(String(value).trim()) ? null : hexColor(value, "color"));
+/** How tall a chart is; null for the usual height. */
+function heightArg(value: unknown): string | null {
+  const said = String(value).trim().toLowerCase();
+  if (!isChartHeight(said)) fail("height must be low, normal or tall.");
+  return said === "normal" ? null : said;
+}
+const withColor = ({ color: _, ...chart }: DocChart, color: string | null): DocChart => (color ? { ...chart, color } : chart);
 
 /** A table by its block number, and where its cells are: a place inside each one, which is followed through other changes. */
 function tableOf(base: Base, value: unknown) {
@@ -397,11 +499,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
     case "add_drawing": {
       const drawing = cleanDrawing(a.svg);
       const alt = drawingWords(a.description);
-      const size = a.width_percent === undefined || a.width_percent === null ? null : Math.round(Number(a.width_percent));
-      if (size !== null && !(size >= 5 && size <= 100)) fail("width_percent must be a number from 5 to 100.");
-      const side = a.placement === undefined || a.placement === null ? null : String(a.placement).toLowerCase().replace("centre", "center");
-      if (side !== null && !["left", "right", "center", "default"].includes(side)) fail("placement must be left, right, center or default.");
-      const align = side === null ? undefined : side === "default" ? null : side;
+      const { attrs: look } = placedArgs(a);
       if (a.replace !== undefined && a.replace !== null && Number(a.replace) !== 0) {
         const n = Number(a.replace);
         const at = picturePositions(base.doc)[n - 1];
@@ -412,23 +510,73 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
             const spot = tr.mapping.mapResult(at!, 1);
             const node = tr.doc.nodeAt(spot.pos);
             if (spot.deleted || node?.type.name !== "image") fail(`Picture ${n} is removed by another proposed edit.`);
-            tr.setNodeMarkup(spot.pos, undefined, { ...node!.attrs, src: source(drawing), alt, ...(size !== null ? { width: size } : {}), ...(align !== undefined ? { align } : {}) });
+            tr.setNodeMarkup(spot.pos, undefined, { ...node!.attrs, src: source(drawing), alt, ...look });
           },
         };
       }
-      let { at, where } = { at: 0, where: "at the cursor" };
-      if (String(a.position ?? "").trim().toLowerCase() === "cursor") {
-        // Between blocks: after the one the cursor is in, or in place of an empty line's spot.
-        const b = base.blocks.find((x) => base.selection.to >= x.from && base.selection.to <= x.to);
-        at = !b ? base.doc.content.size : b.text ? b.to : b.from;
-      } else ({ at, where } = placeFor(base, a));
+      const { at, where } = spotFor(base, a);
       return {
         summary: `Draw ${quote(alt, 60)} ${where}`,
         run: (tr) => {
           const type = tr.doc.type.schema.nodes.image ?? fail("This document cannot hold pictures.");
           // Text flows beside a picture that comes before it, so one at an edge goes ahead of text added at the same spot.
-          const ahead = at === 0 || align === "left" || align === "right";
-          tr.insert(tr.mapping.map(at, ahead ? -1 : 1), type.create({ src: source(drawing), alt, width: size ?? 40, align: align === undefined ? "center" : align }));
+          const ahead = at === 0 || look.align === "left" || look.align === "right";
+          tr.insert(tr.mapping.map(at, ahead ? -1 : 1), type.create({ src: source(drawing), alt, width: 40, align: "center", ...look }));
+        },
+      };
+    }
+    case "add_chart": {
+      const given = chartNumbersArg(base, a) ?? fail("Give the numbers: file with sheet and range for a spreadsheet, table for a table of this document, or rows with figures the user gave.");
+      const type = readKind(a.type);
+      checkKind(given.data, type);
+      const look = withLook({}, readLook(a, given.data.categories));
+      const title = a.title == null ? "" : readTitle(a.title);
+      const color = a.color == null ? null : chartColor(a.color);
+      const height = a.height == null ? null : heightArg(a.height);
+      const { attrs, parts } = placedArgs(a);
+      // A chart of a table goes below it when nothing else is said.
+      const { at, where } = a.position == null && a.block == null && a.table != null && !a.numbers ? placeFor(base, { position: "after_block", block: a.table }) : spotFor(base, a);
+      const chart = withColor({ kind: type, title, ...look, data: given.data, ...(given.source ? { source: given.source } : {}) }, color);
+      return {
+        summary: `Add a ${chartWords(type)}${title ? ` titled ${saidTitle(title, given.data, type, look)}` : ""}${ofWhat(given)} ${where}${[...lookWords(look), ...(color ? [`color ${color}`] : []), ...parts].map((w) => `, ${w}`).join("")}`,
+        run: (tr) => {
+          const node = tr.doc.type.schema.nodes[DOC_CHART] ?? fail("This document cannot hold charts.");
+          tr.insert(tr.mapping.map(at, at === 0 || attrs.align === "left" || attrs.align === "right" ? -1 : 1), node.create({ chart: writeDocChart(chart), height, ...attrs }));
+        },
+      };
+    }
+    case "change_chart": {
+      const { n, at, chart: was } = chartAt(base, a.chart);
+      const given = chartNumbersArg(base, a);
+      const type = a.type == null ? undefined : readKind(a.type);
+      const data = given?.data ?? was.data;
+      if (type || given) checkKind(data, type ?? was.kind);
+      const look = readLook(a, data.categories);
+      const title = a.title == null ? undefined : readTitle(a.title);
+      const color = a.color == null ? undefined : chartColor(a.color);
+      const height = a.height == null ? undefined : heightArg(a.height);
+      const { attrs, parts: places } = placedArgs(a);
+      const parts = [
+        type && type !== was.kind && `make it a ${chartWords(type)}`,
+        title !== undefined && (title ? `title it ${saidTitle(title, data, type ?? was.kind, withLook(lookOfChart(was), look))}` : "remove its title"),
+        given && (a.renew === true ? `take the numbers of now from ${given.from}` : given.from ? `show ${given.from}` : `show ${given.data.categories.length} other rows`),
+        ...lookWords(look),
+        color !== undefined && (color ? `color ${color}` : "the usual color"),
+        height !== undefined && `${height ?? "normal"} height`,
+        ...places,
+      ].filter((p): p is string => !!p);
+      if (!parts.length) fail("Nothing to change: give type, title, highlight, average, target, labels, sorted, show, color, height, width_percent, placement, or new numbers. To move it, use move_blocks.");
+      return {
+        summary: `Chart ${n}: ${parts.join(", ")}`,
+        run: (tr) => {
+          const spot = tr.mapping.mapResult(at, 1);
+          const node = tr.doc.nodeAt(spot.pos);
+          const now = node?.type.name === DOC_CHART && !spot.deleted ? readDocChart(node.attrs.chart) : null;
+          if (!node || !now) return fail(`Chart ${n} is removed by another proposed edit.`);
+          const { source, ...rest } = withLook({ ...now, ...(type ? { kind: type } : {}), ...(title === undefined ? {} : { title }), ...(given ? { data } : {}) }, look);
+          const from = given ? given.source : source;
+          const next: DocChart = { ...rest, ...(from ? { source: from } : {}) };
+          tr.setNodeMarkup(spot.pos, undefined, { ...node.attrs, chart: writeDocChart(color === undefined ? next : withColor(next, color)), ...(height === undefined ? {} : { height }), ...attrs });
         },
       };
     }
@@ -456,12 +604,13 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
     case "replace_blocks": {
       const [first, last] = blockRun(base, a.first_block, a.last_block);
       const md = markdown(a.markdown);
-      const withPicture = base.blocks.slice(first.n - 1, last.n).find((b) => b.pictures > 0);
+      const withPicture = base.blocks.slice(first.n - 1, last.n).find((b) => b.pictures > 0 || b.charts > 0);
       if (withPicture) {
-        fail(`Block ${withPicture.n} holds a picture, and replacing the block would delete it. Leave that block alone and use insert_content before or after it, or replace_text for its text. If the user asked to remove the picture, use delete_blocks.`);
+        const what = withPicture.pictures ? "picture" : "chart";
+        fail(`Block ${withPicture.n} holds a ${what}, and replacing the block would delete it. Leave that block alone and use insert_content before or after it, or replace_text for its text.${what === "chart" ? " The chart itself changes with change_chart." : ""} If the user asked to remove the ${what}, use delete_blocks.`);
       }
       return {
-        summary: `Replace ${blockName(first, last)} (${quote(first.text, 28)}) with ${quote(md)}`,
+        summary: `Replace ${blockName(first, last)} (${quote(first.said ?? first.text, 28)}) with ${quote(md)}`,
         run: (tr) => {
           const from = tr.mapping.map(first.from, 1);
           const to = tr.mapping.map(last.to, -1);
@@ -477,20 +626,8 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
         fail(spots.length ? `picture must be a number from 1 to ${spots.length}. You sent ${JSON.stringify(a.picture)}.` : "The document has no pictures.");
       }
       const at = spots[n - 1]!;
-      const attrs: Record<string, unknown> = {};
-      const parts: string[] = [];
-      if (a.width_percent !== undefined && a.width_percent !== null) {
-        const w = Math.round(Number(a.width_percent));
-        if (!Number.isFinite(w) || w < 5 || w > 100) fail("width_percent must be a number from 5 to 100.");
-        attrs.width = w;
-        parts.push(`${w}% of the page width`);
-      }
-      if (a.placement !== undefined && a.placement !== null) {
-        const p = String(a.placement).toLowerCase();
-        if (!["left", "right", "center", "centre", "default"].includes(p)) fail("placement must be left, right, center or default.");
-        attrs.align = p === "default" ? null : p === "centre" ? "center" : p;
-        parts.push(p === "default" ? "default placement" : p === "left" || p === "right" ? `on the ${p} with text beside it` : "centred");
-      }
+      const { attrs: look, parts } = placedArgs(a);
+      const attrs: Record<string, unknown> = look;
       if (typeof a.description === "string" && a.description.trim()) {
         attrs.alt = a.description.trim().slice(0, 300);
         parts.push("new description");
@@ -521,7 +658,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
     case "delete_blocks": {
       const [first, last] = blockRun(base, a.first_block, a.last_block);
       return {
-        summary: `Delete ${blockName(first, last)} (${quote(first.text, 40)})`,
+        summary: `Delete ${blockName(first, last)} (${quote(first.said ?? first.text, 40)})`,
         run: (tr) => {
           const from = tr.mapping.map(first.from, 1);
           const to = tr.mapping.map(last.to, -1);
@@ -563,7 +700,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       } else if (a.block !== undefined && a.block !== null) {
         const [first, last] = blockRun(base, a.block, a.last_block);
         hits = textIn(base, first.from, last.to);
-        what = `all text of ${blockName(first, last)} (${quote(first.text, 28)})`;
+        what = `all text of ${blockName(first, last)} (${quote(first.said ?? first.text, 28)})`;
       } else return fail("Say which text: its exact words in find, whole blocks with block and last_block, or selection: true for what the user has selected.");
       if (!hits.length) fail("There is no text there to format.");
       const schema = base.doc.type.schema;
@@ -683,7 +820,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
         indent === null ? "" : indent ? `indented ${indent / 2} in` : "no indent",
       ].filter(Boolean);
       return {
-        summary: `Format ${blockName(first, last)} (${quote(first.text, 28)}): ${parts.join(", ")}`,
+        summary: `Format ${blockName(first, last)} (${quote(first.said ?? first.text, 28)}): ${parts.join(", ")}`,
         run: (tr) => {
           const from = tr.mapping.map(first.from, 1);
           let to = tr.mapping.map(last.to, -1);
@@ -720,7 +857,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const copy = a.copy === true;
       if (!copy && at >= first.from && at <= last.to) fail(at > first.from && at < last.to ? "The place to move to is inside the blocks that move." : "The blocks are already there.");
       return {
-        summary: `${copy ? "Copy" : "Move"} ${blockName(first, last)} (${quote(first.text, 28)}) ${where.replace(/^at/, "to")}`,
+        summary: `${copy ? "Copy" : "Move"} ${blockName(first, last)} (${quote(first.said ?? first.text, 28)}) ${where.replace(/^at/, "to")}`,
         run: (tr) => {
           const from = tr.mapping.map(first.from, 1);
           const to = tr.mapping.map(last.to, -1);
@@ -983,7 +1120,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       if (!base.doc.type.schema.nodes.pageBreak) fail("Page breaks are not available in this document.");
       if (block.n === 1) fail("A page break before the first block would leave an empty first page.");
       return {
-        summary: `Page break before block ${block.n} (${quote(block.text, 28)})`,
+        summary: `Page break before block ${block.n} (${quote(block.said ?? block.text, 28)})`,
         run: (tr) => void tr.insert(tr.mapping.map(block.from, -1), tr.doc.type.schema.nodes.pageBreak!.create()),
       };
     }
@@ -992,7 +1129,7 @@ function plan(base: Base, call: AIToolCall, { page, readHtml }: Pick<DocAgentHos
       const type = base.doc.type.schema.nodes.toc ?? fail("A table of contents is not available in this document.");
       if (base.blocks.some((b) => b.label === "table of contents")) fail("The document already has a table of contents; it updates itself.");
       return {
-        summary: `Table of contents before block ${block.n} (${quote(block.text, 28)})`,
+        summary: `Table of contents before block ${block.n} (${quote(block.said ?? block.text, 28)})`,
         run: (tr) => {
           // Asked for twice in one go, it is still put in once.
           let has = false;
@@ -1130,6 +1267,7 @@ export function docTools(host: DocAgentHost): DocTools {
       }
       return out.join("\n");
     },
+    complete: async (call, files) => (call.name === "add_chart" || call.name === "change_chart" ? takeNumbers(call, files, () => chartAt(base, call.arguments.chart).chart.source, host.numbers) : call),
     describe: (call) => plan(base, call, host).summary,
     preview: (calls) => {
       const { doc, tr } = state();

@@ -4,7 +4,7 @@ import { spellLabel, useSpellcheck } from "@/lib/spellcheck";
 import { useFocusMode } from "./focusMode";
 import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import {
-  Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
+  ChartColumn, Check, ChevronDown, Download, FileText, FileUp, Hash, ImagePlus, Link2, Minus, Pencil, PencilLine, Plus, Printer, Table,
   Video,
   Languages, ListTree, PanelTop, Search, Omega, CalendarDays,
 } from "lucide-react";
@@ -206,6 +206,8 @@ function DocsActions({
 
   const insertItems: MenuItem[] = [
     { label: "Table", icon: <Table size={icon} />, onSelect: commands.insertTable },
+    { label: "Chart from a spreadsheet", icon: <ChartColumn size={icon} />, onSelect: commands.chartFromSheet },
+    { label: "Chart from your numbers", icon: <ChartColumn size={icon} />, onSelect: commands.chartFromNumbers },
     { label: "Image", icon: <ImagePlus size={icon} />, onSelect: commands.pickImage },
     { label: "Video embed", icon: <Video size={icon} />, onSelect: commands.openEmbed },
     { label: "Link", icon: <Link2 size={icon} />, onSelect: commands.openLink },

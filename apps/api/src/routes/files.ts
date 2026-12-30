@@ -25,7 +25,7 @@ import {
   type SheetTab,
 } from "@gleamsuite/core";
 import { lockPage, pagePolicy } from "@gleamsuite/core/page-lock";
-import { templateState } from "@gleamsuite/core/template-state";
+import { templateDoc, templateState } from "@gleamsuite/core/template-state";
 import { getCtx, holdReply, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
@@ -334,7 +334,8 @@ export async function fileRoutes(app: FastifyInstance) {
     let state: Buffer | null = null;
     let searchText = "";
     if (template) {
-      state = Buffer.from(templateState(template) ?? Buffer.from(await docStateFromMarkdown(template.doc ?? ""), "base64"));
+      const text = templateDoc(template);
+      state = Buffer.from(templateState(template) ?? Buffer.from(await docStateFromMarkdown(text.markdown, undefined, text.charts), "base64"));
       const doc = new Y.Doc();
       Y.applyUpdate(doc, state);
       searchText = extractText(template.kind, doc);

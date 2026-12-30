@@ -335,8 +335,12 @@ function TitleField({ value, onChange }: { value: string; onChange: (title: stri
 const when = (at: number) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(at);
 
 /** What a selected chart offers in the toolbar: its options, its numbers and, when its spreadsheet has new ones, those. */
-export function ChartTools({ el, accent, fresh, open, onOpen, onChange, onNumbers }: {
+export function ChartTools({ el, accent, fresh, open, onOpen, onChange, onNumbers, inText = false, beside }: {
   el: ChartElement; accent: string; fresh?: FreshNumbers; open: boolean; onOpen: (open: boolean) => void; onChange: (next: SlideElement) => void; onNumbers: () => void;
+  /** In the text of a document: nothing about presenting, and words as large as everywhere in it. */
+  inText?: boolean;
+  /** The chart on the page, when it is not one of a slide. */
+  beside?: Element | null;
 }) {
   const button = React.useRef<HTMLButtonElement>(null);
   const { chart } = el;
@@ -351,12 +355,12 @@ export function ChartTools({ el, accent, fresh, open, onOpen, onChange, onNumber
       </IconButton>
       {open && (
         <ChartOptions
-          anchor={button.current} beside={document.querySelector(`[data-chart-grip="${CSS.escape(el.id)}"]`)} type={chart.kind} look={lookOfChart(chart)} data={chart.data} onClose={() => onOpen(false)}
+          anchor={button.current} beside={inText ? beside : document.querySelector(`[data-chart-grip="${CSS.escape(el.id)}"]`)} type={chart.kind} look={lookOfChart(chart)} data={chart.data} onClose={() => onOpen(false)}
           onChange={({ type, ...look }) => patch({ ...(type ? { kind: type as ChartKind } : {}), ...look } as Partial<SlideChart>)}
         >
           <div className="mt-2 border-t border-border pt-2">
             <TitleField key={el.id} value={chart.title} onChange={(title) => patch({ title })} />
-            <label className={LINE}>
+            {!inText && <><label className={LINE}>
               When presenting
               <select value={chart.play ?? ""} onChange={(e) => patch({ play: (e.target.value || undefined) as SlideChart["play"] })} className={cn(field, "w-32")}>
                 <option value="">Grows by itself</option>
@@ -374,13 +378,13 @@ export function ChartTools({ el, accent, fresh, open, onOpen, onChange, onNumber
                   </option>
                 ))}
               </select>
-            </label>
+            </label></>}
             <div className={LINE}>
               Main color
               <ColorPicker
-                label="Main color" value={toHex6(el.color ?? accent, "#2b6cb0")} onPick={(color) => onChange({ ...el, color })} onReset={() => onChange({ ...el, color: undefined })} resetLabel="Theme color"
+                label="Main color" value={toHex6(el.color ?? accent, "#2b6cb0")} onPick={(color) => onChange({ ...el, color })} onReset={() => onChange({ ...el, color: undefined })} resetLabel={inText ? "Usual color" : "Theme color"}
               >
-                <span className="size-4 rounded-full ring-1 ring-border" style={{ background: el.color ?? accent }} />
+                <span className="gs-chart size-4 rounded-full ring-1 ring-border" style={{ background: el.color ?? accent }} />
               </ColorPicker>
             </div>
           </div>

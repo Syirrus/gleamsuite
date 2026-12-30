@@ -1,5 +1,6 @@
 import { pdfParagraphs, pdfPiece, type PdfPiece } from "@gleamsuite/core";
 import { escapeHtml } from "@gleamsuite/core";
+import { takeCharts } from "./docxCharts";
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
@@ -10,10 +11,11 @@ const EXTENSIONS: Record<string, string> = {
   "image/bmp": "bmp",
 };
 
-/** Converts a .docx file to HTML. Embedded images are stored through `upload`; ones that fail are dropped. */
-export async function docxToHtml(file: File, upload: (image: File) => Promise<string>): Promise<string> {
+/** Converts a .docx file to HTML, and says what could not be kept. Embedded images are stored through `upload`; ones that fail are dropped. */
+export async function docxToHtml(file: File, upload: (image: File) => Promise<string>): Promise<{ html: string; left: string[] }> {
   const mod = await import("mammoth/mammoth.browser.js");
   const mammoth = mod.default;
+  const read = await takeCharts(await file.arrayBuffer());
   let count = 0;
   const convertImage = mammoth.images.imgElement(async (image) => {
     try {
@@ -25,8 +27,8 @@ export async function docxToHtml(file: File, upload: (image: File) => Promise<st
       return { src: "" };
     }
   });
-  const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() }, { convertImage });
-  return result.value.replace(/<img[^>]*\ssrc=""[^>]*>/g, "");
+  const result = await mammoth.convertToHtml({ arrayBuffer: read.file }, { convertImage });
+  return { html: read.charts(result.value.replace(/<img[^>]*\ssrc=""[^>]*>/g, "")), left: read.left };
 }
 
 /** Extracts the text of a PDF as HTML paragraphs. Layout, images and formatting are not preserved. */

@@ -10,6 +10,7 @@ import {
 import { ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import type { Mark as PMMark } from "@tiptap/pm/model";
+import { DocChartTools, InsertDocChart, selectedChart, setChart } from "./chartNode";
 import type { DocCommands } from "./useDocCommands";
 import { DEFAULT_FONT_PT, DOC_FONTS, fontName, fontPt } from "./fonts";
 import { LINE_SPACINGS, lineSpacingId } from "@gleamsuite/core/docs";
@@ -176,6 +177,7 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
         canSplit: e.can().splitCell(),
         headerRow: !!e.isActive("table") && isHeaderRow(e),
         cellColor: (e.getAttributes("tableCell").backgroundColor ?? e.getAttributes("tableHeader").backgroundColor ?? null) as string | null,
+        chart: selectedChart(e)?.attrs ?? null,
         picture: e.isActive("image"),
         pictureWidth: (e.getAttributes("image").width as number | null | undefined) ?? null,
         pictureAlign: (e.getAttributes("image").align as string | null | undefined) ?? null,
@@ -184,6 +186,8 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
   });
 
   const chain = () => editor.chain().focus();
+  const { chart } = s;
+  const placed = chart ? chart.align : s.pictureAlign;
   const size = 16;
   const paint = usePaintFormat(editor);
   const zoom = useDocZoom();
@@ -360,9 +364,11 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
       <Tool label="Insert image" onClick={commands.pickImage}>
         <ImagePlus size={size} />
       </Tool>
-      {s.picture && (
+      <InsertDocChart onSheet={commands.chartFromSheet} onType={commands.chartFromNumbers} onTable={s.inTable ? commands.chartFromTable : undefined} />
+      {chart && <DocChartTools editor={editor} attrs={chart} onNumbers={commands.chartNumbers} />}
+      {(s.picture || chart) && (
         <>
-          <Select
+          {s.picture && <Select
             aria-label="Picture size"
             className="h-8 w-28"
             value={s.pictureWidth ? String(s.pictureWidth) : ""}
@@ -377,19 +383,19 @@ export function DocsToolbar({ editor, commands }: { editor: Editor; commands: Do
                   {w}% wide
                 </option>
               ))}
-          </Select>
+          </Select>}
           {(
             [
-              ["left", "Picture on the left, text beside it", <AlignLeft key="l" size={size} />],
-              ["center", "Picture centred", <AlignCenter key="c" size={size} />],
-              ["right", "Picture on the right, text beside it", <AlignRight key="r" size={size} />],
+              ["left", "On the left, text beside it", <AlignLeft key="l" size={size} />],
+              ["center", "In the middle", <AlignCenter key="c" size={size} />],
+              ["right", "On the right, text beside it", <AlignRight key="r" size={size} />],
             ] as const
           ).map(([align, label, icon]) => (
             <Tool
               key={align}
               label={label}
-              active={s.pictureAlign === align}
-              onClick={() => editor.chain().updateAttributes("image", { align: s.pictureAlign === align ? null : align }).run()}
+              active={placed === align}
+              onClick={() => (chart ? setChart(editor, { align: placed === align ? null : align }) : editor.chain().updateAttributes("image", { align: placed === align ? null : align }).run())}
             >
               {icon}
             </Tool>

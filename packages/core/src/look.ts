@@ -5,6 +5,7 @@
 import * as Y from "yjs";
 import type { LookBlock } from "./anonymizer";
 import { parseCsv } from "./csv";
+import { DOC_CHART, docChartTitle, readDocChart, type DocChart } from "./doc-chart";
 import { chartLines, DOC_FRAGMENT, DOC_PAGE, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, SLIDES_LIST, parseCellKey, referenceText, type CellData, type SheetTab, type SlideElement } from "./schema";
 import { formatDefaults, shownText } from "./sheets/format";
 import { tableTexts, joinTable, readTableCells } from "./slide-table";
@@ -25,11 +26,22 @@ function wordsOf(node: unknown): string {
 /** Whether it holds text itself, rather than other blocks. */
 const holdsText = (node: Y.XmlElement) => node.toArray().some((c) => c instanceof Y.XmlText) || !node.length;
 
+/** The rows as rows, so that a column of names is seen as one. */
+const chartBlocks = (chart: Pick<DocChart, "title" | "data" | "source">): LookBlock[] => [
+  ...chartLines({ ...chart, title: "" }).map((line) => row(line.split(" | ").map(flat))),
+  ...[chart.title, chart.source?.name, chart.source?.tab].flatMap((said) => (said?.trim() ? [{ as: "note" as const, text: tidy(said) }] : [])),
+];
+
 function docBlocks(doc: Y.Doc): LookBlock[] {
   const out: LookBlock[] = [];
   const walk = (node: unknown, as: LookBlock["as"] = "p") => {
     if (node instanceof Y.XmlText) return void out.push({ as, text: tidy(wordsOf(node)) });
     if (!(node instanceof Y.XmlElement)) return;
+    if (node.nodeName === DOC_CHART) {
+      const chart = readDocChart(node.getAttribute("chart"));
+      if (chart) out.push(...chartBlocks(chart), ...(docChartTitle(chart) !== chart.title.trim() ? [{ as: "note" as const, text: tidy(docChartTitle(chart)) }] : []));
+      return;
+    }
     if (node.nodeName === "table") {
       for (const r of node.toArray()) if (r instanceof Y.XmlElement) out.push(row(r.toArray().map((c) => tidy(c instanceof Y.XmlElement ? c.toArray().map(wordsOf).join("\n") : wordsOf(c)))));
       return;
@@ -90,12 +102,8 @@ function slideBlocks(doc: Y.Doc): LookBlock[] {
     for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) {
       const table = joinTable(e, cells.get(e.id));
       if (table) out.push(...tableTexts(table).map((r) => row(r.map(flat))));
-      else if (e.chart) {
-        const { title, source } = e.chart;
-        // The rows as rows, so that a column of names is seen as one.
-        out.push(...chartLines({ ...e.chart, title: "" }).map((line) => row(line.split(" | ").map(flat))));
-        for (const said of [title, source?.name, source?.tab]) if (said?.trim()) out.push({ as: "note", text: tidy(said) });
-      } else if (e.text?.trim()) for (const line of e.text.split("\n")) out.push({ as: e.role === "title" ? "h2" : "p", text: tidy(line) });
+      else if (e.chart) out.push(...chartBlocks(e.chart));
+      else if (e.text?.trim()) for (const line of e.text.split("\n")) out.push({ as: e.role === "title" ? "h2" : "p", text: tidy(line) });
       if (e.alt?.trim()) out.push({ as: "note", text: tidy(e.alt) });
     }
     const notes = slide.get("notes");

@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import type { PlacedChart } from "@gleamsuite/core";
 
 /** A long report takes a second or two; what takes longer was made to. */
 const LONGEST_MS = 20_000;
@@ -12,14 +13,14 @@ let last: Promise<unknown> = Promise.resolve();
 
 /**
  * The saved state of a new document holding the given Markdown, base64, made without a browser. It is worked out in a
- * thread of its own, which is ended when it takes too long or too much memory; the server goes on answering.
+ * thread of its own, which is ended when it takes too long or too much memory; the server goes on answering. `charts` stand where a line names them.
  */
-export function docStateFromMarkdown(markdown: string, longest = LONGEST_MS): Promise<string> {
+export function docStateFromMarkdown(markdown: string, longest = LONGEST_MS, charts?: PlacedChart[]): Promise<string> {
   const mine = last.then(
     () =>
       new Promise<string>((resolve, reject) => {
         const worker = new Worker(workerFile, {
-          workerData: markdown,
+          workerData: { markdown, charts },
           // None of the server's settings and passwords go along.
           env: {},
           resourceLimits: { maxOldGenerationSizeMb: MEMORY_MB },

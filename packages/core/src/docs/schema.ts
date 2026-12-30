@@ -11,6 +11,7 @@ import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { Youtube } from "@tiptap/extension-youtube";
 import type { Schema } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
+import { DOC_CHART, chartInWords, chartLines, chartRows, docChartTitle, isChartHeight, readDocChart, writeDocChart } from "../index";
 
 /*
  * What a document is made of: its blocks, marks and their attributes. The editor in the browser adds to this how they
@@ -82,32 +83,92 @@ export type PictureAlign = "left" | "center" | "right";
 export const PICTURE_ALIGNS: PictureAlign[] = ["left", "center", "right"];
 
 /**
- * Pictures with a size and a placement. Width is a percentage of the page width, so it holds on any page size;
- * left and right let the text flow around the picture, as in a resume with a photo in the corner.
+ * The size and place of a picture or a chart. Width is a percentage of the page width, so it holds on any page size;
+ * left and right let the text flow around it, as in a resume with a photo in the corner.
  */
+const placed = {
+  width: {
+    default: null,
+    parseHTML: (el: Attrs) => {
+      const n = Number(el.getAttribute("data-width") ?? /^(\d+(?:\.\d+)?)%$/.exec(el.style.width ?? "")?.[1]);
+      return Number.isFinite(n) && n >= 5 && n <= 100 ? Math.round(n) : null;
+    },
+    renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { "data-width": String(attrs.width), style: `width: ${attrs.width}%` } : {}),
+  },
+  align: {
+    default: null,
+    parseHTML: (el: Attrs) => {
+      const a = el.getAttribute("data-align");
+      return PICTURE_ALIGNS.includes(a as PictureAlign) ? a : null;
+    },
+    renderHTML: (attrs: { align?: string | null }) => (attrs.align ? { "data-align": attrs.align } : {}),
+  },
+};
+
 export const DocImage = Image.extend({
   addAttributes() {
-    return {
-      ...this.parent?.(),
-      width: {
-        default: null,
-        parseHTML: (el: Attrs) => {
-          const n = Number(el.getAttribute("data-width") ?? /^(\d+(?:\.\d+)?)%$/.exec(el.style.width ?? "")?.[1]);
-          return Number.isFinite(n) && n >= 5 && n <= 100 ? Math.round(n) : null;
-        },
-        renderHTML: (attrs: { width?: number | null }) => (attrs.width ? { "data-width": String(attrs.width), style: `width: ${attrs.width}%` } : {}),
-      },
-      align: {
-        default: null,
-        parseHTML: (el: Attrs) => {
-          const a = el.getAttribute("data-align");
-          return PICTURE_ALIGNS.includes(a as PictureAlign) ? a : null;
-        },
-        renderHTML: (attrs: { align?: string | null }) => (attrs.align ? { "data-align": attrs.align } : {}),
-      },
-    };
+    return { ...this.parent?.(), ...placed };
   },
 });
+
+/** The attributes of a chart in a document. */
+export interface ChartAttrs {
+  /** The chart as text, see doc-chart.ts. */
+  chart: string | null;
+  height: string | null;
+  width: number | null;
+  align: PictureAlign | null;
+}
+
+/**
+ * A chart that is drawn from its numbers. Where nothing draws it, as in an email it is pasted into, its title and its
+ * numbers are there as a table.
+ */
+export const ChartNode = Node.create({
+  name: DOC_CHART,
+  group: "block",
+  atom: true,
+  draggable: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      chart: { default: null, parseHTML: (el: Attrs) => chartText(el), renderHTML: () => ({}) },
+      height: {
+        default: null,
+        parseHTML: (el: Attrs) => (isChartHeight(el.getAttribute("data-height")) ? el.getAttribute("data-height") : null),
+        renderHTML: (attrs: { height?: string | null }) => (attrs.height ? { "data-height": attrs.height } : {}),
+      },
+      ...placed,
+    };
+  },
+  parseHTML() {
+    return [{ tag: "div[data-chart]", getAttrs: (el) => (chartText(el as unknown as Attrs) ? null : false) }];
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const chart = readDocChart(node.attrs.chart);
+    const attrs = mergeAttributes(HTMLAttributes, { "data-chart": String(node.attrs.chart ?? ""), class: "doc-chart" });
+    if (!chart) return ["div", attrs];
+    const title = docChartTitle(chart);
+    const [head, ...rows] = chartRows(chart);
+    return [
+      "div", { ...attrs, "aria-label": chartInWords(chart.data, chart.kind, title) },
+      ...(title ? [["p", ["strong", title]] as const] : []),
+      ["table", ["thead", ["tr", ...head!.map((c) => ["th", c])]], ["tbody", ...rows.map((r) => ["tr", ...r.map((c) => ["td", c])])]],
+    ];
+  },
+  renderText: ({ node }) => wordsOfChart(node.attrs.chart),
+  extendNodeSchema(extension) {
+    return extension.name === DOC_CHART ? { leafText: (node: { attrs: Record<string, unknown> }) => wordsOfChart(node.attrs.chart) } : {};
+  },
+});
+const chartText = (el: Attrs): string | null => {
+  const chart = readDocChart(el.getAttribute("data-chart"));
+  return chart && writeDocChart(chart);
+};
+const wordsOfChart = (text: unknown): string => {
+  const chart = readDocChart(text);
+  return chart ? chartLines({ ...chart, title: docChartTitle(chart) }).join("\n") : "";
+};
 
 /** A table of contents: lists the document's headings and keeps itself up to date. Click an entry to go there. */
 export const TableOfContents = Node.create({
@@ -303,9 +364,9 @@ const SafeYoutube = Youtube.extend({
 
 /**
  * Everything that text in a document can be, in the order that decides which mark goes inside which. An editor brings
- * its own table of contents, which draws itself.
+ * its own table of contents and its own charts, which draw themselves.
  */
-export function docContent({ openLinks = false, toc = TableOfContents }: { openLinks?: boolean; toc?: Node } = {}): Extensions {
+export function docContent({ openLinks = false, toc = TableOfContents, chart = ChartNode }: { openLinks?: boolean; toc?: Node; chart?: Node } = {}): Extensions {
   return [
     StarterKit.configure({
       // History comes from the shared Yjs document so undo only reverts the user's own changes.
@@ -330,6 +391,7 @@ export function docContent({ openLinks = false, toc = TableOfContents }: { openL
     DocImage.configure({ allowBase64: false }),
     PageBreak,
     toc,
+    chart,
     SafeYoutube.configure({ nocookie: true, width: 640, height: 360 }),
     CommentMark,
     InsertionMark,

@@ -4,6 +4,10 @@ import type { Editor } from "@tiptap/react";
 import { Button, Dialog, Field, Input, useToast } from "@gleamsuite/ui";
 import { downloadBlob, errorMessage, uploadMedia } from "@/lib/api";
 import type { Collab } from "@/lib/collab";
+import { DOC_CHART, readDocChart, suggestKind, type DocChart } from "@gleamsuite/core";
+import { wordChartLoses } from "@gleamsuite/core/docs";
+import { NumbersDialog, SheetChartDialog } from "@/components/slides/chartTools";
+import { chartOfTable, insertChart, selectedChart, setChart } from "./chartNode";
 import { imageFiles, insertImageFiles } from "./images";
 
 export interface DocCommands {
@@ -11,6 +15,12 @@ export interface DocCommands {
   openEmbed: () => void;
   pickImage: () => void;
   insertTable: () => void;
+  chartFromSheet: () => void;
+  chartFromNumbers: () => void;
+  /** A chart of the table the cursor is in, put below it. */
+  chartFromTable: () => void;
+  /** Opens the numbers of the selected chart. */
+  chartNumbers: () => void;
   importDocx: () => void;
   importPdf: () => void;
   importMarkdown: () => void;
@@ -39,6 +49,15 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
   const [link, setLink] = React.useState<string | null>(null);
   const [embed, setEmbed] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState<{ html: string; name: string } | null>(null);
+
+  const [charting, setCharting] = React.useState<"sheet" | "new" | "numbers" | null>(null);
+  const [loses, setLoses] = React.useState<{ as: "Word" | "PDF"; lost: string[]; go: () => Promise<void> } | null>(null);
+  const closeChart = () => {
+    setCharting(null);
+    // The button that opened the dialog is gone by now, so the cursor would be nowhere.
+    requestAnimationFrame(() => editor && !editor.isDestroyed && editor.view.focus());
+  };
+  const chart = charting === "numbers" && editor ? readDocChart(selectedChart(editor)?.attrs.chart) : null;
 
   const applyLink = (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +120,11 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
           .join("");
       } else {
         const { docxToHtml, pdfToHtml } = await import("./importFiles");
-        html = kind === "docx" ? await docxToHtml(file, (image) => uploadMedia(collab.fileId, image)) : await pdfToHtml(file);
+        if (kind === "docx") {
+          const read = await docxToHtml(file, (image) => uploadMedia(collab.fileId, image));
+          html = read.html;
+          if (read.left.length) toast(`Left out: ${read.left.join(", ")}`);
+        } else html = await pdfToHtml(file);
       }
       if (!html.trim()) {
         toast(kind === "pdf" ? "This PDF is a scan, so it has no text to import. Attach it to the assistant and ask it to write the text into this document." : "This file has no content to import.", "error");
@@ -147,6 +170,18 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     return { blob, filename: `${base}.docx` };
   };
 
+  /** Says first what the charts lose in a Word file, when they lose something. */
+  const orAsk = (as: "Word" | "PDF", go: () => Promise<void>) => {
+    const charts: DocChart[] = [];
+    editor?.state.doc.descendants((node) => {
+      const read = node.type.name === DOC_CHART ? readDocChart(node.attrs.chart) : null;
+      if (read) charts.push(read);
+    });
+    const lost = wordChartLoses(charts);
+    if (lost.length) setLoses({ as, lost, go });
+    else void go();
+  };
+
   const exportDocx = async () => {
     if (!editor || !collab) return;
     try {
@@ -171,7 +206,8 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
 
   const wordCount = () => {
     if (!editor) return;
-    const text = editor.getText({ blockSeparator: "\n" });
+    // The numbers of a chart are no words of the text.
+    const text = editor.getText({ blockSeparator: "\n", textSerializers: { chart: () => "" } });
     const words = text.match(/\S+/g)?.length ?? 0;
     const chars = text.replace(/\n/g, "").length;
     toast(`${words.toLocaleString()} ${words === 1 ? "word" : "words"}, ${chars.toLocaleString()} ${chars === 1 ? "character" : "characters"}`);
@@ -189,6 +225,47 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
       />
       <input ref={pdfInput} type="file" accept=".pdf,application/pdf" hidden onChange={onImport} />
       <input ref={mdInput} type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" hidden onChange={onImport} />
+
+      {editor && charting === "sheet" && <SheetChartDialog onPick={(made) => insertChart(editor, made)} onClose={closeChart} />}
+      {editor && (charting === "new" || chart) && (
+        <NumbersDialog
+          chart={chart ?? undefined}
+          onDone={(data) => {
+            if (!chart) return insertChart(editor, { kind: suggestKind(data), title: "", data });
+            // Numbers typed here are its own from now on.
+            const { source: _, ...rest } = chart;
+            setChart(editor, { chart: { ...rest, data } });
+          }}
+          onClose={closeChart}
+        />
+      )}
+
+      <Dialog
+        open={loses !== null}
+        onClose={() => setLoses(null)}
+        title={`Download as ${loses?.as ?? "Word"}`}
+        width="max-w-md"
+        footer={
+          <>
+            <Button onClick={() => setLoses(null)}>Cancel</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                void loses?.go();
+                setLoses(null);
+              }}
+            >
+              Download
+            </Button>
+          </>
+        }
+      >
+        <div className="text-sm">
+          <p className="text-muted">Word has no counterpart for this, so it is left out:</p>
+          <ul className="mt-1 list-disc pl-5">{loses?.lost.map((l) => <li key={l}>{l[0]!.toUpperCase() + l.slice(1)}</li>)}</ul>
+          {loses?.as === "PDF" && <p className="mt-3 text-muted">Print or save as PDF, in the File menu, keeps it.</p>}
+        </div>
+      </Dialog>
 
       <Dialog
         open={link !== null}
@@ -260,12 +337,23 @@ export function useDocCommands(editor: Editor | null, collab: Collab | null): Do
     openEmbed: () => setEmbed(""),
     pickImage: () => imageInput.current?.click(),
     insertTable: () => editor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    chartFromSheet: () => setCharting("sheet"),
+    chartFromNumbers: () => setCharting("new"),
+    chartFromTable: () => {
+      if (!editor) return;
+      try {
+        insertChart(editor, chartOfTable(editor), true);
+      } catch (err) {
+        toast(errorMessage(err), "error");
+      }
+    },
+    chartNumbers: () => setCharting("numbers"),
     importDocx: () => docxInput.current?.click(),
     importPdf: () => pdfInput.current?.click(),
     importMarkdown: () => mdInput.current?.click(),
     importFile,
-    exportDocx: () => void exportDocx(),
-    exportPdf: () => void exportPdf(),
+    exportDocx: () => orAsk("Word", exportDocx),
+    exportPdf: () => orAsk("PDF", exportPdf),
     exportMarkdown: () => void exportMarkdown(),
     buildDocx,
     // After the menu that asked for it has closed, so it is not in the printout.

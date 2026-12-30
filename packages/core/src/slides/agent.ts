@@ -3,11 +3,11 @@ import {
   LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, copyElements, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
   mergeTable, newId, ownLooks, pointsFrom, rewrite, shapeFields, shapeLabel, spansIn, splitTable, styleBox, styleWords, tableOf, tableRange, tableSpans, textOf, toMarkdown, withEnds, withParas,
   type AIToolCall, type LineEnd, type LineJoin, type ListKind, type MasterSlide, type ShapeChoice, type Side, type SlideElement, type SlideLayout, type SlideLine, type SlideTable, type TableRange, type TextPara, type TextStyle, type VAlign,
-  fingerprint, DOC_FONTS, fontName, tableTexts, chartNumbers, chartSteps, chartTitle, chartWords, lookOfChart, lookWords as chartLookWords, readKind, readLook, readTitle, withLook,
-  type AIReferenceInfo, type ChartData, type ChartKind, type ChartLook, type ChartSource, type LookPatch, type SlideChart,
+  fingerprint, DOC_FONTS, fontName, tableTexts, chartSteps, chartWords, lookOfChart, lookWords as chartLookWords, readKind, readLook, readTitle, withLook,
+  type LookPatch, type SlideChart,
 } from "../index";
-import type { NumbersAsk, SheetNumbers } from "../sheets/numbers";
 import type { AgentTools } from "../agent/host";
+import { cellRows, checkKind, ofWhat, saidTitle, takeNumbers, takenNumbers, type GivenNumbers, type ReadNumbers } from "../agent/charts";
 import type { Easel } from "../agent/easel";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource, type DrawingStore } from "../agent/drawings";
 import {
@@ -40,7 +40,7 @@ import {
   type SlideData,
   isTransition, setTransition, applyLayout, isStarter,
 } from "./model";
-import { askAgain, chartOfRows, chartRows, isChart } from "./chart";
+import { chartOfRows, chartRows, isChart } from "./chart";
 import { diagramElements, type Diagram } from "./diagram";
 import { slideImage } from "./draw";
 import { resizeTable, settleTable, tableLayout, withBox } from "./table-layout";
@@ -82,7 +82,7 @@ export interface SlideAgentHost {
   /** Draws slides for models that accept images. Without one, there are no pictures of them. */
   easel?: Easel;
   /** Reads the numbers for a chart out of a spreadsheet that the person may open. */
-  numbers?: (fileId: string, ask: NumbersAsk) => Promise<SheetNumbers>;
+  numbers?: ReadNumbers;
   onApplied: (newSlideId: string | null) => void;
 }
 
@@ -470,24 +470,12 @@ const newSlide = (base: Base, a: Record<string, unknown>): number => {
 
 /* ------------------------------- Tables ------------------------------- */
 
-/** Rows of cells as text. Models also send numbers, and now and then the whole list as text. */
-function rowsArg(value: unknown, name: string): string[][] {
-  let rows = value;
-  if (typeof rows === "string") {
-    try {
-      rows = JSON.parse(rows);
-    } catch {
-      /* said below */
-    }
-  }
-  if (!Array.isArray(rows) || !rows.length || !rows.every(Array.isArray)) fail(`${name} must be a list of lists of text, for example [["Region","Q1"],["North","1,200"]].`);
-  return (rows as unknown[][]).map((row) => row.map((cell) => {
-    if (cell !== null && typeof cell === "object") fail(`Every cell in ${name} must be text.`);
-    const text = cell === null || cell === undefined ? "" : String(cell);
+/** Rows of cells as text, checked as the text of a slide. */
+const rowsArg = (value: unknown, name: string): string[][] =>
+  cellRows(value, name).map((row) => row.map((text) => {
     plainText(text, name);
     return text.slice(0, 1000);
   }));
-}
 
 function tableAt(slide: SlideData, n: number, value: unknown): { el: SlideElement; label: string; table: SlideTable } {
   const { el, label } = elementAt(slide, n, value);
@@ -607,15 +595,10 @@ export function insertChart(doc: Y.Doc, slideId: string, chart: SlideChart): str
   return el.id;
 }
 
-/** What the app put into a call that names a spreadsheet, see `complete`. */
-interface TakenNumbers {
-  data: ChartData;
-  source: ChartSource;
-}
 /** The numbers a call gives or points at; null when it says nothing of them. */
-function chartNumbersArg(base: Base, a: Record<string, unknown>): { data: ChartData; source?: ChartSource; from: string } | null {
-  const taken = a.numbers as TakenNumbers | undefined;
-  if (taken) return { ...taken, from: `${quote(taken.source.name)} (${taken.source.tab}, ${taken.source.range})` };
+function chartNumbersArg(base: Base, a: Record<string, unknown>): GivenNumbers | null {
+  const taken = takenNumbers(a);
+  if (taken) return taken;
   if (a.table != null) {
     const { slide, n } = slideAt(base, a.table_slide ?? a.slide, "table_slide");
     const { table, label } = tableAt(slide, n, a.table);
@@ -645,13 +628,6 @@ const withPlay = (chart: SlideChart, play: SlideChart["play"] | null): SlideChar
   const { play: _, ...rest } = chart;
   return play ? { ...rest, play } : rest;
 };
-function checkKind(data: ChartData, type: ChartKind) {
-  if (type === "scatter" && !data.xs) fail("A chart of points needs numbers in its first column as well. Give such rows, or take another type.");
-  if ((type === "pie" || type === "ring") && data.series[0]!.values.some((v) => v !== null && v < 0)) fail(`A ${chartWords(type)} cannot show negative numbers. Take another type.`);
-}
-/** The title with its numbers filled in, as a person reads it. */
-const saidTitle = (title: string, data: ChartData, type: ChartKind, look: ChartLook) => quote(chartTitle(title, data, type, look, chartNumbers(data.unit)), 80);
-
 function chartAt(slide: SlideData, n: number, value: unknown) {
   const { el, label } = elementAt(slide, n, value);
   if (!isChart(el)) return fail(`${label} on slide ${n} is not a chart but ${el.table ? "a table: make a chart of it with add_chart and table" : `a ${kind(el)}`}.`);
@@ -1055,7 +1031,7 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
       const chart = withPlay({ kind: type, title, ...look, data: given.data, ...(given.source ? { source: given.source } : {}) }, play);
       const parts = play === "steps" ? chartSteps(given.data, type, look).length : 0;
       return {
-        summary: `Slide ${n}: add a ${chartWords(type)}${place ? ` ${PLACES[place]}` : ""}${title ? ` titled ${saidTitle(title, given.data, type, look)}` : ""}${given.from ? ` of ${given.from}` : ` of ${given.data.categories.length} ${given.data.categories.length === 1 ? "row" : "rows"}`}${Object.keys(look).length ? `, ${chartLookWords(look).join(", ")}` : ""}${parts > 1 ? `, in ${parts} steps when presenting` : ""}`,
+        summary: `Slide ${n}: add a ${chartWords(type)}${place ? ` ${PLACES[place]}` : ""}${title ? ` titled ${saidTitle(title, given.data, type, look)}` : ""}${ofWhat(given)}${Object.keys(look).length ? `, ${chartLookWords(look).join(", ")}` : ""}${parts > 1 ? `, in ${parts} steps when presenting` : ""}`,
         needs: at ? [{ slide: at.slide.id }] : [],
         run: (doc, inserted) => {
           const now = liveSlide(doc, at?.slide.id ?? inserted.get(`new ${fresh}`) ?? "");
@@ -1724,31 +1700,8 @@ export function slideTools({ fileId, doc, state, drawings, easel, numbers, onApp
     },
     complete: async (call, files) => {
       if (call.name !== "add_chart" && call.name !== "change_chart") return call;
-      // Only the app fills these in.
-      const { numbers: _, ...a } = call.arguments;
-      const own = call.name === "change_chart" && a.renew === true ? chartAt(slideAt(base, a.slide).slide, Number(a.slide), a.element).el.chart.source : undefined;
-      if (a.renew === true && !own) fail("The numbers of this chart do not come from a spreadsheet, so there is nothing to renew. Give the new ones in rows, or name an attached spreadsheet in file.");
-      if (!own && (a.file == null || a.file === "")) return { ...call, arguments: a };
-      const sheets = files.filter((f) => f.kind === "sheet");
-      const said = wordOf(a.file).replace(/\.(?:xlsx|csv)$/, "");
-      const file: AIReferenceInfo | undefined = own ? sheets.find((f) => f.id === own.fileId) : (sheets.find((f) => f.name.trim().toLowerCase() === said) ?? (sheets.length === 1 && sheets[0]!.name.toLowerCase().includes(said) ? sheets[0] : undefined));
-      if (!file) {
-        return fail(
-          own ? `The spreadsheet ${quote(own.name)} is not attached to this conversation, so its numbers cannot be read here. Say that the user can press Update on the chart, or add the spreadsheet with @ and ask again.`
-          : sheets.length ? `file must be one of the attached spreadsheets: ${sheets.map((f) => quote(f.name)).join(", ")}.`
-          : "No spreadsheet is attached to this conversation. Say that the user can add one with @ and its name. Do not type its numbers yourself.",
-        );
-      }
-      if (file.held) fail(`The anonymizer keeps ${quote(file.name)} back, so its numbers cannot be used yet. Say that the user can look it through first.`);
-      if (!numbers) return fail("Spreadsheets cannot be read here.");
-      const text = (v: unknown) => (v == null || v === "" ? undefined : String(v).slice(0, 200));
-      const range = text(a.range);
-      const inTab = range && /^'?(.+?)'?!/.exec(range)?.[1];
-      const { name, found } = await numbers(file.id, own ? askAgain(own) : { sheet: text(a.sheet) ?? inTab ?? undefined, range });
-      if (!found) return fail(`${quote(file.name)} has no table with a heading row, labels and numbers. Give the sheet and range of one.`);
-      const { data, ...where } = found;
-      const taken: TakenNumbers = { data, source: { fileId: file.id, name, ...where, at: Date.now() } };
-      return { ...call, arguments: { ...a, numbers: taken } };
+      const a = call.arguments;
+      return takeNumbers(call, files, () => chartAt(slideAt(base, a.slide).slide, Number(a.slide), a.element).el.chart.source, numbers);
     },
     describe: (call) => plan(base, call).summary,
     preview: (calls) => {

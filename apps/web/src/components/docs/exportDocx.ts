@@ -1,4 +1,5 @@
 import { asBitmap } from "@/lib/drawings";
+import { DocxCharts, textWidth } from "./docxCharts";
 import { fontName, fontPt } from "./fonts";
 import { PAPER_SIZES, paperBox, type Paper } from "@gleamsuite/core";
 import type { JSONContent } from "@tiptap/core";
@@ -9,6 +10,8 @@ type Block = Paragraph | Table;
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 interface Ctx {
+  /** The width there is for a chart, in pixels. */
+  room: number;
   /** Left indent in twips for paragraphs without a list marker. */
   indent: number;
   quote: boolean;
@@ -49,6 +52,8 @@ class Converter {
   private instances = 0;
   /** The document's headings, for a table of contents. */
   headings: { level: number; text: string }[] = [];
+
+  readonly charts = new DocxCharts();
 
   constructor(private readonly d: Docx) {}
 
@@ -195,18 +200,29 @@ class Converter {
     }
   }
 
-  private async table(node: JSONContent): Promise<Block[]> {
+  private chart(node: JSONContent, ctx: Ctx): Block[] {
+    const held = this.charts.hold(node.attrs, Math.max(120, ctx.room - ctx.indent / 15));
+    if (!held) return [];
+    const align = node.attrs?.align;
+    // As with a picture, the one that text flows around hangs from a paragraph too thin to see.
+    const extra = align === "left" || align === "right" ? { spacing: { before: 0, after: 0, line: 20, lineRule: this.d.LineRuleType.EXACT } } : {};
+    return [this.paragraph([new this.d.TextRun(held)], align === "center" ? { ...node, attrs: { textAlign: "center" } } : null, ctx, false, extra)];
+  }
+
+  private async table(node: JSONContent, { room }: Ctx): Promise<Block[]> {
     const { Table, TableRow, TableCell, WidthType, ShadingType } = this.d;
     const rows = [];
+    const columns = Math.max(1, ...(node.content ?? []).map((row) => (row.content ?? []).reduce((n, c) => n + Number(c.attrs?.colspan ?? 1), 0)));
     for (const row of node.content ?? []) {
       const cells = [];
       for (const cell of row.content ?? []) {
-        const children = await this.blocks(cell.content, { indent: 0, quote: false });
         const colspan = Number(cell.attrs?.colspan ?? 1);
+        const inCell: Ctx = { room: (room * colspan) / columns - 14, indent: 0, quote: false };
+        const children = await this.blocks(cell.content, inCell);
         const rowspan = Number(cell.attrs?.rowspan ?? 1);
         cells.push(
           new TableCell({
-            children: children.length ? children : [this.paragraph([], null, { indent: 0, quote: false }, false)],
+            children: children.length ? children : [this.paragraph([], null, inCell, false)],
             columnSpan: colspan > 1 ? colspan : undefined,
             rowSpan: rowspan > 1 ? rowspan : undefined,
             shading: toHex(cell.attrs?.backgroundColor)
@@ -222,7 +238,7 @@ class Converter {
     }
     if (!rows.length) return [];
     // A trailing paragraph keeps adjacent tables from merging in Word.
-    return [new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }), this.paragraph([], null, { indent: 0, quote: false }, false)];
+    return [new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } }), this.paragraph([], null, { room, indent: 0, quote: false }, false)];
   }
 
   private async listItems(node: JSONContent, ctx: Ctx, kind: "bullet" | "ordered" | "task"): Promise<Block[]> {
@@ -231,6 +247,7 @@ class Converter {
     const out: Block[] = [];
     for (const item of node.content ?? []) {
       const itemCtx: Ctx = {
+        room: ctx.room,
         indent: 720 * (level + 1),
         quote: ctx.quote,
         list: { kind, level, instance, checked: item.attrs?.checked === true },
@@ -292,9 +309,11 @@ class Converter {
           }),
         ];
       case "table":
-        return this.table(node);
+        return this.table(node, ctx);
       case "image":
         return this.image(node, ctx);
+      case "chart":
+        return this.chart(node, ctx);
       case "youtube": {
         const src = node.attrs?.src;
         if (typeof src !== "string" || !src) return [];
@@ -342,7 +361,7 @@ export async function exportDocx(json: JSONContent, title: string, page?: { head
           }),
         }
       : undefined;
-  const children = await converter.blocks(json.content, { indent: 0, quote: false });
+  const children = await converter.blocks(json.content, { room: textWidth(page?.paper), indent: 0, quote: false });
   // Word measures in twentieths of a point; it turns the sheet itself when told it is landscape.
   const sheet = page?.paper ? PAPER_SIZES.find((s) => s.id === page.paper!.size) : undefined;
   const edge = page?.paper ? paperBox(page.paper).margin * 1440 : 0;
@@ -373,5 +392,5 @@ export async function exportDocx(json: JSONContent, title: string, page?: { head
     },
     sections: [{ ...(properties ? { properties } : {}), ...(headers ? { headers } : {}), ...(footers ? { footers } : {}), children: children.length ? children : [new d.Paragraph({})] }],
   });
-  return d.Packer.toBlob(doc);
+  return converter.charts.finish(await d.Packer.toBlob(doc));
 }

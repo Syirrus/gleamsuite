@@ -34,6 +34,9 @@ export function savedRoom(free: number | null, depth: string, brought = false, a
   return room < LEAST_SAVED ? 0 : room;
 }
 
+/** What the conversation keeps beside a long file, when it needs as much: the last exchange, the older requests and an answer that is asked about. */
+const LEAST_SHARE = 1_500;
+
 /** The file outline cut to a size at a line break, with a note on how to read the rest. */
 export function fitOutline(text: string, budget: number, module: AIModule): { text: string; cut: boolean } {
   if (tokensOf(text) <= budget) return { text, cut: false };
@@ -117,7 +120,8 @@ export function planRequest(o: RequestParts): RequestPlan {
   const free = Math.max(400, holds - fixed - reserve);
   const outlineNeed = tokensOf(o.outline);
   const look = o.simple ? 0 : extra(o, true) - extra(o, false);
-  const share = o.turns.length ? Math.round(free * 0.3) : 0;
+  // In a small context a third would not hold one earlier answer; the rest of the file can be read with a tool.
+  const share = o.turns.length ? Math.round(Math.max(free * 0.3, Math.min(LEAST_SHARE, free * 0.45))) : 0;
   const whole = planConversation(o.turns, o.ask, free, !o.simple);
   const wants = planTokens(whole);
   const outline = fitOutline(o.outline, Math.max(400, Math.min(outlineNeed, free - Math.min(share, wants))), o.module);

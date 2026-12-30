@@ -9,6 +9,8 @@ import type { FilePlace } from "@gleamsuite/core/agent";
 import type { Collab } from "@/lib/collab";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
 import { drawingsOf } from "@/lib/drawings";
+import { numbersPath } from "@gleamsuite/core/slides";
+import { api } from "@/lib/api";
 import { DocAgentPreview, type PreviewBlock } from "./AgentPreview";
 
 const PICTURE_EDGE = 1024;
@@ -116,6 +118,7 @@ export function createDocAgent(collab: Collab, editor: Editor): AgentConfig {
     readHtml,
     page: { get: () => readPageSetup(text), set: (patch) => writePageSetup(text, patch) },
     drawings: drawingsOf(fileId),
+    numbers: (from, ask) => api(numbersPath(from, ask)),
   });
   const tools = docTools({ ...host(doc), state: () => editor.state, dispatch: (tr) => editor.view.dispatch(tr.scrollIntoView()) });
   return {

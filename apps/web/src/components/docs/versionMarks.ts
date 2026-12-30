@@ -5,6 +5,7 @@ import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import type * as Y from "yjs";
 import { DOC_FRAGMENT } from "@gleamsuite/core";
+import { drawChartsIn } from "./drawCharts";
 import { align, likeness, pairUp, words } from "@/lib/align";
 
 /**
@@ -91,6 +92,7 @@ function compare(old: PMNode, now: PMNode): Marked {
         const box = document.createElement("div");
         box.className = "doc-ver-now";
         box.append(el);
+        drawChartsIn(box);
         return box;
       },
       String(out.length),

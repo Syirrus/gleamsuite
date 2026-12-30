@@ -43,7 +43,7 @@ What changed in each version, newest first. The version an install runs is shown
   - Save it to Drive, share it with a link, or download it as one `.html` file that opens anywhere. In Drive, pages and Python programs open and run, and "Change it in Re:Search" goes on with them.
   - Tailwind CSS, three.js, Chart.js, D3, Matter.js and React are built in, and NumPy, pandas, Matplotlib and SymPy for Python. All come from your own GleamSuite.
   - Programs run only in your browser, cut off from your account and the internet, and never on the server. An admin can switch this off in Settings › AI.
-- **Charts, made anew.** One kind of chart in Sheets and Slides, drawn by GleamSuite in the colours of the page. There are ten kinds, among them stacked and sideways bars, bars with a line, a ring and one large number.
+- **Charts, made anew.** One kind of chart in Docs, Sheets and Slides, drawn by GleamSuite in the colours of the page. There are ten kinds, among them stacked and sideways bars, bars with a line, a ring and one large number.
   - Make one bar stand out, add the average or a goal, and let the title count: "{top} was the best month" always names the right one.
   - The assistant picks the kind and the title. The numbers come straight from the cells, never from the AI. Change a chart by asking: "make it cleaner", "highlight Q3", "show the average".
   - In Sheets a chart moves when a number changes. With Reduce Motion on, nothing moves anywhere.
@@ -52,7 +52,12 @@ What changed in each version, newest first. The version an install runs is shown
   - When the spreadsheet changes, the chart shows **Update**. One click brings the new numbers in.
   - While you present, bars grow and lines are drawn, or one step comes with each click. When the next slide shows the same things in another way, the chart changes into it.
   - PowerPoint files get real charts with their numbers and animations, and fades and slide-ins too. Opening a PowerPoint file brings its charts along. If your charts go on from slide to slide, you choose between charts you can edit in PowerPoint and shapes that fly there.
-- **Templates that show what is possible.** Sales results and Survey results are decks whose charts grow and rearrange themselves; Sales dashboard and Savings goal are spreadsheets whose charts follow the numbers. Monthly budget, Pitch deck and Status update got charts as well.
+- **Charts in documents.** Add one from a spreadsheet, from a table in the text, or type the numbers. Text can run beside it.
+  - Each chart grows once, when you first scroll to it. On paper and in a PDF it is simply there.
+  - When the spreadsheet changes, the chart shows **Update**, as on slides.
+  - Word files get real charts, and opening a Word file brings its charts along. If something has no counterpart, you are told.
+  - The assistant can do it for you: "put a chart of this table below it", "make it a line and highlight June".
+- **Templates that show what is possible.** Sales results and Survey results are decks whose charts grow and rearrange themselves; Sales dashboard and Savings goal are spreadsheets whose charts follow the numbers; Monthly report and Proposal are documents with charts in the text. Monthly budget, Pitch deck and Status update got charts as well.
   - Every template shows a small picture of what you get. Point at one that moves, and it does.
   - The assistant knows them: ask "what can I make?" or "start me a sales deck with growing charts".
 - **No blank screen after a tap on a notification.** When GleamSuite does not answer at once, for example because the phone just woke up and Tailscale did not yet, the app shows "Connecting" after a moment, keeps trying by itself and opens as soon as there is an answer. A tap also leads to the right page when the app was closed.

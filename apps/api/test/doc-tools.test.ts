@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { DOC_FRAGMENT, docBlockTexts, markdownToHtml, type AIToolCall } from "@gleamsuite/core";
+import { DOC_FRAGMENT, docBlockTexts, markdownToHtml, readDocChart, type AIToolCall, type DocChart } from "@gleamsuite/core";
 import type { FilePlace } from "@gleamsuite/core/agent";
 import { DocCopy, contentOf, docSchema, docTools, readPageSetup, writePageSetup } from "@gleamsuite/core/docs";
 import { docStateFrom } from "@gleamsuite/core/doc-state";
@@ -247,5 +247,83 @@ describe("the assistant's tools for a document, without an editor", () => {
     expect(add("| a |\n".repeat(2_000))).toThrow(/too much for one step/);
     expect(add("word ".repeat(20_000))).toThrow(/too much for one step/);
     expect(add(">".repeat(5_000) + " x")).toThrow(/too deeply/);
+  });
+});
+
+describe("charts in a document", () => {
+  const charts = (doc: Y.Doc) => {
+    const out: { at: number; chart: DocChart; width: number | null; height: string | null; align: string | null }[] = [];
+    again(doc).forEach((n, _, i) => {
+      if (n.type.name === "chart") out.push({ at: i + 1, chart: readDocChart(n.attrs.chart)!, width: n.attrs.width, height: n.attrs.height, align: n.attrs.align });
+    });
+    return out;
+  };
+  const sales = "# Year\n\nIt went well.\n\n| Month | Sales |\n| --- | --- |\n| May | $1,200 |\n| June | $3,400 |\n\nMore to come.";
+  const rows = [["Region", "Q1", "Q2"], ["North", "12", "15"], ["South", "9", "21"]];
+
+  it("are made of rows, or of a table, which they then stand below", async () => {
+    const { doc, tools } = made(sales);
+    const calls = [
+      call("add_chart", { type: "bar", title: "{top} sold the most", highlight: "max", table: 3, height: "low" }),
+      call("add_chart", { type: "line", rows, position: "end", width_percent: 50, placement: "right", color: "#aa3300" }),
+    ];
+    expect(tools.describe(calls[0]!)).toContain("June sold the most");
+    await tools.apply(calls);
+    const [a, b] = charts(doc);
+    expect(a).toMatchObject({ at: 4, height: "low", width: null, chart: { kind: "bar", highlight: "max", data: { categories: ["May", "June"], unit: { before: "$" } } } });
+    expect(b).toMatchObject({ at: 6, width: 50, align: "right", chart: { kind: "line", color: "#aa3300" } });
+    const seen = tools.getInput().context;
+    expect(seen).toContain("{chart 1:");
+    expect(seen).toContain("{top} sold the most");
+  });
+  it("are changed, moved and taken out, and keep what was not named", async () => {
+    const { doc, tools } = made(sales);
+    await tools.apply([call("add_chart", { type: "bar", title: "Sales", rows, position: "end" })]);
+    tools.getInput();
+    await tools.apply([call("change_chart", { chart: 1, type: "stacked", labels: "all", height: "tall", width_percent: 60, placement: "center" })]);
+    expect(charts(doc)[0]).toMatchObject({ width: 60, height: "tall", align: "center", chart: { kind: "stacked", title: "Sales", labels: "all", data: { categories: ["North", "South"] } } });
+    tools.getInput();
+    await tools.apply([call("change_chart", { chart: 1, rows: [["Region", "Q1"], ["West", "3"]], title: "" }), call("move_blocks", { first_block: 5, last_block: 5, position: "start" })]);
+    expect(charts(doc)[0]).toMatchObject({ at: 1, chart: { title: "", labels: "all", data: { categories: ["West"] } } });
+    tools.getInput();
+    await tools.apply([call("delete_blocks", { first_block: 1, last_block: 1 })]);
+    expect(charts(doc)).toEqual([]);
+    expect(docBlockTexts(doc)[0]).toBe("Year");
+  });
+  it("are not lost when a model writes the text around them anew", async () => {
+    const { tools } = made(sales);
+    await tools.apply([call("add_chart", { type: "bar", rows, position: "after_block", block: 2 })]);
+    tools.getInput();
+    expect(() => tools.describe(call("replace_blocks", { first_block: 2, last_block: 3, markdown: "It went **very** well." }))).toThrow(/chart/);
+  });
+  it("say what is wrong", () => {
+    const { tools } = made(sales);
+    for (const [args, why] of [
+      [{ type: "bar" }, /Give the numbers/], [{ type: "blob", rows }, /type/], [{ type: "bar", table: 1 }, /not a table/], [{ type: "scatter", rows }, /first column/],
+      [{ type: "bar", rows, height: "huge" }, /low, normal or tall/], [{ type: "pie", rows: [["a", "b"], ["c", "-4"]] }, /negative/],
+    ] as const) expect(() => tools.describe(call("add_chart", args)), JSON.stringify(args)).toThrow(why);
+    expect(() => tools.describe(call("change_chart", { chart: 1, type: "bar" }))).toThrow(/no charts/);
+  });
+  it("read their numbers from an attached spreadsheet, and only from one", async () => {
+    const { doc, tools } = made(sales);
+    const asked: unknown[] = [];
+    const data = { categories: ["A"], series: [{ name: "n", values: [4] }] };
+    const text = new DocCopy(doc);
+    const able = docTools({
+      fileId: "f", doc, title: () => "Letter", state: () => text.state, dispatch: (tr) => text.dispatch(tr), readHtml, page: { get: () => readPageSetup(doc), set: () => {} },
+      drawings: { save: async () => "", load: async () => null },
+      numbers: async (id, ask) => (asked.push([id, ask]), { name: "Shop", sheets: [], charts: [], found: { data, sheet: "t1", tab: "Sales", range: "A1:B2" } }),
+    });
+    able.getInput();
+    const file = { id: "s1", name: "Shop", kind: "sheet" as const };
+    const full = await able.complete!(call("add_chart", { type: "bar", file: "Shop", sheet: "Sales", range: "A1:B2", position: "end" }), [file]);
+    await able.apply([full]);
+    expect(asked).toEqual([["s1", { sheet: "Sales", range: "A1:B2" }]]);
+    expect(charts(doc)[0]!.chart).toMatchObject({ data, source: { fileId: "s1", name: "Shop", tab: "Sales" } });
+    able.getInput();
+    await expect(able.complete!(call("change_chart", { chart: 1, renew: true }), [])).rejects.toThrow(/not attached/);
+    await expect(able.complete!(call("add_chart", { type: "bar", file: "Payroll" }), [])).rejects.toThrow(/No spreadsheet is attached/);
+    // Numbers that a model puts in as if the app had are thrown away.
+    expect((await tools.complete!(call("add_chart", { type: "bar", rows, numbers: { data } }), [])).arguments).not.toHaveProperty("numbers");
   });
 });

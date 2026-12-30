@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import type { PlacedChart } from "@gleamsuite/core";
 import { docStateFrom } from "@gleamsuite/core/doc-state";
 import { readHtml } from "./htmlReader";
 
@@ -7,4 +8,5 @@ import { readHtml } from "./htmlReader";
  * nested that this takes minutes, and the server has others to answer meanwhile. See docState.ts.
  */
 
-parentPort!.postMessage(docStateFrom(workerData as string, readHtml));
+const given = workerData as { markdown: string; charts?: PlacedChart[] };
+parentPort!.postMessage(docStateFrom(given.markdown, readHtml, given.charts));

@@ -1,15 +1,16 @@
 "use client";
 import * as React from "react";
 import * as Y from "yjs";
-import { SHEETS_COLS, SLIDE_H, SLIDE_W, TEMPLATES, chartTitle, markdownToHtml, type Template } from "@gleamsuite/core";
+import { SHEETS_COLS, SLIDE_H, SLIDE_W, TEMPLATES, chartTitle, markdownWithCharts, type Template } from "@gleamsuite/core";
 import { SheetStore, chartDataOf } from "@gleamsuite/core/sheets";
 import { isChart, readMaster, readSlides, type SlideData } from "@gleamsuite/core/slides";
-import { templateState } from "@gleamsuite/core/template-state";
+import { templateDoc, templateState } from "@gleamsuite/core/template-state";
 import { Dialog, cn } from "@gleamsuite/ui";
 import { ChartView } from "@/components/chart/ChartView";
 import { ScaledSlide } from "@/components/slides/SlideView";
 import { playInto, type SlidePlay } from "@/components/slides/play";
 import { KIND_LABEL } from "./KindIcon";
+import { drawChartsIn } from "@/components/docs/drawCharts";
 import "@/components/docs/docs.css";
 
 /** How long the preview of a deck stays on a slide. */
@@ -89,12 +90,24 @@ function SheetPreview({ template, width, on }: { template: Template; width: numb
   );
 }
 
-function DocPreview({ template, width }: { template: Template; width: number }) {
-  const html = React.useMemo(() => markdownToHtml(template.doc ?? ""), [template]);
+function DocPreview({ template, width, on }: { template: Template; width: number; on: boolean }) {
+  const text = React.useRef<HTMLDivElement>(null);
+  const html = React.useMemo(() => {
+    const { markdown, charts } = templateDoc(template);
+    return markdownWithCharts(markdown, charts);
+  }, [template]);
+  const grow = on && !!template.moves;
+  React.useLayoutEffect(() => drawChartsIn(text.current!, grow), [html, grow]);
+  // Pointed at, it moves on to its first chart when that stands below the part shown.
+  const [down, setDown] = React.useState(0);
+  React.useLayoutEffect(() => {
+    const chart = grow ? text.current!.querySelector<HTMLElement>(".doc-chart") : null;
+    setDown(chart ? Math.max(0, chart.offsetTop + chart.offsetHeight + 24 - 360) : 0);
+  }, [html, grow]);
   return (
     <div style={{ width, height: (width * SLIDE_H) / SLIDE_W, overflow: "hidden" }}>
       {/* The text is one of ours, not something a person wrote. */}
-      <div className="docs-content bg-surface text-text" style={{ width: 640, minHeight: 360, padding: "36px 56px", transform: `scale(${width / 640})`, transformOrigin: "0 0" }} dangerouslySetInnerHTML={{ __html: html }} />
+      <div ref={text} className="docs-content relative bg-surface text-text transition-transform duration-500 motion-reduce:transition-none" style={{ width: 640, minHeight: 360, padding: "36px 56px", transform: `scale(${width / 640}) translateY(${-down}px)`, transformOrigin: "0 0" }} dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 }

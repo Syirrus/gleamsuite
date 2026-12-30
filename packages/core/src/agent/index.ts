@@ -13,3 +13,4 @@ export * from "./drawings";
 export * from "./easel";
 export * from "./changes";
 export * from "./file-steps";
+export * from "./charts";

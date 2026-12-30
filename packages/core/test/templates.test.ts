@@ -1,9 +1,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { TEMPLATES, TEMPLATE_TOOL, chartTitle, isEmptyChart, wrongPlaces, type Template } from "../src";
+import { TEMPLATES, TEMPLATE_TOOL, chartTitle, docChartTitle, isEmptyChart, markdownWithCharts, readDocChart, writeDocChart, wrongPlaces, type Template } from "../src";
 import { SheetStore, chartDataOf } from "../src/sheets";
 import { chartsBefore, isChart, isStarter, measureWith, readMaster, readSlides, slideChartFrame } from "../src/slides";
-import { templateState } from "../src/template-state";
+import { wordChartLoses } from "../src/docs";
+import { templateDoc, templateState } from "../src/template-state";
 
 const made = (t: Template) => {
   const doc = new Y.Doc();
@@ -37,6 +38,21 @@ describe("templates", () => {
         expect(c.x).toBeGreaterThan(t.sheet!.widths!.reduce((a, b) => a + b));
       }
       store.destroy();
+    }
+  });
+
+  it("make documents whose charts all stand in the text, and have numbers", () => {
+    for (const t of TEMPLATES.filter((x) => x.doc)) {
+      const { markdown, charts } = templateDoc(t);
+      const html = markdownWithCharts(markdown, charts);
+      expect([t.id, html.match(/data-chart=/g)?.length ?? 0, /\{chart/.test(html)]).toEqual([t.id, charts.length, false]);
+      for (const { chart } of charts) {
+        expect([t.id, chart.title, isEmptyChart(chart.data, chart.kind), wrongPlaces(chart.title)]).toEqual([t.id, chart.title, false, []]);
+        expect(docChartTitle(chart)).not.toMatch(/[{}]/);
+        expect(readDocChart(writeDocChart(chart))).toEqual(chart);
+        // The pictures of one template use what a Word file can show as well.
+        expect(wordChartLoses([chart])).toEqual([]);
+      }
     }
   });
 

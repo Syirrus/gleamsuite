@@ -226,7 +226,7 @@ describe("api", () => {
   });
 
   it("makes files from templates, filled and found by their words", async () => {
-    for (const [template, kind, word] of [["sales-results", "slides", "best months first"], ["sales-dashboard", "sheet", "Beans to take home"], ["meeting-notes", "doc", "Decision one"]] as const) {
+    for (const [template, kind, word] of [["sales-results", "slides", "best months first"], ["sales-dashboard", "sheet", "Beans to take home"], ["meeting-notes", "doc", "Decision one"], ["monthly-report", "doc", "Beans to take home"]] as const) {
       const made = await ada.req("POST", "/api/files", { name: `From ${template}`, kind, template });
       expect(made.status).toBe(200);
       const found = await ada.req("GET", `/api/files?q=${encodeURIComponent(word)}`);

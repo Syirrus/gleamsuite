@@ -1,4 +1,5 @@
 import type { ChartKind, ChartLook } from "./chart";
+import type { PlacedChart } from "./doc-chart";
 import type { CellRange, SlideChart, SlideLayout } from "./schema";
 
 /*
@@ -46,8 +47,9 @@ export interface Template {
   description: string;
   /** Something in it moves, so Drive points it out. */
   moves?: true;
-  /** Docs: the text, as Markdown. */
+  /** Docs: the text, as Markdown. A line that says {chart 1} is the first of `charts`. */
   doc?: string;
+  charts?: (TemplateChart & Omit<PlacedChart, "chart"> & { rows: string[][] })[];
   sheet?: TemplateSheet;
   /** Slides: the title slide, then one slide per entry. */
   slides?: { title: string; subtitle: string; theme?: string; fade?: true; outline: TemplateSlide[] };
@@ -95,6 +97,62 @@ export const TEMPLATES: readonly Template[] = [
       "## Risks and open questions",
       "- A risk, and what we will do about it",
     ].join("\n\n"),
+  },
+  {
+    id: "monthly-report",
+    kind: "doc",
+    name: "Monthly report",
+    description: "What happened in numbers, with charts that build up as you read",
+    moves: true,
+    doc: [
+      "# Monthly report",
+      "**August** · Prepared by Name",
+      "{chart 1}",
+      "## In short",
+      "- Sales are up on last year, with July as the best month so far.\n- Coffee still brings in most of it.\n- Beans to take home grow the fastest, from a small start.",
+      "## Where it comes from",
+      "{chart 2}",
+      "Coffee is what people come for. Write here what is behind the picture: a new shop, a busy season, a price that changed. The text runs beside the chart, so that a reader sees both at once.",
+      "Pastries follow the coffee, and do best on weekends. Beans to take home are new on the counter since spring.",
+      "## This year and last year",
+      "{chart 3}",
+      "## What comes next",
+      "| What | Who | When |\n| --- | --- | --- |\n| First step | Name | Date |\n| Second step | Name | Date |",
+      "*The numbers are examples. Double-click a chart to change it, take its numbers from a spreadsheet, or tell the assistant what it should show.*",
+    ].join("\n\n"),
+    charts: [
+      { kind: "bar", title: "{top} was the best month: {top value}", highlight: "max", average: true, rows: MONTHS },
+      { kind: "ring", title: "{top} makes {share}", highlight: "max", width: 45, align: "right", rows: [["Product", "Sales"], ["Coffee", "$61,500"], ["Pastries", "$34,200"], ["Beans", "$21,300"], ["Gifts", "$10,800"]] },
+      { kind: "line", title: "", height: "low", rows: [["Month", "This year", "Last year"], ...MONTHS.slice(1).map(([m, now], i) => [m!, now!, ["$9,100", "$10,200", "$9,800", "$12,100", "$13,000", "$12,400", "$14,100", "$16,800"][i]!])] },
+    ],
+  },
+  {
+    id: "proposal",
+    kind: "doc",
+    name: "Proposal",
+    description: "The idea, what it costs and what it brings, with both as charts",
+    moves: true,
+    doc: [
+      "# Proposal: name of the idea",
+      "**For** Name · **From** Name · **Date**",
+      "## The idea",
+      "Say in two sentences what you want to do and what gets better by it.",
+      "## What it brings",
+      "{chart 1}",
+      "It has paid for itself in the fourth quarter. Write here what the numbers rest on, so that a reader can judge them.",
+      "## What it costs",
+      "{chart 2}",
+      "The largest part is paid once, at the start. What remains comes back each year.",
+      "- Paid once: equipment and setting up\n- Every year: licences and care",
+      "## How we go about it",
+      "1. Try it in one place\n2. Look at the results together\n3. Roll it out to everyone",
+      "## What we need from you",
+      "A yes to the first step, by a date.",
+    ].join("\n\n"),
+    charts: [
+      { kind: "combo", title: "Even in Q4, and {last value} ahead after that", rows: [["Quarter", "Spent", "Saved so far"], ["Q1", "$18,000", "$2,000"], ["Q2", "$21,000", "$8,000"], ["Q3", "$23,000", "$17,000"], ["Q4", "$25,000", "$28,000"], ["Q1 next year", "$27,000", "$41,000"]] },
+      { kind: "sideways", title: "{top} is {share} of the cost", highlight: "max", sorted: true, width: 50, align: "right", rows: [["Part", "Cost"], ["Equipment", "$14,500"], ["Setting up", "$6,000"], ["Licences", "$4,200"], ["Care", "$2,300"]] },
+    ],
   },
   {
     id: "letter",

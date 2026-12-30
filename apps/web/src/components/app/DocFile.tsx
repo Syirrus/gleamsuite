@@ -142,7 +142,7 @@ export default function DocFile({ collab, onEditing, onUndo, place }: FileViewPr
       if (href) window.open(href, "_blank", "noopener,noreferrer");
       return;
     }
-    if (readOnly || target.closest(".doc-toc, iframe, video")) return;
+    if (readOnly || target.closest(".doc-toc, .doc-chart, iframe, video")) return;
     const tick = target.closest("li[data-checked] > label");
     if (tick) {
       e.preventDefault();

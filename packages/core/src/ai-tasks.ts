@@ -296,7 +296,7 @@ export interface AICapabilities {
 
 /** The tools kept in simple mode: reading, plain writing, and declining. */
 const SIMPLE_TOOLS: Record<string, string[]> = {
-  docs: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "insert_text", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text", "format_text", "move_blocks"],
+  docs: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "insert_text", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text", "format_text", "move_blocks", "add_chart", "change_chart"],
   sheets: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "read_range", "read_workbook", "test_formula", "set_cells", "set_range", "format_cells"],
   slides: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "read_slide", "add_slide", "update_element", "add_element", "add_chart", "change_chart", "add_diagram", "add_table", "set_table_cells", "delete_element", "format_text", "move_elements"],
 };
@@ -583,14 +583,29 @@ const SLIDE = "Slide number from the deck outline, starting at 1";
 const ELEMENT = "Element label from the deck outline, for example e2";
 const SLIDE_FONT = { type: "string", description: 'Font by name, such as Georgia, Lora, Roboto, Montserrat or Courier New; "theme" for the theme\'s own font' };
 
-/** Where the numbers of a chart on a slide come from. */
-const SLIDE_CHART_DATA = {
+/**
+ * Settings that a tool shares with the one before it, without explaining them again: what the tools take is not there
+ * for the file and the conversation, which matters in a small context.
+ */
+const unsaid = <T extends Record<string, object>>(schema: T) => Object.fromEntries(Object.entries(schema).map(([name, about]) => [name, Object.fromEntries(Object.entries(about).filter(([k]) => k !== "description"))]));
+/** Where the numbers of a chart on a slide or in a document come from. */
+const CHART_DATA = {
   file: { type: "string", description: "Name of an attached spreadsheet to take the numbers from. Its formulas are worked out, and the chart can be brought up to date later." },
   sheet: { type: "string", description: "Tab of that spreadsheet. Default: the first with a table" },
   range: { type: "string", description: "Cells of that tab including the heading row, such as A1:B7: labels in the first column, numbers in the others. Default: its first table" },
+  rows: { type: "array", items: { type: "array", items: { type: "string" } }, description: 'Instead of file: the figures as given, headings first, such as [["Month","Visitors"],["May","1,200"],["June","1,950"]]' },
+} as const;
+const SLIDE_CHART_DATA = {
+  ...CHART_DATA,
   table: { type: "string", description: "Instead of file: the label of a table on this slide, such as e2" },
   table_slide: { type: "integer", description: "The slide that table is on, when it is another one" },
-  rows: { type: "array", items: { type: "array", items: { type: "string" } }, description: 'Instead of file: the figures as given, headings first, such as [["Month","Visitors"],["May","1,200"],["June","1,950"]]' },
+} as const;
+const DOC_CHART_DATA = { ...CHART_DATA, table: { type: "integer", description: "Instead of file: the block number of a table in this document" } } as const;
+const DOC_CHART_PLACE = {
+  color: { type: "string", description: 'Main colour as hex, or "default"' },
+  height: { type: "string", enum: ["low", "normal", "tall"], description: "How tall it is for its width. Default: normal. tall suits sideways charts with many rows." },
+  width_percent: { type: "integer", description: "Width as a share of the page's text, 5 to 100. Default: 100. About 45 to 50 beside text." },
+  placement: { type: "string", enum: ["left", "right", "center", "default"], description: "left and right let the text run beside it, so they need a smaller width" },
 } as const;
 const CHART_ANIMATION = { type: "string", enum: ["grow", "steps", "none"], description: "How it comes in when presenting. grow, the default, draws itself; steps shows one part per click: first the bars, then what stands out, then the lines at the average and the goal, or one series after another; none does not move." } as const;
 
@@ -1004,7 +1019,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: TEMPLATE_TOOL,
       description:
-        `Create a new file from one of the app's templates, which are finished files with example content: the presentations and spreadsheets among them have charts that move. Use it when the user wants something to start with, or a kind of file that one of these is. When they gave content of their own for it, follow it with continue_in_file, so that the file's own assistant puts that in place of the examples; without any, the file is created as it is. When they ask what they can make or how to begin, change nothing: name the few of these that suit them, in plain words, and offer to start one. The templates:\n${templateLines()}`,
+        `Create a new file from one of the app's templates, which are finished files with example content, many of them with charts that move. Use it when the user wants something to start with, or a kind of file that one of these is. When they gave content of their own for it, follow it with continue_in_file, so that the file's own assistant puts that in place of the examples; without any, the file is created as it is. When they ask what they can make or how to begin, change nothing: name the few of these that suit them, in plain words, and offer to start one. The templates:\n${templateLines()}`,
       parameters: {
         type: "object",
         properties: {
@@ -1208,10 +1223,10 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
         properties: {
           slide: { type: "integer", description: SLIDE },
           element: { type: "string", description: ELEMENT },
-          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
-          title: { type: "string", description: `New title; empty removes it. ${CHART_TITLE_WORDS}` },
-          ...CHART_LOOK_SCHEMA,
-          ...SLIDE_CHART_DATA,
+          type: { type: "string", enum: [...CHART_KINDS], description: "As in add_chart" },
+          title: { type: "string", description: "New title, written as in add_chart; empty removes it" },
+          ...unsaid(CHART_LOOK_SCHEMA),
+          ...unsaid(SLIDE_CHART_DATA),
           renew: { type: "boolean", description: "true takes the numbers as they are now from the spreadsheet the chart was made from" },
           animation: CHART_ANIMATION,
           color: { type: "string", description: 'Main colour as hex, or "theme"' },
@@ -1802,6 +1817,41 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
       },
     },
     {
+      name: "add_chart",
+      description:
+        "Add a chart to the document. You choose the kind, what stands out and the words; the app draws it, on screen, on paper and in Word. Take the numbers from where they are: file for an attached spreadsheet, table for a table in this document. Only figures that stand in the request or in the text of the material go in rows, exactly as given; never make up, estimate or copy numbers out of a spreadsheet by hand.",
+      parameters: {
+        type: "object",
+        properties: {
+          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
+          position: { type: "string", enum: ["start", "end", "before_block", "after_block", "cursor"], description: "Where it goes. For a chart of a table in this document the default is right below it" },
+          block: { type: "integer", description: "For before_block and after_block" },
+          ...DOC_CHART_DATA,
+          title: { type: "string", description: CHART_TITLE_WORDS },
+          ...CHART_LOOK_SCHEMA,
+          ...DOC_CHART_PLACE,
+        },
+        required: ["type"],
+      },
+    },
+    {
+      name: "change_chart",
+      description: "Change a chart that is in the document: its kind, title, what stands out, its numbers, colour, size or place beside the text. Give only what should change; the settings mean the same as in add_chart. To move it use move_blocks, to remove it delete_blocks.",
+      parameters: {
+        type: "object",
+        properties: {
+          chart: { type: "integer", description: "Its number, as in {chart 1}" },
+          type: { type: "string", enum: [...CHART_KINDS], description: "As in add_chart" },
+          title: { type: "string", description: "New title, written as in add_chart; empty removes it" },
+          ...unsaid(CHART_LOOK_SCHEMA),
+          ...unsaid(DOC_CHART_DATA),
+          renew: { type: "boolean", description: "true takes the numbers as they are now from the spreadsheet the chart was made from" },
+          ...unsaid(DOC_CHART_PLACE),
+        },
+        required: ["chart"],
+      },
+    },
+    {
       name: "insert_page_break",
       description: "Start a new page just before a block. The break shows as a marked line on screen and as a new page in print, PDF and Word export.",
       parameters: {
@@ -2045,9 +2095,9 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           to_sheet: { type: "string", description: "Name of the tab to move it to, also one added in this request" },
           copy: { type: "boolean", description: "true leaves the chart where it is and puts a copy in the new place" },
           cell: { type: "string", description: "Cell its top left corner goes on" },
-          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
-          title: { type: "string", description: `New title; empty removes it. ${CHART_TITLE_WORDS}` },
-          ...CHART_LOOK_SCHEMA,
+          type: { type: "string", enum: [...CHART_KINDS], description: "As in add_chart" },
+          title: { type: "string", description: "New title, written as in add_chart; empty removes it" },
+          ...unsaid(CHART_LOOK_SCHEMA),
           range: { type: "string", description: "New data range including the header row, such as Prices!A1:C6" },
           width: { type: "integer", description: "In pixels" },
           height: { type: "integer", description: "In pixels" },
@@ -2468,6 +2518,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "How edits work: every tool except read_document only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The document is given below as numbered blocks (paragraphs, headings, lists, tables). Block numbers always refer to the document as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step. Do not propose two edits that change the same block.",
       "Pictures in the document appear in the blocks as {picture 1}, {picture 2} and so on. When pictures are attached to the request, they are those pictures in the same order; use what you see in them, for example to describe a picture or write a caption. The label also gives the picture's current width and placement when they are set. These markers are not text in the document: never write them into content. To resize a picture, place it left, right or centre, or move it, use set_picture. You can draw new pictures with add_drawing; photos cannot be made, and pictures cannot be cropped or rotated. A block that holds a picture cannot be replaced; delete_blocks removes the picture.",
+      "Charts appear as {chart 1}, {chart 2} and so on, with their settings and numbers; these are labels too, never text to write. When numbers are compared or change over time, a chart from add_chart says it faster than a list of figures: one for each point that matters, with the text saying what it means. Never draw a chart with add_drawing.",
       "Choose the smallest tool for the job: replace_text for a word or phrase, insert_text to add a sentence at an exact spot inside a paragraph, replace_blocks to rewrite paragraphs or sections, insert_content to add something new, format_text and format_blocks to change only how existing text looks (bold, links, colours; lists, quotes, headings, alignment), move_blocks to move or copy paragraphs, sections, tables and pictures, set_table_cells and change_table for the text, rows and columns of a table, format_table for its look, check_items for a checklist. When the user names text to format or change, find it in the numbered blocks and use its exact words from there, also when the user wrote them with other capitals or a small mistake; \"this\" or \"the selected text\" means the selection. Block, row and column numbers stay those of the document you were given, whatever you changed before in this request. Superscript and subscript are formats: apply them with format_text, never by typing characters such as ² or ₂. Tables are written as Markdown tables. Write new content as Markdown and match the tone and terminology of the document. Never put block numbers or the [n] markers into the content.",
       AGENT_RULES,
       filesRule("docs"),

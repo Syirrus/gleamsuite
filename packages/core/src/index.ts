@@ -57,3 +57,4 @@ export * from "./addon-docs";
 export * from "./guides";
 export { mask } from "./mask";
 export * from "./office-chart";
+export * from "./doc-chart";

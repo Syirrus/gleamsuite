@@ -44,7 +44,8 @@
 .app-doc .docs-content h2 { font-size: 1.4em; letter-spacing: -0.015em; }
 .app-doc .docs-content h3 { font-size: 1.18em; }
 /* Pictures and tables that text flows around have no room for that here. */
-.app-doc .docs-content img[data-align] { float: none; margin: 0.75em 0; }
+.app-doc .docs-content :is(img, .doc-chart)[data-align] { float: none; margin: 0.75em 0; }
+.app-doc .docs-content .doc-chart { width: 100% !important; margin: 1.25em 0; }
 .app-doc .docs-content img { border-radius: 14px; }
 .app-doc .docs-content .doc-page-break { height: 0; margin: 1.6em 0; }
 .app-doc .docs-content .doc-page-break::after { content: none; }

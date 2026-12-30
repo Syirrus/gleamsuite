@@ -130,7 +130,7 @@ function parseParts(answer: string): Map<number, string> {
 }
 
 /**
- * Translates the open document in place, block by block, keeping its formatting. Blocks with pictures, and very
+ * Translates the open document in place, block by block, keeping its formatting. Blocks with pictures or charts, and very
  * long ones such as large tables, are left as they are and counted as skipped.
  */
 export async function translateDocument(
@@ -148,7 +148,7 @@ export async function translateDocument(
     const holder = document.createElement("div");
     holder.appendChild(serializer.serializeNode(node));
     const html = holder.innerHTML;
-    if (html.length > 9000 || /<img\b/i.test(html)) skipped++;
+    if (html.length > 9000 || /<img\b|\bdata-chart=/i.test(html)) skipped++;
     else items.push({ index, html });
   });
   const batches: (typeof items)[] = [];

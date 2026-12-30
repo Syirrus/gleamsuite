@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import {
   SHEETS_CELLS, SHEETS_CHARTS, SHEETS_COLS, SHEETS_DV, SHEETS_TABS, SLIDE_THEMES, cellKey, fromMarkdown, layoutElements, newId, withParas,
-  type CellData, type CellStyle, type ChartDef, type DataValidation, type SheetTab, type SlideElement, type Template, type TemplateSheet, type TemplateSlide,
+  type CellData, type CellStyle, type ChartDef, type DataValidation, type PlacedChart, type SheetTab, type SlideElement, type Template, type TemplateSheet, type TemplateSlide,
 } from "./index";
 import { DEFAULT_MASTER, buildSlide, chartOfRows, clean, setMaster, slidesArray } from "./slides";
 
@@ -70,6 +70,12 @@ function slidesInto(doc: Y.Doc, t: NonNullable<Template["slides"]>): void {
     ...t.outline.map((s) => buildSlide(doc, { layout: s.layout ?? "title-content", background: "", notes: s.notes ?? "", elements: elementsOf(s), ...more })),
   ]);
 }
+
+/** What a document of a template is made of, for doc-state.ts. */
+export const templateDoc = (t: Template): { markdown: string; charts: PlacedChart[] } => ({
+  markdown: t.doc ?? "",
+  charts: (t.charts ?? []).map(({ rows, width, height, align, play: _, ...chart }) => ({ chart: { ...chart, data: chartOfRows(rows) }, ...(width ? { width } : {}), ...(height ? { height } : {}), ...(align ? { align } : {}) })),
+});
 
 /** Null for a document: its text is Markdown, and doc-state.ts makes the file of it. */
 export function templateState(t: Template): Uint8Array | null {

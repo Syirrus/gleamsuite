@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { DOC_CHART, readDocChart } from "./doc-chart";
 import { searchTerms } from "./pdf-text";
 import { withoutFrontTags } from "./saved-sources";
 import { DOC_FRAGMENT, SHEETS_CELLS, SHEETS_TABS, SLIDES_LIST, SLIDES_META, parseCellKey, type CellData, type SheetTab, type SlideElement } from "./schema";
@@ -159,9 +160,9 @@ function slidesShape(doc: Y.Doc): FileShape {
   return { kind: "slides", deck, slides };
 }
 
-const BLOCK: Record<string, string> = { heading: "heading", codeBlock: "code", image: "picture", video: "video", audio: "sound", drawing: "drawing", mermaid: "diagram", math: "formula", mathBlock: "formula" };
+const BLOCK: Record<string, string> = { heading: "heading", codeBlock: "code", image: "picture", video: "video", audio: "sound", drawing: "drawing", mermaid: "diagram", math: "formula", mathBlock: "formula", [DOC_CHART]: "chart" };
 /** Settings of a block that a person sees. Tags and such are left out. */
-const BLOCK_LOOK = ["level", "textAlign", "indent", "lineHeight", "language", "checked", "width"];
+const BLOCK_LOOK = ["level", "textAlign", "indent", "lineHeight", "language", "checked", "width", "height", "align"];
 
 function docShape(doc: Y.Doc): FileShape {
   const blocks: BlockShape[] = [];
@@ -192,7 +193,14 @@ function docShape(doc: Y.Doc): FileShape {
       }
     }
     // A picture has no words of its own: its description stands for it, and a sum of where it comes from.
-    if (own && !texts.length && !["heading", "codeBlock"].includes(node.nodeName)) {
+    const chart = node.nodeName === DOC_CHART ? readDocChart(attrs.chart) : null;
+    if (chart) {
+      const { data, title, kind: type, source: _, ...settings } = chart;
+      look.type = type;
+      if (Object.keys(settings).length) look.settings = JSON.stringify(settings);
+      look.numbers = sumOf(JSON.stringify(data));
+      blocks.push([kind, title || "(chart)", look]);
+    } else if (own && !texts.length && !["heading", "codeBlock"].includes(node.nodeName)) {
       text = String(attrs.alt ?? attrs.title ?? attrs.code ?? attrs.latex ?? "");
       if (attrs.src) look.src = sumOf(String(attrs.src));
       blocks.push([kind, text || `(${kind})`, look]);

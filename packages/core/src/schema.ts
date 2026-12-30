@@ -24,6 +24,7 @@ import type { LineDash, ShapeKind, SlideLine } from "./slide-shapes";
 import { joinTable, readTableCells, tableTexts, type SlideTable, type VAlign } from "./slide-table";
 import type { FileKind } from "./types";
 import type { ChartData, ChartKind, ChartLook } from "./chart";
+import { DOC_CHART, readDocChart } from "./doc-chart";
 
 export const DOC_FRAGMENT = "content";
 /** Y.Map with a document's page setup: header, footer (text) and numbers (whether pages are numbered). */
@@ -287,8 +288,8 @@ export interface SlideElement {
   chart?: SlideChart;
 }
 
-/** What a chart on a slide says, a line for each row of its numbers. */
-export function chartLines({ title, data }: SlideChart): string[] {
+/** What a chart on a slide or in a document says, a line for each row of its numbers. */
+export function chartLines({ title, data }: Pick<SlideChart, "title" | "data">): string[] {
   return [
     ...(title.trim() ? [title.trim()] : []),
     [data.xName ?? "", ...data.series.map((s) => s.name)].join(" | "),
@@ -447,12 +448,17 @@ export function createInitialState(kind: FileKind): Uint8Array | null {
   return state;
 }
 
+/** The chart that a block of a document is. */
+const chartIn = (node: unknown) => (node instanceof Y.XmlElement && node.nodeName === DOC_CHART ? readDocChart(node.getAttribute("chart")) : null);
+
 function xmlText(node: Y.XmlFragment | Y.XmlElement | Y.XmlText | Y.XmlHook, out: string[]): void {
   if (node instanceof Y.XmlText) {
     out.push(node.toString().replace(/<[^>]+>/g, ""));
     return;
   }
   if (node instanceof Y.XmlHook) return;
+  const chart = chartIn(node);
+  if (chart) out.push(chartLines(chart).join("\n"));
   for (const child of node.toArray()) xmlText(child as Y.XmlElement | Y.XmlText, out);
   out.push("\n");
 }
@@ -546,6 +552,8 @@ export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string
 
 function xmlBlockText(node: Y.XmlElement | Y.XmlText | Y.XmlHook): string {
   if (node instanceof Y.XmlText) return (node.toDelta() as { insert: unknown }[]).map((d) => (typeof d.insert === "string" ? d.insert : "")).join("");
+  const chart = chartIn(node);
+  if (chart) return chartLines(chart).join("\n");
   if (node instanceof Y.XmlElement) return node.toArray().map(xmlBlockText).join("");
   return "";
 }

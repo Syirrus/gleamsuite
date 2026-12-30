@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { drawChartsIn } from "./drawCharts";
 
 export interface PreviewBlock {
   /** The block as HTML, serialized from the document itself. */
@@ -10,6 +11,8 @@ export interface PreviewBlock {
 /** The document as it would read with the proposed edits applied; new blocks are marked, removed ones struck out. */
 export function DocAgentPreview({ blocks }: { blocks: PreviewBlock[] }) {
   const changed = blocks.filter((b) => b.change !== "same").length;
+  const text = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => drawChartsIn(text.current!), [blocks]);
   return (
     <div>
       <p className="mb-3 text-xs text-muted">
@@ -17,7 +20,7 @@ export function DocAgentPreview({ blocks }: { blocks: PreviewBlock[] }) {
           ? "Green marks what is new or changed; red, struck through, is what would be removed. Nothing has been applied yet."
           : "The proposed edits leave the document as it is."}
       </p>
-      <div className="docs-content rounded-md border border-border bg-surface p-4">
+      <div ref={text} className="docs-content rounded-md border border-border bg-surface p-4">
         {blocks.map((b, i) => (
           <div
             key={i}

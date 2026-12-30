@@ -109,6 +109,7 @@ async function toolsFor(file: OpenFile, doc: Y.Doc, { api, drawings, here, zone 
         readHtml,
         page: { get: () => readPageSetup(doc), set: (patch) => writePageSetup(doc, patch) },
         drawings,
+        numbers: (from, ask) => api(numbersPath(from, ask)),
       }),
       joined: true,
     };

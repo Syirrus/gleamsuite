@@ -184,14 +184,14 @@ const blocksOf = (content: HTMLElement): Block[] =>
 /** The first block that reaches past `y`. */
 const blockPast = (blocks: Block[], y: number) => blocks.find((b) => b.bottom > y && b.bottom > b.top);
 
-/** Where a break at `y` (viewport pixels) really falls: at the top of the line, picture or table row it would cut through. */
+/** Where a break at `y` (viewport pixels) really falls: at the top of the line, picture, chart or table row it would cut through. */
 function snap(els: Element[], y: number, depth = 0): number {
   for (const child of els) {
     const box = child.getBoundingClientRect();
     if (box.height === 0 || box.bottom <= y) continue;
     if (box.top >= y) break;
     // This child is cut by the break.
-    if (child.tagName === "IMG" || child.tagName === "TR" || child.tagName === "VIDEO") return box.top;
+    if (child.tagName === "IMG" || child.tagName === "TR" || child.tagName === "VIDEO" || child.classList.contains("doc-chart")) return box.top;
     if (depth < 6 && child.children.length && !/^(P|H[1-6]|LI|PRE)$/.test(child.tagName)) return snap(Array.from(child.children), y, depth + 1);
     if (child.tagName === "LI" && child.children.length && depth < 6) return snap(Array.from(child.children), y, depth + 1);
     const range = document.createRange();

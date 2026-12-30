@@ -1,6 +1,7 @@
 import { Collaboration, type CollaborationOptions, type CollaborationStorage } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import { Placeholder, Selection } from "@tiptap/extensions";
+import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import type { Editor, Extensions } from "@tiptap/react";
 import { ySyncPluginKey, yUndoPluginKey } from "@tiptap/y-tiptap";
@@ -14,6 +15,7 @@ import { SmoothCaret } from "../editor/smoothCaret";
 import { LetterFade } from "../editor/letterFade";
 import { SpokenText } from "../editor/spokenText";
 import { insertMatching } from "./agent";
+import { ChartNode } from "./chartNode";
 import { Find } from "./find";
 import { markdownToHtml, unwrapSingleParagraph } from "@gleamsuite/core";
 import { FocusMode } from "./focusMode";
@@ -66,6 +68,31 @@ const DocCollaboration = Collaboration.extend<CollaborationOptions, Collaboratio
   },
 });
 
+/**
+ * The browser has an undo of its own, from its menu, by shaking a phone, or with the usual keys while the cursor is
+ * elsewhere on the page. It only knows what was typed and would change the text behind the editor's back, so ours runs.
+ */
+const BrowserUndo = Extension.create({
+  name: "browserUndo",
+  addProseMirrorPlugins() {
+    const { editor } = this;
+    return [
+      new Plugin({
+        props: {
+          handleDOMEvents: {
+            beforeinput: (view, event) => {
+              if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return false;
+              event.preventDefault();
+              if (view.editable) editor.commands[event.inputType === "historyUndo" ? "undo" : "redo"]();
+              return true;
+            },
+          },
+        },
+      }),
+    ];
+  },
+});
+
 /** What can be undone in a document: also its header, footer and page numbers, and what the assistant did on the server. */
 export function docUndo(editor: Editor, doc: Y.Doc): Y.UndoManager | null {
   const undo = (yUndoPluginKey.getState(editor.state) as { undoManager?: Y.UndoManager } | undefined)?.undoManager;
@@ -82,7 +109,8 @@ export function docUndo(editor: Editor, doc: Y.Doc): Y.UndoManager | null {
  */
 export function docExtensions(collab: Collab, opts: { mode: { current: SuggestionMode }; caret?: boolean }): Extensions {
   return [
-    ...docContent({ openLinks: collab.readOnly, toc: TableOfContents }),
+    ...docContent({ openLinks: collab.readOnly, toc: TableOfContents, chart: ChartNode }),
+    BrowserUndo,
     PageGaps,
     Find,
     Placeholder.configure({ placeholder: collab.readOnly ? "" : "Start typing" }),

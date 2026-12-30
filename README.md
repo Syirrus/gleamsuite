@@ -14,7 +14,7 @@ An open-source, self-hostable office suite: **Drive**, **Docs**, **Sheets** and 
 | Area | What you get |
 | --- | --- |
 | **Drive** | Folders, drag-and-drop moves, chunked uploads with progress, downloads, trash and restore, starred files, templates that show what they make before you pick one, version history, full-text search over names and document contents, filters, per-user storage quotas |
-| **Docs** | Rich text (headings, lists, tables, images, embeds), live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
+| **Docs** | Rich text (headings, lists, tables, images, embeds), charts from a spreadsheet, a table or typed numbers, live cursors, comments with @mentions, suggestion mode, find and replace, header, footer and page numbers, table of contents, DOCX import/export, PDF text import, print to PDF |
 | **Sheets** | Virtualized grid, formula engine running in a Web Worker (nearly 100 functions, references across tabs, real dates), 23 currencies and nine date formats per cell or for the whole spreadsheet, merged cells, borders, wrapped text, filters, frozen rows and columns, dropdown cells and data validation, charts of ten kinds, pictures, conditional formatting, pivot tables, CSV and XLSX import/export |
 | **Slides** | Drag-and-drop canvas with rotation, text with lists, links and mixed formatting, tables, shapes and connectors for diagrams, layouts, themes and a master slide, charts made from a spreadsheet that grow while you present, images/video/audio, slide transitions, presenter view with notes and timer, PPTX import/export, print to PDF |
 | **Collaboration** | CRDT sync (Yjs) over WebSocket, presence, offline-tolerant merging, automatic and named versions |
@@ -202,7 +202,7 @@ What you do by hand in a document, spreadsheet or presentation, you can also ask
 
 | In | For example |
 | --- | --- |
-| **Docs** | "make *due on Friday* bold", "turn the steps into a checklist", "move the Costs section above Planning", "add a row for Kim to the table", "link *our site* to example.com" |
+| **Docs** | "make *due on Friday* bold", "turn the steps into a checklist", "move the Costs section above Planning", "add a row for Kim to the table", "link *our site* to example.com", "put a chart of this table below it" |
 | **Sheets** | "add the average of column B to B26", "make a chart of the prices on a new tab", "move the chart to the Summary tab", "copy A1 to C10 to a tab called Backup", "fill the formula in D2 down to D40" |
 | **Slides** | "move the picture to slide 4", "make all titles dark green", "put *Confidential* at the bottom of every slide", "swap the text and the drawing", "add a chart of @Budget and highlight the best month", "show it one step at a time" |
 
@@ -272,7 +272,7 @@ Uploaded files stay as they are. To work on one, open its menu in Drive and choo
 
 | Upload | Opens as | What carries over |
 |---|---|---|
-| `.docx` | Document | Text, headings, lists, tables, pictures |
+| `.docx` | Document | Text, headings, lists, tables, pictures, charts with their numbers. It says what could not be carried over. |
 | `.pdf` | Document | Text only |
 | `.md`, `.txt` | Document | Headings, lists, tables, links, emphasis |
 | `.xlsx` | Spreadsheet | Values, formulas, sheets, fonts and number formats, merged cells, borders, highlight rules, charts, pictures, page setup. It says what could not be carried over. |
@@ -453,6 +453,7 @@ Honest scope, so you know what you are getting:
 - **PDF import** brings in text only. **PDF export** uses the browser's print dialog unless the optional converter is on.
 - **Docs headers, footers and page numbers** show once on screen (a document is one long page). In print they repeat on every page in Chrome and Edge; other browsers print them once. Word files always carry them.
 - **Sheets**: the fill handle drags down and right only and does not continue date series, rows that contain a merged cell cannot be sorted until it is unmerged, and deleting a tab cannot be undone. Printing a sheet leaves out charts and pictures. A typed `3/9/2026` is read month first unless the spreadsheet's date format (Format → Numbers, currency and dates) is a day-first one; `2026-03-09` is always safe. Thousands and decimal separators follow each reader's browser language unless the spreadsheet sets a number style there; with the decimal-comma style a typed `12,50` is a number, while formulas keep the decimal point and comma separators (`=SUM(A1,1.5)`). Month names are English.
+- **Docs charts** are real charts in a Word file, with numbers that can be changed there. Word has no average or goal line for sideways bars; you are told so before the download. Copied out as Markdown, a chart becomes a table of its numbers.
 - **Slides**: charts in a PowerPoint file are real ones that can be edited there, and they grow or come in step by step as here. They cannot do both that and fly from one slide to the next, so GleamSuite asks which you want when a deck has such charts. PowerPoint has no average or goal line for sideways bars; you are told so before the download. Collaborators see a moved element when the drag ends, not during it. A label beside a line in a diagram is a text box of its own and does not move with the line. In PowerPoint files, titles and footers are ordinary text boxes.
 - **Comment emails** go to people who are mentioned or who took part in a thread, and only when outgoing mail is set up.
 - **Auth** is email and password. There is no SSO, two-step verification or email verification.

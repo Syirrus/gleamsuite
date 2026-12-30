@@ -1,3 +1,4 @@
+import { chartRows, docChartTitle, readDocChart } from "@gleamsuite/core";
 import type { JSONContent } from "@tiptap/core";
 
 const esc = (text: string) => text.replace(/([\\`*_[\]<>])/g, "\\$1");
@@ -69,6 +70,15 @@ function table(node: JSONContent): string {
   return [line(rows[0]!), line(Array.from({ length: width }, () => "---")), ...rows.slice(1).map(line)].join("\n");
 }
 
+/** Its title and its numbers, which is all that Markdown can say of a chart. */
+function chart(node: JSONContent): string {
+  const read = readDocChart(node.attrs?.chart);
+  if (!read) return "";
+  const title = docChartTitle(read);
+  const [head, ...rows] = chartRows(read).map((r) => `| ${r.map((c) => esc(c).replace(/\|/g, "\\|").replace(/\s+/g, " ")).join(" | ")} |`);
+  return [...(title ? [`**${esc(title)}**`, ""] : []), head, `|${" --- |".repeat(read.data.series.length + 1)}`, ...rows].join("\n");
+}
+
 function block(node: JSONContent): string {
   switch (node.type) {
     case "paragraph":
@@ -100,6 +110,8 @@ function block(node: JSONContent): string {
       return table(node);
     case "image":
       return image(node);
+    case "chart":
+      return chart(node);
     case "youtube":
       return String(node.attrs?.src ?? "");
     default:

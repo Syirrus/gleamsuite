@@ -49,7 +49,7 @@ const contrast = (a: string, b: string): number => {
 
 const kept = new Map<string, string[]>();
 /** The colours of the series: that of the theme first, then the ones that can be told from it. */
-function seriesColors(main: string, dark: boolean): string[] {
+export function seriesColors(main: string, dark: boolean): string[] {
   const key = `${main}${String(dark)}`;
   const known = kept.get(key);
   if (known) return known;
@@ -166,14 +166,7 @@ export const askAgain = ({ sheet, range, whole, chart }: ChartSource): NumbersAs
 
 /* --------------------------------- its numbers --------------------------------- */
 
-/** The numbers as rows: the names of the series on top, the labels on the left. */
-export function chartRows({ data }: Pick<SlideChart, "data">): string[][] {
-  const numbers = chartNumbers(data.unit);
-  return [
-    [data.xName ?? "", ...data.series.map((s) => s.name)],
-    ...data.categories.map((c, i) => [c, ...data.series.map((s) => (s.values[i] === null || s.values[i] === undefined ? "" : numbers.full(s.values[i]!)))]),
-  ];
-}
+export { chartRows } from "../doc-chart";
 
 /** Reads rows as the numbers of a chart. Throws what is wrong in words that a person and the model can use. */
 export function chartOfRows(given: string[][]): ChartData {

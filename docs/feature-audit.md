@@ -40,7 +40,7 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 | 15 | Keep formatting when pasting from Excel, Google Sheets or the web | Sheets | M | Only plain text comes across. |
 | 16 | Checkboxes and links in cells | Sheets | M | Basic for task lists and trackers. |
 | 17 | Better charts: stacked, area, scatter, combo, axis titles, colours | Sheets | M | Only bar, line and pie, with a title as the only setting. |
-| 18 | Put a chart from a sheet into a document or slide, with a refresh button | Docs, Slides | L | The core of most business reports. |
+| 18 ✅ | Put a chart from a sheet into a document or slide, with a refresh button | Docs, Slides | L | The core of most business reports. |
 | 19 | Upload whole folders | Drive | S | The first thing anyone moving in will try. |
 | 20 | Comments and suggestions kept in Word files | Docs | L | Comments are left out, and suggestions become ordinary text or strikethrough. |
 

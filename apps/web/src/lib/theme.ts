@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { themeCss, type UserTheme } from "@gleamsuite/core";
 
 export type Theme = "light" | "dark" | "system";
@@ -35,6 +35,14 @@ export function useTheme(): [Theme, (t: Theme) => void] {
     },
   ];
 }
+
+const onTheme = (changed: () => void) => {
+  const watch = new MutationObserver(changed);
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => watch.disconnect();
+};
+/** Whether the page is dark now, for what cannot be said in a style sheet. */
+export const useDark = () => useSyncExternalStore(onTheme, () => document.documentElement.classList.contains("dark"), () => false);
 
 /** Shows a theme straight away by rewriting the style element the layout rendered. */
 export function showTheme(theme: UserTheme | null) {

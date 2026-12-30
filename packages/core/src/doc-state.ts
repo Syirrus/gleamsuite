@@ -5,15 +5,16 @@ import StarterKit from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
 import { prosemirrorJSONToYXmlFragment } from "@tiptap/y-tiptap";
-import { DOC_FRAGMENT, markdownToHtml } from "./index";
+import { DOC_FRAGMENT, markdownWithCharts, type PlacedChart } from "./index";
+import { ChartNode } from "./docs/schema";
 
 /*
  * New documents from Markdown, made the same way in the browser and on the server. Reading HTML is the one part that
  * needs a page, so whoever calls this brings a reader for it.
  */
 
-/** The parts of the Docs editor that Markdown can produce; the editor reads the result with its full set. */
-const EXTENSIONS = [StarterKit.configure({ undoRedo: false }), TaskList, TaskItem.configure({ nested: true }), TableKit];
+/** The parts of the Docs editor that Markdown can produce, and charts, which a template puts in between; the editor reads the result with its full set. */
+const EXTENSIONS = [StarterKit.configure({ undoRedo: false }), TaskList, TaskItem.configure({ nested: true }), TableKit, ChartNode];
 let schema: ReturnType<typeof getSchema> | null = null;
 
 export interface HtmlNode {
@@ -32,10 +33,13 @@ export function withoutBreaks(node: HtmlNode): HtmlNode {
   return node;
 }
 
-/** The saved state of a new document holding the given Markdown, base64, ready for `POST /files`. */
-export function docStateFrom(markdown: string, readHtml: (html: string) => { body: unknown }): string {
+/**
+ * The saved state of a new document holding the given Markdown, base64, ready for `POST /files`. With `charts`, a line
+ * that says {chart 1} becomes the first of them.
+ */
+export function docStateFrom(markdown: string, readHtml: (html: string) => { body: unknown }, charts?: readonly PlacedChart[]): string {
   schema ??= getSchema(EXTENSIONS);
-  const json = ContentParser.fromSchema(schema).parse(withoutBreaks(readHtml(`<!doctype html><html><body>${markdownToHtml(markdown)}</body></html>`).body as HtmlNode) as never).toJSON();
+  const json = ContentParser.fromSchema(schema).parse(withoutBreaks(readHtml(`<!doctype html><html><body>${markdownWithCharts(markdown, charts)}</body></html>`).body as HtmlNode) as never).toJSON();
   const doc = new Y.Doc();
   prosemirrorJSONToYXmlFragment(schema, json, doc.getXmlFragment(DOC_FRAGMENT));
   const bytes = Y.encodeStateAsUpdate(doc);

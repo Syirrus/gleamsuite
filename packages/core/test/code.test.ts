@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CODE_RULES, applyChanges, codeBlocks, codeName, codeNow, codeVersions, fixAsk, programIn, runsHere, speaksOfCode, withoutPrograms, withoutSaved, withSaved } from "../src";
-import { buildPage, guardLoops, oneFile, policyOf } from "../src/code-run";
+import { CODE_RULES, applyChanges, codeBlocks, codeName, codeNow, codeVersions, fixAsk, madeWith, programIn, runsHere, saidParts, speaksOfCode, withoutPrograms, withoutSaved, withSaved } from "../src";
+import { buildPage, guardLoops, oneFile, policyOf, sourceOf } from "../src/code-run";
 
 const PAGE = `<!doctype html>\n<title>Snake</title>\n<body>\n<script>\nlet speed = 5;\nfunction step() {\n  move(speed);\n}\n</script>`;
 const fenced = (lang: string, code: string) => `Here it is.\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\nHave fun.`;
@@ -77,6 +77,18 @@ describe("programs in an answer", () => {
   });
 });
 
+describe("an answer with a program, as it is shown", () => {
+  it("comes in three parts", () => {
+    expect(saidParts(fenced("html", PAGE))).toMatchObject({ before: "Here it is.", lang: "html", change: false, after: "Have fun." });
+    expect(saidParts(change(["a", "b"]))).toMatchObject({ change: true, lang: null });
+    expect(saidParts("Only words.")).toBeNull();
+  });
+
+  it("says what the program is made with", () => {
+    expect([madeWith("html", PAGE), madeWith("js", "new THREE.Scene()"), madeWith("jsx", "x"), madeWith("html", "new Chart(c, {})"), madeWith("js", "1"), madeWith("py", "print(1)")]).toEqual(["Web page", "three.js", "React", "Chart.js", "JavaScript", "Python"]);
+  });
+});
+
 describe("the page it runs in", () => {
   it("lets nothing in or out, before anything of the program", () => {
     const { doc } = build(PAGE);
@@ -92,7 +104,9 @@ describe("the page it runs in", () => {
   it("keeps every line where it is", () => {
     for (const text of [PAGE, PAGE.replace("<script>", '<script type="module">\nimport * as THREE from "three";'), PAGE.replace("<script>", '<script src="https://cdn.x/three.min.js"></script>\n<script>')]) {
       const line = (t: string) => t.slice(0, t.indexOf("move(speed)")).split("\n").length;
-      expect(line(build(text).doc!)).toBe(line(text));
+      // Beside the chat a script is an address of its own, in which it has as many lines before it as in the page.
+      const scripts = [...build(text).doc!.matchAll(/ src="data:text\/javascript;charset=utf-8,([^"]*)"/g)].map((m) => decodeURIComponent(m[1]!));
+      expect(scripts.map(line)).toEqual([line(text)]);
     }
   });
 
@@ -129,6 +143,13 @@ describe("the page it runs in", () => {
     expect(build('<script type="text/babel">\nconst a = <p>;\n</script>').problem?.line).toBeGreaterThan(1);
   });
 
+  it("has no links and no frames, which would lead around the rules", () => {
+    const { doc } = build('<!doctype html><link rel=preconnect href=https://evil.test><LINK\nhref=">" rel=preconnect><li<link>nk rel=preconnect><iframe srcdoc="<b>">x</iframe><main>links</main><svg><linearGradient/></svg>');
+    const own = doc!.slice(doc!.lastIndexOf("</script>"));
+    expect(own).not.toMatch(/<(?:link|iframe)\b/i);
+    expect(own).toContain("<main>links</main><svg><linearGradient/></svg>");
+  });
+
   it("cannot be left by the code itself", () => {
     // A closing tag in a text would end the script and turn the rest into a page of its own.
     const { doc } = build('const a = "</script><img src=x>";\ndocument.body.append(a);', "js");
@@ -140,5 +161,12 @@ describe("the page it runs in", () => {
     expect(doc).toContain('<script data-kit="three">/* three */ "<\\/script>"</script>');
     expect(doc).not.toMatch(/src="|gsRun|__turn/);
     expect(doc).toContain("connect-src data: blob:");
+  });
+
+  it("gives back what the file was made from, and only of a file made here", () => {
+    const text = `${PAGE}\n<!-- "é" & 100% </script> -->`;
+    expect(sourceOf(oneFile({ lang: "html", text, name: "Snake", inline: () => "" }).doc!)).toEqual({ lang: "html", text });
+    expect(sourceOf(PAGE)).toBeNull();
+    expect(sourceOf(`${PAGE}<script type="gleamsuite/source" data-lang="html">%E0%A4%A</script>`)).toBeNull();
   });
 });

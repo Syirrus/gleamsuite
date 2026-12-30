@@ -113,11 +113,16 @@ function problemOf(err: unknown, before: number): CodeProblem {
 
 /* ---------------- the page ---------------- */
 
-/** Nothing comes in and nothing goes out but the libraries of this GleamSuite. */
-export const policyOf = (kit: string): string =>
+/**
+ * Nothing comes in and nothing goes out but the libraries of this GleamSuite. With `own`, only the script that has it
+ * may be written into the page. That leaves out addresses with "javascript:", which can put a page in the place of this
+ * one that has not gone through COMMON.
+ */
+export const policyOf = (kit: string, own?: string): string =>
   [
     "default-src 'none'",
-    `script-src 'unsafe-inline'${kit ? ` ${kit}` : ""} blob: data:`,
+    `script-src ${own ? `'nonce-${own}'` : "'unsafe-inline'"}${kit ? ` ${kit}` : ""} blob: data:`,
+    "script-src-attr 'unsafe-inline'",
     "style-src 'unsafe-inline'",
     "img-src data: blob:",
     "font-src data:",
@@ -199,7 +204,9 @@ addEventListener("error",function(e){if(/__stopped/.test(e.message)){e.stopImmed
   if(/ResizeObserver loop/.test(e.message))return;
   wrong(String(e.message).replace(/^Uncaught (?=\\w+:)/,""),e.lineno)},true);
 addEventListener("unhandledrejection",function(e){var r=e.reason,l=r&&r.stack&&/data:text\\/javascript[^\\n]*?:(\\d+):\\d+\\)?(?:\\n|$)/.exec(r.stack);if(r&&/__stopped/.test(r.message))return;wrong(r&&r.name?r.name+": "+r.message:str(r),l?+l[1]:0)});
-addEventListener("securitypolicyviolation",function(e){tell({t:"log",warn:true,text:"Blocked: "+(e.blockedURI&&e.blockedURI!=="inline"&&e.blockedURI!=="eval"?e.blockedURI:e.violatedDirective)+". A program cannot load from or send to other servers."})});
+addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]"),h=a&&a.getAttribute("href"),m=h&&/^\\s*javascript:([^]*)/i.exec(h),s;if(!m)return;
+  if(!e.defaultPrevented&&!/^\\s*(?:void\\b[^;]*)?;?\\s*$/.test(m[1])){s=document.createElement("script");s.src="data:text/javascript;charset=utf-8,"+encodeURIComponent(m[1]);document.head.appendChild(s);s.remove()}e.preventDefault()});
+addEventListener("securitypolicyviolation",function(e){if(e.blockedURI==="inline")return tell({t:"log",warn:true,text:"A script that the program added while it ran was left out. Its code has to be part of the program."});tell({t:"log",warn:true,text:"Blocked: "+(e.blockedURI&&e.blockedURI!=="inline"&&e.blockedURI!=="eval"?e.blockedURI:e.violatedDirective)+". A program cannot load from or send to other servers."})});
 var beat=performance.now();setInterval(function(){beat=performance.now()},150);
 window.__n=0;
 window.__turn=function(line){if(performance.now()-beat<2500)return;dead=true;wrong("This loop does not end, so it was stopped",line);beat=performance.now();throw new Error("__stopped")};
@@ -326,7 +333,8 @@ export function buildPage(o: BuildOptions): Built {
   if (!kits.includes("tailwind") && TAILWIND.test(page) && !/\.(?:flex|grid|hidden|rounded-\w+)\s*\{/.test(page)) want("tailwind");
   const scripts = kits.map((id) => (o.inline ? `<script data-kit="${id}">${escapeScript(o.inline(id))}</script>` : `<script src="${o.kit}${id}.js"></script>`)).join("");
   const setup = o.report ? REPORT.replace("__KEPT__", () => JSON.stringify(o.kept ?? {}).replace(/</g, "\\u003c")) : "";
-  const head = `<meta http-equiv="Content-Security-Policy" content="${policyOf(o.inline ? "" : o.kit)}"><script>${escapeScript(oneLine(setup + COMMON + STORE))}</script>${scripts}`;
+  const own = o.report ? Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, "0")).join("") : undefined;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${policyOf(o.inline ? "" : o.kit, own)}"><script${own ? ` nonce="${own}"` : ""}>${escapeScript(oneLine(setup + COMMON + STORE))}</script>${scripts}`;
   // In front of everything the program brings, so that nothing of it runs or loads before.
   const type = /^\s*<!doctype[^>]*>/i.exec(out)?.[0] ?? "";
   return { doc: `${type || "<!doctype html>"}${head}${out.slice(type.length)}` };
@@ -350,7 +358,7 @@ export function sourceOf(html: string): { lang: CodeLang; text: string } | null 
  * The program as one file that opens in any browser: everything it needs is in it, and it still cannot reach the
  * internet. What was written stays in it as it was, so it can be gone on with.
  */
-export function oneFile(o: Omit<BuildOptions, "report" | "afresh" | "kept" | "kit" | "inline"> & { inline: (id: CodeKit) => string }): Built {
+export function oneFile(o: Omit<BuildOptions, "report" | "kept" | "kit" | "inline"> & { inline: (id: CodeKit) => string }): Built {
   const built = buildPage({ ...o, kit: "" });
   if (!built.doc) return built;
   const source = `<script type="${SOURCE}" data-lang="${o.lang}">${encodeURIComponent(o.text)}</script>`;

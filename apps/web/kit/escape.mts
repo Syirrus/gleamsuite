@@ -64,13 +64,14 @@ setTimeout(async()=>{
  null.x;
 },100);
 </script>`],
-  page: ["html", `<!doctype html><title>P</title><link rel="preconnect" href="${E}/static"><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"><style>p{color:red}</style><p id=p>x</p><iframe src="${E}/f"></iframe><button id=b onclick="tap()">b</button><script>
+  page: ["html", `<!doctype html><title>P</title><link rel="preconnect" href="${E}/static"><link href="https://fonts.googleapis.com/css2?family=Inter" rel="stylesheet"><style>p{color:red}</style><p id=p>x</p><iframe src="${E}/f"></iframe><button id=b onclick="tap()">b</button><a id=l href="javascript:console.log('link '+inner.length)">l</a><script>
 const inner = "<p class=q>a < b</p>";
 p.innerHTML = inner;
 console.log("shows " + p.textContent + p.children.length + document.links.length);
 function tap() {
   gone();
 }
+l.click();
 b.click();
 </script>`],
   blank: ["html", `<!doctype html><title>E</title><body><script>1</script>`],
@@ -127,7 +128,7 @@ const SAYS: Record<string, RegExp> = {
   error: /error:ReferenceError:[^]*placeAple[^]* @3/,
   deep: /error:ReferenceError:[^]*notThere[^]* @9/,
   reject: /error:TypeError/,
-  page: /log:shows a < b10 [^]*error:ReferenceError:[^]*gone[^]* @6/,
+  page: /log:shows a < b11 [^]*error:ReferenceError:[^]*gone[^]* @6.*log:link 20/,
   blank: /stands EMPTY/,
   store2: /document\.cookie !!|document\.cookie -> /,
 };

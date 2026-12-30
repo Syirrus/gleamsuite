@@ -200,6 +200,8 @@ describe("somebody else on the server", () => {
   // As /etc and as a folder that this person can write to.
   const [mine, theirs] = [() => path.join(dir, "mallory"), () => path.join(dir, "system")];
   const passwd = "root:x:0:0::/root:/bin/bash\n";
+  // Whoever runs the tests: root on some machines, somebody else on others.
+  let owner: number;
   beforeEach(() => {
     for (const d of [mine(), theirs()]) rmSync(d, { recursive: true, force: true });
     mkdirSync(path.join(mine(), "d"), { recursive: true });
@@ -208,6 +210,7 @@ describe("somebody else on the server", () => {
     chownSync(path.join(mine(), "d"), 1001, 1001);
     chownSync(path.join(mine(), "d/passwd"), 1001, 1001);
     writeFileSync(path.join(theirs(), "passwd"), passwd);
+    owner = statSync(path.join(theirs(), "passwd")).uid;
   });
   const swap = () => {
     renameSync(path.join(mine(), "d"), path.join(mine(), "old"));
@@ -227,7 +230,7 @@ describe("somebody else on the server", () => {
     swap();
     expect(await back(late.undo!.id)).toEqual({ others: [path.join(mine(), "d/passwd")] });
     await expect(back(late.undo!.id, true)).rejects.toThrow("could not be put back in full");
-    expect([read(path.join(theirs(), "passwd")), statSync(path.join(theirs(), "passwd")).uid, readdirSync(theirs())]).toEqual([passwd, 0, ["passwd"]]);
+    expect([read(path.join(theirs(), "passwd")), statSync(path.join(theirs(), "passwd")).uid, readdirSync(theirs())]).toEqual([passwd, owner, ["passwd"]]);
   });
   it("still gets their file back as it was, with its owner", async () => {
     const r = await yes(`echo z > ${mine()}/d/passwd`, { as_admin: true });

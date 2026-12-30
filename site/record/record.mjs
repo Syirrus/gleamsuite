@@ -61,6 +61,9 @@ addEventListener("DOMContentLoaded", () => {
   }, true);
 });`;
 
+/** Clips in which everything moves: they stay clear with less, and load twice as fast. */
+const BUSY = new Set(["build", "music"]);
+
 // ---- Recording: Chrome's screencast at full sharpness, put together at an even frame rate by ffmpeg. ----
 async function record(page, name, act) {
   const cdp = await page.context().newCDPSession(page);
@@ -89,7 +92,7 @@ async function record(page, name, act) {
   writeFileSync(path.join(dir, "list.txt"), list);
   mkdirSync(OUT, { recursive: true });
   const mp4 = path.join(OUT, `${name}-${THEME}.mp4`);
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-vf", "fps=30,scale=1920:-2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "slow", "-movflags", "+faststart", "-an", mp4]);
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", path.join(dir, "list.txt"), "-vf", "fps=30,scale=1920:-2:flags=lanczos", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", BUSY.has(name) ? "29" : "24", "-preset", "slow", "-movflags", "+faststart", "-an", mp4]);
   // The poster is the clip's last frame, shown before the clip plays and to anyone who turned motion off.
   await sharp(frames.at(-1).file).resize(1920).webp({ quality: 82 }).toFile(path.join(OUT, `${name}-${THEME}.webp`));
   rmSync(dir, { recursive: true, force: true });
@@ -155,6 +158,12 @@ async function workspace(browser) {
   return ctx;
 }
 
+/** Switches an addon on, for this person. */
+async function mayUse(admin, req, addon) {
+  const { user } = await must(req.get(`${BASE}/api/auth/me`));
+  await must(admin.request.put(`${BASE}/api/addons/${addon}`, { data: { on: true, who: "chosen", people: [user.id] } }));
+}
+
 async function must(res) {
   const r = await res;
   if (!r.ok()) throw new Error(`${r.url()}: ${r.status()} ${await r.text()}`);
@@ -164,7 +173,7 @@ async function must(res) {
 async function person(browser, admin, clip) {
   // Clips that move all over the screen are taken at the size they are shown, so no frame is missed.
   // The effects are in the letters, so that one is also closer.
-  const [viewport, deviceScaleFactor] = clip === "effects" ? [{ width: 1184, height: 740 }, 1920 / 1184] : [{ width: 1280, height: 800 }, clip === "speak" ? 1.5 : 2];
+  const [viewport, deviceScaleFactor] = clip === "effects" ? [{ width: 1184, height: 740 }, 1920 / 1184] : [{ width: 1280, height: 800 }, clip === "speak" || clip === "music" ? 1.5 : 2];
   const ctx = await browser.newContext({ viewport, deviceScaleFactor, colorScheme: THEME });
   await ctx.addInitScript(CURSOR);
   const req = ctx.request;
@@ -194,7 +203,7 @@ async function ready(page, url, visible) {
 const CLIPS = {
   async research({ page }) {
     const a = actor(page);
-    await ready(page, "/search", "text=Ask once, or search again");
+    await ready(page, "/search", ".rs-dock textarea");
     await record(page, "research", async () => {
       await a.wait(700);
       await a.click(page.getByPlaceholder(/Ask anything/));
@@ -260,6 +269,103 @@ const CLIPS = {
     });
   },
 
+  async build({ page }) {
+    const a = actor(page);
+    await ready(page, "/search", "textarea");
+    const box = page.locator(".rs-dock textarea");
+    const version = (n) => page.locator(".code-pane header", { hasText: `Version ${n}` }).waitFor({ timeout: 60_000 });
+    // The game, played with the mouse: from one flower that glows to the next.
+    const play = async (seconds) => {
+      const frame = page.locator(".code-frame").last();
+      const f = await frame.boundingBox();
+      const x = (v) => f.x + f.width * v;
+      const y = (v) => f.y + f.height * v;
+      await page.mouse.move(x(0.5), y(0.45), { steps: 24 });
+      await a.wait(700);
+      await page.mouse.down();
+      await page.mouse.up();
+      const until = Date.now() + seconds * 1000;
+      for (let t = 0; Date.now() < until; t += 0.035) {
+        // Along the height the flowers have, there and back.
+        await page.mouse.move(x(0.5 + 0.44 * Math.sin(t * 1.5)), y(0.68 + 0.1 * Math.sin(t * 5.3)));
+        await a.wait(16);
+      }
+    };
+    await record(page, "build", async () => {
+      await a.wait(500);
+      await a.click(box);
+      await a.type("Make a game where a bee collects pollen in a garden");
+      await a.wait(250);
+      await a.press("Enter");
+      await version(1);
+      await page.locator(".code-frame").last().waitFor({ timeout: 30_000 });
+      await a.wait(1500);
+      await play(5);
+      await a.click(box);
+      await a.type("Make it night, with fireflies");
+      await a.press("Enter");
+      await version(2);
+      await a.wait(1600);
+      await play(6);
+    });
+  },
+
+  async servers({ page, req, admin }) {
+    await mayUse(admin, req, "sys-admin");
+    // Sys:Admin works on the server only. The other clips do not count on that.
+    await must(admin.request.put(`${BASE}/api/settings/ai/mode`, { data: { serverRuns: true } }));
+    const at = `${BASE}/api/addons/sys-admin/servers`;
+    const { server } = await must(req.post(at, { data: { name: "garden-shop" } }));
+    const { fingerprint } = await must(req.post(`${at}/${server.id}/connect`, { data: { host: "127.0.0.1", port: Number(process.env.DEMO_SERVER_PORT || 9923), user: "sam" } }));
+    await must(req.post(`${at}/${server.id}/confirm`, { data: { fingerprint, password: PASSWORD } }));
+    const a = actor(page);
+    await ready(page, "/sys-admin", "text=garden-shop");
+    await record(page, "servers", async () => {
+      await a.wait(700);
+      await a.click(page.locator("textarea").last());
+      await a.type("Why is the shop so slow since Monday?");
+      await a.wait(250);
+      await a.press("Enter");
+      const run = page.getByRole("form", { name: "A command waits for your yes" });
+      await run.waitFor({ timeout: 60_000 });
+      await a.wait(2600);
+      await a.click(run.getByRole("button", { name: /^Run/ }).last());
+      await page.getByText("Once a month is enough", { exact: false }).last().waitFor({ timeout: 60_000 });
+      await a.wait(3600);
+    });
+    await must(admin.request.put(`${BASE}/api/settings/ai/mode`, { data: { serverRuns: false } }));
+  },
+
+  async music({ page, req, admin }) {
+    await mayUse(admin, req, "music");
+    for (let i = 0; i < 60 && (await must(req.get(`${BASE}/api/addons/music/albums`))).total !== 8; i++) await sleep(500);
+    // Listened to beforehand, so the light knows the song from its first beat.
+    const { songs } = await must(req.get(`${BASE}/api/addons/music/search?q=Lantern%20Season`));
+    for (let i = 0; i < 60 && (await req.get(`${BASE}/api/addons/music/songs/${songs[0].id}/light`)).status() !== 200; i++) await sleep(1000);
+    const a = actor(page);
+    await ready(page, "/music", "text=Lantern Season");
+    await record(page, "music", async () => {
+      await a.wait(900);
+      await a.click(page.getByRole("button", { name: /Lantern Season/ }).first());
+      await a.wait(1300);
+      await a.click(page.getByRole("button", { name: "Play", exact: true }).first());
+      await a.wait(1200);
+      await a.click(page.getByRole("button", { name: /Open the player/ }).last());
+      await a.wait(1100);
+      await a.click(page.getByRole("button", { name: "Words of the song" }));
+      await a.wait(4200);
+      // The light: it moves with what is playing.
+      await a.click(page.getByRole("button", { name: "What you see" }));
+      await a.wait(700);
+      await a.click(page.getByRole("radio", { name: "Tunnel" }));
+      await a.wait(150);
+      await page.mouse.move(1210, 690, { steps: 14 });
+      await page.mouse.down();
+      await page.mouse.up();
+      await a.wait(9000);
+    });
+  },
+
   async doc({ page }) {
     await newFile(page, "doc", "Document", "Garden plan", "Write a one-page plan for our community garden: goals, a planting calendar and a tools checklist");
   },
@@ -308,7 +414,7 @@ const CLIPS = {
     await ready(page, `/slides/${file.id}`, "[aria-label='AI assistant']");
     // The slide the drawing goes on, made before the recording starts.
     await page.getByRole("button", { name: "AI assistant" }).click();
-    const box = page.getByPlaceholder(/Say what to change/);
+    const box = page.getByPlaceholder(/Ask for a change|Say what to change/);
     await box.fill("Set up the open day slide");
     await page.keyboard.press("Enter");
     await page.getByRole("button", { name: /^Apply \d/ }).click({ timeout: 60_000 });
@@ -318,11 +424,11 @@ const CLIPS = {
     await sleep(1500);
     for (const job of (await must(req.get(`${BASE}/api/ai/jobs`))).jobs) await req.delete(`${BASE}/api/ai/jobs/${job.id}`);
     await ready(page, `/slides/${file.id}`, "[aria-label='AI assistant']");
-    if (!(await page.getByPlaceholder(/Say what to change/).isVisible())) await page.getByRole("button", { name: "AI assistant" }).click();
+    if (!(await page.getByPlaceholder(/Ask for a change|Say what to change/).isVisible())) await page.getByRole("button", { name: "AI assistant" }).click();
     await sleep(900);
     await record(page, "draw", async () => {
       await a.wait(400);
-      await a.click(page.getByPlaceholder(/Say what to change/));
+      await a.click(page.getByPlaceholder(/Ask for a change|Say what to change/));
       await a.type("Draw an orange cat watering a sunflower, on the right");
       await a.press("Enter");
       await review(page, a);
@@ -394,7 +500,7 @@ const CLIPS = {
   async attach({ ctx, page, req }) {
     await seed(ctx, req);
     const a = actor(page);
-    await ready(page, "/search", "text=Ask once, or search again");
+    await ready(page, "/search", ".rs-dock textarea");
     await record(page, "attach", async () => {
       await a.click(page.getByPlaceholder(/Ask anything/));
       await a.type("Are the costs in @Gar");
@@ -424,7 +530,7 @@ const CLIPS = {
     await record(page, "translate", async () => {
       await a.wait(600);
       await a.click(page.getByRole("button", { name: "AI assistant" }));
-      await a.click(page.getByPlaceholder(/Say what to change/));
+      await a.click(page.getByPlaceholder(/Ask for a change|Say what to change/));
       await a.type("Translate this into Spanish as a new document");
       await a.press("Enter");
       await review(page, a);
@@ -500,15 +606,16 @@ const CLIPS = {
       await page.goto("/m");
       await page.locator(".app-box textarea").waitFor();
       await sleep(900);
-      await page.getByRole("button", { name: "Add files and options" }).tap();
+      await page.locator(".app-opts").tap();
       await sleep(700);
-      await page.getByText("Search the web").tap();
+      await page.getByText("Web search", { exact: true }).tap();
       await sleep(300);
       await page.keyboard.press("Escape");
       await sleep(700);
       await send("What should a beginner grow in a raised bed?");
       // In the middle of the answer, with the counter where the message box was.
-      await page.waitForFunction('document.querySelector(".gs-place[data-counting]") && /within a month/.test(document.body.innerText)', null, { timeout: 30_000 });
+      await page.getByText("within a month", { exact: false }).last().waitFor({ timeout: 30_000 });
+      await page.locator(".gs-place[data-counting]").waitFor({ timeout: 5000 });
       await take("chat");
     } finally {
       await small.close();
@@ -589,7 +696,7 @@ async function seed(ctx, req) {
 async function topics(ctx, questions, last) {
   const page = await ctx.newPage();
   for (const q of questions) {
-    await ready(page, "/search", "text=Ask once, or search again");
+    await ready(page, "/search", ".rs-dock textarea");
     await page.getByRole("button", { name: "Research", exact: true }).click();
     await page.getByPlaceholder(/Ask anything/).fill(q);
     await page.keyboard.press("Enter");
@@ -597,7 +704,7 @@ async function topics(ctx, questions, last) {
     // Until it is saved: the topic is listed then.
     await sleep(3000);
   }
-  await page.getByRole("button", { name: "Topics", exact: true }).click();
+  await page.getByRole("button", { name: "Back to your topics" }).click();
   await page.getByRole("region", { name: "Your topics" }).getByText(questions.at(-1).replace("?", ""), { exact: false }).first().waitFor({ timeout: 30_000 });
   await page.close();
   for (const job of (await must(ctx.request.get(`${BASE}/api/ai/jobs`))).jobs) await ctx.request.delete(`${BASE}/api/ai/jobs/${job.id}`);
@@ -618,7 +725,7 @@ async function newFile(page, clip, kind, name, ask, after) {
     await page.waitForURL(/\/(docs|sheets|slides)\//);
     await a.wait(1500);
     await a.click(page.getByRole("button", { name: "AI assistant" }));
-    await a.click(page.getByPlaceholder(/Say what to change/));
+    await a.click(page.getByPlaceholder(/Ask for a change|Say what to change/));
     await a.type(ask);
     await a.press("Enter");
     await review(page, a);
@@ -671,8 +778,10 @@ const spoken = wanted("speak") ? voice() : null;
 const browser = await chromium.launch({
   // Another Chromium than the one this Playwright would download.
   ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
-  args: spoken ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${spoken}%noloop`] : [],
+  // The light of the music clip needs WebGL, here without a graphics card.
+  args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", ...(spoken ? ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${spoken}%noloop`] : [])],
 });
+const failed = [];
 try {
   const admin = await workspace(browser);
   for (const [clip, act] of Object.entries(CLIPS)) {
@@ -685,10 +794,18 @@ try {
     const who = { ...(await person(browser, admin, clip)), admin };
     try {
       await act(who);
+    } catch (err) {
+      // The others can still be recorded.
+      failed.push(clip);
+      console.log(`  not recorded: ${err.message.split("\n").slice(0, 4).join(" ")}`);
     } finally {
       await who.ctx.close();
     }
   }
 } finally {
   await browser.close();
+}
+if (failed.length) {
+  console.log(`Not recorded: ${failed.join(", ")}`);
+  process.exitCode = 1;
 }

@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bee Garden</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6f5 }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: none }
+</style>
+<canvas id="c"></canvas>
+<script>
+// ---- change these and tap Run ----
+const SECONDS = 45;
+const SKY = ["#8fd3f0", "#d9f3f2", "#fdf3d3"];
+const HILLS = ["#a9d8b0", "#7fc08d", "#58a56d"];
+const PETALS = ["#ff7a90", "#ffb03a", "#b58cff", "#ffffff", "#ff8fcf"];
+const INK = "#24523a";
+const NIGHT = false;
+
+const canvas = document.getElementById("c");
+const pen = canvas.getContext("2d");
+const TAU = Math.PI * 2;
+const mix = (a, b, t) => a + (b - a) * t;
+const any = (a, b) => a + Math.random() * (b - a);
+let W = 0, H = 0, unit = 1;
+let flowers = [], drops = [], sparks = [], clouds = [];
+let mode = "waiting", left = SECONDS, score = 0, best = 0, streak = 0;
+const bee = { x: 0, y: 0, vx: 0, vy: 0, hit: 0 };
+const goal = { x: 0, y: 0 };
+
+function fit() {
+  const sharp = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth;
+  H = innerHeight;
+  unit = Math.max(0.62, Math.min(W, H) / 640);
+  canvas.width = W * sharp;
+  canvas.height = H * sharp;
+  pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+  const many = Math.max(5, Math.round(W / (105 * unit)));
+  flowers = Array.from({ length: many }, (_, i) => ({
+    x: (W * (i + 0.5)) / many + any(-14, 14) * unit,
+    y: H - any(0.17, 0.46) * H,
+    size: any(17, 25) * unit,
+    color: PETALS[i % PETALS.length],
+    petals: 6 + (i % 3),
+    phase: any(0, TAU),
+    ripe: any(0.4, 1),
+  }));
+  clouds = Array.from({ length: 4 }, (_, i) => ({ x: (W * i) / 3.2, y: any(0.08, 0.25) * H, size: any(34, 58) * unit, speed: any(5, 12) }));
+  if (!bee.x) Object.assign(bee, { x: W * 0.3, y: H * 0.4 });
+}
+addEventListener("resize", fit);
+
+// ---- playing: the bee follows the mouse, a finger or the arrow keys ----
+function start() {
+  mode = "playing";
+  left = SECONDS;
+  score = streak = 0;
+  drops = [];
+}
+canvas.addEventListener("pointerdown", (e) => {
+  goal.x = e.clientX;
+  goal.y = e.clientY;
+  if (mode !== "playing") start();
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (mode !== "playing") return;
+  goal.x = e.clientX;
+  goal.y = e.clientY;
+});
+const held = {};
+addEventListener("keydown", (e) => {
+  if (!e.key.startsWith("Arrow") && e.key !== " ") return;
+  e.preventDefault();
+  held[e.key] = true;
+  if (mode !== "playing") start();
+});
+addEventListener("keyup", (e) => (held[e.key] = false));
+
+function move(dt, now) {
+  const headOf = (f) => ({ x: f.x + Math.sin(now / 900 + f.phase) * 9 * unit, y: f.y });
+  if (mode !== "playing") {
+    // Nobody plays yet: it visits the ripest flower by itself.
+    const next = flowers.reduce((a, b) => (b.ripe - Math.abs(b.x - bee.x) / W > a.ripe - Math.abs(a.x - bee.x) / W ? b : a));
+    Object.assign(goal, headOf(next));
+    goal.y += Math.sin(now / 300) * 14 * unit;
+  }
+  const push = 620 * unit * dt;
+  if (held.ArrowLeft) goal.x -= push;
+  if (held.ArrowRight) goal.x += push;
+  if (held.ArrowUp) goal.y -= push;
+  if (held.ArrowDown) goal.y += push;
+  goal.x = Math.min(W, Math.max(0, goal.x));
+  goal.y = Math.min(H, Math.max(0, goal.y));
+  const pull = mode === "playing" ? 46 : 9;
+  const drag = mode === "playing" ? 9 : 4.6;
+  bee.vx += ((goal.x - bee.x) * pull - bee.vx * drag) * dt;
+  bee.vy += ((goal.y - bee.y) * pull - bee.vy * drag) * dt;
+  bee.x += bee.vx * dt;
+  bee.y += bee.vy * dt;
+  bee.hit = Math.max(0, bee.hit - dt);
+
+  for (const f of flowers) {
+    f.ripe = Math.min(1, f.ripe + dt * 0.24);
+    const head = headOf(f);
+    if (f.ripe < 1 || Math.hypot(head.x - bee.x, head.y - bee.y) > f.size * 1.5) continue;
+    f.ripe = 0;
+    streak += 1;
+    const won = Math.min(5, 1 + Math.floor(streak / 5));
+    if (mode === "playing") score += won;
+    for (let i = 0; i < 14; i++) sparks.push({ x: head.x, y: head.y, vx: any(-130, 130) * unit, vy: any(-190, 30) * unit, life: 1, size: any(2, 4.5) * unit });
+    if (mode === "playing") sparks.push({ x: head.x, y: head.y - 26 * unit, vx: 0, vy: -60 * unit, life: 1.2, text: "+" + won });
+  }
+
+  if (mode === "playing") {
+    left -= dt;
+    if (Math.random() < dt * (1.4 + (SECONDS - left) * 0.09)) drops.push({ x: any(0, W), y: -20, speed: any(250, 390) * unit });
+    if (left <= 0) {
+      mode = "over";
+      best = Math.max(best, score);
+      drops = [];
+      console.log(`Time is up: ${score} pollen`);
+    }
+  }
+  for (const d of drops) {
+    d.y += d.speed * dt;
+    if (bee.hit || Math.hypot(d.x - bee.x, d.y - bee.y) > 24 * unit) continue;
+    bee.hit = 0.9;
+    bee.vy += 420 * unit;
+    streak = 0;
+    d.y = H + 99;
+  }
+  drops = drops.filter((d) => d.y < H + 30);
+  for (const s of sparks) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    if (!s.text) s.vy += 260 * unit * dt;
+    s.life -= dt * 1.15;
+  }
+  sparks = sparks.filter((s) => s.life > 0);
+  for (const c of clouds) c.x = c.x > W + c.size * 3 ? -c.size * 3 : c.x + c.speed * dt;
+}
+
+// ---- drawing ----
+const disc = (x, y, r, color) => {
+  pen.fillStyle = color;
+  pen.beginPath();
+  pen.arc(x, y, r, 0, TAU);
+  pen.fill();
+};
+
+function sky(now) {
+  const g = pen.createLinearGradient(0, 0, 0, H);
+  SKY.forEach((c, i) => g.addColorStop(i / 2, c));
+  pen.fillStyle = g;
+  pen.fillRect(0, 0, W, H);
+  const [x, y, r] = [W * 0.82, H * 0.19, 44 * unit];
+  const glow = pen.createRadialGradient(x, y, r * 0.5, x, y, r * 4.5);
+  glow.addColorStop(0, `rgba(255, 246, 205, ${NIGHT ? 0.4 : 0.95})`);
+  glow.addColorStop(1, "rgba(255, 246, 205, 0)");
+  pen.fillStyle = glow;
+  pen.fillRect(0, 0, W, H);
+  disc(x, y, r, "#fff3bf");
+  for (const c of NIGHT ? [] : clouds) for (const [dx, dy, s] of [[-1, 0.1, 0.62], [0, -0.2, 0.9], [0.95, 0.08, 0.7], [0, 0.25, 0.75]]) disc(c.x + dx * c.size, c.y + dy * c.size, c.size * s, "#ffffff");
+  HILLS.forEach((color, i) => {
+    pen.fillStyle = color;
+    pen.beginPath();
+    pen.moveTo(0, H);
+    for (let px = 0; px <= W + 12; px += 12) pen.lineTo(px, H * (0.66 + i * 0.1) + Math.sin(px / (210 - i * 40) / unit + i * 2.1) * (26 - i * 6) * unit);
+    pen.lineTo(W, H);
+    pen.fill();
+  });
+}
+
+function flower(f, now) {
+  const x = f.x + Math.sin(now / 900 + f.phase) * 9 * unit;
+  pen.strokeStyle = INK;
+  pen.lineWidth = 4.5 * unit;
+  pen.lineCap = "round";
+  pen.beginPath();
+  pen.moveTo(f.x, H);
+  pen.quadraticCurveTo(f.x, mix(H, f.y, 0.55), x, f.y);
+  pen.stroke();
+  for (const side of [-1, 1]) {
+    pen.save();
+    pen.translate(f.x, mix(H, f.y, side < 0 ? 0.4 : 0.55));
+    pen.rotate(side * 0.85);
+    pen.fillStyle = INK;
+    pen.beginPath();
+    pen.ellipse(0, -15 * unit, 6.5 * unit, 17 * unit, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  if (f.ripe >= 1) {
+    const r = f.size * (2.5 + Math.sin(now / 260 + f.phase) * 0.2);
+    const g = pen.createRadialGradient(x, f.y, 0, x, f.y, r);
+    g.addColorStop(0, "rgba(255, 226, 120, .75)");
+    g.addColorStop(1, "rgba(255, 226, 120, 0)");
+    pen.fillStyle = g;
+    pen.fillRect(x - r, f.y - r, r * 2, r * 2);
+  }
+  const open = mix(0.62, 1, f.ripe);
+  for (let i = 0; i < f.petals; i++) {
+    pen.save();
+    pen.translate(x, f.y);
+    pen.rotate((i / f.petals) * TAU + Math.sin(now / 1400 + f.phase) * 0.12);
+    pen.fillStyle = f.color;
+    pen.beginPath();
+    pen.ellipse(0, -f.size * 0.86 * open, f.size * 0.44, f.size * 0.7 * open, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  disc(x, f.y, f.size * 0.46, f.ripe >= 1 ? "#ffd34d" : "#c98f3a");
+}
+
+function drawBee(now) {
+  pen.save();
+  pen.translate(bee.x, bee.y + Math.sin(now / 130) * 2.5 * unit);
+  if (goal.x < bee.x - 2) pen.scale(-1, 1);
+  pen.rotate(Math.max(-0.5, Math.min(0.5, bee.vy / 900)) + (bee.hit ? Math.sin(now / 40) * 0.3 : 0));
+  pen.scale(unit * 1.15, unit * 1.15);
+  pen.fillStyle = "rgba(255, 255, 255, .78)";
+  for (const side of [-0.5, 0.25]) {
+    pen.save();
+    pen.translate(-3, -11);
+    pen.rotate(side + Math.sin(now / 16) * 0.38);
+    pen.beginPath();
+    pen.ellipse(0, -14, 8.5, 16, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  pen.save();
+  pen.beginPath();
+  pen.ellipse(0, 0, 21, 14.5, 0, 0, TAU);
+  pen.fillStyle = "#ffc83d";
+  pen.fill();
+  pen.clip();
+  pen.fillStyle = "#3b2a1a";
+  for (const x of [-14, -4, 6]) pen.fillRect(x - 3, -16, 5.5, 32);
+  pen.restore();
+  disc(18, -2, 9, "#3b2a1a");
+  disc(21, -4, 2.8, "#ffffff");
+  pen.strokeStyle = "#3b2a1a";
+  pen.lineWidth = 2;
+  pen.beginPath();
+  pen.moveTo(20, -10);
+  pen.quadraticCurveTo(23, -18, 29, -18);
+  pen.moveTo(16, -10);
+  pen.quadraticCurveTo(17, -19, 22, -22);
+  pen.stroke();
+  pen.restore();
+}
+
+function words(text, y, size, alpha = 1) {
+  pen.globalAlpha = alpha;
+  pen.font = `800 ${size * unit}px ui-rounded, system-ui, sans-serif`;
+  pen.textAlign = "center";
+  pen.lineWidth = size * 0.16 * unit;
+  pen.lineJoin = "round";
+  pen.strokeStyle = NIGHT ? "rgba(14, 18, 48, .7)" : "rgba(255, 255, 255, .85)";
+  pen.strokeText(text, W / 2, y);
+  pen.fillStyle = NIGHT ? "#fff6d6" : INK;
+  pen.fillText(text, W / 2, y);
+  pen.globalAlpha = 1;
+}
+
+function draw(now) {
+  sky(now);
+  for (const f of flowers) flower(f, now);
+  for (const d of drops) {
+    pen.fillStyle = NIGHT ? "#9cc4ff" : "#4aa3d8";
+    pen.beginPath();
+    pen.moveTo(d.x, d.y - 17 * unit);
+    pen.quadraticCurveTo(d.x + 11 * unit, d.y, d.x, d.y + 8 * unit);
+    pen.quadraticCurveTo(d.x - 11 * unit, d.y, d.x, d.y - 17 * unit);
+    pen.fill();
+  }
+  drawBee(now);
+  for (const s of sparks) {
+    pen.globalAlpha = Math.min(1, s.life);
+    if (s.text) {
+      pen.font = `800 ${24 * unit}px ui-rounded, system-ui, sans-serif`;
+      pen.textAlign = "center";
+      pen.fillStyle = NIGHT ? "#ffe9a0" : "#a35a00";
+      pen.fillText(s.text, s.x, s.y);
+    } else disc(s.x, s.y, s.size, "#ffd34d");
+    pen.globalAlpha = 1;
+  }
+  if (mode === "playing") {
+    words(String(score), 58 * unit, 46);
+    pen.fillStyle = NIGHT ? "rgba(255, 255, 255, .25)" : "rgba(36, 82, 58, .18)";
+    pen.fillRect(W / 2 - 90 * unit, 74 * unit, 180 * unit, 6 * unit);
+    pen.fillStyle = "#ffc83d";
+    pen.fillRect(W / 2 - 90 * unit, 74 * unit, 180 * unit * Math.max(0, left / SECONDS), 6 * unit);
+  } else {
+    words(mode === "over" ? `${score} pollen` : "Bee Garden", H * 0.3, 58);
+    words(mode === "over" ? `Best: ${best}. Tap to play again` : "Tap or press an arrow key to play", H * 0.3 + 40 * unit, 21, 0.9);
+  }
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.04, (now - last) / 1000);
+  last = now;
+  move(dt, now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+fit();
+requestAnimationFrame(frame);
+</script>
+</html>

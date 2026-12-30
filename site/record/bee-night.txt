@@ -1,0 +1,47 @@
+<<<<<<< SEARCH
+const SKY = ["#8fd3f0", "#d9f3f2", "#fdf3d3"];
+const HILLS = ["#a9d8b0", "#7fc08d", "#58a56d"];
+const PETALS = ["#ff7a90", "#ffb03a", "#b58cff", "#ffffff", "#ff8fcf"];
+const INK = "#24523a";
+const NIGHT = false;
+=======
+const SKY = ["#0d1236", "#2b2a6b", "#6a4a93"];
+const HILLS = ["#2a3a6e", "#1f2f58", "#152243"];
+const PETALS = ["#ff8fb0", "#ffc46b", "#b9a2ff", "#dff3ff", "#7fe3d4"];
+const INK = "#0f3a3c";
+const NIGHT = true;
+const FIREFLIES = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), phase: Math.random() * 99, speed: 0.4 + Math.random() }));
+const STARS = Array.from({ length: 120 }, () => [Math.random(), Math.random() * 0.6, Math.random() * 1.3 + 0.4, Math.random() * 6]);
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  disc(x, y, r, "#fff3bf");
+=======
+  disc(x, y, r, "#fff3bf");
+  // The moon, and stars that twinkle.
+  disc(x + r * 0.32, y - r * 0.2, r * 0.16, "#f1dfa0");
+  disc(x - r * 0.3, y + r * 0.3, r * 0.23, "#f1dfa0");
+  for (const [sx, sy, size, phase] of STARS) {
+    pen.globalAlpha = 0.45 + Math.sin(now / 600 + phase) * 0.4;
+    disc(sx * W, sy * H, size * unit, "#ffffff");
+  }
+  pen.globalAlpha = 1;
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  drawBee(now);
+  for (const s of sparks) {
+=======
+  for (const f of FIREFLIES) {
+    const x = ((f.x + Math.sin(now / 5200 * f.speed + f.phase) * 0.06 + 1) % 1) * W;
+    const y = (0.35 + f.y * 0.6 + Math.sin(now / 3100 * f.speed + f.phase * 2) * 0.05) * H;
+    const on = Math.max(0, Math.sin(now / 700 * f.speed + f.phase));
+    const glow = pen.createRadialGradient(x, y, 0, x, y, 17 * unit);
+    glow.addColorStop(0, "rgba(230, 255, 138, .65)");
+    glow.addColorStop(1, "rgba(230, 255, 138, 0)");
+    pen.globalAlpha = on;
+    disc(x, y, 17 * unit, glow);
+    disc(x, y, 2.4 * unit, "#f6ffc9");
+  }
+  pen.globalAlpha = 1;
+  drawBee(now);
+  for (const s of sparks) {
+>>>>>>> REPLACE

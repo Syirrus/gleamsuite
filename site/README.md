@@ -36,14 +36,25 @@ The version in the badge at the top of the page (`0.10.0`) is written by hand: u
 
 The clips show GleamSuite itself, driven in a real browser. A demo model ([`record/demo-model.mjs`](record/demo-model.mjs))
 stands in for a real one and makes the moves a good model would, and [`record/demo-search.mjs`](record/demo-search.mjs)
-stands in for SearXNG, so every recording comes out the same.
+stands in for SearXNG, so every recording comes out the same. The research clips read the real Wikipedia pages it
+names, so `en.wikipedia.org` has to be reachable.
+
+The addons are recorded with things that are made up as well:
+
+- **servers:** [`record/demo-server.ts`](record/demo-server.ts) is a pretend server called "garden-shop", with a disk
+  that is nearly full until the command in the clip has run.
+- **music:** [`record/demo-songs.mjs`](record/demo-songs.mjs) makes eight albums, with drawn covers and one song with
+  its words. The light in that clip is drawn without a graphics card, so it takes longer to record.
+- **build:** the game is [`record/bee.html`](record/bee.html), and [`record/bee-night.txt`](record/bee-night.txt) is the
+  change that makes it night. Visitors can play it on the page: `npx tsx site/record/make-game.ts` puts both together
+  into `media/bee-garden.html`, locked in the way GleamSuite's own Download does it. Run it again after changing the game.
 
 ```bash
 site/record/record-all.sh                 # every clip, dark and light
 site/record/record-all.sh --only doc      # one clip, both looks
 ```
 
-It needs Node 22, ffmpeg and Playwright's Chromium, and ports 3000, 4000, 9921 and 9922 free. Where a GleamSuite is
+It needs Node 24, ffmpeg and Playwright's Chromium, and ports 3000, 4000 and 9921 to 9925 free. Where a GleamSuite is
 running already, choose others: `WEB_PORT=3700 API_PORT=4700 site/record/record-all.sh`. `CHROMIUM` names another
 Chromium to use.
 

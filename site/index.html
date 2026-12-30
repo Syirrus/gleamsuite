@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GleamSuite: your office suite, on your own server</title>
-  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short clips of research, checking facts against their sources, dictation, docs, sheets, slides, clip art, attaching files, translation, work across files, file sorting, text effects and theme choices, see how an answer is checked sentence by sentence and a rambled essay before and after, read the features and the tools in each editor, and copy the install commands. Light and dark looks, like a product landing page.">
+  <meta name="claude:search" content="The one-page website for GleamSuite, an open-source, self-hosted office suite. Visitors watch short clips of research, checking facts against their sources, dictation, docs, sheets, slides, clip art, attaching files, translation, work across files, file sorting, text effects and theme choices, building a small game that they can also play on the page, clips of the official addons Sys:Admin and Music, see how an answer is checked sentence by sentence and a rambled essay before and after, read the features and the tools in each editor, and copy the install commands. Light and dark looks, like a product landing page.">
   <meta name="description" content="Open-source, self-hosted Docs, Sheets, Slides and Drive, with research you can check against its sources. The AI assistant works with any model and asks before it changes anything.">
   <meta property="og:title" content="GleamSuite">
-  <meta property="og:description" content="Your office suite, on your own server. Research you can check, Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
+  <meta property="og:description" content="Your office suite, on your own server. Research you can check, programs you ask for, Docs, Sheets, Slides and Drive, with an AI assistant that works with any model.">
   <meta property="og:image" content="https://gleamsuite.cloud/media/research-dark.webp">
   <meta property="og:url" content="https://gleamsuite.cloud/">
   <link rel="canonical" href="https://gleamsuite.cloud/">
@@ -88,7 +88,7 @@
     /* Centred while the tabs fit, and scrollable from the first one when they do not. */
     .tab:first-child { margin-left: auto; } .tab:last-child { margin-right: auto; }
     .tabs::-webkit-scrollbar { display: none; }
-    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 9px 12px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
+    .tab { position: relative; overflow: hidden; flex: none; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 80%, transparent); color: var(--muted); font: 600 15px var(--font); padding: 9px 9px; border-radius: 999px; cursor: pointer; transition: color .2s, background .2s, border-color .2s; }
     .tab:hover { color: var(--text); }
     .tab[aria-selected="true"] { color: var(--text); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); background: var(--surface); }
     .tab .bar { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
@@ -125,6 +125,28 @@
     .shot img { display: block; width: 100%; height: auto; }
     [data-theme="dark"] .for-light, [data-theme="light"] .for-dark { display: none; }
 
+    /* Building: a program to play with, right here */
+    .build { padding-top: 56px; }
+    .play { position: relative; aspect-ratio: 16 / 9; background: #1b1d4d; }
+    .play img, .play iframe { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; object-fit: cover; }
+    .play button { position: absolute; inset: 0; width: 100%; border: 0; padding: 0 0 6%; display: grid; place-items: end center; background: linear-gradient(transparent 55%, rgba(8, 9, 30, .55)); cursor: pointer; }
+    .play button:focus-visible { outline: 3px solid var(--accent); outline-offset: -6px; }
+    .play .go { display: inline-flex; align-items: center; gap: 10px; padding: 13px 24px; border-radius: 999px; background: #fff6d6; color: #1b1d4d; font: 700 16px var(--font); box-shadow: 0 14px 40px -10px rgba(0, 0, 0, .7); transition: transform .15s; }
+    .play button:hover .go { transform: scale(1.04); }
+    .play .go svg { width: 16px; height: 16px; }
+    .said-so { margin: 16px 0 0; color: var(--muted); font-size: 14.5px; }
+    .said-so q { color: var(--text); }
+
+    /* Addons: each with its clip */
+    .addon { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 44px; align-items: center; margin-top: 56px; }
+    .addon.turned { grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); }
+    .addon.turned .window { order: 2; }
+    .addon h3 { margin: 0 0 8px; font-size: 28px; line-height: 1.2; letter-spacing: -.02em; }
+    .addon p { margin: 0; color: var(--muted); }
+    .addon ul { margin-top: 20px; }
+    .addon .never { margin-top: 18px; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); font-size: 15px; }
+    .addon .never b { color: var(--text); }
+
     /* Speaking: before and after */
     .speak { padding-top: 56px; }
     .talk { display: grid; grid-template-columns: 1fr 44px 1fr; align-items: center; gap: 14px; margin-top: 40px; }
@@ -150,9 +172,9 @@
     .points b { display: block; color: var(--text); }
 
     /* The tools in each editor */
-    .tools ul { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 9px; color: var(--muted); font-size: 15.5px; }
-    .tools li { position: relative; padding-left: 24px; }
-    .tools li::before { content: ""; position: absolute; left: 3px; top: .42em; width: 11px; height: 6px; border: solid var(--accent-2); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
+    .tools ul, .ticks { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 9px; color: var(--muted); font-size: 15.5px; }
+    .tools li, .ticks li { position: relative; padding-left: 24px; }
+    .tools li::before, .ticks li::before { content: ""; position: absolute; left: 3px; top: .42em; width: 11px; height: 6px; border: solid var(--accent-2); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
     .honest { margin: 26px 0 0; color: var(--muted); font-size: 15.5px; }
     .honest .more { margin: 0; }
 
@@ -193,6 +215,8 @@
       .talk { grid-template-columns: 1fr; }
       .turns { transform: rotate(90deg); }
       .points { grid-template-columns: 1fr; }
+      .addon, .addon.turned { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+      .addon.turned .window { order: 0; }
       .phones { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: min(62vw, 260px); justify-content: start; gap: 18px; margin-inline: -20px; padding: 0 20px 18px; overflow-x: auto; scroll-snap-type: x proximity; }
       .phones figure { scroll-snap-align: center; }
       .path { grid-template-columns: 1fr 1fr; }
@@ -205,6 +229,7 @@
       .shot img { aspect-ratio: 10 / 13; object-fit: cover; object-position: left top; }
       section { padding: 64px 0; }
       .chrome span { display: none; }
+      .play { aspect-ratio: 4 / 5; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -224,8 +249,9 @@
       <a class="brand" href="#top" aria-label="GleamSuite, to the top"><svg><use href="#mark"/></svg>GleamSuite</a>
       <nav aria-label="Main">
         <a class="hide-sm" href="#research">Research</a>
+        <a class="hide-sm" href="#build">Build</a>
         <a class="hide-sm" href="#features">Features</a>
-        <a class="hide-sm" href="#editors">Editors</a>
+        <a class="hide-sm" href="#addons">Addons</a>
         <a class="hide-sm" href="#install">Install</a>
         <a class="icon-btn" href="https://github.com/Syirrus/gleamsuite" aria-label="GleamSuite on GitHub"><svg><use href="#github"/></svg></a>
         <button class="icon-btn" id="theme" type="button" aria-label="Switch between light and dark">
@@ -250,7 +276,8 @@
 
         <div class="demo">
           <div class="tabs" role="tablist" aria-label="What it looks like">
-            <button class="tab" role="tab" data-clip="research" data-text="<b>Re:Search.</b> A quick question gets a short answer. One click turns it into research that reads more, with every source beside it.">Research<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="research" data-text="<b>Re:Search.</b> A quick question gets a short answer. One click turns it into research that reads more, with its sources numbered.">Research<span class="bar"></span></button>
+            <button class="tab" role="tab" data-clip="build" data-text="<b>Build.</b> Ask for a game, and play it beside the chat. Then say what should be different. You can <a href='#build'>play this one</a> further down.">Build<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="check" data-text="<b>Check the facts.</b> Each sentence is compared with its sources. The wrong one is put right, and the answer is written again.">Check<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="speak" data-text="<b>Speak.</b> Ramble out an essay, ums and all. The words appear as you talk, and become clean text when you finish.">Speak<span class="bar"></span></button>
             <button class="tab" role="tab" data-clip="doc" data-text="<b>Docs.</b> Make a document and ask for a first draft. You see the changes before they go in.">Docs<span class="bar"></span></button>
@@ -269,7 +296,7 @@
             <div class="screen"><video id="clip" muted playsinline preload="auto" aria-label="GleamSuite in use"></video></div>
           </div>
           <p class="caption" id="caption" aria-live="polite"></p>
-          <p class="note">Recorded in GleamSuite, with sample files and a scripted stand-in for the AI model. The mistake in the Check clip was put there on purpose; the check that finds it is the real one. The orange cat and the tidied essay it uses came from a real model on a home computer.</p>
+          <p class="note">Recorded in GleamSuite, with sample files, a pretend server, made-up albums and a scripted stand-in for the AI model, so the game was written beforehand. The mistake in the Check clip was put there on purpose; the check that finds it is the real one. The orange cat and the tidied essay it uses came from a real model on a home computer.</p>
         </div>
       </div>
     </div>
@@ -293,6 +320,27 @@
           <li><b>No AI in the check.</b> The app compares words, figures and quotes with what was read. It shows what it found; whether a source is right is yours to judge.</li>
           <li><b>Long conversations hold up.</b> When there is too much for the model at once, older parts step back and are looked up when needed, not summed up and forgotten.</li>
           <li><b>Private.</b> Searches go through your own SearXNG instance. Topics stay on your server, and only you see them.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="build" class="build">
+      <div class="wrap">
+        <div class="kicker">Build in Re:Search</div>
+        <h2>Say what you need. Then use it.</h2>
+        <p class="sub">A quiz for class, a dashboard for your numbers, a game for the kids. Your AI model writes the program, and it runs right beside the chat. Say what to change, or change the code yourself.</p>
+        <div class="window" style="margin-top:36px">
+          <div class="chrome" aria-hidden="true"><i></i><i></i><i></i><span>Bee Garden</span></div>
+          <div class="play" id="play">
+            <img src="media/bee-garden.webp" width="1600" height="900" loading="lazy" alt="Bee Garden, a small game: a bee over glowing flowers at night, with a moon, stars and fireflies.">
+            <button type="button"><span class="go"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15a1 1 0 0 0 1.5.86l12.4-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"/></svg>Play it here</span></button>
+          </div>
+        </div>
+        <p class="said-so">The game from the Build clip: <q>Make a game where a bee collects pollen in a garden</q>, then <q>Make it night, with fireflies</q>. It is the file that Download gives you, and it runs without GleamSuite.</p>
+        <ul class="points">
+          <li><b>Pages, games, tools and Python.</b> With libraries for 3D, charts and physics, and NumPy, pandas and Matplotlib for data. All of them come from your own server.</li>
+          <li><b>Mistakes get mended.</b> If a program stops, Fix it hands the error to your model. Every version is kept, so you can always go back.</li>
+          <li><b>Locked in.</b> A program runs in your browser, in a frame of its own. It cannot reach your files, your account or the internet.</li>
         </ul>
       </div>
     </section>
@@ -402,11 +450,6 @@
             <h3>Feels like yours</h3>
             <p>Your colours and your own photo behind your files, a cursor that glides, a focus mode for writing, and nine ways for answers to appear.</p>
           </div>
-          <div class="card" style="grid-column: 1 / -1">
-            <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 9 3 3-3 3M13 15h4"/><rect x="3" y="4" width="18" height="16" rx="2"/></svg></div>
-            <h3>Addons, only if you want them</h3>
-            <p>With Sys:Admin you ask about your Linux servers in plain words. It looks by itself, and runs a command only after your yes. Music plays your own songs from a folder on your server, on the phone and the computer. <a href="https://github.com/Syirrus/gleamsuite/blob/main/addons/README.md">See all addons</a></p>
-          </div>
         </div>
       </div>
     </section>
@@ -422,6 +465,7 @@
             <ul>
               <li>Suggestions, and comments with @mentions</li>
               <li>Tables with merged cells, checklists, pictures</li>
+              <li>Charts, and templates that use them</li>
               <li>Table of contents and outline</li>
               <li>Headers, footers and page numbers</li>
               <li>Linked translations that can be updated</li>
@@ -434,7 +478,7 @@
               <li>Nearly 100 functions, also across tabs</li>
               <li>Merged cells, borders and wrapped text</li>
               <li>Frozen rows and columns, filters</li>
-              <li>Charts and pivot tables</li>
+              <li>Ten kinds of charts, and pivot tables</li>
               <li>Dropdowns, input checks, highlight rules</li>
               <li>Help finding and fixing broken formulas</li>
             </ul>
@@ -445,6 +489,7 @@
               <li>Tables, 25 shapes, arrows that stay attached</li>
               <li>Flow charts and org charts on request</li>
               <li>Lists, links and mixed styles in any text box</li>
+              <li>Charts that build up while you present</li>
               <li>Themes, layouts and a master slide</li>
               <li>Pictures, video and audio</li>
               <li>Presenter view with notes, timer and laser pointer</li>
@@ -452,6 +497,52 @@
           </div>
         </div>
         <p class="honest">GleamSuite is young, and the big suites still do more. <a class="more" href="https://github.com/Syirrus/gleamsuite#what-is-and-is-not-here">See what is and is not here →</a></p>
+      </div>
+    </section>
+
+    <section id="addons">
+      <div class="wrap">
+        <div class="kicker">Official addons</div>
+        <h2>More, only if you want it.</h2>
+        <p class="sub">GleamSuite is an office first. Addons bring the rest, each in a container of its own. An admin switches one on and chooses who may use it.</p>
+        <article class="addon">
+          <div class="window">
+            <div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="screen"><video data-clip="servers" muted playsinline loop preload="none" aria-label="Sys:Admin finds out why a shop is slow, asks before it runs a command, and shows the disk before and after"></video></div>
+          </div>
+          <div>
+            <h3>Sys:Admin</h3>
+            <p>Ask about your Linux servers in plain words. It looks at logs, disks, services and containers, and tells you what it found.</p>
+            <ul class="ticks">
+              <li>Shows each command word for word, and runs it after your yes</li>
+              <li>Undo for the files a command changed</li>
+              <li>One question for up to 8 servers</li>
+              <li>Checks on a schedule, and a message when something is wrong</li>
+              <li>Remembers what worked, as a skill you can read and change</li>
+            </ul>
+            <p class="never"><b>The AI never gets your passwords or keys.</b> They stay in the addon’s container.</p>
+            <a class="more" href="https://github.com/Syirrus/gleamsuite/blob/main/addons/sys-admin/README.md">More about Sys:Admin →</a>
+          </div>
+        </article>
+        <article class="addon turned">
+          <div class="window">
+            <div class="chrome" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="screen"><video data-clip="music" muted playsinline loop preload="none" aria-label="Music plays a song, shows its words in time, and then a tunnel of light that moves with it"></video></div>
+          </div>
+          <div>
+            <h3>Music</h3>
+            <p>Your own songs, from a folder on your server, on the phone and the computer. It goes on playing while the phone is locked.</p>
+            <ul class="ticks">
+              <li>FLAC, MP3, AAC, ALAC, Ogg, Opus and WAV, as they are</li>
+              <li>Words in time with the song</li>
+              <li>Moving light in the colours of the cover</li>
+              <li>Sheet music that follows along, written down by your server</li>
+              <li>Finds missing covers and tags, if you switch that on</li>
+            </ul>
+            <p class="never"><b>Your music files are never changed.</b> The folder is connected read only.</p>
+            <a class="more" href="https://github.com/Syirrus/gleamsuite/blob/main/addons/music/README.md">More about Music →</a>
+          </div>
+        </article>
       </div>
     </section>
 
@@ -526,6 +617,7 @@
       root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
       try { localStorage.setItem("theme", root.dataset.theme); } catch {}
       show(current, true);
+      for (const v of addonClips) dress(v);
     });
 
     // The clips play one after another; a tab jumps to one.
@@ -560,6 +652,39 @@
     // Off screen, the clip waits.
     new IntersectionObserver(([e]) => { if (still) return; e.isIntersecting ? video.play().catch(() => {}) : video.pause(); }).observe(video);
     show(0);
+
+    // The addons' clips: loaded when they come near, playing only while they are seen.
+    const addonClips = [...document.querySelectorAll("video[data-clip]")];
+    function dress(v) {
+      const file = `media/${v.dataset.clip}-${root.dataset.theme === "dark" ? "dark" : "light"}`;
+      v.poster = `${file}.webp`;
+      if (still || !v.dataset.near) return;
+      const at = v.currentTime;
+      v.src = `${file}.mp4`;
+      v.addEventListener("loadedmetadata", () => { v.currentTime = at; if (v.dataset.seen) v.play().catch(() => {}); }, { once: true });
+    }
+    const near = new IntersectionObserver((all) => all.forEach(({ target: v, isIntersecting }) => {
+      if (!isIntersecting) return;
+      v.dataset.near = "1";
+      near.unobserve(v);
+      dress(v);
+    }), { rootMargin: "600px" });
+    const seen = new IntersectionObserver((all) => all.forEach(({ target: v, isIntersecting }) => {
+      v.dataset.seen = isIntersecting ? "1" : "";
+      if (still) return;
+      isIntersecting ? v.play().catch(() => {}) : v.pause();
+    }), { threshold: 0.35 });
+    for (const v of addonClips) { dress(v); near.observe(v); seen.observe(v); }
+
+    // The game starts only when somebody wants to play. Its frame has an origin of its own, as in the app.
+    document.querySelector("#play button").addEventListener("click", (e) => {
+      const frame = document.createElement("iframe");
+      frame.title = "Bee Garden, a small game";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.src = "media/bee-garden.html";
+      frame.addEventListener("load", () => frame.focus());
+      e.currentTarget.replaceWith(frame);
+    });
 
     document.getElementById("copy").addEventListener("click", async (e) => {
       try {

@@ -115,6 +115,10 @@ const CAT = readFileSync(new URL("cat.svg", import.meta.url), "utf8").trim();
 const GREY = { "#F57C00": "#78909c", "#FF9800": "#90a4ae", "#FFB74D": "#cfd8dc", "#E65100": "#546e7a" };
 const GREY_CAT = CAT.replace(/#F57C00|#FF9800|#FFB74D|#E65100/g, (c) => GREY[c]);
 
+/** The game of the build clip: written beforehand with care, as a strong model would, and changed as one would. */
+const BEE = readFileSync(new URL("bee.html", import.meta.url), "utf8").trim();
+const BEE_NIGHT = readFileSync(new URL("bee-night.txt", import.meta.url), "utf8").trim();
+
 /** What Ramble made of the spoken essay in record.mjs, word for word from the same model. */
 const ESSAY =
   "Every town needs a community garden. Fresh vegetables cost a lot, and one raised bed can give a family salad all summer. But the food isn't even the main thing. It's the people. At our garden I met neighbors I'd lived next to for ten years and never talked to. If your town has an empty lot, start small. Four beds, a hose, and a sign that says everyone is welcome.";
@@ -176,6 +180,41 @@ const SCRIPTS = [
     think: ["**Correcting the answer**\n", "Radishes take 3 to 4 weeks. ", "Everything else stays as it is.\n"],
     steps: [],
     reply: [CHECKED("3 to 4 weeks")],
+  },
+  {
+    // Before the first one: the request carries what was asked before.
+    id: "night",
+    match: /make it night/i,
+    think: ["**Changing the game**\n", "A dark sky with a moon and stars, ", "and fireflies between the flowers.\n"],
+    steps: [],
+    fast: true,
+    reply: ["Night has fallen over the garden.\n\n", "```change\n", BEE_NIGHT, "\n```\n\n", "The rules are the same. The flowers glow a little more, so you can find them in the dark."],
+  },
+  {
+    id: "bee",
+    match: /game where a bee/i,
+    think: ["**Planning the game**\n", "The bee follows the mouse or a finger. ", "Ripe flowers glow, rain gets in the way.\n"],
+    steps: [],
+    fast: true,
+    reply: ["Here is **Bee Garden**.\n\n", "```html\n", BEE, "\n```\n\n", "Move the mouse to fly, and touch the flowers that glow. Rain breaks your streak."],
+  },
+  {
+    id: "server",
+    match: /shop so slow/i,
+    think: ["**Looking at the server**\n", "First how it is doing, then the containers ", "and what fills the disk.\n"],
+    more: { 1: ["**Found it**\n", "The disk is almost full, and most of it is old images.\n"], 2: ["**Checking**\n", "The space is back.\n"] },
+    steps: [
+      [{ name: "look_at_server", arguments: { server: "garden-shop", parts: ["overview", "containers", "disk_use"] } }],
+      [{ name: "run_command", arguments: { server: "garden-shop", command: "docker image prune --all --force", why: "Removes the images that no container uses. The shop, its database and all data stay." } }],
+      [{ name: "look_at_server", arguments: { server: "garden-shop", parts: ["overview"] } }],
+    ],
+    reply: [
+      "The disk was **96% full**, so the shop's database had to wait each time it saved something. It is at **52%** now.\n\n",
+      "| | Before | Now |\n| --- | --- | --- |\n| Disk | 96 GB of 100 GB | 52 GB of 100 GB |\n| Images | 26 | 3 |\n\n",
+      "- **Why it filled up:** every update of the shop left its old image behind, 23 of them.\n",
+      "- **What ran:** only the command you said yes to. The shop, its database and your data were not touched.\n\n",
+      "Once a month is enough for this. I can also check the disk every day and tell you before it gets tight.",
+    ],
   },
   {
     id: "save",
@@ -505,7 +544,11 @@ http
       }
     }
     const words = script ? script.reply : ["Done."];
-    for (const w of words.join("").split(/(?<= )/)) { send({ content: w }); await sleep(28); }
+    for (const part of words) {
+      // Programs are long: they come faster than anyone reads, so the clip gets to the game.
+      const code = !!script?.fast && part.length > 600;
+      for (const w of code ? part.match(/[\s\S]{1,70}/g) : part.split(/(?<= )/)) { send({ content: w }); await sleep(code ? 22 : 28); }
+    }
     return finish(80);
   })
   .listen(PORT, "127.0.0.1", () => console.log(`demo model on ${PORT}`));

@@ -1,0 +1,336 @@
+<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: data:; script-src-attr 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src data: blob:; form-action 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'"><script>var __kit={three:"THREE",chart:"Chart",d3:"d3",matter:"Matter",react:"React"};window.tailwind={set config(c){var t=(c&&c.theme)||{},x=t.extend||{},o=[],put=function(p,v){for(var k in v||{}){var w=v[k],n=p+(k==="DEFAULT"?"":"-"+k);if(w&&typeof w==="object"&&!Array.isArray(w))put(n,w);else o.push(n+":"+(Array.isArray(w)?w.join(","):w))}};[t,x].forEach(function(s){put("--color",s.colors);put("--font",s.fontFamily);put("--radius",s.borderRadius);put("--shadow",s.boxShadow)});var s=document.createElement("style");s.type="text/tailwindcss";s.textContent='@custom-variant dark (&:where(.dark,.dark *));@theme{'+o.join(";")+"}";(document.head||document.documentElement).appendChild(s)}};window.require=function(n){var l=/react-dom/.test(n)?"ReactDOM":/^react/.test(n)?"React":/three/.test(n)?"THREE":/chart/.test(n)?"Chart":/^d3/.test(n)?"d3":/matter/.test(n)?"Matter":"";var m=l&&window[l];if(!m)throw new Error("“"+n+"” is not one of the built-in libraries");if(l==="Chart"&&!m.Chart)try{m.Chart=m;m.default=m}catch(e){}return m};window.__ready=function(f){var e={},go=function(){f(e)};document.readyState==="loading"?addEventListener("DOMContentLoaded",go,{once:true}):go()};window.__mount=function(e,app){var A=e.default||app;if(typeof A!=="function")return;var r=document.getElementById("root")||document.body.appendChild(document.createElement("div"));ReactDOM.createRoot(r).render(React.createElement(A))};window.alert=function(m){var d=document.createElement("div");d.setAttribute("role","alert");d.textContent=String(m===undefined?"":m);d.style.cssText="position:fixed;z-index:2147483647;left:50%;top:18px;transform:translateX(-50%);max-width:min(88vw,460px);padding:12px 18px;border-radius:14px;background:#16181d;color:#fff;font:500 16px/1.4 system-ui,sans-serif;box-shadow:0 12px 34px rgb(0 0 0/.35);white-space:pre-wrap;transition:opacity .3s";(document.body||document.documentElement).appendChild(d);setTimeout(function(){d.style.opacity="0";setTimeout(function(){d.remove()},320)},3200)};window.confirm=function(){return true};window.prompt=function(m,d){return d===undefined?null:d};for(const n of["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"])try{Object.defineProperty(window,n,{value:undefined,configurable:false,writable:false})}catch(e){}(function(){if(!Object.getOwnPropertyDescriptor(Element.prototype,"innerHTML").configurable)return;var ap=Reflect.apply,S=String,rep=S.prototype.replace,tags=/<(?:link|iframe|frame|object|embed|portal|fencedframe)(?![\w-])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi,name=/^(?:[^:]*:)?(link|iframe|frame|object|embed|portal|fencedframe)$/i,clean=function(s){return ap(rep,S(s),[tags,"<\!---->"])},first=function(o,k,f){var was=o&&o[k];if(typeof was==="function")Object.defineProperty(o,k,{configurable:false,writable:false,value:function(){return ap(was,this,f(arguments))}})},at=function(i){return function(a){var b=[],n;for(n=0;n<a.length;n++)b[n]=n===i?clean(a[n]):a[n];return b}},E=Element.prototype,D=Document.prototype,R=window.ShadowRoot&&ShadowRoot.prototype,tail="",put=function(end){return function(a){var s=tail,n,m;for(n=0;n<a.length;n++)s+=S(a[n]);s+=end;m="";for(n=s.length-1;n>=0&&s.length-n<14;n--){if(s[n]===">")break;if(s[n]==="<"){if(ap(rep,ap(cut,s,[n]),[/^<[a-z]*$/i,""])==="")m=ap(cut,s,[n]),s=ap(cut,s,[0,n]);break}}tail=m;return[clean(s)]}},cut=S.prototype.slice;Object.freeze(RegExp.prototype);[E,R].forEach(function(o){["innerHTML","outerHTML"].forEach(function(k){var d=o&&Object.getOwnPropertyDescriptor(o,k);if(d&&d.set)Object.defineProperty(o,k,{configurable:false,enumerable:true,get:d.get,set:function(v){ap(d.set,this,[v===null?"":clean(v)])}})});first(o,"setHTMLUnsafe",at(0));first(o,"setHTML",at(0))});first(E,"insertAdjacentHTML",at(1));first(D,"write",put(""));first(D,"writeln",put("\n"));first(D,"execCommand",at(2));first(Range.prototype,"createContextualFragment",at(0));first(DOMParser.prototype,"parseFromString",at(0));first(Document,"parseHTMLUnsafe",at(0));first(Document,"parseHTML",at(0));first(D,"createElement",function(a){return[ap(rep,S(a[0]),[name,"x-$1"]),a[1]]});first(D,"createElementNS",function(a){return[a[0],ap(rep,S(a[1]),[name,"x-$1"]),a[2]]});Object.defineProperty(window,"XSLTProcessor",{value:undefined,configurable:false,writable:false});Object.defineProperty(XMLHttpRequest.prototype,"responseXML",{configurable:false,get:function(){return null}});var x=Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype,"responseType");if(x&&x.set)Object.defineProperty(XMLHttpRequest.prototype,"responseType",{configurable:false,get:x.get,set:function(v){v=S(v);if(v!=="document")ap(x.set,this,[v])}});var bad="iframe,frame,object,embed,portal,fencedframe,link",drop=function(n){if(n.nodeType!==1)return;if(n.matches(bad))return n.remove();n.querySelectorAll(bad).forEach(function(x){x.remove()})},watch=function(r){new MutationObserver(function(l){for(var i=0;i<l.length;i++)l[i].addedNodes.forEach(drop)}).observe(r,{childList:true,subtree:true})},shadow=Element.prototype.attachShadow;watch(document);if(shadow)Element.prototype.attachShadow=function(o){var r=ap(shadow,this,[o]);watch(r);return r}})();(function(){var make=function(start,tell){var m=new Map(Object.entries(start||{})),s={getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));tell&&tell(m)},removeItem:function(k){m.delete(String(k));tell&&tell(m)},clear:function(){m.clear();tell&&tell(m)},key:function(i){return[...m.keys()][i]??null}};return new Proxy(s,{get:function(t,k){return k==="length"?m.size:k in t?t[k]:typeof k==="string"&&m.has(k)?m.get(k):undefined},set:function(t,k,v){s.setItem(k,v);return true},deleteProperty:function(t,k){s.removeItem(k);return true},ownKeys:function(){return[...m.keys()]},getOwnPropertyDescriptor:function(t,k){return m.has(k)?{value:m.get(k),enumerable:true,configurable:true}:undefined}})};var works=false;try{works=!!window.localStorage}catch(e){}if(works&&!window.__kept)return;Object.defineProperty(window,"localStorage",{configurable:true,value:make(window.__kept,window.__keep)});Object.defineProperty(window,"sessionStorage",{configurable:true,value:make()})})();</script>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bee Garden</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe6f5 }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: none }
+</style>
+<canvas id="c"></canvas>
+<script>
+// ---- change these and tap Run ----
+const SECONDS = 45;
+const SKY = ["#0d1236", "#2b2a6b", "#6a4a93"];
+const HILLS = ["#2a3a6e", "#1f2f58", "#152243"];
+const PETALS = ["#ff8fb0", "#ffc46b", "#b9a2ff", "#dff3ff", "#7fe3d4"];
+const INK = "#0f3a3c";
+const NIGHT = true;
+const FIREFLIES = Array.from({ length: 46 }, () => ({ x: Math.random(), y: Math.random(), phase: Math.random() * 99, speed: 0.4 + Math.random() }));
+const STARS = Array.from({ length: 120 }, () => [Math.random(), Math.random() * 0.6, Math.random() * 1.3 + 0.4, Math.random() * 6]);
+
+const canvas = document.getElementById("c");
+const pen = canvas.getContext("2d");
+const TAU = Math.PI * 2;
+const mix = (a, b, t) => a + (b - a) * t;
+const any = (a, b) => a + Math.random() * (b - a);
+let W = 0, H = 0, unit = 1;
+let flowers = [], drops = [], sparks = [], clouds = [];
+let mode = "waiting", left = SECONDS, score = 0, best = 0, streak = 0;
+const bee = { x: 0, y: 0, vx: 0, vy: 0, hit: 0 };
+const goal = { x: 0, y: 0 };
+
+function fit() {
+  const sharp = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth;
+  H = innerHeight;
+  unit = Math.max(0.62, Math.min(W, H) / 640);
+  canvas.width = W * sharp;
+  canvas.height = H * sharp;
+  pen.setTransform(sharp, 0, 0, sharp, 0, 0);
+  const many = Math.max(5, Math.round(W / (105 * unit)));
+  flowers = Array.from({ length: many }, (_, i) => ({
+    x: (W * (i + 0.5)) / many + any(-14, 14) * unit,
+    y: H - any(0.17, 0.46) * H,
+    size: any(17, 25) * unit,
+    color: PETALS[i % PETALS.length],
+    petals: 6 + (i % 3),
+    phase: any(0, TAU),
+    ripe: any(0.4, 1),
+  }));
+  clouds = Array.from({ length: 4 }, (_, i) => ({ x: (W * i) / 3.2, y: any(0.08, 0.25) * H, size: any(34, 58) * unit, speed: any(5, 12) }));
+  if (!bee.x) Object.assign(bee, { x: W * 0.3, y: H * 0.4 });
+}
+addEventListener("resize", fit);
+
+// ---- playing: the bee follows the mouse, a finger or the arrow keys ----
+function start() {
+  mode = "playing";
+  left = SECONDS;
+  score = streak = 0;
+  drops = [];
+}
+canvas.addEventListener("pointerdown", (e) => {
+  goal.x = e.clientX;
+  goal.y = e.clientY;
+  if (mode !== "playing") start();
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (mode !== "playing") return;
+  goal.x = e.clientX;
+  goal.y = e.clientY;
+});
+const held = {};
+addEventListener("keydown", (e) => {
+  if (!e.key.startsWith("Arrow") && e.key !== " ") return;
+  e.preventDefault();
+  held[e.key] = true;
+  if (mode !== "playing") start();
+});
+addEventListener("keyup", (e) => (held[e.key] = false));
+
+function move(dt, now) {
+  const headOf = (f) => ({ x: f.x + Math.sin(now / 900 + f.phase) * 9 * unit, y: f.y });
+  if (mode !== "playing") {
+    // Nobody plays yet: it visits the ripest flower by itself.
+    const next = flowers.reduce((a, b) => (b.ripe - Math.abs(b.x - bee.x) / W > a.ripe - Math.abs(a.x - bee.x) / W ? b : a));
+    Object.assign(goal, headOf(next));
+    goal.y += Math.sin(now / 300) * 14 * unit;
+  }
+  const push = 620 * unit * dt;
+  if (held.ArrowLeft) goal.x -= push;
+  if (held.ArrowRight) goal.x += push;
+  if (held.ArrowUp) goal.y -= push;
+  if (held.ArrowDown) goal.y += push;
+  goal.x = Math.min(W, Math.max(0, goal.x));
+  goal.y = Math.min(H, Math.max(0, goal.y));
+  const pull = mode === "playing" ? 46 : 9;
+  const drag = mode === "playing" ? 9 : 4.6;
+  bee.vx += ((goal.x - bee.x) * pull - bee.vx * drag) * dt;
+  bee.vy += ((goal.y - bee.y) * pull - bee.vy * drag) * dt;
+  bee.x += bee.vx * dt;
+  bee.y += bee.vy * dt;
+  bee.hit = Math.max(0, bee.hit - dt);
+
+  for (const f of flowers) {
+    f.ripe = Math.min(1, f.ripe + dt * 0.24);
+    const head = headOf(f);
+    if (f.ripe < 1 || Math.hypot(head.x - bee.x, head.y - bee.y) > f.size * 1.5) continue;
+    f.ripe = 0;
+    streak += 1;
+    const won = Math.min(5, 1 + Math.floor(streak / 5));
+    if (mode === "playing") score += won;
+    for (let i = 0; i < 14; i++) sparks.push({ x: head.x, y: head.y, vx: any(-130, 130) * unit, vy: any(-190, 30) * unit, life: 1, size: any(2, 4.5) * unit });
+    if (mode === "playing") sparks.push({ x: head.x, y: head.y - 26 * unit, vx: 0, vy: -60 * unit, life: 1.2, text: "+" + won });
+  }
+
+  if (mode === "playing") {
+    left -= dt;
+    if (Math.random() < dt * (1.4 + (SECONDS - left) * 0.09)) drops.push({ x: any(0, W), y: -20, speed: any(250, 390) * unit });
+    if (left <= 0) {
+      mode = "over";
+      best = Math.max(best, score);
+      drops = [];
+      console.log(`Time is up: ${score} pollen`);
+    }
+  }
+  for (const d of drops) {
+    d.y += d.speed * dt;
+    if (bee.hit || Math.hypot(d.x - bee.x, d.y - bee.y) > 24 * unit) continue;
+    bee.hit = 0.9;
+    bee.vy += 420 * unit;
+    streak = 0;
+    d.y = H + 99;
+  }
+  drops = drops.filter((d) => d.y < H + 30);
+  for (const s of sparks) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    if (!s.text) s.vy += 260 * unit * dt;
+    s.life -= dt * 1.15;
+  }
+  sparks = sparks.filter((s) => s.life > 0);
+  for (const c of clouds) c.x = c.x > W + c.size * 3 ? -c.size * 3 : c.x + c.speed * dt;
+}
+
+// ---- drawing ----
+const disc = (x, y, r, color) => {
+  pen.fillStyle = color;
+  pen.beginPath();
+  pen.arc(x, y, r, 0, TAU);
+  pen.fill();
+};
+
+function sky(now) {
+  const g = pen.createLinearGradient(0, 0, 0, H);
+  SKY.forEach((c, i) => g.addColorStop(i / 2, c));
+  pen.fillStyle = g;
+  pen.fillRect(0, 0, W, H);
+  const [x, y, r] = [W * 0.82, H * 0.19, 44 * unit];
+  const glow = pen.createRadialGradient(x, y, r * 0.5, x, y, r * 4.5);
+  glow.addColorStop(0, `rgba(255, 246, 205, ${NIGHT ? 0.4 : 0.95})`);
+  glow.addColorStop(1, "rgba(255, 246, 205, 0)");
+  pen.fillStyle = glow;
+  pen.fillRect(0, 0, W, H);
+  disc(x, y, r, "#fff3bf");
+  // The moon, and stars that twinkle.
+  disc(x + r * 0.32, y - r * 0.2, r * 0.16, "#f1dfa0");
+  disc(x - r * 0.3, y + r * 0.3, r * 0.23, "#f1dfa0");
+  for (const [sx, sy, size, phase] of STARS) {
+    pen.globalAlpha = 0.45 + Math.sin(now / 600 + phase) * 0.4;
+    disc(sx * W, sy * H, size * unit, "#ffffff");
+  }
+  pen.globalAlpha = 1;
+  for (const c of NIGHT ? [] : clouds) for (const [dx, dy, s] of [[-1, 0.1, 0.62], [0, -0.2, 0.9], [0.95, 0.08, 0.7], [0, 0.25, 0.75]]) disc(c.x + dx * c.size, c.y + dy * c.size, c.size * s, "#ffffff");
+  HILLS.forEach((color, i) => {
+    pen.fillStyle = color;
+    pen.beginPath();
+    pen.moveTo(0, H);
+    for (let px = 0; px <= W + 12; px += 12) pen.lineTo(px, H * (0.66 + i * 0.1) + Math.sin(px / (210 - i * 40) / unit + i * 2.1) * (26 - i * 6) * unit);
+    pen.lineTo(W, H);
+    pen.fill();
+  });
+}
+
+function flower(f, now) {
+  const x = f.x + Math.sin(now / 900 + f.phase) * 9 * unit;
+  pen.strokeStyle = INK;
+  pen.lineWidth = 4.5 * unit;
+  pen.lineCap = "round";
+  pen.beginPath();
+  pen.moveTo(f.x, H);
+  pen.quadraticCurveTo(f.x, mix(H, f.y, 0.55), x, f.y);
+  pen.stroke();
+  for (const side of [-1, 1]) {
+    pen.save();
+    pen.translate(f.x, mix(H, f.y, side < 0 ? 0.4 : 0.55));
+    pen.rotate(side * 0.85);
+    pen.fillStyle = INK;
+    pen.beginPath();
+    pen.ellipse(0, -15 * unit, 6.5 * unit, 17 * unit, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  if (f.ripe >= 1) {
+    const r = f.size * (2.5 + Math.sin(now / 260 + f.phase) * 0.2);
+    const g = pen.createRadialGradient(x, f.y, 0, x, f.y, r);
+    g.addColorStop(0, "rgba(255, 226, 120, .75)");
+    g.addColorStop(1, "rgba(255, 226, 120, 0)");
+    pen.fillStyle = g;
+    pen.fillRect(x - r, f.y - r, r * 2, r * 2);
+  }
+  const open = mix(0.62, 1, f.ripe);
+  for (let i = 0; i < f.petals; i++) {
+    pen.save();
+    pen.translate(x, f.y);
+    pen.rotate((i / f.petals) * TAU + Math.sin(now / 1400 + f.phase) * 0.12);
+    pen.fillStyle = f.color;
+    pen.beginPath();
+    pen.ellipse(0, -f.size * 0.86 * open, f.size * 0.44, f.size * 0.7 * open, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  disc(x, f.y, f.size * 0.46, f.ripe >= 1 ? "#ffd34d" : "#c98f3a");
+}
+
+function drawBee(now) {
+  pen.save();
+  pen.translate(bee.x, bee.y + Math.sin(now / 130) * 2.5 * unit);
+  if (goal.x < bee.x - 2) pen.scale(-1, 1);
+  pen.rotate(Math.max(-0.5, Math.min(0.5, bee.vy / 900)) + (bee.hit ? Math.sin(now / 40) * 0.3 : 0));
+  pen.scale(unit * 1.15, unit * 1.15);
+  pen.fillStyle = "rgba(255, 255, 255, .78)";
+  for (const side of [-0.5, 0.25]) {
+    pen.save();
+    pen.translate(-3, -11);
+    pen.rotate(side + Math.sin(now / 16) * 0.38);
+    pen.beginPath();
+    pen.ellipse(0, -14, 8.5, 16, 0, 0, TAU);
+    pen.fill();
+    pen.restore();
+  }
+  pen.save();
+  pen.beginPath();
+  pen.ellipse(0, 0, 21, 14.5, 0, 0, TAU);
+  pen.fillStyle = "#ffc83d";
+  pen.fill();
+  pen.clip();
+  pen.fillStyle = "#3b2a1a";
+  for (const x of [-14, -4, 6]) pen.fillRect(x - 3, -16, 5.5, 32);
+  pen.restore();
+  disc(18, -2, 9, "#3b2a1a");
+  disc(21, -4, 2.8, "#ffffff");
+  pen.strokeStyle = "#3b2a1a";
+  pen.lineWidth = 2;
+  pen.beginPath();
+  pen.moveTo(20, -10);
+  pen.quadraticCurveTo(23, -18, 29, -18);
+  pen.moveTo(16, -10);
+  pen.quadraticCurveTo(17, -19, 22, -22);
+  pen.stroke();
+  pen.restore();
+}
+
+function words(text, y, size, alpha = 1) {
+  pen.globalAlpha = alpha;
+  pen.font = `800 ${size * unit}px ui-rounded, system-ui, sans-serif`;
+  pen.textAlign = "center";
+  pen.lineWidth = size * 0.16 * unit;
+  pen.lineJoin = "round";
+  pen.strokeStyle = NIGHT ? "rgba(14, 18, 48, .7)" : "rgba(255, 255, 255, .85)";
+  pen.strokeText(text, W / 2, y);
+  pen.fillStyle = NIGHT ? "#fff6d6" : INK;
+  pen.fillText(text, W / 2, y);
+  pen.globalAlpha = 1;
+}
+
+function draw(now) {
+  sky(now);
+  for (const f of flowers) flower(f, now);
+  for (const d of drops) {
+    pen.fillStyle = NIGHT ? "#9cc4ff" : "#4aa3d8";
+    pen.beginPath();
+    pen.moveTo(d.x, d.y - 17 * unit);
+    pen.quadraticCurveTo(d.x + 11 * unit, d.y, d.x, d.y + 8 * unit);
+    pen.quadraticCurveTo(d.x - 11 * unit, d.y, d.x, d.y - 17 * unit);
+    pen.fill();
+  }
+  for (const f of FIREFLIES) {
+    const x = ((f.x + Math.sin(now / 5200 * f.speed + f.phase) * 0.06 + 1) % 1) * W;
+    const y = (0.35 + f.y * 0.6 + Math.sin(now / 3100 * f.speed + f.phase * 2) * 0.05) * H;
+    const on = Math.max(0, Math.sin(now / 700 * f.speed + f.phase));
+    const glow = pen.createRadialGradient(x, y, 0, x, y, 17 * unit);
+    glow.addColorStop(0, "rgba(230, 255, 138, .65)");
+    glow.addColorStop(1, "rgba(230, 255, 138, 0)");
+    pen.globalAlpha = on;
+    disc(x, y, 17 * unit, glow);
+    disc(x, y, 2.4 * unit, "#f6ffc9");
+  }
+  pen.globalAlpha = 1;
+  drawBee(now);
+  for (const s of sparks) {
+    pen.globalAlpha = Math.min(1, s.life);
+    if (s.text) {
+      pen.font = `800 ${24 * unit}px ui-rounded, system-ui, sans-serif`;
+      pen.textAlign = "center";
+      pen.fillStyle = NIGHT ? "#ffe9a0" : "#a35a00";
+      pen.fillText(s.text, s.x, s.y);
+    } else disc(s.x, s.y, s.size, "#ffd34d");
+    pen.globalAlpha = 1;
+  }
+  if (mode === "playing") {
+    words(String(score), 58 * unit, 46);
+    pen.fillStyle = NIGHT ? "rgba(255, 255, 255, .25)" : "rgba(36, 82, 58, .18)";
+    pen.fillRect(W / 2 - 90 * unit, 74 * unit, 180 * unit, 6 * unit);
+    pen.fillStyle = "#ffc83d";
+    pen.fillRect(W / 2 - 90 * unit, 74 * unit, 180 * unit * Math.max(0, left / SECONDS), 6 * unit);
+  } else {
+    words(mode === "over" ? `${score} pollen` : "Bee Garden", H * 0.3, 58);
+    words(mode === "over" ? `Best: ${best}. Tap to play again` : "Tap or press an arrow key to play", H * 0.3 + 40 * unit, 21, 0.9);
+  }
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.04, (now - last) / 1000);
+  last = now;
+  move(dt, now);
+  draw(now);
+  requestAnimationFrame(frame);
+}
+fit();
+requestAnimationFrame(frame);
+</script>
+</html>
+
+<script type="gleamsuite/source" data-lang="html">%3C!doctype%20html%3E%0A%3Chtml%20lang%3D%22en%22%3E%0A%3Cmeta%20charset%3D%22utf-8%22%3E%0A%3Cmeta%20name%3D%22viewport%22%20content%3D%22width%3Ddevice-width%2C%20initial-scale%3D1%22%3E%0A%3Ctitle%3EBee%20Garden%3C%2Ftitle%3E%0A%3Cstyle%3E%0A%20%20html%2C%20body%20%7B%20margin%3A%200%3B%20height%3A%20100%25%3B%20overflow%3A%20hidden%3B%20background%3A%20%23bfe6f5%20%7D%0A%20%20canvas%20%7B%20display%3A%20block%3B%20width%3A%20100vw%3B%20height%3A%20100vh%3B%20touch-action%3A%20none%3B%20cursor%3A%20none%20%7D%0A%3C%2Fstyle%3E%0A%3Ccanvas%20id%3D%22c%22%3E%3C%2Fcanvas%3E%0A%3Cscript%3E%0A%2F%2F%20----%20change%20these%20and%20tap%20Run%20----%0Aconst%20SECONDS%20%3D%2045%3B%0Aconst%20SKY%20%3D%20%5B%22%230d1236%22%2C%20%22%232b2a6b%22%2C%20%22%236a4a93%22%5D%3B%0Aconst%20HILLS%20%3D%20%5B%22%232a3a6e%22%2C%20%22%231f2f58%22%2C%20%22%23152243%22%5D%3B%0Aconst%20PETALS%20%3D%20%5B%22%23ff8fb0%22%2C%20%22%23ffc46b%22%2C%20%22%23b9a2ff%22%2C%20%22%23dff3ff%22%2C%20%22%237fe3d4%22%5D%3B%0Aconst%20INK%20%3D%20%22%230f3a3c%22%3B%0Aconst%20NIGHT%20%3D%20true%3B%0Aconst%20FIREFLIES%20%3D%20Array.from(%7B%20length%3A%2046%20%7D%2C%20()%20%3D%3E%20(%7B%20x%3A%20Math.random()%2C%20y%3A%20Math.random()%2C%20phase%3A%20Math.random()%20*%2099%2C%20speed%3A%200.4%20%2B%20Math.random()%20%7D))%3B%0Aconst%20STARS%20%3D%20Array.from(%7B%20length%3A%20120%20%7D%2C%20()%20%3D%3E%20%5BMath.random()%2C%20Math.random()%20*%200.6%2C%20Math.random()%20*%201.3%20%2B%200.4%2C%20Math.random()%20*%206%5D)%3B%0A%0Aconst%20canvas%20%3D%20document.getElementById(%22c%22)%3B%0Aconst%20pen%20%3D%20canvas.getContext(%222d%22)%3B%0Aconst%20TAU%20%3D%20Math.PI%20*%202%3B%0Aconst%20mix%20%3D%20(a%2C%20b%2C%20t)%20%3D%3E%20a%20%2B%20(b%20-%20a)%20*%20t%3B%0Aconst%20any%20%3D%20(a%2C%20b)%20%3D%3E%20a%20%2B%20Math.random()%20*%20(b%20-%20a)%3B%0Alet%20W%20%3D%200%2C%20H%20%3D%200%2C%20unit%20%3D%201%3B%0Alet%20flowers%20%3D%20%5B%5D%2C%20drops%20%3D%20%5B%5D%2C%20sparks%20%3D%20%5B%5D%2C%20clouds%20%3D%20%5B%5D%3B%0Alet%20mode%20%3D%20%22waiting%22%2C%20left%20%3D%20SECONDS%2C%20score%20%3D%200%2C%20best%20%3D%200%2C%20streak%20%3D%200%3B%0Aconst%20bee%20%3D%20%7B%20x%3A%200%2C%20y%3A%200%2C%20vx%3A%200%2C%20vy%3A%200%2C%20hit%3A%200%20%7D%3B%0Aconst%20goal%20%3D%20%7B%20x%3A%200%2C%20y%3A%200%20%7D%3B%0A%0Afunction%20fit()%20%7B%0A%20%20const%20sharp%20%3D%20Math.min(devicePixelRatio%20%7C%7C%201%2C%202)%3B%0A%20%20W%20%3D%20innerWidth%3B%0A%20%20H%20%3D%20innerHeight%3B%0A%20%20unit%20%3D%20Math.max(0.62%2C%20Math.min(W%2C%20H)%20%2F%20640)%3B%0A%20%20canvas.width%20%3D%20W%20*%20sharp%3B%0A%20%20canvas.height%20%3D%20H%20*%20sharp%3B%0A%20%20pen.setTransform(sharp%2C%200%2C%200%2C%20sharp%2C%200%2C%200)%3B%0A%20%20const%20many%20%3D%20Math.max(5%2C%20Math.round(W%20%2F%20(105%20*%20unit)))%3B%0A%20%20flowers%20%3D%20Array.from(%7B%20length%3A%20many%20%7D%2C%20(_%2C%20i)%20%3D%3E%20(%7B%0A%20%20%20%20x%3A%20(W%20*%20(i%20%2B%200.5))%20%2F%20many%20%2B%20any(-14%2C%2014)%20*%20unit%2C%0A%20%20%20%20y%3A%20H%20-%20any(0.17%2C%200.46)%20*%20H%2C%0A%20%20%20%20size%3A%20any(17%2C%2025)%20*%20unit%2C%0A%20%20%20%20color%3A%20PETALS%5Bi%20%25%20PETALS.length%5D%2C%0A%20%20%20%20petals%3A%206%20%2B%20(i%20%25%203)%2C%0A%20%20%20%20phase%3A%20any(0%2C%20TAU)%2C%0A%20%20%20%20ripe%3A%20any(0.4%2C%201)%2C%0A%20%20%7D))%3B%0A%20%20clouds%20%3D%20Array.from(%7B%20length%3A%204%20%7D%2C%20(_%2C%20i)%20%3D%3E%20(%7B%20x%3A%20(W%20*%20i)%20%2F%203.2%2C%20y%3A%20any(0.08%2C%200.25)%20*%20H%2C%20size%3A%20any(34%2C%2058)%20*%20unit%2C%20speed%3A%20any(5%2C%2012)%20%7D))%3B%0A%20%20if%20(!bee.x)%20Object.assign(bee%2C%20%7B%20x%3A%20W%20*%200.3%2C%20y%3A%20H%20*%200.4%20%7D)%3B%0A%7D%0AaddEventListener(%22resize%22%2C%20fit)%3B%0A%0A%2F%2F%20----%20playing%3A%20the%20bee%20follows%20the%20mouse%2C%20a%20finger%20or%20the%20arrow%20keys%20----%0Afunction%20start()%20%7B%0A%20%20mode%20%3D%20%22playing%22%3B%0A%20%20left%20%3D%20SECONDS%3B%0A%20%20score%20%3D%20streak%20%3D%200%3B%0A%20%20drops%20%3D%20%5B%5D%3B%0A%7D%0Acanvas.addEventListener(%22pointerdown%22%2C%20(e)%20%3D%3E%20%7B%0A%20%20goal.x%20%3D%20e.clientX%3B%0A%20%20goal.y%20%3D%20e.clientY%3B%0A%20%20if%20(mode%20!%3D%3D%20%22playing%22)%20start()%3B%0A%7D)%3B%0Acanvas.addEventListener(%22pointermove%22%2C%20(e)%20%3D%3E%20%7B%0A%20%20if%20(mode%20!%3D%3D%20%22playing%22)%20return%3B%0A%20%20goal.x%20%3D%20e.clientX%3B%0A%20%20goal.y%20%3D%20e.clientY%3B%0A%7D)%3B%0Aconst%20held%20%3D%20%7B%7D%3B%0AaddEventListener(%22keydown%22%2C%20(e)%20%3D%3E%20%7B%0A%20%20if%20(!e.key.startsWith(%22Arrow%22)%20%26%26%20e.key%20!%3D%3D%20%22%20%22)%20return%3B%0A%20%20e.preventDefault()%3B%0A%20%20held%5Be.key%5D%20%3D%20true%3B%0A%20%20if%20(mode%20!%3D%3D%20%22playing%22)%20start()%3B%0A%7D)%3B%0AaddEventListener(%22keyup%22%2C%20(e)%20%3D%3E%20(held%5Be.key%5D%20%3D%20false))%3B%0A%0Afunction%20move(dt%2C%20now)%20%7B%0A%20%20const%20headOf%20%3D%20(f)%20%3D%3E%20(%7B%20x%3A%20f.x%20%2B%20Math.sin(now%20%2F%20900%20%2B%20f.phase)%20*%209%20*%20unit%2C%20y%3A%20f.y%20%7D)%3B%0A%20%20if%20(mode%20!%3D%3D%20%22playing%22)%20%7B%0A%20%20%20%20%2F%2F%20Nobody%20plays%20yet%3A%20it%20visits%20the%20ripest%20flower%20by%20itself.%0A%20%20%20%20const%20next%20%3D%20flowers.reduce((a%2C%20b)%20%3D%3E%20(b.ripe%20-%20Math.abs(b.x%20-%20bee.x)%20%2F%20W%20%3E%20a.ripe%20-%20Math.abs(a.x%20-%20bee.x)%20%2F%20W%20%3F%20b%20%3A%20a))%3B%0A%20%20%20%20Object.assign(goal%2C%20headOf(next))%3B%0A%20%20%20%20goal.y%20%2B%3D%20Math.sin(now%20%2F%20300)%20*%2014%20*%20unit%3B%0A%20%20%7D%0A%20%20const%20push%20%3D%20620%20*%20unit%20*%20dt%3B%0A%20%20if%20(held.ArrowLeft)%20goal.x%20-%3D%20push%3B%0A%20%20if%20(held.ArrowRight)%20goal.x%20%2B%3D%20push%3B%0A%20%20if%20(held.ArrowUp)%20goal.y%20-%3D%20push%3B%0A%20%20if%20(held.ArrowDown)%20goal.y%20%2B%3D%20push%3B%0A%20%20goal.x%20%3D%20Math.min(W%2C%20Math.max(0%2C%20goal.x))%3B%0A%20%20goal.y%20%3D%20Math.min(H%2C%20Math.max(0%2C%20goal.y))%3B%0A%20%20const%20pull%20%3D%20mode%20%3D%3D%3D%20%22playing%22%20%3F%2046%20%3A%209%3B%0A%20%20const%20drag%20%3D%20mode%20%3D%3D%3D%20%22playing%22%20%3F%209%20%3A%204.6%3B%0A%20%20bee.vx%20%2B%3D%20((goal.x%20-%20bee.x)%20*%20pull%20-%20bee.vx%20*%20drag)%20*%20dt%3B%0A%20%20bee.vy%20%2B%3D%20((goal.y%20-%20bee.y)%20*%20pull%20-%20bee.vy%20*%20drag)%20*%20dt%3B%0A%20%20bee.x%20%2B%3D%20bee.vx%20*%20dt%3B%0A%20%20bee.y%20%2B%3D%20bee.vy%20*%20dt%3B%0A%20%20bee.hit%20%3D%20Math.max(0%2C%20bee.hit%20-%20dt)%3B%0A%0A%20%20for%20(const%20f%20of%20flowers)%20%7B%0A%20%20%20%20f.ripe%20%3D%20Math.min(1%2C%20f.ripe%20%2B%20dt%20*%200.24)%3B%0A%20%20%20%20const%20head%20%3D%20headOf(f)%3B%0A%20%20%20%20if%20(f.ripe%20%3C%201%20%7C%7C%20Math.hypot(head.x%20-%20bee.x%2C%20head.y%20-%20bee.y)%20%3E%20f.size%20*%201.5)%20continue%3B%0A%20%20%20%20f.ripe%20%3D%200%3B%0A%20%20%20%20streak%20%2B%3D%201%3B%0A%20%20%20%20const%20won%20%3D%20Math.min(5%2C%201%20%2B%20Math.floor(streak%20%2F%205))%3B%0A%20%20%20%20if%20(mode%20%3D%3D%3D%20%22playing%22)%20score%20%2B%3D%20won%3B%0A%20%20%20%20for%20(let%20i%20%3D%200%3B%20i%20%3C%2014%3B%20i%2B%2B)%20sparks.push(%7B%20x%3A%20head.x%2C%20y%3A%20head.y%2C%20vx%3A%20any(-130%2C%20130)%20*%20unit%2C%20vy%3A%20any(-190%2C%2030)%20*%20unit%2C%20life%3A%201%2C%20size%3A%20any(2%2C%204.5)%20*%20unit%20%7D)%3B%0A%20%20%20%20if%20(mode%20%3D%3D%3D%20%22playing%22)%20sparks.push(%7B%20x%3A%20head.x%2C%20y%3A%20head.y%20-%2026%20*%20unit%2C%20vx%3A%200%2C%20vy%3A%20-60%20*%20unit%2C%20life%3A%201.2%2C%20text%3A%20%22%2B%22%20%2B%20won%20%7D)%3B%0A%20%20%7D%0A%0A%20%20if%20(mode%20%3D%3D%3D%20%22playing%22)%20%7B%0A%20%20%20%20left%20-%3D%20dt%3B%0A%20%20%20%20if%20(Math.random()%20%3C%20dt%20*%20(1.4%20%2B%20(SECONDS%20-%20left)%20*%200.09))%20drops.push(%7B%20x%3A%20any(0%2C%20W)%2C%20y%3A%20-20%2C%20speed%3A%20any(250%2C%20390)%20*%20unit%20%7D)%3B%0A%20%20%20%20if%20(left%20%3C%3D%200)%20%7B%0A%20%20%20%20%20%20mode%20%3D%20%22over%22%3B%0A%20%20%20%20%20%20best%20%3D%20Math.max(best%2C%20score)%3B%0A%20%20%20%20%20%20drops%20%3D%20%5B%5D%3B%0A%20%20%20%20%20%20console.log(%60Time%20is%20up%3A%20%24%7Bscore%7D%20pollen%60)%3B%0A%20%20%20%20%7D%0A%20%20%7D%0A%20%20for%20(const%20d%20of%20drops)%20%7B%0A%20%20%20%20d.y%20%2B%3D%20d.speed%20*%20dt%3B%0A%20%20%20%20if%20(bee.hit%20%7C%7C%20Math.hypot(d.x%20-%20bee.x%2C%20d.y%20-%20bee.y)%20%3E%2024%20*%20unit)%20continue%3B%0A%20%20%20%20bee.hit%20%3D%200.9%3B%0A%20%20%20%20bee.vy%20%2B%3D%20420%20*%20unit%3B%0A%20%20%20%20streak%20%3D%200%3B%0A%20%20%20%20d.y%20%3D%20H%20%2B%2099%3B%0A%20%20%7D%0A%20%20drops%20%3D%20drops.filter((d)%20%3D%3E%20d.y%20%3C%20H%20%2B%2030)%3B%0A%20%20for%20(const%20s%20of%20sparks)%20%7B%0A%20%20%20%20s.x%20%2B%3D%20s.vx%20*%20dt%3B%0A%20%20%20%20s.y%20%2B%3D%20s.vy%20*%20dt%3B%0A%20%20%20%20if%20(!s.text)%20s.vy%20%2B%3D%20260%20*%20unit%20*%20dt%3B%0A%20%20%20%20s.life%20-%3D%20dt%20*%201.15%3B%0A%20%20%7D%0A%20%20sparks%20%3D%20sparks.filter((s)%20%3D%3E%20s.life%20%3E%200)%3B%0A%20%20for%20(const%20c%20of%20clouds)%20c.x%20%3D%20c.x%20%3E%20W%20%2B%20c.size%20*%203%20%3F%20-c.size%20*%203%20%3A%20c.x%20%2B%20c.speed%20*%20dt%3B%0A%7D%0A%0A%2F%2F%20----%20drawing%20----%0Aconst%20disc%20%3D%20(x%2C%20y%2C%20r%2C%20color)%20%3D%3E%20%7B%0A%20%20pen.fillStyle%20%3D%20color%3B%0A%20%20pen.beginPath()%3B%0A%20%20pen.arc(x%2C%20y%2C%20r%2C%200%2C%20TAU)%3B%0A%20%20pen.fill()%3B%0A%7D%3B%0A%0Afunction%20sky(now)%20%7B%0A%20%20const%20g%20%3D%20pen.createLinearGradient(0%2C%200%2C%200%2C%20H)%3B%0A%20%20SKY.forEach((c%2C%20i)%20%3D%3E%20g.addColorStop(i%20%2F%202%2C%20c))%3B%0A%20%20pen.fillStyle%20%3D%20g%3B%0A%20%20pen.fillRect(0%2C%200%2C%20W%2C%20H)%3B%0A%20%20const%20%5Bx%2C%20y%2C%20r%5D%20%3D%20%5BW%20*%200.82%2C%20H%20*%200.19%2C%2044%20*%20unit%5D%3B%0A%20%20const%20glow%20%3D%20pen.createRadialGradient(x%2C%20y%2C%20r%20*%200.5%2C%20x%2C%20y%2C%20r%20*%204.5)%3B%0A%20%20glow.addColorStop(0%2C%20%60rgba(255%2C%20246%2C%20205%2C%20%24%7BNIGHT%20%3F%200.4%20%3A%200.95%7D)%60)%3B%0A%20%20glow.addColorStop(1%2C%20%22rgba(255%2C%20246%2C%20205%2C%200)%22)%3B%0A%20%20pen.fillStyle%20%3D%20glow%3B%0A%20%20pen.fillRect(0%2C%200%2C%20W%2C%20H)%3B%0A%20%20disc(x%2C%20y%2C%20r%2C%20%22%23fff3bf%22)%3B%0A%20%20%2F%2F%20The%20moon%2C%20and%20stars%20that%20twinkle.%0A%20%20disc(x%20%2B%20r%20*%200.32%2C%20y%20-%20r%20*%200.2%2C%20r%20*%200.16%2C%20%22%23f1dfa0%22)%3B%0A%20%20disc(x%20-%20r%20*%200.3%2C%20y%20%2B%20r%20*%200.3%2C%20r%20*%200.23%2C%20%22%23f1dfa0%22)%3B%0A%20%20for%20(const%20%5Bsx%2C%20sy%2C%20size%2C%20phase%5D%20of%20STARS)%20%7B%0A%20%20%20%20pen.globalAlpha%20%3D%200.45%20%2B%20Math.sin(now%20%2F%20600%20%2B%20phase)%20*%200.4%3B%0A%20%20%20%20disc(sx%20*%20W%2C%20sy%20*%20H%2C%20size%20*%20unit%2C%20%22%23ffffff%22)%3B%0A%20%20%7D%0A%20%20pen.globalAlpha%20%3D%201%3B%0A%20%20for%20(const%20c%20of%20NIGHT%20%3F%20%5B%5D%20%3A%20clouds)%20for%20(const%20%5Bdx%2C%20dy%2C%20s%5D%20of%20%5B%5B-1%2C%200.1%2C%200.62%5D%2C%20%5B0%2C%20-0.2%2C%200.9%5D%2C%20%5B0.95%2C%200.08%2C%200.7%5D%2C%20%5B0%2C%200.25%2C%200.75%5D%5D)%20disc(c.x%20%2B%20dx%20*%20c.size%2C%20c.y%20%2B%20dy%20*%20c.size%2C%20c.size%20*%20s%2C%20%22%23ffffff%22)%3B%0A%20%20HILLS.forEach((color%2C%20i)%20%3D%3E%20%7B%0A%20%20%20%20pen.fillStyle%20%3D%20color%3B%0A%20%20%20%20pen.beginPath()%3B%0A%20%20%20%20pen.moveTo(0%2C%20H)%3B%0A%20%20%20%20for%20(let%20px%20%3D%200%3B%20px%20%3C%3D%20W%20%2B%2012%3B%20px%20%2B%3D%2012)%20pen.lineTo(px%2C%20H%20*%20(0.66%20%2B%20i%20*%200.1)%20%2B%20Math.sin(px%20%2F%20(210%20-%20i%20*%2040)%20%2F%20unit%20%2B%20i%20*%202.1)%20*%20(26%20-%20i%20*%206)%20*%20unit)%3B%0A%20%20%20%20pen.lineTo(W%2C%20H)%3B%0A%20%20%20%20pen.fill()%3B%0A%20%20%7D)%3B%0A%7D%0A%0Afunction%20flower(f%2C%20now)%20%7B%0A%20%20const%20x%20%3D%20f.x%20%2B%20Math.sin(now%20%2F%20900%20%2B%20f.phase)%20*%209%20*%20unit%3B%0A%20%20pen.strokeStyle%20%3D%20INK%3B%0A%20%20pen.lineWidth%20%3D%204.5%20*%20unit%3B%0A%20%20pen.lineCap%20%3D%20%22round%22%3B%0A%20%20pen.beginPath()%3B%0A%20%20pen.moveTo(f.x%2C%20H)%3B%0A%20%20pen.quadraticCurveTo(f.x%2C%20mix(H%2C%20f.y%2C%200.55)%2C%20x%2C%20f.y)%3B%0A%20%20pen.stroke()%3B%0A%20%20for%20(const%20side%20of%20%5B-1%2C%201%5D)%20%7B%0A%20%20%20%20pen.save()%3B%0A%20%20%20%20pen.translate(f.x%2C%20mix(H%2C%20f.y%2C%20side%20%3C%200%20%3F%200.4%20%3A%200.55))%3B%0A%20%20%20%20pen.rotate(side%20*%200.85)%3B%0A%20%20%20%20pen.fillStyle%20%3D%20INK%3B%0A%20%20%20%20pen.beginPath()%3B%0A%20%20%20%20pen.ellipse(0%2C%20-15%20*%20unit%2C%206.5%20*%20unit%2C%2017%20*%20unit%2C%200%2C%200%2C%20TAU)%3B%0A%20%20%20%20pen.fill()%3B%0A%20%20%20%20pen.restore()%3B%0A%20%20%7D%0A%20%20if%20(f.ripe%20%3E%3D%201)%20%7B%0A%20%20%20%20const%20r%20%3D%20f.size%20*%20(2.5%20%2B%20Math.sin(now%20%2F%20260%20%2B%20f.phase)%20*%200.2)%3B%0A%20%20%20%20const%20g%20%3D%20pen.createRadialGradient(x%2C%20f.y%2C%200%2C%20x%2C%20f.y%2C%20r)%3B%0A%20%20%20%20g.addColorStop(0%2C%20%22rgba(255%2C%20226%2C%20120%2C%20.75)%22)%3B%0A%20%20%20%20g.addColorStop(1%2C%20%22rgba(255%2C%20226%2C%20120%2C%200)%22)%3B%0A%20%20%20%20pen.fillStyle%20%3D%20g%3B%0A%20%20%20%20pen.fillRect(x%20-%20r%2C%20f.y%20-%20r%2C%20r%20*%202%2C%20r%20*%202)%3B%0A%20%20%7D%0A%20%20const%20open%20%3D%20mix(0.62%2C%201%2C%20f.ripe)%3B%0A%20%20for%20(let%20i%20%3D%200%3B%20i%20%3C%20f.petals%3B%20i%2B%2B)%20%7B%0A%20%20%20%20pen.save()%3B%0A%20%20%20%20pen.translate(x%2C%20f.y)%3B%0A%20%20%20%20pen.rotate((i%20%2F%20f.petals)%20*%20TAU%20%2B%20Math.sin(now%20%2F%201400%20%2B%20f.phase)%20*%200.12)%3B%0A%20%20%20%20pen.fillStyle%20%3D%20f.color%3B%0A%20%20%20%20pen.beginPath()%3B%0A%20%20%20%20pen.ellipse(0%2C%20-f.size%20*%200.86%20*%20open%2C%20f.size%20*%200.44%2C%20f.size%20*%200.7%20*%20open%2C%200%2C%200%2C%20TAU)%3B%0A%20%20%20%20pen.fill()%3B%0A%20%20%20%20pen.restore()%3B%0A%20%20%7D%0A%20%20disc(x%2C%20f.y%2C%20f.size%20*%200.46%2C%20f.ripe%20%3E%3D%201%20%3F%20%22%23ffd34d%22%20%3A%20%22%23c98f3a%22)%3B%0A%7D%0A%0Afunction%20drawBee(now)%20%7B%0A%20%20pen.save()%3B%0A%20%20pen.translate(bee.x%2C%20bee.y%20%2B%20Math.sin(now%20%2F%20130)%20*%202.5%20*%20unit)%3B%0A%20%20if%20(goal.x%20%3C%20bee.x%20-%202)%20pen.scale(-1%2C%201)%3B%0A%20%20pen.rotate(Math.max(-0.5%2C%20Math.min(0.5%2C%20bee.vy%20%2F%20900))%20%2B%20(bee.hit%20%3F%20Math.sin(now%20%2F%2040)%20*%200.3%20%3A%200))%3B%0A%20%20pen.scale(unit%20*%201.15%2C%20unit%20*%201.15)%3B%0A%20%20pen.fillStyle%20%3D%20%22rgba(255%2C%20255%2C%20255%2C%20.78)%22%3B%0A%20%20for%20(const%20side%20of%20%5B-0.5%2C%200.25%5D)%20%7B%0A%20%20%20%20pen.save()%3B%0A%20%20%20%20pen.translate(-3%2C%20-11)%3B%0A%20%20%20%20pen.rotate(side%20%2B%20Math.sin(now%20%2F%2016)%20*%200.38)%3B%0A%20%20%20%20pen.beginPath()%3B%0A%20%20%20%20pen.ellipse(0%2C%20-14%2C%208.5%2C%2016%2C%200%2C%200%2C%20TAU)%3B%0A%20%20%20%20pen.fill()%3B%0A%20%20%20%20pen.restore()%3B%0A%20%20%7D%0A%20%20pen.save()%3B%0A%20%20pen.beginPath()%3B%0A%20%20pen.ellipse(0%2C%200%2C%2021%2C%2014.5%2C%200%2C%200%2C%20TAU)%3B%0A%20%20pen.fillStyle%20%3D%20%22%23ffc83d%22%3B%0A%20%20pen.fill()%3B%0A%20%20pen.clip()%3B%0A%20%20pen.fillStyle%20%3D%20%22%233b2a1a%22%3B%0A%20%20for%20(const%20x%20of%20%5B-14%2C%20-4%2C%206%5D)%20pen.fillRect(x%20-%203%2C%20-16%2C%205.5%2C%2032)%3B%0A%20%20pen.restore()%3B%0A%20%20disc(18%2C%20-2%2C%209%2C%20%22%233b2a1a%22)%3B%0A%20%20disc(21%2C%20-4%2C%202.8%2C%20%22%23ffffff%22)%3B%0A%20%20pen.strokeStyle%20%3D%20%22%233b2a1a%22%3B%0A%20%20pen.lineWidth%20%3D%202%3B%0A%20%20pen.beginPath()%3B%0A%20%20pen.moveTo(20%2C%20-10)%3B%0A%20%20pen.quadraticCurveTo(23%2C%20-18%2C%2029%2C%20-18)%3B%0A%20%20pen.moveTo(16%2C%20-10)%3B%0A%20%20pen.quadraticCurveTo(17%2C%20-19%2C%2022%2C%20-22)%3B%0A%20%20pen.stroke()%3B%0A%20%20pen.restore()%3B%0A%7D%0A%0Afunction%20words(text%2C%20y%2C%20size%2C%20alpha%20%3D%201)%20%7B%0A%20%20pen.globalAlpha%20%3D%20alpha%3B%0A%20%20pen.font%20%3D%20%60800%20%24%7Bsize%20*%20unit%7Dpx%20ui-rounded%2C%20system-ui%2C%20sans-serif%60%3B%0A%20%20pen.textAlign%20%3D%20%22center%22%3B%0A%20%20pen.lineWidth%20%3D%20size%20*%200.16%20*%20unit%3B%0A%20%20pen.lineJoin%20%3D%20%22round%22%3B%0A%20%20pen.strokeStyle%20%3D%20NIGHT%20%3F%20%22rgba(14%2C%2018%2C%2048%2C%20.7)%22%20%3A%20%22rgba(255%2C%20255%2C%20255%2C%20.85)%22%3B%0A%20%20pen.strokeText(text%2C%20W%20%2F%202%2C%20y)%3B%0A%20%20pen.fillStyle%20%3D%20NIGHT%20%3F%20%22%23fff6d6%22%20%3A%20INK%3B%0A%20%20pen.fillText(text%2C%20W%20%2F%202%2C%20y)%3B%0A%20%20pen.globalAlpha%20%3D%201%3B%0A%7D%0A%0Afunction%20draw(now)%20%7B%0A%20%20sky(now)%3B%0A%20%20for%20(const%20f%20of%20flowers)%20flower(f%2C%20now)%3B%0A%20%20for%20(const%20d%20of%20drops)%20%7B%0A%20%20%20%20pen.fillStyle%20%3D%20NIGHT%20%3F%20%22%239cc4ff%22%20%3A%20%22%234aa3d8%22%3B%0A%20%20%20%20pen.beginPath()%3B%0A%20%20%20%20pen.moveTo(d.x%2C%20d.y%20-%2017%20*%20unit)%3B%0A%20%20%20%20pen.quadraticCurveTo(d.x%20%2B%2011%20*%20unit%2C%20d.y%2C%20d.x%2C%20d.y%20%2B%208%20*%20unit)%3B%0A%20%20%20%20pen.quadraticCurveTo(d.x%20-%2011%20*%20unit%2C%20d.y%2C%20d.x%2C%20d.y%20-%2017%20*%20unit)%3B%0A%20%20%20%20pen.fill()%3B%0A%20%20%7D%0A%20%20for%20(const%20f%20of%20FIREFLIES)%20%7B%0A%20%20%20%20const%20x%20%3D%20((f.x%20%2B%20Math.sin(now%20%2F%205200%20*%20f.speed%20%2B%20f.phase)%20*%200.06%20%2B%201)%20%25%201)%20*%20W%3B%0A%20%20%20%20const%20y%20%3D%20(0.35%20%2B%20f.y%20*%200.6%20%2B%20Math.sin(now%20%2F%203100%20*%20f.speed%20%2B%20f.phase%20*%202)%20*%200.05)%20*%20H%3B%0A%20%20%20%20const%20on%20%3D%20Math.max(0%2C%20Math.sin(now%20%2F%20700%20*%20f.speed%20%2B%20f.phase))%3B%0A%20%20%20%20const%20glow%20%3D%20pen.createRadialGradient(x%2C%20y%2C%200%2C%20x%2C%20y%2C%2017%20*%20unit)%3B%0A%20%20%20%20glow.addColorStop(0%2C%20%22rgba(230%2C%20255%2C%20138%2C%20.65)%22)%3B%0A%20%20%20%20glow.addColorStop(1%2C%20%22rgba(230%2C%20255%2C%20138%2C%200)%22)%3B%0A%20%20%20%20pen.globalAlpha%20%3D%20on%3B%0A%20%20%20%20disc(x%2C%20y%2C%2017%20*%20unit%2C%20glow)%3B%0A%20%20%20%20disc(x%2C%20y%2C%202.4%20*%20unit%2C%20%22%23f6ffc9%22)%3B%0A%20%20%7D%0A%20%20pen.globalAlpha%20%3D%201%3B%0A%20%20drawBee(now)%3B%0A%20%20for%20(const%20s%20of%20sparks)%20%7B%0A%20%20%20%20pen.globalAlpha%20%3D%20Math.min(1%2C%20s.life)%3B%0A%20%20%20%20if%20(s.text)%20%7B%0A%20%20%20%20%20%20pen.font%20%3D%20%60800%20%24%7B24%20*%20unit%7Dpx%20ui-rounded%2C%20system-ui%2C%20sans-serif%60%3B%0A%20%20%20%20%20%20pen.textAlign%20%3D%20%22center%22%3B%0A%20%20%20%20%20%20pen.fillStyle%20%3D%20NIGHT%20%3F%20%22%23ffe9a0%22%20%3A%20%22%23a35a00%22%3B%0A%20%20%20%20%20%20pen.fillText(s.text%2C%20s.x%2C%20s.y)%3B%0A%20%20%20%20%7D%20else%20disc(s.x%2C%20s.y%2C%20s.size%2C%20%22%23ffd34d%22)%3B%0A%20%20%20%20pen.globalAlpha%20%3D%201%3B%0A%20%20%7D%0A%20%20if%20(mode%20%3D%3D%3D%20%22playing%22)%20%7B%0A%20%20%20%20words(String(score)%2C%2058%20*%20unit%2C%2046)%3B%0A%20%20%20%20pen.fillStyle%20%3D%20NIGHT%20%3F%20%22rgba(255%2C%20255%2C%20255%2C%20.25)%22%20%3A%20%22rgba(36%2C%2082%2C%2058%2C%20.18)%22%3B%0A%20%20%20%20pen.fillRect(W%20%2F%202%20-%2090%20*%20unit%2C%2074%20*%20unit%2C%20180%20*%20unit%2C%206%20*%20unit)%3B%0A%20%20%20%20pen.fillStyle%20%3D%20%22%23ffc83d%22%3B%0A%20%20%20%20pen.fillRect(W%20%2F%202%20-%2090%20*%20unit%2C%2074%20*%20unit%2C%20180%20*%20unit%20*%20Math.max(0%2C%20left%20%2F%20SECONDS)%2C%206%20*%20unit)%3B%0A%20%20%7D%20else%20%7B%0A%20%20%20%20words(mode%20%3D%3D%3D%20%22over%22%20%3F%20%60%24%7Bscore%7D%20pollen%60%20%3A%20%22Bee%20Garden%22%2C%20H%20*%200.3%2C%2058)%3B%0A%20%20%20%20words(mode%20%3D%3D%3D%20%22over%22%20%3F%20%60Best%3A%20%24%7Bbest%7D.%20Tap%20to%20play%20again%60%20%3A%20%22Tap%20or%20press%20an%20arrow%20key%20to%20play%22%2C%20H%20*%200.3%20%2B%2040%20*%20unit%2C%2021%2C%200.9)%3B%0A%20%20%7D%0A%7D%0A%0Alet%20last%20%3D%20performance.now()%3B%0Afunction%20frame(now)%20%7B%0A%20%20const%20dt%20%3D%20Math.min(0.04%2C%20(now%20-%20last)%20%2F%201000)%3B%0A%20%20last%20%3D%20now%3B%0A%20%20move(dt%2C%20now)%3B%0A%20%20draw(now)%3B%0A%20%20requestAnimationFrame(frame)%3B%0A%7D%0Afit()%3B%0ArequestAnimationFrame(frame)%3B%0A%3C%2Fscript%3E%0A%3C%2Fhtml%3E%0A</script>

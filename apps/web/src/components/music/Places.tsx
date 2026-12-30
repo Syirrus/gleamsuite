@@ -15,7 +15,7 @@ import { Actions, AlbumCard, Cover, GhostRow, Mosaic, PlaylistCard, Rows, SongRo
 import { NameField, Option, PutInto } from "./sheets";
 import { Sortable } from "./Sortable";
 import { Finds, Match, TagSettings } from "./Tags";
-import { WordSettings } from "./Words";
+import { NoteSettings, WordSettings } from "./Words";
 import "./music.css";
 
 /* The places in Music. They are the same on a phone, where each is a screen, and on a computer, where each is a page. */
@@ -831,6 +831,7 @@ function SettingsPlace() {
             </div>
             {user.isAdmin && <TagSettings />}
             {user.isAdmin && <WordSettings />}
+            {user.isAdmin && <NoteSettings />}
           </>
         )}
       </Page>

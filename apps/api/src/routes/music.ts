@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MUSIC, music, musicTags, type User } from "@gleamsuite/core";
 import { isLocked, personEvenLocked, requireAdmin } from "../auth";
 import { gate } from "../addons";
-import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, musicHeard, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
+import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, musicHeard, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, stateOf, switchNotes, waitsToPlay } from "../music";
 import { lyricsOf, lyricsOn, switchLyrics } from "../musicLyrics";
 import { pictureOf } from "../musicBrainz";
 import { choicesFor, choose, findsOf, sayNo, sayYes, switchTags, sweepTags, tagState, takeAllBack, takeBack, wake } from "../musicTags";
@@ -37,16 +37,16 @@ async function evenLocked(req: FastifyRequest, what?: { song?: string; cover?: s
 export async function musicRoutes(app: FastifyInstance) {
   const base = `/addons/${MUSIC}`;
 
-  app.get(`${base}/state`, async (req) => musicAsk<music.MusicState>(await byHand(req), "GET", "/state"));
+  app.get(`${base}/state`, async (req) => stateOf(await byHand(req)));
   app.post(`${base}/look`, async (req) => {
     const user = await byHand(req);
     if (!allowLook(user.id)) throw new HttpError(429, "That was often. Wait a few minutes.");
-    return musicAsk<music.MusicState>(user, "POST", "/look");
+    return stateOf(user, "POST");
   });
   /** The first screen. */
   app.get(`${base}/home`, async (req): Promise<{ state: music.MusicState; recent: music.Recent[]; fresh: music.Album[] }> => {
     const user = await byHand(req);
-    const [state, recent, fresh] = await Promise.all([musicAsk<music.MusicState>(user, "GET", "/state"), recentOf(user), musicAsk<music.MusicList<music.Album>>(user, "GET", "/albums?sort=new&limit=30")]);
+    const [state, recent, fresh] = await Promise.all([stateOf(user), recentOf(user), musicAsk<music.MusicList<music.Album>>(user, "GET", "/albums?sort=new&limit=30")]);
     return { state, recent, fresh: fresh.items };
   });
 
@@ -88,6 +88,10 @@ export async function musicRoutes(app: FastifyInstance) {
   app.get(`${base}/songs/:id/light`, async (req, reply) => {
     const user = await byHand(req);
     return musicHeard(user, one.parse(req.params).id, "light", reply);
+  });
+  app.get(`${base}/songs/:id/notes`, async (req, reply) => {
+    const user = await byHand(req);
+    return musicHeard(user, one.parse(req.params).id, "notes", reply);
   });
   app.get(`${base}/songs/:id/words`, async (req) => {
     const user = await byHand(req);
@@ -156,6 +160,13 @@ export async function musicRoutes(app: FastifyInstance) {
     const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
     await switchLyrics(on);
     return { on };
+  });
+
+  app.put(`${base}/notes`, async (req) => {
+    const user = await boss(req);
+    const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
+    await switchNotes(on);
+    return stateOf(user);
   });
 
   /** What an album may be, by its own names or by those that someone typed. */

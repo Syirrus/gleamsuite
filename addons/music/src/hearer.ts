@@ -8,8 +8,8 @@ import { soundOf } from "./sound.ts";
 /* The process that listens to one song and writes down what is needed of it. See ears.ts. */
 
 export interface Job {
-  /** `light`: how loud each part of it is. `words`: the lyrics that are in the file. */
-  what: "light" | "words";
+  /** `light`: how loud each part of it is. `words`: the lyrics that are in the file. `notes`: what is played. */
+  what: "light" | "words" | "notes";
   file: string;
   out: string;
   seconds: number;
@@ -26,7 +26,22 @@ async function light(o: Job, tell: (done: number) => void): Promise<Buffer> {
   return all.end();
 }
 
-const work = (o: Job, tell: (done: number) => void): Promise<Buffer> => (o.what === "words" ? wordsIn(o.file).then((all) => Buffer.from(JSON.stringify(all))) : light(o, tell));
+async function notes(o: Job, tell: (done: number) => void): Promise<Buffer> {
+  // Only loaded for this: it is large.
+  const { MOST_SECONDS, NOTE_RATE, Scribe } = await import("./notes.ts");
+  const all = await Scribe.open();
+  const long = Math.min(o.seconds, MOST_SECONDS);
+  let heard = 0;
+  for await (const part of soundOf(o.file, NOTE_RATE)) {
+    await all.add(part);
+    heard += part.length / NOTE_RATE;
+    if (long) tell(heard / long);
+    if (heard > MOST_SECONDS) break;
+  }
+  return all.end();
+}
+
+const WORK: Record<Job["what"], (o: Job, tell: (done: number) => void) => Promise<Buffer>> = { light, notes, words: async (o) => Buffer.from(JSON.stringify(await wordsIn(o.file))) };
 
 process.once("message", (o: Job) => {
   let last = 0;
@@ -36,7 +51,7 @@ process.once("message", (o: Job) => {
     process.send?.({ done: Math.min(0.99, done) });
   };
   const fresh = `${o.out}.new`;
-  work(o, tell)
+  WORK[o.what](o, tell)
     .then((all) => promisify(gzip)(all, { level: 6 }))
     .then((small) => writeFile(fresh, small))
     .then(() => rename(fresh, o.out))

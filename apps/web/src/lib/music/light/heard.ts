@@ -1,4 +1,4 @@
-import { musicLight } from "@gleamsuite/core";
+import { musicLight, musicNotes } from "@gleamsuite/core";
 import { MUSIC_API } from "../player";
 
 /* What the server found out about a song by listening to it. The first time that takes some seconds. */
@@ -29,6 +29,7 @@ function store<T>(what: string, read: (file: ArrayBuffer) => T | null) {
         });
         if (res?.status === 200) return keep(id, read(await res.arrayBuffer()));
         if (res?.status === 202) waits?.(((await res.json()) as { done: number }).done);
+        else if (res?.status === 409) throw new Error(((await res.json()) as { error?: string }).error);
         else if (res?.status === 422 || res?.status === 404) return keep(id, null);
         else if (++misses > 4) return null;
         await new Promise((go) => setTimeout(go, AGAIN_MS * (1 + misses)));
@@ -37,3 +38,10 @@ function store<T>(what: string, read: (file: ArrayBuffer) => T | null) {
   };
 }
 export const lights = store("light", musicLight.readLight);
+export const sheets = store("notes", (file) => {
+  try {
+    return musicNotes.readSheet(JSON.parse(new TextDecoder().decode(file)));
+  } catch {
+    return null;
+  }
+});

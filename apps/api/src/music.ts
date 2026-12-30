@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { MUSIC, music, type User } from "@gleamsuite/core";
 import { ask, Away, gate } from "./addons";
-import { db } from "./db";
+import { db, getSetting, setSetting } from "./db";
 import { HttpError, id, notFound } from "./util";
 
 /*
@@ -53,9 +53,18 @@ export async function musicFile(user: User, path: string, req: FastifyRequest, r
   return res.body ? reply.send(Readable.fromWeb(res.body as import("node:stream/web").ReadableStream)) : reply.send();
 }
 
-/** Numbers that were found out by listening to a song, or how far that is. */
-export async function musicHeard(user: User, song: string, what: "light", reply: FastifyReply): Promise<FastifyReply> {
+const NOTES = "music-notes";
+/** Whether songs may be listened to for their notes. Off until an admin wants it: it takes the server some work. */
+export const notesOn = async (): Promise<boolean> => (await getSetting<{ on: boolean }>(NOTES))?.on === true;
+export const switchNotes = (on: boolean): Promise<void> => setSetting(NOTES, { on });
+export const stateOf = async (user: User, method: "GET" | "POST" = "GET"): Promise<music.MusicState> => {
+  const [state, notes] = await Promise.all([musicAsk<music.MusicState>(user, method, method === "GET" ? "/state" : "/look"), notesOn()]);
+  return { ...state, notes };
+};
+/** What was found out by listening to a song, or how far that is. */
+export async function musicHeard(user: User, song: string, what: "light" | "notes", reply: FastifyReply): Promise<FastifyReply> {
   const { place } = await gate(user, MUSIC);
+  if (what === "notes" && !(await notesOn())) throw new HttpError(409, "Sheet music is switched off in this workspace.");
   let res: Response;
   let all: Buffer;
   try {

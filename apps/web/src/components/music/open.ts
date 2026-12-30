@@ -53,9 +53,12 @@ export const setQueueBeside = beside.set;
 /* ---- what the whole screen shows ---- */
 
 export const LOOKS = ["tunnel", "aurora", "ridges", "halo", "bars"] as const;
-export type Look = (typeof LOOKS)[number];
+/** The notes of the song: running past, in a book, falling on a keyboard. */
+export const SCORES = ["run", "paper", "keys"] as const;
+export type Look = (typeof LOOKS)[number] | (typeof SCORES)[number];
+export const isScore = (l: string): boolean => (SCORES as readonly string[]).includes(l);
 /** Off at first, and for each device by itself: a picture that moves takes from the battery. */
-const look = choice(["off", ...LOOKS], "gleamsuite.music.look");
+const look = choice(["off", ...LOOKS, ...SCORES], "gleamsuite.music.look");
 export const useLook = look.use;
 export const setLook = look.set;
 const behind = flag("gleamsuite.music.behind", true);

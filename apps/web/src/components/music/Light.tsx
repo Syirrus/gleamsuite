@@ -1,14 +1,16 @@
 "use client";
 import * as React from "react";
-import { AudioLines, Disc3, Mountain, Orbit, Sun, Waves } from "lucide-react";
+import { AudioLines, BookOpen, Disc3, ListMusic, Mountain, Orbit, Piano, Sun, Waves } from "lucide-react";
 import type { musicLight, musicLyrics } from "@gleamsuite/core";
+import { errorMessage } from "@/lib/api";
 import { coverUrl, usePlaying, type Item } from "@/lib/music/player";
 import { rgb } from "@/lib/music/light/brush";
-import { lights } from "@/lib/music/light/heard";
+import { lights, sheets } from "@/lib/music/light/heard";
 import { dress, Stage } from "@/lib/music/light/stage";
 import { Sheet } from "@/components/app/Sheet";
 import { Switch } from "@/components/app/PlusSheet";
-import { setBehind, setLook, useBehind, useLook, type Look } from "./open";
+import { useMusicState } from "@/lib/music/library";
+import { isScore, LOOKS, SCORES, setBehind, setLook, useBehind, useLook, type Look } from "./open";
 
 /* The moving picture on the whole screen, and the sheet where it is chosen. See docs/design/music.md. */
 
@@ -19,6 +21,9 @@ const NAMES: Record<Look | "off", { name: string; icon: typeof Disc3 }> = {
   ridges: { name: "Ridges", icon: Mountain },
   halo: { name: "Halo", icon: Sun },
   bars: { name: "Bars", icon: AudioLines },
+  run: { name: "Running", icon: ListMusic },
+  paper: { name: "On paper", icon: BookOpen },
+  keys: { name: "Keys", icon: Piano },
 };
 
 /* How many pictures a second there are, for the sheet. */
@@ -83,6 +88,8 @@ export function LightStage({ song, next, look, alone, words, controls }: { words
       const head = room.querySelector("header")!.getBoundingClientRect();
       const foot = room.querySelector(".mu-title-row")!.getBoundingClientRect();
       const safe = parseFloat(getComputedStyle(room).paddingTop) || 0;
+      controls.current?.style.setProperty("--head", `${head.bottom - all.top}px`);
+      controls.current?.style.setProperty("--foot", `${all.bottom - foot.top}px`);
       stage.current?.room(alone ? { top: Math.max(8, safe - all.top + 6), bottom: all.height - 18 } : { top: head.bottom - all.top + 6, bottom: foot.top - all.top - 14 }, smooth);
     };
     measure(once.current);
@@ -118,6 +125,39 @@ export function LightStage({ song, next, look, alone, words, controls }: { words
       gone.abort();
     };
   }, [id, after]);
+  /* its notes, only when they are to be seen */
+  const score = isScore(look);
+  const [writes, setWrites] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!score) return;
+    const gone = new AbortController();
+    const { signal } = gone;
+    const has = sheets.has(id);
+    stage.current?.notes(has ?? null);
+    setWrites(null);
+    const say = (done: number) => setWrites(`Writing down the notes${done > 0.02 ? `: ${Math.round(done * 100)}%` : ""}`);
+    const late = has === undefined ? setTimeout(() => say(0), 900) : undefined;
+    sheets
+      .get(id, signal, (done) => !signal.aborted && say(done))
+      .then((s) => {
+        clearTimeout(late);
+        if (signal.aborted) return;
+        stage.current?.notes(s);
+        setWrites(s ? null : "No notes could be written down for this song");
+        // The next one is written down while this one plays.
+        if (after) return sheets.get(after, signal).then(() => {});
+      })
+      .catch((err: unknown) => {
+        clearTimeout(late);
+        if (!signal.aborted) setWrites(errorMessage(err));
+      });
+    return () => {
+      clearTimeout(late);
+      gone.abort();
+    };
+  }, [id, after, score]);
+  const says = (score && writes) || wait;
+
   React.useEffect(() => {
     let live = true;
     const wear = (o: Awaited<ReturnType<typeof dress>>) => {
@@ -134,9 +174,9 @@ export function LightStage({ song, next, look, alone, words, controls }: { words
   return (
     <>
       <div ref={host} className="mu-light" aria-hidden />
-      {wait && !alone && (
+      {says && !alone && (
         <p className="mu-wait" role="status">
-          {wait}
+          {says}
         </p>
       )}
     </>
@@ -147,22 +187,32 @@ export function LookSheet({ onClose }: { onClose: () => void }) {
   const look = useLook();
   const behind = useBehind();
   const n = useSpeed();
+  const { state } = useMusicState();
+  const one = (k: Look | "off") => {
+    const { name, icon: Icon } = NAMES[k];
+    return (
+      <button key={k} type="button" role="radio" aria-checked={look === k} onClick={() => setLook(k)}>
+        <Icon size={24} strokeWidth={1.75} />
+        {name}
+      </button>
+    );
+  };
   return (
     <Sheet mid label="What you see" onClose={onClose}>
       <h2>What you see</h2>
-      <div className="mu-looks" role="radiogroup" aria-label="Picture">
-        {(Object.keys(NAMES) as (Look | "off")[]).map((k) => {
-          const { name, icon: Icon } = NAMES[k];
-          return (
-            <button key={k} type="button" role="radio" aria-checked={look === k} onClick={() => setLook(k)}>
-              <Icon size={24} strokeWidth={1.75} />
-              {name}
-            </button>
-          );
-        })}
+      <div role="radiogroup" aria-label="Picture">
+        <div className="mu-looks">{(["off", ...LOOKS] as const).map(one)}</div>
+        {(state?.notes || isScore(look)) && (
+          <>
+            <h3 className="mu-looks-sect">Sheet music</h3>
+            <div className="mu-looks">{SCORES.map(one)}</div>
+          </>
+        )}
       </div>
+      {isScore(look) && <p className="app-hint mu-looks-say">Written down by software from the sound alone, so some of it is wrong. Faint notes are those it was unsure of. A solo instrument comes out best, a loud band worst.</p>}
+      {state && !state.notes && <p className="app-hint mu-looks-say">There is sheet music too, when an admin switches it on in Music’s settings.</p>}
       {look !== "off" && look !== "tunnel" && (
-        <div className="app-group">
+        <div className="app-group mu-looks-more">
           <Switch on={behind} onChange={setBehind} icon={<Orbit size={22} strokeWidth={1.75} className="shrink-0" />} label="Tunnel behind it" about="Dimmed, so that the picture in front stays clear" />
         </div>
       )}

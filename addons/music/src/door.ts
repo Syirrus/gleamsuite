@@ -230,6 +230,8 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; ears
       }
       case "GET songs/:id/light":
         return heard(res, one(), "light");
+      case "GET songs/:id/notes":
+        return heard(res, one(), "notes");
       case "GET songs/:id/words": {
         const song = await placeOf(one());
         const beside = await wordsBeside(song.file);

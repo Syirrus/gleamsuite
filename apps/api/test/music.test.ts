@@ -79,7 +79,7 @@ describe("who may use it", () => {
     expect((await req("GET", "/addons")).json.addons).toEqual([expect.objectContaining({ id: "music", mine: true })]);
     expect((await req("GET", "/addons", undefined, bob)).json.addons).toEqual([]);
     const { id, cover } = (await songs())[0]!;
-    for (const url of ["/state", "/home", "/songs", "/playlists", "/now", "/search?q=a", `/songs/${id}/file`, `/songs/${id}/light`, `/covers/${cover}/s`]) {
+    for (const url of ["/state", "/home", "/songs", "/playlists", "/now", "/search?q=a", `/songs/${id}/file`, `/songs/${id}/light`, `/songs/${id}/notes`, `/songs/${id}/words`, `/covers/${cover}/s`]) {
       expect((await req("GET", `${M}${url}`, undefined, bob)).status, url).toBe(403);
       expect((await req("GET", `${M}${url}`, undefined, "")).status, url).toBe(401);
     }
@@ -227,6 +227,24 @@ describe("what the moving pictures are drawn from", () => {
     expect(musicLight.readLight(new Uint8Array(gunzipSync(got.raw)).buffer)!.frames).toBeGreaterThan(25);
     expect((await req("GET", `${M}/songs/${"0".repeat(16)}/light`)).status).toBe(404);
   }, 30_000);
+});
+
+describe("sheet music", () => {
+  const has = spawnSync("ffmpeg", ["-version"]).status === 0;
+  it("is only made when an admin wants it", async () => {
+    const [song] = await songs();
+    expect((await req("GET", `${M}/state`)).json.notes).toBe(false);
+    expect((await req("GET", `${M}/songs/${song!.id}/notes`)).status).toBe(409);
+    expect((await req("PUT", `${M}/notes`, { on: true }, bob)).status).toBe(403);
+    expect((await req("PUT", `${M}/notes`, { on: true })).json).toMatchObject({ notes: true, songs: expect.any(Number) });
+  });
+  it.skipIf(!has)("comes packed", async () => {
+    const [song] = await songs();
+    let got = await req("GET", `${M}/songs/${song!.id}/notes`);
+    for (let n = 0; got.status === 202 && n < 3; n++) got = await req("GET", `${M}/songs/${song!.id}/notes`);
+    expect(got.status).toBe(200);
+    expect(JSON.parse(gunzipSync(got.raw).toString("utf8"))).toMatchObject({ notes: [], per: 4 });
+  }, 40_000);
 });
 
 describe("a locked phone", () => {

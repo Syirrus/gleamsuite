@@ -44,6 +44,7 @@ export * from "./addons";
 export * as music from "./music";
 export * as musicLight from "./music-light";
 export * as musicLyrics from "./music-lyrics";
+export * as musicNotes from "./music-notes";
 export * as musicTags from "./music-tags";
 export * from "./addon-watch";
 export * from "./addon-several";

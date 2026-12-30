@@ -68,6 +68,21 @@ The usual way to a picture that follows the sound leads the sound through the br
 - **Only for the same recording:** at most three seconds longer or shorter, with names that are alike. Otherwise all lines would be late.
 - **A locked phone gets no words.** Nobody can read them there.
 
+## Sheet music
+
+| Part | Does | Place |
+| --- | --- | --- |
+| Hearing notes | A small network, Basic Pitch, in plain WebAssembly on the processor | `addons/music/src/notes.ts`, `addons/music/model/` |
+| Beat and bars | From the beginnings of the sounds, and from notes that come back | `notes.ts` |
+| Writing | Places on the beat, key, sharps and flats, two staves, lengths, beams; no browser, all tested | `packages/core/src/music-notes.ts` |
+| Drawing | Running, On paper, Keys | `apps/web/src/lib/music/light/score.ts` |
+
+- **Off until an admin wants it,** because it is the most work that Music ever does: about 3 seconds for a minute of music on one core here. GleamSuite's server keeps the switch and refuses while it is off, so the browser has no way around it.
+- **In the same line as the pictures:** one song at a time, in a process of its own that gives way to all others, kept afterwards, 30 minutes at most.
+- **It does not pretend.** The player says that software wrote it down and that some of it is wrong. Notes below a chance of one half are faint and do not decide lengths or stems.
+- **Notes light up when they sound,** not when the beat says so: the place on the page comes from the beats that were heard, so a song that drifts stays in time.
+- **Words under the notes** come from the lines with times. Where only the line has one, its syllables are spread over it, so a word can be a little early or late.
+
 ## Missing covers and tags
 
 Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the Cover Art Archive; the container keeps having no way out.

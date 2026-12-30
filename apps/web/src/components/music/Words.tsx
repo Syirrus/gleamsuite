@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
-import { MicVocal } from "lucide-react";
+import { MicVocal, Piano } from "lucide-react";
 import { musicLyrics } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
 import { calm } from "@/lib/motion";
 import { onPlace, place, seek } from "@/lib/music/player";
+import { switchNotes, useMusicState } from "@/lib/music/library";
 import { lyricsLookup, switchLookup, type Told } from "@/lib/music/lyrics";
 import { Switch } from "@/components/app/PlusSheet";
 
@@ -109,6 +110,31 @@ export function WordSettings() {
         />
       </div>
       <p className="app-hint mu-hint">Words in your files, and in .lrc files beside them, always show without this. What was found is kept, so each song is asked about once.</p>
+    </>
+  );
+}
+
+export function NoteSettings() {
+  const toast = useToast();
+  const { state } = useMusicState();
+  const [busy, setBusy] = React.useState(false);
+  if (!state) return null;
+  return (
+    <>
+      <h2 className="mu-sect">Sheet music</h2>
+      <div className="app-group mu-set">
+        <Switch
+          on={state.notes === true}
+          disabled={busy}
+          onChange={(next) => {
+            setBusy(true);
+            switchNotes(next).catch((err) => toast(errorMessage(err), "error")).finally(() => setBusy(false));
+          }}
+          icon={<Piano size={22} strokeWidth={1.75} className="shrink-0" />}
+          label="Write down the notes of songs"
+          about="When someone opens the sheet music of a song, this server listens to it and writes down what it hears. That takes about ten seconds or more of work, once for each song. Nothing leaves the server."
+        />
+      </div>
     </>
   );
 }

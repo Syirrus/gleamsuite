@@ -8,6 +8,7 @@ import * as musicLight from "../../../packages/core/src/music-light.ts";
 import { Ears } from "../src/ears.ts";
 import { FPS, Light, RATE, Spectrum } from "../src/light.ts";
 import { lrcOf, wordsBeside, wordsIn } from "../src/lyrics.ts";
+import { NOTE_RATE, Scribe } from "../src/notes.ts";
 import { soundOf } from "../src/sound.ts";
 import { id3, silence } from "./songs.ts";
 
@@ -64,6 +65,47 @@ describe("how loud a song is", () => {
     expect(read(new Light().end()).frames).toBeLessThan(3);
     expect(musicLight.readLight(new ArrayBuffer(40))).toBeNull();
   });
+});
+
+describe("the notes of a song", () => {
+  const PER = NOTE_RATE;
+  /** Struck strings, more or less: some overtones that die away. */
+  const play = (notes: [number, number, number][], seconds: number) => {
+    const x = new Float32Array(seconds * PER);
+    for (const [at, long, key] of notes) {
+      const f = 440 * 2 ** ((key - 69) / 12);
+      for (let i = 0; i < long * PER; i++) {
+        const t = i / PER;
+        let v = 0;
+        for (let h = 1; h <= 4; h++) v += Math.sin(2 * Math.PI * f * h * t) / h ** 1.6;
+        x[Math.round(at * PER) + i]! += 0.18 * v * Math.exp((-2.5 * t) / long) * Math.min(1, t * 200) * Math.min(1, (long - t) * 60);
+      }
+    }
+    return x;
+  };
+  it("are found with their times, their beat and their bars", async () => {
+    // A bass at the beginning of each bar, and a tune in quarters, 100 a minute.
+    const beat = 0.6;
+    const tune = [72, 76, 79, 76, 74, 77, 81, 77, 71, 74, 79, 74, 72, 76, 79, 76];
+    const notes: [number, number, number][] = [...tune, ...tune].map((k, i) => [0.3 + i * beat, 0.5, k]);
+    for (const [bar, key] of [48, 41, 43, 48, 48, 41, 43, 48].entries()) notes.push([0.3 + bar * 4 * beat, 1.6, key]);
+    const scribe = await Scribe.open();
+    const x = play(notes, 21);
+    for (let i = 0; i < x.length; i += 5_001) await scribe.add(x.subarray(i, i + 5_001));
+    const got = JSON.parse((await scribe.end()).toString("utf8")) as { beats: number[]; per: number; first: number; notes: [number, number, number, number][] };
+    const sure = got.notes.filter((n) => n[3] >= 50);
+    const found = notes.filter(([at, , key]) => sure.some((n) => n[2] === key && Math.abs(n[0] / 1000 - at) < 0.07));
+    expect(found.length).toBeGreaterThanOrEqual(notes.length * 0.95);
+    const gaps = got.beats.slice(1).map((b, i) => b - got.beats[i]!);
+    expect(gaps.reduce((a, b) => a + b, 0) / gaps.length).toBeCloseTo(600, -1);
+    expect(got.per).toBe(4);
+    expect((got.beats[got.first]! / 1000 - 0.3) % (4 * beat)).toBeLessThan(0.08);
+  }, 60_000);
+  it("are none in silence", async () => {
+    const scribe = await Scribe.open();
+    await scribe.add(new Float32Array(NOTE_RATE * 5));
+    expect(JSON.parse((await scribe.end()).toString("utf8"))).toMatchObject({ notes: [] });
+  }, 60_000);
 });
 
 describe("the words that came with a song", () => {

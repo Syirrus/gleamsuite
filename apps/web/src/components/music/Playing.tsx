@@ -475,6 +475,7 @@ function Whole({ song }: { song: Item }) {
       ref={whole}
       className="mu-now"
       data-lit={lit || undefined}
+      data-look={look}
       data-words={!!list || undefined}
       data-alone={(lit && alone) || undefined}
       tabIndex={-1}

@@ -16,6 +16,7 @@ An optional addon for GleamSuite. It plays your own music from a folder on your 
 - **Playlists**, kept in GleamSuite and never in your music folder. They and the queue are each person's own; the library is the same for everyone who may use Music.
 - **Moving pictures** that follow the song, in the colours of its cover: Tunnel, Aurora, Ridges, Halo and Bars. Tap the stars at the top of the large player. Tap the picture to see it alone. They are off at first and set for each device, because they take battery; off means that nothing is drawn. The first time a song is seen, the server listens to it for a few seconds.
 - **The words of a song, in time with it.** Tap the microphone beside the title: the line that is sung stands out, and a tap on a line goes there. With a moving picture on, the line is written over it. They come from the file's tags or from an `.lrc` file beside it with the same name. For songs that have none, an admin can switch on looking them up. Words without times are shown as plain text, because nobody knows when they are sung.
+- **Sheet music that follows the song:** Running, On paper, or Keys that fall on a keyboard, with the words under the notes. An admin has to switch it on first. See below.
 - **While you dictate** the music pauses, and goes on afterwards.
 
 What it does not do yet: keep songs on the phone for when it is offline, know a song by its sound, or play without the short gap between two songs. WMA, APE, WavPack, DSD and files with copy protection cannot be played, because browsers do not know them. Settings in Music says how many of those there are.
@@ -82,6 +83,18 @@ An admin switches on **Look up the words of songs** in Music's settings. It is o
 - **It must be the same recording:** the names have to fit, and the length by three seconds. Otherwise the words would come at the wrong time.
 - **Each song is asked about once.** What was found is kept in GleamSuite. What was not found is tried again after 30 days.
 - Some words are missing or have mistakes. Words in your own files always come first.
+
+## Sheet music
+
+An admin switches on **Write down the notes of songs** in Music's settings. It is off at first, because it is work for the server: some seconds for each minute of music, depending on the processor. That happens once for each song, only when someone opens its sheet music, and for the song after it. Choose Running, On paper or Keys under the stars of the large player.
+
+- **It is written down from the sound alone, by software, so some of it is wrong.** A piano or a guitar alone comes out well. In a loud band it finds much of the tune and the bass and misses many chords. Drums are not written.
+- **Faint notes** are those it was not sure of.
+- **The beat** can come out twice as fast or half as fast as it is meant. The notes still come at the right time.
+- **Songs of up to 20 minutes.** Those need up to about 600 MB of memory; `mem_limit: 1g` in the compose file leaves room for that.
+- Nothing leaves your server.
+
+The notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) by Spotify (Apache 2.0, in `model/`), run by [ONNX Runtime](https://onnxruntime.ai) (MIT). The signs are from the font [Bravura](https://github.com/steinbergmedia/bravura) by Steinberg (SIL Open Font License).
 
 ## Safety
 

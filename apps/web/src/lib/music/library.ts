@@ -132,6 +132,8 @@ export function useMusicState(): { state: music.MusicState | null; error: string
   return { state: data, error, look: async () => takeState(await api<music.MusicState>(`${MUSIC_API}/look`, { method: "POST" })) };
 }
 
+export const switchNotes = async (on: boolean) => takeState(await api<music.MusicState>(`${MUSIC_API}/notes`, { method: "PUT", body: { on } }));
+
 let waiting: Promise<void> | null = null;
 /** Something was looked up or taken back: the server puts it in its place within a second or a few. */
 export function stateSoon(): Promise<void> {

@@ -81,6 +81,8 @@ export interface MusicState {
   /** Which looked-up tags it has, and whether they are being put in their places. */
   fixes: string | null;
   ordering: boolean;
+  /** Sheet music may be made here. GleamSuite's server says so, not the addon. */
+  notes?: boolean;
 }
 export interface Playlist {
   id: string;

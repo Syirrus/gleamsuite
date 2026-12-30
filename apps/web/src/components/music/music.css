@@ -197,6 +197,9 @@ html:not(.dark) .mu-light::after { display: none; }
 .mu-now[data-lit] .mu-track { opacity: 0; transition: opacity 0.45s; }
 .mu-now[data-lit] .mu-track[data-turns] { opacity: 1; transition-duration: 0.12s; }
 .mu-now[data-leaving] .mu-track { opacity: 1; transition-duration: 0.1s; }
+/* No shade lies on the page of a book. */
+.mu-now[data-look="paper"] > .mu-in::before { height: var(--head, 58px); }
+.mu-now[data-look="paper"] > .mu-in::after { height: var(--foot, 280px); }
 .mu-now[data-leaving] > .mu-in::before, .mu-now[data-leaving] > .mu-in::after { opacity: 0; }
 .mu-now[data-lit] [data-fades] { transition: opacity 0.35s; }
 .mu-now[data-lit] .mu-title-row h2 { text-shadow: 0 1px 14px color-mix(in srgb, var(--g, #0b1118) 80%, transparent); }
@@ -208,6 +211,9 @@ html:not(.dark) .mu-light::after { display: none; }
 .mu-wait { position: absolute; inset: calc(var(--top) + 66px) 24px auto; z-index: 1; margin: 0 auto; width: fit-content; max-width: calc(100% - 48px); padding: 8px 16px; border-radius: 19px; background: rgb(0 0 0 / 0.42); color: #f4f1ea; font-size: 0.875rem; line-height: 1.4; text-align: center; text-wrap: balance; animation: app-in 0.35s ease-out; }
 .mu-looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin: 4px 0 14px; }
 .mu-looks button { display: grid; justify-items: center; gap: 7px; padding: 15px 6px 12px; border-radius: 20px; background: var(--surface-2); font-size: 0.9375rem; font-weight: 550; transition: background 0.2s, color 0.2s; }
+.mu-looks-sect { margin: 2px 0 9px; font-size: 1rem; font-weight: 600; }
+.app-sheet .mu-looks-say { margin: 0 0 14px; }
+.app-sheet .mu-looks-more { margin: 0 0 14px; }
 .mu-looks [aria-checked="true"] { background: var(--text); color: var(--bg); }
 
 /* ---------------- the words of a song ---------------- */

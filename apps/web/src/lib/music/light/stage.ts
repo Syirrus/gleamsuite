@@ -1,8 +1,9 @@
-import type { musicLyrics } from "@gleamsuite/core";
+import type { musicLyrics, musicNotes } from "@gleamsuite/core";
 import { musicLight } from "@gleamsuite/core";
 import { onPlace, place } from "../player";
 import { blend, clamp, mix, Sound, type Paint, type Scene } from "./brush";
 import { aurora, bars, halo, ridges } from "./looks";
+import { Book, type Score } from "./score";
 import { Tunnel } from "./tunnel";
 import { Verse } from "./verse";
 
@@ -15,6 +16,7 @@ import { Verse } from "./verse";
 const PEN: Record<string, (s: Scene) => void> = { aurora, ridges, halo, bars };
 /** How much of the tunnel is seen behind another picture. */
 const DIM = 0.42;
+const SCORES: Record<string, Score> = { run: "run", paper: "paper", keys: "keys" };
 const SLOW = 50;
 const LEAST = 0.55;
 
@@ -29,6 +31,7 @@ export class Stage {
   private deep: { el: HTMLCanvasElement; tunnel: Tunnel | null } | null = null;
   private readonly sound = new Sound();
   private readonly verse = new Verse();
+  private readonly book = new Book();
   private look = "";
   private behind = false;
   private paint: Paint = PLAIN;
@@ -95,9 +98,14 @@ export class Stage {
     if (o.cover !== undefined) this.cover = o.cover;
     this.redraw();
   }
+  notes(sheet: musicNotes.Sheet | null) {
+    this.book.set(sheet);
+    this.redraw();
+  }
   /** Words that have times, or none. */
   words(lines: musicLyrics.Line[] | null) {
     this.verse.set(lines);
+    this.book.words(lines);
     this.redraw();
   }
   /** Between which heights the controls leave it free. */
@@ -188,9 +196,12 @@ export class Stage {
     if (under) this.deep!.tunnel!.draw({ t, w, h, dpr: Math.min(2, window.devicePixelRatio || 1) * this.fine, y: (box.top + bottom) / 2, gain: this.look === "tunnel" ? 1 : DIM, sound, paint });
     const pen = PEN[this.look] ?? (this.look === "tunnel" && !under ? aurora : null);
     const scene: Scene = { x, w, h, top: box.top, bottom, t, dt, sound, paint, over: under, cover: this.cover };
-    if (pen) pen(scene);
+    const score = SCORES[this.look];
+    if (score) this.book.draw(score, scene);
+    else if (pen) pen(scene);
     else x.clearRect(0, 0, w, h);
-    this.verse.draw(scene, "bottom");
+    // Under the notes the words have their own place.
+    if (score !== "run" && score !== "paper") this.verse.draw(scene, score ? "top" : "bottom");
   }
   /** Less sharp when it cannot keep up. If that does not help, it is something else, and it goes back to how it was. */
   private keepUp(n: number) {

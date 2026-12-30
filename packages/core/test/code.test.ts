@@ -96,6 +96,7 @@ describe("the page it runs in", () => {
     const policy = policyOf("https://x.test/kit/");
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("form-action 'none'");
+    expect(policyOf("", false)).not.toMatch(/script-src [^;]*(?:unsafe-inline|nonce)/);
     expect(policy).not.toMatch(/https:(?!\/\/x\.test\/kit\/)|\*|'self'|unsafe-eval/);
     // The first tag decides, whatever the program brings of its own.
     expect(build(`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src *">${PAGE}`).doc!.indexOf("default-src 'none'")).toBeLessThan(200);
@@ -106,7 +107,11 @@ describe("the page it runs in", () => {
       const line = (t: string) => t.slice(0, t.indexOf("move(speed)")).split("\n").length;
       // Beside the chat a script is an address of its own, in which it has as many lines before it as in the page.
       const scripts = [...build(text).doc!.matchAll(/ src="data:text\/javascript;charset=utf-8,([^"]*)"/g)].map((m) => decodeURIComponent(m[1]!));
-      expect(scripts.map(line)).toEqual([line(text)]);
+      expect(scripts.map(line)).toContain(line(text));
+      const own = (at: number) => buildPage({ lang: "html", text, name: "Test", kit: "https://x.test/kit/", report: true, at }).doc!;
+      expect(line(own(4))).toBe(line(text));
+      // Counted from the start of each script, it has as many lines before it as in the page.
+      expect([...own(1).matchAll(/<script>([^]*?)<\/script>/g)].map((m) => line(m[1]!)).at(-1)).toBe(line(text));
     }
   });
 

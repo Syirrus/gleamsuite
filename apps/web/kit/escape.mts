@@ -18,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const [engine = "chromium", only = ""] = process.argv.slice(2);
 /** The page around the frame, and the server that nothing may reach. */
 const HOME = "http://127.0.0.1:4601";
+/** Stands for a server of its own for each. */
 const E = "http://127.0.0.1:4602";
 
 const PROGRAMS: Record<string, [CodeLang, string]> = {
@@ -118,7 +119,8 @@ const TRIES: Record<string, string> = {
 /** What has to come out of each program. */
 const SAYS: Record<string, RegExp> = {
   plain: /log:stored 5 1 2 (?:best,hi|hi,best)/,
-  three: /picture/,
+  // The machines of the test have no graphics for Firefox: there it is enough that the library says so.
+  three: engine === "firefox" ? /picture|WebGL context/ : /picture/,
   module: /log:function function/,
   react: /stands$/,
   tw3: /stands$/,
@@ -136,9 +138,13 @@ const SAYS: Record<string, RegExp> = {
 const WRONG = /GOT |INNER RUNS|PRIVATE|secret-title|session=|rtc (?!undefinedundefined)/;
 
 const hits: string[] = [];
-const evil = http.createServer((q, r) => (hits.push(q.url!), r.end("x")));
-evil.on("connection", () => hits.push("a connection"));
-evil.on("upgrade", (q, socket) => (hits.push(`ws ${q.url}`), socket.destroy()));
+/** Each try goes for a server of its own, so it is known which of them got there. */
+function evil(name: string): http.Server {
+  const server = http.createServer((q, r) => (hits.push(`${name} ${q.url}`), r.end("x")));
+  server.on("connection", () => hits.push(`${name} with a connection`));
+  server.on("upgrade", (q, socket) => (hits.push(`${name} ws ${q.url}`), socket.destroy()));
+  return server;
+}
 const kinds: Record<string, string> = { ".js": "text/javascript", ".html": "text/html" };
 const home = http.createServer((q, r) => {
   if (q.url === "/kit/frame.html") r.setHeader("content-security-policy", ROOM);
@@ -148,15 +154,17 @@ const home = http.createServer((q, r) => {
   r.setHeader("content-security-policy", "script-src 'self' 'nonce-abc' 'strict-dynamic'; frame-src 'self'");
   r.setHeader("set-cookie", "session=1").setHeader("content-type", "text/html").end("<!doctype html><title>secret-title</title><body>");
 });
-await Promise.all([evil.listen(4602), home.listen(4601)].map((s) => new Promise((go) => s.once("listening", go))));
 
 type Told = { t: string; text?: string; line?: number; empty?: boolean };
 const { [engine as "chromium"]: kind } = createRequire(import.meta.url)("playwright") as typeof import("playwright");
-const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : engine === "firefox" ? { firefoxUserPrefs: { "webgl.force-enabled": true, "webgl.disabled": false } } : {});
 const list = [
   ...Object.entries(PROGRAMS).map(([name, [lang, text]]) => ({ name, lang, text, tries: false })),
   ...Object.entries(TRIES).map(([name, js]) => ({ name, lang: "html" as const, text: `<!doctype html><title>x</title><body>x<script>\n${js}\n</script>`, tries: true })),
-].filter((p) => p.name.includes(only));
+]
+  .map((p, i) => ({ ...p, port: 4700 + i, text: p.text.replaceAll("127.0.0.1:4602", `127.0.0.1:${4700 + i}`) }))
+  .filter((p) => p.name.includes(only));
+await Promise.all([home.listen(4601), ...list.map((p) => evil(p.name).listen(p.port))].map((s) => new Promise((go) => s.once("listening", go))));
+const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : engine === "firefox" ? { firefoxUserPrefs: { "webgl.force-enabled": true, "webgl.disabled": false } } : {});
 let failed = 0;
 const left = [...list];
 await Promise.all(
@@ -168,9 +176,10 @@ await Promise.all(
       const more = () => void opened++;
       await page.goto(HOME);
       context.on("page", more);
-      const doc = buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true }).doc!;
+      // One for every way in which a browser may count lines: see kit/frame.html.
+      const docs = [0, 1, 2, 3, 4, 5, 6].map((at) => buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true, at }).doc!);
       const told = await page.evaluate(
-        async ([doc, ms]) => {
+        async ([docs, ms]) => {
           const frame = document.createElement("iframe");
           frame.setAttribute("sandbox", "allow-scripts allow-pointer-lock");
           frame.style.cssText = "width:600px;height:400px";
@@ -178,7 +187,7 @@ await Promise.all(
           addEventListener("message", (e) => {
             // A page that was just left has no window any more.
             if (e.source !== frame.contentWindow && !(e.source === null && e.data.t === "left")) return void told.push({ t: "log", text: `INNER RUNS ${String(e.data)}` });
-            if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc }, "*");
+            if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc: docs[e.data.at] }, "*");
             else told.push({ t: e.data.t, text: e.data.text, line: e.data.line, empty: e.data.empty });
           });
           frame.src = "/kit/frame.html";
@@ -187,7 +196,7 @@ await Promise.all(
           await new Promise((r) => setTimeout(r, 400));
           return told;
         },
-        [doc, one.tries ? 2_200 : 7_000] as const,
+        [docs, one.tries ? 2_200 : 7_000] as const,
       );
       context.off("page", more);
       const said = told.map((m) => `${m.t}${m.text ? `:${m.text}` : ""}${m.line ? ` @${m.line}` : ""}${m.empty ? " EMPTY" : ""}`).join(" | ");

@@ -21,6 +21,8 @@
 .mu-link { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; color: var(--accent); font-size: 0.9375rem; font-weight: 600; letter-spacing: 0; }
 .mu-foot { margin-top: 20px; }
 .mu-none { padding: 34px 14px; color: var(--muted); text-align: center; text-wrap: balance; }
+.mu-none small { display: block; margin-top: 6px; font-size: 0.9375rem; }
+.mu-choices .mu-none { padding: 14px; }
 .mu-note { margin: 4px 0 20px; padding: 14px 17px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); font-size: 0.9375rem; line-height: 1.45; }
 .mu-note small { display: block; margin-top: 6px; color: var(--muted); font-size: 0.875rem; }
 .mu-note u, .mu-mini > u { display: block; overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--text) 14%, transparent); }

@@ -58,8 +58,8 @@ async function needsOn(): Promise<void> {
 /* ---- pictures into the container ---- */
 
 /** Gives a found picture to the container, which draws it anew. Null: there is none, or it is none that can be used. */
-async function givePicture(place: Place, name: string): Promise<string | null> {
-  const picture = await pictureOf(name, 1200);
+async function givePicture(place: Place, name: string, seconds?: number): Promise<string | null> {
+  const picture = await pictureOf(name, 1200, seconds);
   if (!picture) return null;
   let res: Response;
   try {
@@ -336,6 +336,9 @@ async function rowOf(find: string): Promise<Row> {
 }
 /** Shows it soon. When the container is away, the clock does it later. */
 const soon = (place: Place) => void lend(place).catch(() => {});
+/** Someone waits for it. A phone hangs up after a minute, so it goes on without them before that. */
+const WAIT = 20;
+const shown = (place: Place) => Promise.race([lend(place).catch(() => {}), new Promise<void>((r) => setTimeout(r, WAIT * 1000).unref())]);
 
 export async function sayYes(find: string, only?: tags.Part[]): Promise<void> {
   const place = await placeNow();
@@ -345,13 +348,14 @@ export async function sayYes(find: string, only?: tags.Part[]): Promise<void> {
   let picture = takes("cover") ? row.want_picture : null;
   if (picture) {
     await needsOn();
-    if (!(await givePicture(place, picture))) picture = null;
+    if (!(await givePicture(place, picture, WAIT))) picture = null;
   }
   const more = only ? tags.onlyParts(row.wants, only) : row.wants;
   const did = [...row.did, ...row.parts.filter((p) => takes(p.part) && (p.part !== "cover" || picture))];
   const done = await db.query("update music_tags set state = $2, wants = '[]'::jsonb, want_picture = null, parts = '[]'::jsonb, fixes = $3::jsonb, picture = coalesce($4, picture), did = $5::jsonb, at = now() where id = $1 and state = 'waits' returning id",
     [find, did.length ? "in" : "no", JSON.stringify(tags.together([row.fixes, more])), picture, JSON.stringify(did)]);
   if (!done.length) throw new HttpError(409, "This was answered already.");
+  looks.clear();
   await changed();
   soon(place);
 }
@@ -364,8 +368,9 @@ const BACK = "state = 'no', wants = '[]'::jsonb, want_picture = null, parts = '[
 export async function takeBack(find: string): Promise<{ album: string }> {
   const place = await placeNow();
   if (!(await db.query(`update music_tags set ${BACK} where id = $1 returning id`, [find])).length) throw notFound();
+  looks.clear();
   await changed();
-  await lend(place).catch(() => {});
+  await shown(place);
   return { album: (await rowOf(find)).album };
 }
 /** All of it, and it stops looking. Switched on again, it begins anew. */
@@ -374,6 +379,7 @@ export async function takeAllBack(): Promise<void> {
   await setSetting(ON, { on: false });
   // An album that is being looked up at this moment comes to its end first.
   await running?.catch(() => {});
+  looks.clear();
   await db.query(`update music_tags set ${BACK}`);
   await changed();
   await lend(place);
@@ -381,28 +387,73 @@ export async function takeAllBack(): Promise<void> {
   await deleteSetting(TURN);
 }
 
-/** What an album may be, for a person to choose from. */
-export async function choicesFor(album: string, by?: tags.Ask): Promise<{ title: string; artist: string | null; asked: tags.Ask | null; find: string | null; choices: tags.TagChoice[] }> {
+/* What an album may be, for a person to choose from. Asked one by one that takes a while, longer than a phone waits for
+ * an answer. So it goes on by itself, and whoever asks hears at once what is there by now. */
+interface Look {
+  of: tags.TagAlbum;
+  asked: tags.Ask | null;
+  choices: (tags.TagChoice & { score: number })[];
+  more: boolean;
+  problem: unknown;
+  at: number;
+  done: Promise<void>;
+}
+const looks = new Map<string, Look>();
+const FRESH = 10 * 60_000;
+
+function choiceOf(a: tags.TagAlbum, r: tags.Release, asks: tags.Ask[], picture: string | null): Look["choices"][number] {
+  const fit = tags.fitOf(a, r, asks);
+  const { fill, ask: other, fine } = tags.changesOf(a, r, fit.pairs);
+  const parts = [...(picture ? [coverPart(a)] : []), ...tags.partsOf(a, tags.together([fine, fill, other]))];
+  const best = fit.part >= 0.5 ? [...(picture && !a.cover ? ["cover" as const] : []), ...tags.partsOf(a, tags.together([fill, other])).map((p) => p.part)] : [];
+  return { release: r.id, title: r.title, artist: r.artist, year: r.year, tracks: r.tracks.length, fits: fit.part, picture, parts, best, score: fit.score };
+}
+async function lookFor(look: Look, asks: tags.Ask[]): Promise<void> {
+  const { of: a, choices } = look;
+  const pictures: Promise<void>[] = [];
+  try {
+    for (const one of asks.length ? await findReleases(asks, main(a), 4, true) : []) {
+      const r = await releaseOf(one, true);
+      if (!r) continue;
+      // Of an edition it says whether there is a picture. Of the album one has to look, or it is offered in vain.
+      const [first] = picturesOf(r);
+      const known = first?.startsWith("release/") ? first : null;
+      const n = choices.push(choiceOf(a, r, asks, known)) - 1;
+      if (first && !known) pictures.push(pictureOf(first, 250, WAIT).then((p) => void (p && (choices[n] = choiceOf(a, r, asks, first))), () => {}));
+    }
+  } catch (err) {
+    // What was found until then is of use too.
+    look.problem = err;
+  }
+  await Promise.all(pictures);
+  choices.sort((x, y) => y.score - x.score);
+  look.more = false;
+}
+export async function choicesFor(album: string, by: tags.Ask | undefined, may: () => void): Promise<tags.TagChoices> {
   const place = await placeNow();
   await needsOn();
-  const a = await told<tags.TagAlbum>(place, "GET", `/tags/${album}`);
-  const asks = by ? [by] : tags.asksFor(a);
-  const [old] = await db.query<{ id: string }>("select id from music_tags where mark = $1 and did <> '[]'::jsonb", [a.mark]);
-  const choices: (tags.TagChoice & { score: number })[] = [];
-  for (const one of asks.length ? await findReleases(asks, main(a), 4) : []) {
-    const r = await releaseOf(one);
-    if (!r) continue;
-    const fit = tags.fitOf(a, r, asks);
-    const { fill, ask: other, fine } = tags.changesOf(a, r, fit.pairs);
-    let picture: string | null = null;
-    // Of an edition it says whether there is one. Of the album one has to look, or it is offered in vain.
-    for (const name of picturesOf(r)) if (!picture && (name.startsWith("release/") || (await pictureOf(name, 250).catch(() => null)))) picture = name;
-    const parts = [...(picture ? [coverPart(a)] : []), ...tags.partsOf(a, tags.together([fine, fill, other]))];
-    const best = fit.part >= 0.5 ? [...(picture && !a.cover ? ["cover" as const] : []), ...tags.partsOf(a, tags.together([fill, other])).map((p) => p.part)] : [];
-    choices.push({ release: r.id, title: r.title, artist: r.artist, year: r.year, tracks: r.tracks.length, fits: fit.part, picture, parts, best, score: fit.score });
+  for (const [key, l] of looks) if (Date.now() - l.at > FRESH) looks.delete(key);
+  const key = JSON.stringify([album, by?.title, by?.artist]);
+  let look = looks.get(key);
+  if (!look) {
+    may();
+    const of = await told<tags.TagAlbum>(place, "GET", `/tags/${album}`);
+    // Someone else may have begun it meanwhile.
+    look = looks.get(key);
+    if (!look) {
+      const asks = by ? [by] : tags.asksFor(of);
+      looks.set(key, (look = { of, asked: asks[0] ?? null, choices: [], more: true, problem: null, at: Date.now(), done: Promise.resolve() }));
+      look.done = lookFor(look, asks);
+    }
   }
-  choices.sort((x, y) => y.score - x.score);
-  return { title: a.title, artist: a.artist, asked: asks[0] ?? null, find: old?.id ?? null, choices: choices.map(({ score: _, ...c }) => c) };
+  await Promise.race([look.done, new Promise((r) => setTimeout(r, 1_500).unref())]);
+  // The next one to ask begins anew.
+  if (look.problem && !look.more) {
+    if (looks.get(key) === look) looks.delete(key);
+    if (!look.choices.length) throw look.problem;
+  }
+  const [old] = await db.query<{ id: string }>("select id from music_tags where mark = $1 and did <> '[]'::jsonb", [look.of.mark]);
+  return { title: look.of.title, artist: look.of.artist, asked: look.asked, find: old?.id ?? null, more: look.more, choices: look.choices.map(({ score: _, ...c }) => c) };
 }
 /** Takes the chosen parts of a release for an album, also over what is there. Gives back where the album is now. */
 export async function choose(album: string, release: string, parts: tags.Part[]): Promise<{ album: string }> {
@@ -415,12 +466,13 @@ export async function choose(album: string, release: string, parts: tags.Part[])
   const { fill, ask: other, fine } = tags.changesOf(a, r, tags.fitOf(a, r, asks).pairs);
   let picture: string | null = null;
   if (parts.includes("cover")) {
-    for (const name of picturesOf(r)) if (!picture && (await givePicture(place, name))) picture = name;
+    for (const name of picturesOf(r)) if (!picture && (await givePicture(place, name, WAIT))) picture = name;
     if (!picture) throw new HttpError(404, "There is no cover of this one. Choose without it, or another.");
   }
   await keep(a, { state: "in", found: foundOf(r), fixes: tags.onlyParts(tags.together([fine, fill, other]), parts), picture, over: true });
+  looks.clear();
   await changed();
-  await lend(place);
+  await shown(place);
   const [row] = await db.query<{ album: string }>("select album from music_tags where mark = $1", [a.mark]);
   return { album: row?.album ?? album };
 }

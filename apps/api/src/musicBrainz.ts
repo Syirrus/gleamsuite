@@ -49,13 +49,13 @@ async function get(address: string, o: { most: number; accept: string; seconds: 
   }
 }
 
-/** Keeps the latest, so that looking twice asks once. */
+/** Keeps the latest, so that looking twice asks once, also while the first answer is still on its way. */
 class Kept<T> {
-  private all = new Map<string, T>();
+  private all = new Map<string, Promise<T>>();
   constructor(private readonly most: number) {}
-  async get(key: string, make: () => Promise<T>): Promise<T> {
-    const has = this.all.get(key);
-    const value = has ?? (await make());
+  get(key: string, make: () => Promise<T>): Promise<T> {
+    const value = this.all.get(key) ?? make();
+    value.catch(() => this.all.get(key) === value && this.all.delete(key));
     this.all.delete(key);
     this.all.set(key, value);
     if (this.all.size > this.most) this.all.delete(this.all.keys().next().value!);
@@ -69,29 +69,42 @@ const answers = new Kept<unknown>(60);
 const small = new Kept<{ type: string; body: Buffer } | "none">(60);
 export const forget = (): void => (answers.clear(), small.clear());
 
-let turn: Promise<unknown> = Promise.resolve();
 const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
-/** One after the other, with a second between them. Null: there is no such thing. */
-const words = (path: string): Promise<unknown> =>
-  answers.get(path, () => {
-    const mine = turn.then(async () => {
-      for (let n = 0; ; n++) {
-        const res = await get(`${services.names}${path}`, { most: MOST_WORDS, accept: "application/json", seconds: 20, steps: 0 }).catch(() => null);
-        if (res?.status === 200) {
-          try {
-            return JSON.parse(res.body.toString("utf8")) as unknown;
-          } catch {
-            throw new Unreachable("MusicBrainz");
-          }
+/** What is to be asked. Someone who waits for it goes before the library that is gone through by itself. */
+const lines: Record<"person" | "library", (() => Promise<void>)[]> = { person: [], library: [] };
+let going = false;
+/** One after the other, with a second between them. */
+function inTurn<T>(soon: boolean, work: () => Promise<T>): Promise<T> {
+  return new Promise((done, failed) => {
+    lines[soon ? "person" : "library"].push(() => work().then(done, failed));
+    if (!going) void go();
+  });
+}
+async function go(): Promise<void> {
+  going = true;
+  for (let next; (next = lines.person.shift() ?? lines.library.shift()); ) {
+    await next();
+    await rest(services.gap);
+  }
+  going = false;
+}
+/** Null: there is no such thing. */
+const words = (path: string, soon: boolean): Promise<unknown> =>
+  answers.get(path, async () => {
+    for (let n = 0; ; n++) {
+      const res = await inTurn(soon, () => get(`${services.names}${path}`, { most: MOST_WORDS, accept: "application/json", seconds: 20, steps: 0 }).catch(() => null));
+      if (res?.status === 200) {
+        try {
+          return JSON.parse(res.body.toString("utf8")) as unknown;
+        } catch {
+          throw new Unreachable("MusicBrainz");
         }
-        if (res && [400, 404].includes(res.status)) return null;
-        if (n >= 2) throw new Unreachable("MusicBrainz");
-        await rest(services.again * (n + 1));
       }
-    });
-    const pause = () => rest(services.gap);
-    turn = mine.then(pause, pause);
-    return mine;
+      if (res && [400, 404].includes(res.status)) return null;
+      if (n >= (soon ? 1 : 2)) throw new Unreachable("MusicBrainz");
+      // Others may ask meanwhile.
+      await rest(services.again * (n + 1));
+    }
   });
 
 /* ---- what they say ---- */
@@ -132,17 +145,17 @@ export function releaseIn(v: unknown): tags.Release | null {
     })).slice(0, 1_000),
   };
 }
-export async function releaseOf(id: string): Promise<tags.Release | null> {
-  return ID.test(id) ? releaseIn(await words(`/release/${id}?inc=recordings+artist-credits+release-groups+genres&fmt=json`)) : null;
+export async function releaseOf(id: string, soon = false): Promise<tags.Release | null> {
+  return ID.test(id) ? releaseIn(await words(`/release/${id}?inc=recordings+artist-credits+release-groups+genres&fmt=json`, soon)) : null;
 }
 
 const quoted = (s: string) => `"${s.replace(/["\\]/g, " ").replace(/\s+/g, " ").trim()}"`;
 const loose = (s: string) => `(${s.replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 12).map((w) => w.toLowerCase()).join(" ") || "x"})`;
 /** The ids of releases that may be it, the likeliest first, each album in the edition that has about as many songs. */
-export async function findReleases(asks: tags.Ask[], songs: number, most: number): Promise<string[]> {
+export async function findReleases(asks: tags.Ask[], songs: number, most: number, soon = false): Promise<string[]> {
   const found = new Map<string, { id: string; same: string; worth: number }>();
   const search = async (a: tags.Ask, how: (s: string) => string) => {
-    const got = await words(`/release/?query=${encodeURIComponent(`release:${how(a.title)} AND artist:${how(a.artist)}`)}&limit=25&fmt=json`);
+    const got = await words(`/release/?query=${encodeURIComponent(`release:${how(a.title)} AND artist:${how(a.artist)}`)}&limit=25&fmt=json`, soon);
     for (const r of list((got as Record<string, unknown> | null)?.releases)) {
       const id = text(r.id);
       if (!ID.test(id)) continue;
@@ -164,10 +177,10 @@ export async function findReleases(asks: tags.Ask[], songs: number, most: number
 
 const kindOf = (b: Buffer): string | null => (b.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? "image/jpeg" : b.subarray(0, 8).equals(Buffer.from("\x89PNG\r\n\x1a\n", "latin1")) ? "image/png" : null);
 /** A picture of the front. Null when there is none. */
-export async function pictureOf(name: string, size: 250 | 1200): Promise<{ type: string; body: Buffer } | null> {
+export async function pictureOf(name: string, size: 250 | 1200, seconds = 40): Promise<{ type: string; body: Buffer } | null> {
   if (!tags.PICTURE.test(name)) return null;
   const load = async () => {
-    const res = await get(`${services.pictures}/${name}/front-${size}`, { most: MOST_PICTURE, accept: "image/*", seconds: 40, steps: 5 }).catch(() => null);
+    const res = await get(`${services.pictures}/${name}/front-${size}`, { most: MOST_PICTURE, accept: "image/*", seconds, steps: 5 }).catch(() => null);
     if (!res || res.status === 429 || res.status >= 500) throw new Unreachable("The Cover Art Archive");
     const type = res.status === 200 ? kindOf(res.body) : null;
     return type ? { type, body: res.body } : ("none" as const);

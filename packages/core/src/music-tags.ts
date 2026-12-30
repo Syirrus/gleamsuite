@@ -300,3 +300,13 @@ export interface TagChoice {
   /** What would be chosen at first. */
   best: Part[];
 }
+export interface TagChoices {
+  title: string;
+  artist: string | null;
+  asked: Ask | null;
+  /** What was taken for it before. */
+  find: string | null;
+  choices: TagChoice[];
+  /** It is still being looked for: ask again in a moment. */
+  more: boolean;
+}

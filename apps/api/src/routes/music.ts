@@ -172,10 +172,13 @@ export async function musicRoutes(app: FastifyInstance) {
   /** What an album may be, by its own names or by those that someone typed. */
   app.get(`${tags}/albums/:id`, async (req) => {
     const user = await boss(req);
-    if (!allowAsk(user.id)) throw new HttpError(429, "That was often. Wait a few minutes.");
+    // Hearing how far it is does not count.
+    const may = () => {
+      if (!allowAsk(user.id)) throw new HttpError(429, "That was often. Wait a few minutes.");
+    };
     const said = z.string().max(200).transform((s) => s.trim());
     const { title, artist } = z.object({ title: said.optional(), artist: said.optional() }).parse(req.query);
-    return choicesFor(one.parse(req.params).id, title && artist ? { title, artist } : undefined);
+    return choicesFor(one.parse(req.params).id, title && artist ? { title, artist } : undefined, may);
   });
   app.post(`${tags}/albums/:id`, async (req) => {
     const user = await boss(req);

@@ -17,7 +17,7 @@ import { id3, silence, square } from "../../../addons/music/test/songs";
 import { buildApp } from "../src/app";
 import { config } from "../src/config";
 import { db } from "../src/db";
-import { forget, pictureOf, releaseIn, services } from "../src/musicBrainz";
+import { findReleases, forget, pictureOf, releaseIn, releaseOf, services } from "../src/musicBrainz";
 import { sweepTags, wake } from "../src/musicTags";
 
 /* Covers and tags that are looked up: the real addon behind its door, and a stand-in for MusicBrainz and its covers. */
@@ -34,6 +34,8 @@ let ann = "";
 let bob = "";
 let asked: { url: string; agent: string }[] = [];
 let down = false;
+/** How long each answer of the outside takes. */
+let slow = 0;
 const req = async (method: "GET" | "POST" | "PUT", url: string, payload?: object, as = ann) => {
   const res = await app.inject({ method, url: `/api${url}`, headers: { cookie: as }, ...(payload ? { payload } : {}) });
   return { status: res.statusCode, raw: res.rawPayload, headers: res.headers, json: res.body && /json/.test(String(res.headers["content-type"])) ? res.json() : null };
@@ -81,10 +83,11 @@ beforeAll(async () => {
   // Nothing lacks.
   put("Full/1.mp3", { TIT2: "All", TPE1: "Zola", TPE2: "Zola", TALB: "Full", TRCK: "1", TYER: "2020", TCON: "Soul" }, 90, square("#24519c"));
 
-  outside = createServer((q, a) => {
+  outside = createServer(async (q, a) => {
     asked.push({ url: q.url!, agent: String(q.headers["user-agent"]) });
     const url = new URL(q.url!, "http://x");
     const say = (v: unknown) => a.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(v));
+    if (slow) await new Promise((r) => setTimeout(r, slow));
     if (down) return a.writeHead(503).end();
     if (url.pathname === "/ws/release/") {
       const words = url.searchParams.get("query")!;
@@ -209,6 +212,51 @@ describe("switched on", () => {
     expect((await req("POST", `${M}/tags/albums/${bus.id}`, { release: uuid(2), parts: ["cover"] })).status).toBe(404);
     expect((await req("POST", `${M}/tags/albums/${bus.id}`, { release: "../x", parts: ["year"] })).status).toBe(400);
   });
+  it("does not keep a phone waiting while MusicBrainz takes its time", async () => {
+    const bus = (await albums()).find((a) => a.title === "Night Bus")!;
+    const at = `${M}/tags/albums/${bus.id}?title=Long%20Way&artist=Hale`;
+    forget();
+    // Asked before with these names, and still kept.
+    expect((await req("GET", at)).json).toMatchObject({ more: false, choices: [{ release: uuid(1) }] });
+    const other = `${M}/tags/albums/${bus.id}?title=Night%20Bus&artist=Kwame`;
+    asked = [];
+    slow = 900;
+    try {
+      const since = Date.now();
+      const [first, same] = await Promise.all([req("GET", other), req("GET", other)]);
+      expect(Date.now() - since).toBeLessThan(2_500);
+      expect([first.status, same.status, first.json.more, first.json.choices]).toEqual([200, 200, true, []]);
+      let now = first;
+      for (let n = 0; now.json.more && n < 10; n++) now = await req("GET", other);
+      expect(now.json).toMatchObject({ more: false, choices: [{ release: uuid(2) }] });
+      // Three times asked here, once there.
+      expect(asked.map((a) => a.url).filter((u) => u.startsWith("/ws/release/?"))).toHaveLength(1);
+      expect(asked.map((a) => a.url).filter((u) => u.startsWith(`/ws/release/${uuid(2)}`))).toHaveLength(1);
+    } finally {
+      slow = 0;
+    }
+  });
+  it("answers a person before it goes on with the library", async () => {
+    forget();
+    asked = [];
+    slow = 30;
+    try {
+      await Promise.all([findReleases([{ title: "A", artist: "X" }], 1, 1), releaseOf(uuid(3)), releaseOf(uuid(2)), releaseOf(uuid(1), true)]);
+    } finally {
+      slow = 0;
+    }
+    expect(asked.slice(0, 4).map((a) => a.url.slice(0, 24))).toEqual(["/ws/release/?query=relea", `/ws/release/${uuid(1)}`, `/ws/release/${uuid(3)}`, `/ws/release/${uuid(2)}`].map((u) => u.slice(0, 24)));
+  });
+  it("says so when nobody answers, and asks again the next time", async () => {
+    const bus = (await albums()).find((a) => a.title === "Night Bus")!;
+    const at = `${M}/tags/albums/${bus.id}?title=Third&artist=Marisol`;
+    forget();
+    down = true;
+    const away = await req("GET", at);
+    down = false;
+    expect([away.status, away.json.error]).toEqual([502, "MusicBrainz does not answer right now. Try again later."]);
+    expect((await req("GET", at)).json).toMatchObject({ more: false, choices: [{ release: uuid(3) }] });
+  });
   it("gives everything to a container that was set up anew", async () => {
     shelf.lend([]);
     shelf.db.exec("delete from found; delete from facts where name = 'fixes'");
@@ -222,6 +270,7 @@ describe("switched on", () => {
     for (const [n, [t, f]] of ([["Uno", 200], ["Dos", 300], ["Tres", 400]] as const).entries()) put(`Third/${n + 1}.mp3`, { TIT2: t, TPE1: "Marisol", TPE2: "Marisol", TALB: "Third", TRCK: String(n + 1) }, f);
     await look({ root, shelf, covers: new Covers({ folder: path.join(base, "covers") }) });
     before = files();
+    forget();
     down = true;
     wake();
     await sweepTags();

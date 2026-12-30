@@ -102,6 +102,7 @@ Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the 
 - **An album is looked up once** (`mark`: its files and what they say). What was not found is tried again after 60 days, or when the files change.
 - **A picture** in the file or its folder wins, unless someone chose the found one by hand.
 - No AI: choosing between close matches turned out to be a matter of counting, and so nothing about the music goes to a model.
+- **Choosing by hand does not hold the phone up.** The search goes on by itself on the server, and the screen asks every moment what is there by now. It goes before the library that is gone through by itself.
 
 ## A locked phone
 

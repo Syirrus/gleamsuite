@@ -41,15 +41,8 @@ export const answer = async (find: string, what: "yes" | "no" | "undo") => {
 };
 export const undoAll = async () => take(await api<tags.TagState>(`${TAGS}/undo`, { method: "POST", body: {} }));
 export const findsOf = (what: tags.FindState, offset: number) => get<{ total: number; finds: tags.TagFind[] }>(`/tags/finds?state=${what}&offset=${offset}&limit=50`);
-export interface Choices {
-  title: string;
-  artist: string | null;
-  asked: { title: string; artist: string } | null;
-  /** What was taken for it before. */
-  find: string | null;
-  choices: tags.TagChoice[];
-}
-export const choicesFor = (album: string, by?: { title: string; artist: string }) => get<Choices>(`/tags/albums/${album}${by ? `?${new URLSearchParams(by)}` : ""}`);
+/** What is found by now. With `more` there may be others a moment later. */
+export const choicesFor = (album: string, by?: { title: string; artist: string }) => get<tags.TagChoices>(`/tags/albums/${album}${by ? `?${new URLSearchParams(by)}` : ""}`);
 export const choose = async (album: string, release: string, parts: tags.Part[]) => {
   const { album: now } = await api<{ album: string }>(`${TAGS}/albums/${album}`, { method: "POST", body: { release, parts } });
   await stateSoon();

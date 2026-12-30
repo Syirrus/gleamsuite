@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronDown, ChevronRight, ImageOff, ListChecks, Sea
 import { music, musicTags as tags } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { errorMessage } from "@/lib/api";
-import { answer, choicesFor, choose, findsOf, pictureUrl, switchTags, undoAll, useTagState, type Choices } from "@/lib/music/tags";
+import { answer, choicesFor, choose, findsOf, pictureUrl, switchTags, undoAll, useTagState } from "@/lib/music/tags";
 import { ListGhost } from "@/components/app/parts";
 import { Switch } from "@/components/app/PlusSheet";
 import { Sheet } from "@/components/app/Sheet";
@@ -317,7 +317,7 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
   const toast = useToast();
   const open = useOpen();
   const { state } = useTagState();
-  const [found, setFound] = React.useState<Choices | null>(null);
+  const [found, setFound] = React.useState<tags.TagChoices | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [names, setNames] = React.useState<{ title: string; artist: string } | null>(null);
   const [asking, setAsking] = React.useState(true);
@@ -325,19 +325,38 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
   const [parts, setParts] = React.useState<tags.Part[]>([]);
   const [busy, setBusy] = React.useState(false);
   const live = React.useRef(0);
+  /** Someone chose for themselves: what comes later does not change it. */
+  const touched = React.useRef(false);
+  const [slow, setSlow] = React.useState(false);
   const on = state?.on;
   const ask = React.useCallback(
     async (by?: { title: string; artist: string }) => {
       const mine = ++live.current;
       setAsking(true);
       setError(null);
+      setSlow(false);
+      setFound((was) => was && { ...was, choices: [] });
+      touched.current = false;
+      const since = Date.now();
       try {
-        const got = await choicesFor(album, by);
-        if (mine !== live.current) return;
-        setFound(got);
-        setNames((was) => was ?? { title: got.asked?.title ?? got.title, artist: got.asked?.artist ?? got.artist ?? "" });
-        setAt(got.choices[0]?.release ?? null);
-        setParts(got.choices[0]?.best ?? []);
+        for (let more = true; more; ) {
+          const got = await choicesFor(album, by);
+          if (mine !== live.current) return;
+          setFound((was) => {
+            if (!touched.current || !was) return got;
+            // In the same order as before, so that nothing moves away under a finger.
+            const place = new Map(was.choices.map((c, i) => [c.release, i]));
+            return { ...got, choices: [...got.choices].sort((x, y) => (place.get(x.release) ?? 99) - (place.get(y.release) ?? 99)) };
+          });
+          setNames((was) => was ?? { title: got.asked?.title ?? got.title, artist: got.asked?.artist ?? got.artist ?? "" });
+          if (!touched.current) {
+            setAt(got.choices[0]?.release ?? null);
+            setParts(got.choices[0]?.best ?? []);
+          }
+          setSlow(Date.now() - since > 7_000);
+          if ((more = got.more)) await new Promise((r) => setTimeout(r, 300));
+          if (mine !== live.current) return;
+        }
       } catch (err) {
         if (mine === live.current) setError(errorMessage(err));
       }
@@ -396,9 +415,10 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
           </button>
         </form>
       )}
-      {asking ? (
+      {asking && !found?.choices.length ? (
         <p className="mu-none" role="status">
           Asking MusicBrainz…
+          {slow && <small>It takes one question a second, so this can last a little.</small>}
         </p>
       ) : error ? (
         <p className="mu-none">{error}</p>
@@ -413,6 +433,7 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
                 className="mu-hit"
                 aria-expanded={at === c.release}
                 onClick={() => {
+                  touched.current = true;
                   setAt(c.release);
                   setParts(c.best);
                 }}
@@ -427,7 +448,7 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
               {at === c.release &&
                 (c.parts.length ? (
                   <>
-                    <Parts parts={c.parts} chosen={parts} onChange={setParts} />
+                    <Parts parts={c.parts} chosen={parts} onChange={(next) => ((touched.current = true), setParts(next))} />
                     <button type="button" className="app-btn" data-go="" data-wide="" disabled={busy || !parts.length} onClick={() => void run(() => choose(album, c.release, parts))}>
                       {busy ? "Putting it in…" : "Use this"}
                     </button>
@@ -437,6 +458,11 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
                 ))}
             </div>
           ))}
+          {asking && (
+            <p className="mu-none" role="status">
+              Looking for more…
+            </p>
+          )}
         </div>
       )}
     </>

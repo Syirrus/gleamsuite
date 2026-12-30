@@ -69,7 +69,7 @@ Compared with Google Docs, Sheets, Slides and Drive on 2026-12-23, at version 0.
 | 34 | Footnotes, and links to a heading or bookmark | Docs | M | Expected in reports, contracts and school work. |
 | 35 | File preview inside Drive | Drive | M | Files open in a new browser tab. |
 | 36 | Crop pictures, group objects | Slides | M | Basic layout work. |
-| 37 | Save your own templates; more themes and layouts | All | M | 8 built-in templates, 4 slide themes, 5 layouts. |
+| 37 | Save your own templates; more themes and layouts | All | M | 12 built-in templates, 4 slide themes, 5 layouts. |
 | 38 | Object animations, such as bullets one by one | Slides | M | Only whole-slide transitions exist. |
 | 39 | Quick insert by typing @ or / | Docs | M | Fast way to add people, files, dates and tables. |
 | 40 | Columns, sections and table border styles | Docs | L | Needed for newsletters and formal layouts. |

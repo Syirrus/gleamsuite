@@ -8,6 +8,7 @@ import {
   SHEETS_CELLS,
   SHEETS_TABS,
   SLIDES_LIST,
+  TEMPLATES,
   cellKey,
   createInitialState,
   createSlide,
@@ -23,10 +24,12 @@ import {
   type Role,
   type SheetTab,
 } from "@gleamsuite/core";
+import { templateState } from "@gleamsuite/core/template-state";
 import { getCtx, holdReply, requireUser, usedBytes, type Ctx } from "../auth";
 import { FILE_COLUMNS, requireAccess, resolveAccess, toMeta, type FileRow } from "../access";
 import { config } from "../config";
 import { db } from "../db";
+import { docStateFromMarkdown } from "../docState";
 import { folderName, noteDrive } from "../changes";
 import { currentState, editDocument, markEdited, noteEditor, replaceState, saveVersion } from "../rooms";
 import { fileDetails } from "../details";
@@ -316,15 +319,27 @@ export async function fileRoutes(app: FastifyInstance) {
         parentId: z.string().nullable().optional(),
         // A new document or spreadsheet can start with content: its saved state, base64, as the app builds it.
         state: z.string().max(900_000).optional(),
+        // Or as one of the templates has it.
+        template: z.string().max(64).optional(),
         id: madeId,
       })
       .parse(req.body);
     const there = await alreadyMade(ctx, body.id);
     if (there) return { file: there };
     if (body.state !== undefined && body.kind !== "doc" && body.kind !== "sheet") throw new HttpError(400, "Only a new document or spreadsheet can start with content");
+    const template = body.template === undefined ? null : TEMPLATES.find((t) => t.id === body.template && t.kind === body.kind);
+    if (template === undefined || (template && body.state !== undefined)) throw new HttpError(400, "There is no such template");
     const parent = await resolveParent(ctx, body.parentId);
     let state: Buffer | null = null;
     let searchText = "";
+    if (template) {
+      state = Buffer.from(templateState(template) ?? Buffer.from(await docStateFromMarkdown(template.doc ?? ""), "base64"));
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, state);
+      searchText = extractText(template.kind, doc);
+      doc.destroy();
+      await assertQuota(user.id, state.length);
+    }
     if (body.state !== undefined) {
       // The state is read here and saved afresh, so only a well-formed file with something in it is stored.
       const doc = new Y.Doc();

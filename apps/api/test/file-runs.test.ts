@@ -32,6 +32,7 @@ const script: [RegExp, Calls[]][] = [
   [/copy for (\w+)/, [[["update_element", { slide: 1, element: "e1", text: "Original" }], ["create_file", { name: "Deck for $1", from: "copy", request: "Name the deck Copied" }]]]],
   [/Ask the deck/, [[["continue_in_file", { item: 1, request: "Add a slide about otters" }]]]],
   [/New deck, filled/, [[["create_presentation", { name: "Fresh" }], ["continue_in_file", { item: "Fresh", request: "Name the deck Fresh" }]]]],
+  [/A sales deck, filled/, [[["create_from_template", { template: "sales-results", name: "Spring.pptx" }], ["continue_in_file", { item: "Spring", request: "Name the deck Spring" }]]]],
   [/Add a total/, [[["set_cells", { cells: [{ cell: "A4", value: "Total" }, { cell: "B4", value: "=SUM(B2:B3)" }, { cell: "B5", value: "=TODAY()" }] }, ], ["format_cells", { range: "A4:B4", bold: true }]]]],
   [/Say yes in the list/, [[["set_cells", { cells: [{ cell: "A1", value: "Yes" }, { cell: "A2", value: "Perhaps" }] }]]]],
   [/On the other tab/, [[["set_cells", { cells: [{ cell: "C3", value: "here" }] }]]]],
@@ -547,5 +548,16 @@ describe("work that Drive hands to a presentation", () => {
     const child = await ended(s.settled!.runs![0]!.run);
     await decide(child.id);
     expect(await firstText(child.file!.id)).toBe("Named Fresh");
+  });
+
+  it("starts from a template, and puts the person's own in place of the examples", async () => {
+    const { id } = await ask("A sales deck, filled", { chat: true });
+    expect(await ended(id)).toMatchObject({ status: "review" });
+    const s = await decide(id);
+    const child = await ended(s.settled!.runs![0]!.run);
+    expect(child.file).toMatchObject({ name: "Spring", kind: "slides" });
+    expect(await firstText(child.file!.id)).toBe("Sales results");
+    await decide(child.id);
+    expect(await firstText(child.file!.id)).toBe("Named Spring");
   });
 });

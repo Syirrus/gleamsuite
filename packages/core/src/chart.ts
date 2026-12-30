@@ -94,6 +94,13 @@ export function chartNumbers(unit: ChartUnit = {}, locale?: string): ChartNumber
   };
 }
 const inPercent = (x: number) => `${Math.round(x * 100)}%`;
+/** How much more or less it became. From 71% to 82% is 11 points more, not 15%. */
+function grownBy(from: number, to: number, unit: ChartUnit = {}): string {
+  const shares = unit.percent || unit.after?.trim() === "%";
+  if (!from && !shares) return "–";
+  const points = Math.round(Math.abs(to - from) * (unit.percent ? 1_000 : 10)) / 10;
+  return `${to >= from ? "+" : "−"}${shares ? `${points} ${points === 1 ? "point" : "points"}` : inPercent(Math.abs(to / from - 1))}`;
+}
 
 /** The value of each place: its only one, or all of it when the parts belong together. */
 export function placeTotals(data: ChartData, kind: ChartKind): (number | null)[] {
@@ -137,7 +144,7 @@ export function chartTitle(title: string, data: ChartData, kind: ChartKind, look
     first: () => name(first.i), "first value": () => numbers.full(first.v),
     last: () => name(last.i), "last value": () => numbers.full(last.v),
     total: () => numbers.full(sum), average: () => numbers.full(Math.round((sum / known.length) * 100) / 100),
-    change: () => (first.v ? `${last.v >= first.v ? "+" : "−"}${inPercent(Math.abs(last.v / first.v - 1))}` : "–"),
+    change: () => grownBy(first.v, last.v, data.unit),
     share: () => (sum ? inPercent((all[own >= 0 ? own : best.i] ?? 0) / sum) : "–"),
     "top 3 share": () => (sum ? inPercent([...known].sort((a, b) => b.v - a.v).slice(0, 3).reduce((n, k) => n + k.v, 0) / sum) : "–"),
   };
@@ -320,7 +327,7 @@ export function drawChart(data: ChartData, kind: ChartKind, look: ChartLook, o: 
     if (step > 0) {
       number("v", 0, y, value, { anchor: "start", size, bold: true, from: { o: 0, n: 0 } });
       const prior = known.at(-2);
-      const under = look.show ? s.name : prior && prior.v ? `${last.v >= prior.v ? "+" : "−"}${inPercent(Math.abs(last.v / prior.v - 1))} since ${clip(data.categories[prior.i]!, 16)}` : s.name;
+      const under = look.show ? s.name : prior && prior.v ? `${grownBy(prior.v, last.v, data.unit)} since ${clip(data.categories[prior.i]!, 16)}` : s.name;
       text("vt", 0, y + size * 0.16 + 16 * z, under, { anchor: "start", size: 13 * z });
       if (line) {
         const [top, base] = [y + size * 0.16 + 30 * z, h - 4 * z];

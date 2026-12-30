@@ -40,6 +40,7 @@ const OPS: DriveOp[] = [
   { op: "rename", id: "old", name: "Old notes" },
   { op: "move", id: "old", parent: "new-1" },
   { op: "copy", id: "old", copy: "new-3", parent: null },
+  { op: "create_from", id: "new-4", name: "Spring", parent: "new-1", kind: "slides", template: "sales-results" },
   { op: "append", id: "old", add: { kind: "doc", markdown: "More" } },
 ] as DriveOp[];
 
@@ -75,8 +76,8 @@ describe("carrying out a Drive plan", () => {
   it("does everything once and says how to take it back", async () => {
     const d = drive();
     const undo = await runDriveOps({ api: d.api, docState: (m) => m }, OPS);
-    expect([...d.files.values()].map((f) => f.name).sort()).toEqual(["Copy of Old notes", "Old notes", "Plan", "Taxes"]);
-    expect(undo.map((o) => o.op)).toEqual(["revert", "trash", "move", "rename", "trash", "trash"]);
+    expect([...d.files.values()].map((f) => f.name).sort()).toEqual(["Copy of Old notes", "Old notes", "Plan", "Spring", "Taxes"]);
+    expect(undo.map((o) => o.op)).toEqual(["revert", "trash", "trash", "move", "rename", "trash", "trash"]);
     expect(undo.find((o) => o.op === "rename")).toMatchObject({ name: "Notes" });
   });
 
@@ -86,9 +87,9 @@ describe("carrying out a Drive plan", () => {
       for (let moment = 1; moment < 40; moment++) {
         const { d, undo, broke } = await brokenAt(moment, when);
         if (broke) breaks++;
-        expect([...d.files.values()].map((f) => f.name).sort(), `moment ${moment}`).toEqual(["Copy of Old notes", "Old notes", "Plan", "Taxes"]);
+        expect([...d.files.values()].map((f) => f.name).sort(), `moment ${moment}`).toEqual(["Copy of Old notes", "Old notes", "Plan", "Spring", "Taxes"]);
         expect(d.files.get("old")!.versions, `moment ${moment}`).toHaveLength(1);
-        expect(undo.map((o) => o.op), `moment ${moment}`).toEqual(["revert", "trash", "move", "rename", "trash", "trash"]);
+        expect(undo.map((o) => o.op), `moment ${moment}`).toEqual(["revert", "trash", "trash", "move", "rename", "trash", "trash"]);
         // Taking it back returns to how it was, not to how it was half-way.
         expect(undo.find((o) => o.op === "rename"), `moment ${moment}`).toMatchObject({ name: "Notes" });
         expect(undo.find((o) => o.op === "move"), `moment ${moment}`).toMatchObject({ parent: null });

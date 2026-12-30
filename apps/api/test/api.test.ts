@@ -225,6 +225,16 @@ describe("api", () => {
     expect((await ada.req("POST", "/api/files", { name: "Empty", kind: "doc", state: empty })).status).toBe(400);
   });
 
+  it("makes files from templates, filled and found by their words", async () => {
+    for (const [template, kind, word] of [["sales-results", "slides", "best months first"], ["sales-dashboard", "sheet", "Beans to take home"], ["meeting-notes", "doc", "Decision one"]] as const) {
+      const made = await ada.req("POST", "/api/files", { name: `From ${template}`, kind, template });
+      expect(made.status).toBe(200);
+      const found = await ada.req("GET", `/api/files?q=${encodeURIComponent(word)}`);
+      expect(found.json.files.map((f: any) => f.id)).toContain(made.json.file.id);
+    }
+    for (const bad of [{ kind: "doc", template: "sales-results" }, { kind: "slides", template: "none" }, { kind: "folder", template: "budget" }]) expect((await ada.req("POST", "/api/files", { name: "Bad", ...bad })).status).toBe(400);
+  });
+
   it("gives the assistant file details, and a photo's location only when an admin allows it", async () => {
     // A tiny JPEG whose EXIF block names a camera and records a place (51.5 N, 0.125 W).
     const exif = (() => {

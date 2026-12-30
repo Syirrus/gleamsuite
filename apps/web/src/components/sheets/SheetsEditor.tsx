@@ -10,7 +10,6 @@ import { errorMessage, uploadMedia } from "@/lib/api";
 import { useCollab } from "@/lib/collab";
 import { useImportOnOpen } from "@/lib/importOnOpen";
 import { downloadAsPdf, usePdfDownload } from "@/lib/pdf";
-import { useTemplateOnOpen } from "@/lib/templates";
 import { FormatDefaultsDialog } from "./FormatDefaultsDialog";
 import { ConditionalFormatDialog } from "./ConditionalFormatDialog";
 import { createSheetAgent } from "./agent";
@@ -116,22 +115,6 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
   );
 
   // A workbook made from a template is filled once, and only while it is still empty.
-  useTemplateOnOpen(!!store && !!collab && state.synced && !collab.readOnly, "sheet", (template) => {
-    const sheet = template.sheet;
-    if (!store || !sheet || store.cells.size > 0) return;
-    const last = sheet.rows.length - 1;
-    const width = sheet.rows[0]?.length ?? 0;
-    store.doc.transact(() => {
-      sheet.rows.forEach((row, r) => row.forEach((text, c) => text && store.setRaw(r, c, text)));
-      store.applyStyle({ bold: true }, false, { r1: 0, c1: 0, r2: 0, c2: width - 1 });
-      for (const col of sheet.currency ?? []) store.applyStyle({ format: "currency" }, false, { r1: 1, c1: col, r2: last, c2: col });
-      for (const [r, c] of sheet.percent ?? []) store.applyStyle({ format: "percent" }, false, { r1: r, c1: c, r2: r, c2: c });
-      sheet.widths?.forEach((w, col) => store.setColWidth(col, w));
-      if (sheet.dropdown) store.setValidation({ r1: 1, c1: sheet.dropdown.col, r2: 200, c2: sheet.dropdown.col }, { kind: "list", values: sheet.dropdown.values, strict: true });
-      store.setFrozen({ rows: 1 });
-    });
-  });
-
   const finishCsv = (target: "current" | "new") => {
     if (!store || !pendingCsv) return;
     const complete = importCsv(store, pendingCsv.text, target, pendingCsv.name);

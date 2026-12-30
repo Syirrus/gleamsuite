@@ -1,5 +1,5 @@
 import {
-  HELD_BACK, NOTHING_ADDED, SAVE_COUNTS_TOOL, chartsIn, countState, type AddonCount, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type User, type Wallpaper,
+  HELD_BACK, NOTHING_ADDED, SAVE_COUNTS_TOOL, chartsIn, countState, type AddonCount, PDF_CELLS, PDF_TROUBLE, PHOTO_CARE, PICTURE_FILE, SCAN_CARE, SCAN_PROBLEM, TEMPLATES, TEMPLATE_TOOL, WALLPAPER_PRESETS, cleanWallpaper, type AIToolCall, type FileKind, type FileRead, type HeldFile, type Template, type User, type Wallpaper,
 } from "../index";
 import { WorkbookEngine, isError, isFormula, refToA1 } from "../formula";
 import { HISTORY_TOOLS, readHistory } from "./calls";
@@ -30,6 +30,8 @@ export type DriveOp =
   | { op: "create"; id: string; name: string; parent: string | null; markdown: string }
   | { op: "create_sheet"; id: string; name: string; parent: string | null; rows: string[][]; /** What an addon counted: a page of charts and a tab for each table. */ counts?: AddonCount[] }
   | { op: "create_slides"; id: string; name: string; parent: string | null }
+  /** A new file from one of the templates of Drive, which the server fills. */
+  | { op: "create_from"; id: string; name: string; parent: string | null; kind: Template["kind"]; template: string }
   | { op: "append"; id: string; add: Addition }
   /** Puts a file back as a saved version had it: how an addition is taken back. */
   | { op: "revert"; id: string; version: string }
@@ -350,6 +352,20 @@ export class DrivePlan {
         this.ops.push({ op: "create_slides", id, name, parent: this.real(to) });
         return `Create presentation "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`}`;
       }
+      case TEMPLATE_TOOL: {
+        const asked = String(a.template ?? "").trim().toLowerCase();
+        const template = TEMPLATES.find((t) => t.id === asked || t.name.toLowerCase() === asked);
+        if (!template) return fail(`template must be one of: ${TEMPLATES.map((t) => t.id).join(", ")}.`);
+        const name = (String(a.name ?? "").trim() || template.name).replace(/\.(docx?|md|txt|odt|xlsx?|csv|ods|pptx?|odp|key)$/i, "").trim();
+        if (!name || name.length > 200 || /[/\\]/.test(name)) return fail("name must be 1 to 200 characters without slashes.");
+        const to = a.folder === undefined || a.folder === null || a.folder === "" ? ROOT : this.folder(a.folder);
+        this.unique(name, template.kind, to);
+        const id = `new:${++this.made}`;
+        const what = KIND[template.kind];
+        this.nodes.set(id, { id, name, kind: template.kind, parent: to, note: `new ${what}` });
+        this.ops.push({ op: "create_from", id, name, parent: this.real(to), kind: template.kind, template: template.id });
+        return `Create ${what} "${name}"${to === ROOT ? "" : ` in ${this.pathOf(to)}/`} from the template ${template.name}`;
+      }
       case "continue_in_file": {
         const raw = String(a.item ?? "").trim().replace(/^#/, "");
         // A file made in this plan is named by its name; one in the listing by its number.
@@ -491,7 +507,7 @@ export async function runDriveOps(env: DriveEnv, ops: DriveOp[], o: { real?: Map
     const op = ops[i]!;
     const again = log.begun ?? null;
     if (!again && o.save) {
-      const made = op.op === "copy" ? op.copy : op.op === "mkdir" || op.op === "create" || op.op === "create_sheet" || op.op === "create_slides" ? op.id : null;
+      const made = op.op === "copy" ? op.copy : op.op === "mkdir" || op.op === "create" || op.op === "create_sheet" || op.op === "create_slides" || op.op === "create_from" ? op.id : null;
       if (made && o.newId) real.set(made, o.newId());
       log.real = Object.fromEntries(real);
       log.begun = {
@@ -517,6 +533,8 @@ export async function runDriveOps(env: DriveEnv, ops: DriveOp[], o: { real?: Map
       if (op.rows.length) await append(file, { rows: op.rows }, again);
     } else if (op.op === "create_slides") {
       back = { op: "trash", id: await make(op.id, { name: op.name, kind: "slides", parentId: id(op.parent) }) };
+    } else if (op.op === "create_from") {
+      back = { op: "trash", id: await make(op.id, { name: op.name, kind: op.kind, parentId: id(op.parent), template: op.template }) };
     } else if (op.op === "copy") {
       const wanted = real.get(op.copy);
       const { file } = await send<{ file: { id: string } }>(`/files/${id(op.id)}/copy`, { method: "POST", ...(wanted ? { body: { id: wanted } } : {}) });
@@ -576,9 +594,9 @@ export function handoffText(request: string, material: string): string {
 
 /** What came of a plan: the one file it made, when it made exactly one and handed nothing over, and the work handed on. */
 export function madeBy(plan: DrivePlan, real: Map<string, string>): { file: { id: string; kind: FileKind; name: string } | null; handoffs: Handoff[] } {
-  const made = plan.ops.filter((o) => o.op === "create" || o.op === "create_sheet" || o.op === "create_slides");
+  const made = plan.ops.filter((o) => o.op === "create" || o.op === "create_sheet" || o.op === "create_slides" || o.op === "create_from");
   const one = !plan.handoffs.length && made.length === 1 ? made[0]! : null;
-  const file = one && real.get(one.id) ? { id: real.get(one.id)!, kind: (one.op === "create" ? "doc" : one.op === "create_sheet" ? "sheet" : "slides") as FileKind, name: one.name } : null;
+  const file = one && real.get(one.id) ? { id: real.get(one.id)!, kind: (one.op === "create_from" ? one.kind : one.op === "create" ? "doc" : one.op === "create_sheet" ? "sheet" : "slides") as FileKind, name: one.name } : null;
   return { file, handoffs: plan.handoffs.map((h) => ({ id: real.get(h.id) ?? h.id, kind: h.kind as FileKind, name: h.name, text: handoffText(h.request, h.material) })) };
 }
 

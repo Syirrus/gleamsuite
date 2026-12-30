@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CHART_KINDS, chartInWords, chartNumbers, chartSlices, chartSteps, chartSvg, chartTitle, drawChart, placeOf, readLook, unitOf, withLook, wrongPlaces,
-  type ChartColors, type ChartData, type ChartKind, type ChartLook,
+  type ChartColors, type ChartData, type ChartUnit, type ChartKind, type ChartLook,
 } from "../src/chart";
 
 const colors: ChartColors = { ink: "#111", muted: "#666", line: "#ddd", quiet: "#bbb", ground: "#fff", series: ["#257de0", "#f47230", "#00b894"] };
@@ -22,6 +22,9 @@ describe("numbers in a chart", () => {
     const n = chartNumbers({ before: "$" }, "en-US");
     expect([n.full(20400), n.short(20400), n.short(-1200), n.full(3.456)]).toEqual(["$20,400", "$20.4K", "−$1,200", "$3.46"]);
     expect(chartNumbers({ percent: true }, "en-US").full(0.355)).toBe("35.5%");
+    // The way from one share to another is counted in points.
+    const went = (values: number[], unit?: ChartUnit) => chartTitle("{change}", { categories: ["a", "b"], series: [{ name: "n", values }], unit }, "line");
+    expect([went([0.71, 0.82], { percent: true }), went([52, 51], { after: "%" }), went([100, 150]), went([0, 5])]).toEqual(["+11 points", "−1 point", "+50%", "–"]);
   });
   it("in a title follow the data", () => {
     const say = (t: string, d = one, look: ChartLook = {}) => chartTitle(t, d, "bar", look, chartNumbers({}, "en-US"));

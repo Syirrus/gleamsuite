@@ -7,6 +7,7 @@ import { DOC_FONTS } from "./fonts";
 import { PLACE_KINDS, TRAVEL_BY } from "./places";
 import { FIND_SAVED_TOOL, LOOK_BACK_TOOL } from "./saved-sources";
 import { SHAPE_CHOICES, SIDES } from "./slide-shapes";
+import { TEMPLATES, templateLines } from "./templates";
 import { WALLPAPER_BLUR_MAX, WALLPAPER_PRESETS, WALLPAPER_SHADE_MAX } from "./wallpaper";
 
 const DATE_FORMAT_HELP = DATE_FORMATS.map((f) => `${f.id} (${f.label})`).join(", ");
@@ -752,6 +753,8 @@ const AGENT_RULES =
 
 /** Name of the tool a file's assistant calls to put work in a new file instead of this one. */
 export const CREATE_FILE_TOOL = "create_file";
+/** A new file in Drive from one of the templates. */
+export const TEMPLATE_TOOL = "create_from_template";
 /** Name of the Docs tool that makes a linked translation of the document. */
 export const TRANSLATE_LINKED_TOOL = "translate_to_linked_document";
 /** Tools that work on another file than the open one: always reviewed, and run after this file's own edits. */
@@ -994,6 +997,20 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           folder: { type: "string", description: "Optional folder for it, written like the to of move_items" },
         },
         required: ["name"],
+      },
+    },
+    {
+      name: TEMPLATE_TOOL,
+      description:
+        `Create a new file from one of the app's templates, which are finished files with example content: the presentations and spreadsheets among them have charts that move. Use it when the user wants something to start with, or a kind of file that one of these is. When they gave content of their own for it, follow it with continue_in_file, so that the file's own assistant puts that in place of the examples; without any, the file is created as it is. When they ask what they can make or how to begin, change nothing: name the few of these that suit them, in plain words, and offer to start one. The templates:\n${templateLines()}`,
+      parameters: {
+        type: "object",
+        properties: {
+          template: { type: "string", enum: TEMPLATES.map((t) => t.id), description: "Which template" },
+          name: { type: "string", description: "The new file's name, without an extension, for example Sales results spring" },
+          folder: { type: "string", description: "Optional folder for it, written like the to of move_items" },
+        },
+        required: ["template", "name"],
       },
     },
     {

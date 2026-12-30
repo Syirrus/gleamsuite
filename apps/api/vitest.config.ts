@@ -8,6 +8,7 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 60_000,
     setupFiles: ["./test/own-data.ts"],
+    globalSetup: ["./test/clean-up.ts"],
     env: {
       DATA_DIR: mkdtempSync(path.join(tmpdir(), "gleamsuite-test-")),
       // The built-in database, or for one file at a time an empty Postgres of its own that may be filled with test data:

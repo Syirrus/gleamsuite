@@ -25,6 +25,7 @@ export * from "./grid";
 export * from "./borders";
 export * from "./merges";
 export * from "./slide-text";
+export * from "./templates";
 export * from "./slide-table";
 export * from "./slide-shapes";
 export * from "./slide-diagram";

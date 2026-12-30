@@ -8,7 +8,7 @@ import { sentenceRanges } from "./fact-check";
 
 const VERBS: Record<string, string> = {
   move_items: "Move", copy_items: "Copy", rename_item: "Rename", rename_items: "Rename", trash_items: "Trash", star_items: "Star", create_folder: "Create", create_document: "Create",
-  create_spreadsheet: "Create", create_presentation: "Create", save_answer: "Save", add_to_file: "Add", set_wallpaper: "Use", continue_in_file: "Start",
+  create_spreadsheet: "Create", create_presentation: "Create", create_from_template: "Create", save_answer: "Save", add_to_file: "Add", set_wallpaper: "Use", continue_in_file: "Start",
 };
 /** Made on the way to the rest, and not what the plan is about. */
 const ASIDE = ["create_folder", "continue_in_file"];

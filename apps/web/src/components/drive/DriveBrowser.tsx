@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -9,7 +10,6 @@ import {
 } from "lucide-react";
 import { fileHref, formatBytes, type FileKind, type FileMeta } from "@gleamsuite/core";
 import { Button, Dialog, IconButton, Input, Menu, MenuPopup, ProgressBar, Select, VirtualList, cn, useToast, type MenuItem } from "@gleamsuite/ui";
-import { TEMPLATES } from "@/lib/templates";
 import { api, errorMessage } from "@/lib/api";
 import { editorFor, extOf } from "@/lib/importOnOpen";
 import { ShareDialog } from "@/components/editor/ShareDialog";
@@ -30,6 +30,9 @@ import { lookThrough, useLooked } from "@/lib/review";
 import { FileDetailsList } from "@/components/editor/fileActions";
 import { setDriveViewPrefs, useDriveViewPrefs } from "./viewPrefs";
 import { mac, mod } from "@/components/editor/Shortcuts";
+
+/** It draws slides and charts, so it comes only when asked for. */
+const TemplateDialog = dynamic(() => import("./TemplateDialog"), { ssr: false });
 
 /** Width of a card in the grid view at its smallest, and the space between cards. */
 const CARD_W = 180;
@@ -1140,35 +1143,16 @@ export function DriveBrowser({ query, initial }: { query: DriveQuery; initial: L
       )}
 
       {templates && (
-        <Dialog open onClose={() => setTemplates(false)} title="New from a template">
-          <div className="space-y-4">
-            {(["doc", "sheet", "slides"] as const).map((kind) => (
-              <section key={kind}>
-                <h3 className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">{KIND_LABEL[kind]}s</h3>
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {TEMPLATES.filter((t) => t.kind === kind).map((t) => (
-                    <li key={t.id}>
-                      <button
-                        type="button"
-                        className="block h-full w-full rounded-md border border-border px-3 py-2 text-left hover:border-accent hover:bg-surface-2"
-                        onClick={() =>
-                          act(async () => {
-                            const { file } = await api<{ file: FileMeta }>("/files", { body: { name: t.name, kind: t.kind, parentId: folderId } });
-                            setTemplates(false);
-                            router.push(`${fileHref(file)}?template=${t.id}`);
-                          })
-                        }
-                      >
-                        <span className="block text-sm font-medium">{t.name}</span>
-                        <span className="block text-xs text-muted">{t.description}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
-        </Dialog>
+        <TemplateDialog
+          onClose={() => setTemplates(false)}
+          onPick={(t) =>
+            act(async () => {
+              const { file } = await api<{ file: FileMeta }>("/files", { body: { name: t.name, kind: t.kind, parentId: folderId, template: t.id } });
+              setTemplates(false);
+              router.push(fileHref(file));
+            })
+          }
+        />
       )}
       {creating && (
         <NameDialog

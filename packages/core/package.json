@@ -12,6 +12,7 @@
     "./sheets": "./src/sheets/index.ts",
     "./docs": "./src/docs/index.ts",
     "./doc-state": "./src/doc-state.ts",
+    "./template-state": "./src/template-state.ts",
     "./sync": "./src/sync/index.ts",
     "./formula": "./src/formula/index.ts"
   },

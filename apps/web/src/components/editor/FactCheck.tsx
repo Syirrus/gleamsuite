@@ -584,8 +584,9 @@ export function FactCheckDialog({
               ))}
             </div>
           </section>
-          <section aria-label="Where it comes from" aria-live="polite" className="hidden min-w-0 md:sticky md:top-0 md:block md:self-start">
-            {detail}
+          {/* The column is as tall as the answer, and what stays in view is inside it: so it never slides over what comes below. */}
+          <section aria-label="Where it comes from" aria-live="polite" className="hidden min-w-0 md:block">
+            <div className="md:sticky md:top-0">{detail}</div>
           </section>
           {save && (
             <SaveChecked

@@ -74,6 +74,7 @@ What changed in each version, newest first. The version an install runs is shown
 - "No server was looked at" no longer stands above an answer that only saves a conversation as a document. Once you decided on a change, the answer does not ask you to approve it any more.
 - A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
 - After a fact check in which you marked a sentence as right, the next question in that topic failed with “verdicts: Invalid input”, and so did “Rewrite the answer”.
+- In the fact check, the source beside a sentence could slide over “Done checking?” below it.
 - On Re:Search, the Stop button ran over the edge of the message box.
 - In the app, you can attach a Re:Search topic to a message, with @ or the + button.
 - Your own messages in the app have a soft shadow.

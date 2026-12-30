@@ -2,7 +2,7 @@
 
 What changed in each version, newest first. The version an install runs is shown at the bottom of Settings.
 
-## Unreleased
+## 0.10.0
 
 - **Addons.** An addon adds something that not everyone needs. An admin switches it on in Settings › Addons and chooses who may use it. Each runs in a container of its own and is off until you install it.
 - **Sys:Admin, the first addon.** Ask about your Linux servers: "Why is the shop slow since Monday?" The assistant looks at logs, services, disks and containers over SSH, explains what it finds and makes a spreadsheet with charts. See [its README](addons/sys-admin/README.md).

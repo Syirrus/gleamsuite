@@ -16,7 +16,7 @@ const SHORT = 1_024;
 const SPLIT = 600;
 /** Half decibels above the quietest that counts. */
 const FLOOR = -110;
-const MOST_SECONDS = 4 * 3_600;
+export const MOST_SECONDS = 4 * 3_600;
 
 /** The strength of each frequency, for a power of two of samples. */
 export class Spectrum {

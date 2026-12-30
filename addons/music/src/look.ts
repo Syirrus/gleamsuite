@@ -43,6 +43,8 @@ const SKIP = /^(?:\.|@|#(?:recycle|snapshot)$|lost\+found$|\$RECYCLE\.BIN$|Syste
 const DEEP = 24;
 const AT_ONCE = 4;
 const SLOW_MS = 30_000;
+/** A date is any number the file system took, also one that no day has and the index cannot keep. */
+const LAST_DAY = 8.64e15;
 /** Goes up when more is found out than before: songs that lacked something are read once more, and all are put in order again. */
 const READS = "3";
 
@@ -61,8 +63,15 @@ async function walk(root: string, tell: (n: number) => void) {
       return;
     }
     const folders: string[] = [];
+    let last = "";
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (SKIP.test(e.name)) continue;
+      // Two names that are no text read the same. Only one of them can be opened by it.
+      if (e.name === last) {
+        closed++;
+        continue;
+      }
+      last = e.name;
       const at = folder ? `${folder}/${e.name}` : e.name;
       // Links are not followed: they could lead out of the folder, or round in circles.
       if (e.isDirectory()) folders.push(at);
@@ -71,7 +80,7 @@ async function walk(root: string, tell: (n: number) => void) {
         if (plays(kind)) {
           const s = await stat(path.join(root, at)).catch(() => null);
           if (!s) closed++;
-          else if (s.size) files.push({ path: at, size: s.size, mtime: Math.floor(s.mtimeMs) });
+          else if (s.size) files.push({ path: at, size: s.size, mtime: Math.max(-LAST_DAY, Math.min(LAST_DAY, Math.floor(s.mtimeMs) || 0)) });
           if (files.length % 500 === 0) tell(files.length);
         } else if (cannotPlay(kind)) others++;
         else if (isPicture(kind)) pictures.set(folder, [...(pictures.get(folder) ?? []), e.name]);

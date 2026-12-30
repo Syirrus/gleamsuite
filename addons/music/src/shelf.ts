@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { chosen, copiesOf, copyOf, twins, type Copy } from "./copies.ts";
+import { chosen, copiesOf, copyOf, MOST_COPIES, twins, type Copy } from "./copies.ts";
 import { markOf, mend, TAGS, type Fix, type Said } from "./fixes.ts";
 import { fold, letterOf, print, sortKey } from "./words.ts";
 
@@ -171,6 +171,8 @@ export class Shelf {
     this.together(() => {
       const there = new Set((this.db.prepare("select name from pragma_table_info('songs')").all() as { name: string }[]).map((c) => c.name));
       for (const [name, kind] of Object.entries(LATER)) if (!there.has(name)) this.db.exec(`alter table songs add column ${name} ${kind}`);
+      // From before dates were looked at: one that is no number here would stop every look.
+      this.db.exec("update songs set mtime = 0 where mtime > 8640000000000000 or mtime < -8640000000000000");
     });
   }
   close(): void {
@@ -268,7 +270,8 @@ export class Shelf {
       if (known) known.push(r);
       else groups.set(key, [r]);
     }
-    const copy = (r: Row) => copyOf(albumFolder(r.path), r.kind);
+    const copyIds = new Map<Row, string>(rows.map((r) => [r, copyOf(albumFolder(r.path), r.kind)]));
+    const copy = (r: Row) => copyIds.get(r)!;
     const byWhom = (of: Row[]): string => {
       const singers = new Set(of.map((r) => fold(mainArtist(r.artist))).filter(Boolean));
       const said = most(of.map((r) => r.album_artist));
@@ -280,12 +283,17 @@ export class Shelf {
     for (const [key, of] of groups) {
       const name = `${fold(called(of))}\n${fold(byWhom(of))}`;
       const same = albumsBy.get(name) ?? [];
-      const known = same.find(([, other]) => {
-        const both = twins([...other, ...of], copy).filter((g) => g.some((r) => other.includes(r)) && g.some((r) => of.includes(r))).length;
+      const own = new Set(of);
+      const known = same.slice(0, MOST_COPIES).find(([, other]) => {
+        if (new Set(other.map(copy)).size >= MOST_COPIES) return false;
+        const both = twins([...other, ...of], copy).filter((g) => g.some((r) => !own.has(r)) && g.some((r) => own.has(r))).length;
         return both * 2 >= Math.min(other.length, of.length);
       });
       if (known) known[1] = [...known[1], ...of];
-      else albumsBy.set(name, [...same, [key, of]]);
+      else {
+        same.push([key, of]);
+        albumsBy.set(name, same);
+      }
     }
     groups = new Map([...albumsBy.values()].flat());
 

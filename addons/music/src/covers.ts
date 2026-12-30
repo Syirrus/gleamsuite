@@ -13,11 +13,10 @@ export type Size = keyof typeof SIZES;
 export const MOST_BYTES = 40 * 1024 ** 2;
 const MOST_PIXELS = 50_000_000;
 
-/** The size a picture says it has, read before anything unpacks it; null for what is none of the four kinds. */
+/** The size a picture says it has, read before anything unpacks it; null for what is none of the three kinds. */
 export function sizeOf(b: Buffer): { width: number; height: number } | null {
   if (b.length < 30) return null;
   if (b.readUInt32BE(0) === 0x89504e47) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) };
-  if (/^GIF8[79]a$/.test(b.toString("latin1", 0, 6))) return { width: b.readUInt16LE(6), height: b.readUInt16LE(8) };
   if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") {
     const kind = b.toString("latin1", 12, 16);
     if (kind === "VP8X") return { width: 1 + b.readUIntLE(24, 3), height: 1 + b.readUIntLE(27, 3) };
@@ -72,6 +71,8 @@ export function tintOf(px: ArrayLike<number>): string {
 let drawn = 0;
 export class Covers {
   private readonly place: { folder: string };
+  /** One after the other: unpacked, a large one takes hundreds of megabytes. */
+  private turn: Promise<unknown> = Promise.resolve();
   constructor(place: { folder: string }) {
     this.place = place;
   }
@@ -79,7 +80,12 @@ export class Covers {
     return path.join(this.place.folder, cover.slice(0, 2), `${cover}-${size}.jpg`);
   }
   /** Draws the three sizes. The same picture on another album is the same cover. */
-  async make(picture: Buffer): Promise<{ cover: string; tint: string }> {
+  make(picture: Buffer): Promise<{ cover: string; tint: string }> {
+    const made = this.turn.then(() => this.draw(picture));
+    this.turn = made.catch(() => {});
+    return made;
+  }
+  private async draw(picture: Buffer): Promise<{ cover: string; tint: string }> {
     const cover = print(picture);
     const img = await loadImage(picture);
     const side = Math.min(img.width, img.height);

@@ -31,38 +31,55 @@ export const copyOf = (folder: string, kind: string): string => print(`${folder}
 const titleOf = (s: string) => fold(s).replace(/\s*[([]?\b(?:feat|ft|featuring)\b\.?\s.*$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim() || fold(s);
 /** Two files of the same music differ by the silence at their ends. */
 const APART_S = 5;
+/** So many songs of one title are told apart. Thousands of them in a folder are no album, and would take minutes. */
+const MOST_ALIKE = 500;
+/** So many copies of an album are offered. */
+export const MOST_COPIES = 50;
 
 /** Which files hold the same song. Each group has the best first; `copy` says to which copy a file belongs. */
 export function twins<T extends Heard>(songs: T[], copy: (s: T) => string): T[][] {
   const copies = new Map<string, T[]>();
-  for (const s of songs) copies.set(copy(s), [...(copies.get(copy(s)) ?? []), s]);
+  const copyId = new Map<T, string>();
+  for (const s of songs) {
+    const id = copy(s);
+    copyId.set(s, id);
+    const own = copies.get(id);
+    if (own) own.push(s);
+    else copies.set(id, [s]);
+  }
   // The copy that sounds best, and of equal ones the one with more songs.
   const mean = (all: T[]) => all.reduce((n, s) => n + worth(s.format), 0) / all.length;
-  const ranked = [...copies.values()].sort((a, b) => mean(b) - mean(a) || b.length - a.length || (a[0]!.path < b[0]!.path ? -1 : 1));
+  const ranked = [...copies.values()].map((own) => ({ own, mean: mean(own) })).sort((a, b) => b.mean - a.mean || b.own.length - a.own.length || (a.own[0]!.path < b.own[0]!.path ? -1 : 1)).map((r) => r.own);
   const groups: T[][] = [];
-  const byTitle = new Map<string, T[][]>();
+  /** Each with the first song of every copy in it. */
+  type Alike = { group: T[]; of: Map<string, T> };
+  const byTitle = new Map<string, Alike[]>();
   for (const own of ranked) {
     // Those that have their number find their place first: an album may have several songs called "Untitled".
     for (const s of [...own].sort((a, b) => Number(a.track === null) - Number(b.track === null))) {
       const key = `${s.disc ?? 1} ${titleOf(s.title)}`;
       const like = byTitle.get(key) ?? [];
-      let best: { group: T[]; far: number } | null = null;
-      for (const group of like) {
-        const g = group[0]!;
-        const same = group.find((o) => copy(o) === copy(s));
+      const mine = copyId.get(s)!;
+      let best: { to: Alike; far: number } | null = null;
+      for (const to of like) {
+        const g = to.group[0]!;
+        const same = to.of.has(mine);
         const numbered = s.track !== null && s.track === g.track;
         if (s.track !== null && g.track !== null && !numbered) continue;
         const apart = s.seconds && g.seconds ? Math.abs(s.seconds - g.seconds) : null;
         // Twice within one copy: only when nothing tells them apart.
         if (same ? !numbered || apart === null || apart > 1 : apart === null ? !numbered : apart > APART_S) continue;
         const far = (numbered ? 0 : 100) + (apart ?? APART_S);
-        if (!best || far < best.far) best = { group, far };
+        if (!best || far < best.far) best = { to, far };
       }
-      if (best) best.group.push(s);
-      else {
+      if (best) {
+        best.to.group.push(s);
+        if (!best.to.of.has(mine)) best.to.of.set(mine, s);
+      } else {
         const group = [s];
         groups.push(group);
-        byTitle.set(key, [...like, group]);
+        if (like.length < MOST_ALIKE) like.push({ group, of: new Map([[mine, s]]) });
+        byTitle.set(key, like);
       }
     }
   }
@@ -97,8 +114,13 @@ export function copiesOf(songs: (Heard & { copy: string; twin: string })[]): Cop
   const shared = new Map<string, Set<string>>();
   for (const s of songs) if (s.twin) shared.set(s.twin, (shared.get(s.twin) ?? new Set()).add(s.copy));
   const count = new Map<string, typeof songs>();
-  for (const s of songs) count.set(s.copy, [...(count.get(s.copy) ?? []), s]);
-  const has = [...count].filter(([id]) => [...shared.values()].some((c) => c.size > 1 && c.has(id)));
+  for (const s of songs) {
+    const own = count.get(s.copy);
+    if (own) own.push(s);
+    else count.set(s.copy, [s]);
+  }
+  const several = new Set([...shared.values()].flatMap((c) => (c.size > 1 ? [...c] : [])));
+  const has = [...count].filter(([id]) => several.has(id));
   if (has.length < 2) return [];
   const out = has.map(([id, own]) => {
     const formats = new Map<string, number>();
@@ -108,7 +130,7 @@ export function copiesOf(songs: (Heard & { copy: string; twin: string })[]): Cop
     const rates = own.flatMap((s) => Number(/(\d+) kbit/.exec(s.format)?.[1]) || []);
     const format = n * 2 > own.length || !rates.length ? common : `${common.split(",")[0]}, about ${Math.round(rates.reduce((a, b) => a + b, 0) / rates.length)} kbit/s`;
     return { id, format, songs: own.length, folder: path.posix.dirname(own[0]!.path), worth: own.reduce((sum, s) => sum + worth(s.format), 0) / own.length };
-  }).sort((a, b) => b.worth - a.worth || b.songs - a.songs);
+  }).sort((a, b) => b.worth - a.worth || b.songs - a.songs).slice(0, MOST_COPIES);
   return out.map(({ worth: _, folder: _f, ...c }) => {
     const alike = out.filter((o) => o.format === c.format);
     return { ...c, folder: alike.length > 1 ? apart(alike.map((o) => o.folder))[alike.findIndex((o) => o.id === c.id)]! : null };

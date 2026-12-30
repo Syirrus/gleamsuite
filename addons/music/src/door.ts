@@ -1,8 +1,9 @@
 import { hkdfSync, timingSafeEqual } from "node:crypto";
-import { constants, createReadStream, existsSync, readFileSync } from "node:fs";
+import { constants, existsSync, readFileSync } from "node:fs";
 import { open, readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { gunzipSync } from "node:zlib";
 import { SIZES, type Covers, type Size } from "./covers.ts";
 import type { Ears, What } from "./ears.ts";
@@ -97,12 +98,9 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; ears
       const { from, to } = range ?? { from: 0, to: size - 1 };
       res.writeHead(range ? 206 : 200, { ...head, "content-length": to - from + 1, ...(range ? { "content-range": `bytes ${from}-${to}/${size}` } : {}) });
       if (req.method === "HEAD" || !size) return void res.end();
-      await new Promise<void>((done) => {
-        const stream = createReadStream("", { fd: handle.fd, start: from, end: to, autoClose: false, highWaterMark: 256 * 1024 });
-        stream.on("error", () => res.destroy());
-        res.on("close", () => (stream.destroy(), done()));
-        stream.pipe(res);
-      });
+      if (res.destroyed) return;
+      // Only the handle closes the file. A stream of its bare number closes it too, and by then another file may have it.
+      await pipeline(handle.createReadStream({ start: from, end: to, autoClose: false, highWaterMark: 256 * 1024 }), res).catch(() => {});
     } finally {
       await handle.close();
     }
@@ -135,7 +133,8 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; ears
   };
 
   async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://door");
+    const url = URL.parse(req.url ?? "/", "http://door");
+    if (!url) throw new Trouble("This cannot be read.", 400);
     if (url.pathname === "/health") return json(res, 200, { ok: true });
     if (!allowed(req)) throw new Trouble("GleamSuite and Music have different secrets. Set the same MUSIC_SECRET for both.", 401);
     const [, first = "", id = "", what = ""] = url.pathname.split("/");

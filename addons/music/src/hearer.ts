@@ -1,7 +1,7 @@
 import { rename, rm, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import { Light, RATE } from "./light.ts";
+import { Light, MOST_SECONDS, RATE } from "./light.ts";
 import { wordsIn } from "./lyrics.ts";
 import { soundOf } from "./sound.ts";
 
@@ -21,7 +21,8 @@ async function light(o: Job, tell: (done: number) => void): Promise<Buffer> {
   for await (const part of soundOf(o.file, RATE)) {
     all.add(part);
     heard += part.length / RATE;
-    if (o.seconds) tell(heard / o.seconds);
+    if (o.seconds) tell(heard / Math.min(o.seconds, MOST_SECONDS));
+    if (heard >= MOST_SECONDS) break;
   }
   return all.end();
 }

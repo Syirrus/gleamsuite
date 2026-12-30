@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { apart, twins, worth } from "../src/copies.ts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { apart, copiesOf, MOST_COPIES, twins, worth } from "../src/copies.ts";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
 import { Ears } from "../src/ears.ts";
@@ -174,7 +174,8 @@ describe("looking again", () => {
 describe("the door", () => {
   const secret = "a secret that is long enough for this";
   const keeper = new Keeper(shelf, at);
-  const door = openDoor({ shelf, covers, keeper, ears, root, secret });
+  const lines: string[] = [];
+  const door = openDoor({ shelf, covers, keeper, ears, root, secret, log: (l) => void lines.push(l) });
   let url = "";
   const ask = (p: string, o: RequestInit = {}, key = doorKey(secret)) => fetch(url + p, { ...o, headers: { authorization: `Bearer ${key}`, ...o.headers } });
   beforeAll(async () => {
@@ -207,6 +208,42 @@ describe("the door", () => {
     expect([head.status, head.headers.get("content-length")]).toEqual([200, String(size)]);
     expect((await ask(p, { headers: { "if-none-match": whole.headers.get("etag")! } })).status).toBe(304);
     expect((await ask(p, { headers: { range: "bytes=0-9", "if-range": '"another"' } })).status).toBe(200);
+  });
+  it("mixes up no files when people skip through songs", async () => {
+    // Longer than what a connection takes in at once, each with its own letter.
+    const place = path.join(root, "Skipped");
+    mkdirSync(place);
+    const ids = Array.from({ length: 8 }, (_, n) => `cccccccccccccc0${n}`);
+    for (const [n, id] of ids.entries()) {
+      writeFileSync(path.join(place, `${n}.mp3`), Buffer.alloc(3_000_000, 65 + n));
+      shelf.db.prepare("insert into songs (id, path, size, mtime, added, title, artist, album_artist, album, together, genre, seconds, format, kind, picture) values (?, ?, 1, 1, 1, 'x', '', '', '', 0, '', 0, '', 'mp3', 0)").run(id, `Skipped/${n}.mp3`);
+    }
+    const wrong: string[] = [];
+    const heard = async (n: number) => {
+      const got = Buffer.from(await (await ask(`/songs/${ids[n % 8]}/file`, { headers: { range: `bytes=${n * 100}-${n * 100 + 300_000}` } })).arrayBuffer());
+      if (got.length !== 300_001 || got.some((b) => b !== 65 + (n % 8))) wrong.push(`${n}: ${got.length}`);
+    };
+    const skipped = async (n: number) => {
+      const stop = new AbortController();
+      const res = await ask(`/songs/${ids[n % 8]}/file`, { signal: stop.signal }).catch(() => null);
+      if (n % 2) await res?.body?.getReader().read();
+      stop.abort();
+    };
+    const open = () => readdirSync("/proc/self/fd").length;
+    const before = open();
+    for (let n = 0; n < 200; n += 10) await Promise.all(Array.from({ length: 10 }, (_, i) => (i % 2 ? heard(n + i) : skipped(n + i))));
+    await vi.waitFor(() => expect(open()).toBeLessThan(before + 20), 5_000);
+    expect(wrong).toEqual([]);
+    expect(lines.filter((l) => /EBADF/.test(l))).toEqual([]);
+    for (const id of ids) shelf.drop(id);
+    rmSync(place, { recursive: true });
+  }, 40_000);
+  it("answers an address that is none, also without the key", async () => {
+    const status = await new Promise<string>((done) => {
+      const s = connect(Number(new URL(url).port), "127.0.0.1", () => s.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+      s.once("data", (d) => done(d.toString("latin1").split("\r\n")[0]!));
+    });
+    expect(status).toBe("HTTP/1.1 400 Bad Request");
   });
   it("sends nothing from outside the folder", async () => {
     const id = "aaaaaaaaaaaaaaaa";
@@ -275,6 +312,8 @@ describe("small things", () => {
     bomb.writeUInt32BE(60_000, 16);
     bomb.writeUInt32BE(60_000, 20);
     expect(fits(bomb)).toBeNull();
+    // A GIF says one size and unpacks to another.
+    expect(fits(Buffer.concat([Buffer.from("GIF89a\x01\0\x01\0", "latin1"), Buffer.alloc(40)]))).toBeNull();
     expect(tintOf([10, 10, 10, 255, 30, 30, 30, 255])).toBe("#141414");
   });
 });
@@ -327,6 +366,15 @@ describe("an album that is there twice", () => {
     expect(worth("FLAC 16-bit, 44.1 kHz")).toBeGreaterThan(worth("MP3, 320 kbit/s"));
     expect(worth("AAC, 256 kbit/s")).toBeGreaterThan(worth("MP3, 256 kbit/s"));
   });
+  it("takes no minutes for thousands of songs of one name", () => {
+    const begun = performance.now();
+    const many = Array.from({ length: 12_000 }, (_, n) => flac(`f${n}`, "Same", null, 0, { path: `A/${n}.flac` }));
+    expect(pairs(many)).toHaveLength(12_000);
+    // An album that lies there two thousand times.
+    const songs = Array.from({ length: 2_000 }, (_, n) => ({ ...flac(`c${n}`, "Same", 1, 100, { path: `Dir ${n}/a.flac` }), copy: `c${n}`, twin: "t" }));
+    expect(copiesOf(songs)).toHaveLength(MOST_COPIES);
+    expect(performance.now() - begun).toBeLessThan(5_000);
+  });
   it("tells copies of the same format apart by their folders", () => {
     expect(apart(["NIN/The Slip [2008] FLAC", "NIN/The Slip (Deluxe)"])).toEqual(["[2008] FLAC", "(Deluxe)"]);
     expect(apart(["NIN/The Slip", "NIN/The Slip HQ"])).toEqual(["The Slip", "HQ"]);
@@ -377,6 +425,23 @@ describe("an album that is there twice", () => {
     const left = mine.albums({ sort: "name", offset: 0, limit: 10 }).items.find((a) => a.songs === 3)!;
     expect(mine.album(left.id)).toMatchObject({ copies: [], copy: null, songs: [{ title: "Back" }, { title: "Away" }, { title: "Anyway" }] });
     mine.close();
+  });
+  it("goes on beside a file with an impossible date, and two whose names read the same", async () => {
+    const own = newAt("odd");
+    const place = path.join(base, "odd-music", "Odd");
+    mkdirSync(place, { recursive: true });
+    const one = Buffer.concat([id3({ TIT2: "Fine", TPE1: "A", TALB: "Odd" }), silence(80)]);
+    writeFileSync(path.join(place, "fine.mp3"), one);
+    writeFileSync(path.join(place, "x\ufffd.mp3"), one);
+    writeFileSync(Buffer.concat([Buffer.from(`${place}/x`), Buffer.from([0xff]), Buffer.from(".mp3")]), one);
+    const mine = new Shelf(own.index);
+    const again = () => look({ root: path.join(base, "odd-music"), shelf: mine, covers: new Covers({ folder: own.covers }) });
+    expect(await again()).toMatchObject({ songs: 2, closed: 1 });
+    mine.db.exec("update songs set mtime = 9100000000000000 where path like '%fine%'");
+    mine.close();
+    const later = new Shelf(own.index);
+    expect(await look({ root: path.join(base, "odd-music"), shelf: later, covers: new Covers({ folder: own.covers }) })).toMatchObject({ songs: 2, fresh: 1 });
+    later.close();
   });
   it("opens a library from before", async () => {
     const own = newAt("older");

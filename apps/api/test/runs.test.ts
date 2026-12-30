@@ -230,6 +230,12 @@ describe("a run nobody watches", () => {
     expect(await jobOf(job)).toMatchObject({ status: "done", run: id });
   });
 
+  it("goes on in a topic whose facts were checked, and tells the model what was corrected", async () => {
+    await ask("Write it again, please", { verdicts: [["Lettuce likes it cool.", "checked"], ["Peas are blue.", "wrong"], ["Radishes take 2 weeks.", { note: "They take 3 to 4 weeks.", source: "https://garden.example/radish", sent: true }]] });
+    await vi.waitFor(() => expect(model.heard.some((h) => h.includes("Write it again, please") && h.includes("They take 3 to 4 weeks."))).toBe(true), { timeout: 10_000 });
+    expect((await req("POST", "/ai/runs", request("And now?", { verdicts: [["Peas are blue.", "nonsense"]] }))).status).toBe(400);
+  });
+
   it("asks once, however often the request arrives", async () => {
     const q = request("Only once please");
     const before = model.asked.filter((a) => /Only once/.test(a)).length;

@@ -73,6 +73,7 @@ What changed in each version, newest first. The version an install runs is shown
 - **Documents, spreadsheets and presentations open even when `PUBLIC_WS_URL` is wrong or out of reach.** Everything else worked, but files stayed empty with "This takes longer than usual". The web app now carries their live connection itself, at the address you opened, as a second way in. Port 4000 no longer has to be reachable from phones. If neither way works, the screen names the address that does not answer.
 - "No server was looked at" no longer stands above an answer that only saves a conversation as a document. Once you decided on a change, the answer does not ask you to approve it any more.
 - A web search is also stopped when it would carry the path of a folder of yours out of a file, such as `/mnt/tank/backup`.
+- After a fact check in which you marked a sentence as right, the next question in that topic failed with “verdicts: Invalid input”, and so did “Rewrite the answer”.
 - On Re:Search, the Stop button ran over the edge of the message box.
 - In the app, you can attach a Re:Search topic to a message, with @ or the + button.
 - Your own messages in the app have a soft shadow.

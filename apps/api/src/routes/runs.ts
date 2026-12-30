@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { addonChoice } from "../addons";
 import { MAX_ATTACHED, MAX_LOOKS_SEVERAL, MAX_BROUGHT } from "@gleamsuite/core";
-import { MAX_QUEUED, type RunEvent, type RunRequest } from "@gleamsuite/core/agent";
+import { MAX_QUEUED, type RunEvent, type RunRequest, type Verdict } from "@gleamsuite/core/agent";
 import { requireAccess } from "../access";
 import { looseWord } from "./ai";
 import { getCtx, holdLine, notSure, requireUser, sessionOf, stillSignedIn } from "../auth";
@@ -29,7 +29,8 @@ const turn = z.looseObject({
   outcome: z.enum(["applied", "discarded", "pending", "none"]).optional(),
 });
 
-const verdict = z.union([z.enum(["right", "wrong"]), z.looseObject({})]);
+/** What was said about a sentence in the fact check. The type keeps it to what the app sends. */
+const verdict: z.ZodType<Verdict> = z.union([z.enum(["checked", "wrong"]), z.looseObject({ note: z.string() })]);
 
 const cellNumber = z.number().int().min(0).max(10_000);
 

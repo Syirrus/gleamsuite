@@ -32,17 +32,20 @@ export function Said({ turn, ...props }: Props) {
   return (
     <>
       {parts.before && <StreamedMarkdown key="before" {...props} text={parts.before} streaming={streaming && early && !parts.block.text} onWhole={early ? onWhole : undefined} />}
-      <Card turn={turn} parts={parts} writing={!!streaming && parts.block.open} />
+      <Card turn={turn} parts={parts} streaming={!!streaming} />
       {parts.after && <StreamedMarkdown {...props} text={parts.after} />}
     </>
   );
 }
 
-function Card({ turn, parts, writing }: { turn: number; parts: NonNullable<ReturnType<typeof saidParts>>; writing: boolean }) {
+function Card({ turn, parts, streaming }: { turn: number; parts: NonNullable<ReturnType<typeof saidParts>>; streaming: boolean }) {
   const code = React.useContext(CodeContext)!;
   const { block, change, lang } = parts;
   const seat = String(turn);
-  const v = writing ? undefined : code.versions.find((x) => x.seat === seat);
+  const done = code.versions.find((x) => x.seat === seat);
+  // Its version is there once the answer is whole. Until then the card stays as it is, while the words after it come in.
+  const writing = streaming && (block.open || !done);
+  const v = writing ? undefined : done;
   const before = change ? code.versions.findLast((x) => x.turn < turn || (x.turn === turn && x.seat === `${turn}:0`)) : undefined;
   const name = v?.name ?? (lang && codeName(lang, block.text)) ?? before?.name ?? "New program";
   const src = code.pictures.get(seat);

@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { MUSIC, music, musicTags as tags } from "@gleamsuite/core";
 import { ask, Away, placeOf, settingOf, type Place } from "./addons";
 import { db, deleteSetting, getSetting, setSetting } from "./db";
-import { findReleases, pictureOf, picturesOf, releaseOf } from "./musicBrainz";
+import { findReleases, pictureOf, picturesOf, releaseOf, shutFor } from "./musicBrainz";
 import { HttpError, id, notFound } from "./util";
 
 /*
@@ -412,7 +412,7 @@ async function lookFor(look: Look, asks: tags.Ask[]): Promise<void> {
   const { of: a, choices } = look;
   const pictures: Promise<void>[] = [];
   try {
-    for (const one of asks.length ? await findReleases(asks, main(a), 4, true) : []) {
+    for (const one of asks.length ? await findReleases(asks, main(a), 3, true) : []) {
       const r = await releaseOf(one, true);
       if (!r) continue;
       // Of an edition it says whether there is a picture. Of the album one has to look, or it is offered in vain.
@@ -453,7 +453,7 @@ export async function choicesFor(album: string, by: tags.Ask | undefined, may: (
     if (!look.choices.length) throw look.problem;
   }
   const [old] = await db.query<{ id: string }>("select id from music_tags where mark = $1 and did <> '[]'::jsonb", [look.of.mark]);
-  return { title: look.of.title, artist: look.of.artist, asked: look.asked, find: old?.id ?? null, more: look.more, choices: look.choices.map(({ score: _, ...c }) => c) };
+  return { title: look.of.title, artist: look.of.artist, asked: look.asked, find: old?.id ?? null, more: look.more, waits: look.more ? shutFor() : 0, choices: look.choices.map(({ score: _, ...c }) => c) };
 }
 /** Takes the chosen parts of a release for an album, also over what is there. Gives back where the album is now. */
 export async function choose(album: string, release: string, parts: tags.Part[]): Promise<{ album: string }> {

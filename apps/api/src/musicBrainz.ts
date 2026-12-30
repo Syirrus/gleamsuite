@@ -19,13 +19,19 @@ export class Unreachable extends HttpError {
     super(502, `${name} does not answer right now. Try again later.`);
   }
 }
+/** It takes only so many questions, from everything behind one address together. */
+class Enough extends HttpError {
+  constructor() {
+    super(502, "MusicBrainz takes no more questions for the moment. Try again in a few minutes.");
+  }
+}
 
 /** The pictures lie with the Internet Archive, on one of its many servers. */
 function mayGo(url: URL): boolean {
   if (url.origin === new URL(services.pictures).origin) return true;
   return url.protocol === "https:" && !url.port && !url.username && (url.hostname === "archive.org" || url.hostname.endsWith(".archive.org"));
 }
-async function get(address: string, o: { most: number; accept: string; seconds: number; steps: number }): Promise<{ status: number; body: Buffer }> {
+async function get(address: string, o: { most: number; accept: string; seconds: number; steps: number }): Promise<{ status: number; body: Buffer; later: number }> {
   let url = new URL(address);
   const signal = AbortSignal.timeout(o.seconds * 1000);
   for (let step = 0; ; step++) {
@@ -45,7 +51,7 @@ async function get(address: string, o: { most: number; accept: string; seconds: 
       if ((size += part.byteLength) > o.most) throw new Error("too large");
       parts.push(part);
     }
-    return { status: res.status, body: Buffer.concat(parts) };
+    return { status: res.status, body: Buffer.concat(parts), later: Number(res.headers.get("retry-after")) || 0 };
   }
 }
 
@@ -73,6 +79,21 @@ const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** What is to be asked. Someone who waits for it goes before the library that is gone through by itself. */
 const lines: Record<"person" | "library", (() => Promise<void>)[]> = { person: [], library: [] };
 let going = false;
+/*
+ * Asked too often, it refuses all questions until there are fewer again. Each one in between keeps it that way. So then
+ * nobody asks anything for a while, longer each time, and more slowly for some minutes after that.
+ */
+const LONGEST = 30_000;
+let refusals = 0;
+let refusedAt = 0;
+let shutUntil = 0;
+function refused(later: number): void {
+  const ms = later > 0 ? later * 1000 : services.again * 2 ** refusals++;
+  refusedAt = Date.now();
+  shutUntil = refusedAt + Math.min(ms, later > 0 ? 2 * LONGEST : LONGEST);
+}
+/** Seconds until it is asked again. 0: it is not waited for. */
+export const shutFor = (): number => Math.max(0, Math.ceil((shutUntil - Date.now()) / 1000));
 /** One after the other, with a second between them. */
 function inTurn<T>(soon: boolean, work: () => Promise<T>): Promise<T> {
   return new Promise((done, failed) => {
@@ -82,9 +103,14 @@ function inTurn<T>(soon: boolean, work: () => Promise<T>): Promise<T> {
 }
 async function go(): Promise<void> {
   going = true;
-  for (let next; (next = lines.person.shift() ?? lines.library.shift()); ) {
-    await next();
-    await rest(services.gap);
+  while (lines.person.length || lines.library.length) {
+    const shut = shutUntil - Date.now();
+    if (shut > 0) {
+      await rest(shut);
+      continue;
+    }
+    await (lines.person.shift() ?? lines.library.shift())!();
+    await rest(Date.now() - refusedAt < 5 * 60_000 ? services.gap * 2 : services.gap);
   }
   going = false;
 }
@@ -94,6 +120,7 @@ const words = (path: string, soon: boolean): Promise<unknown> =>
     for (let n = 0; ; n++) {
       const res = await inTurn(soon, () => get(`${services.names}${path}`, { most: MOST_WORDS, accept: "application/json", seconds: 20, steps: 0 }).catch(() => null));
       if (res?.status === 200) {
+        refusals = 0;
         try {
           return JSON.parse(res.body.toString("utf8")) as unknown;
         } catch {
@@ -101,6 +128,11 @@ const words = (path: string, soon: boolean): Promise<unknown> =>
         }
       }
       if (res && [400, 404].includes(res.status)) return null;
+      if (res?.status === 503 || res?.status === 429) {
+        refused(res.later);
+        if (n >= 4) throw new Enough();
+        continue;
+      }
       if (n >= (soon ? 1 : 2)) throw new Unreachable("MusicBrainz");
       // Others may ask meanwhile.
       await rest(services.again * (n + 1));
@@ -167,7 +199,11 @@ export async function findReleases(asks: tags.Ask[], songs: number, most: number
       if ((found.get(id)?.worth ?? -9) < worth) found.set(id, { id, same: `${text(r["release-group"]?.id) || id} ${tracks}`, worth });
     }
   };
-  for (const a of asks) await search(a, quoted);
+  for (const a of asks) {
+    await search(a, quoted);
+    // By that name, with that many songs: there is no need to ask by another name.
+    if ([...found.values()].some((f) => f.worth >= 1.85)) break;
+  }
   if (!found.size && asks[0]) await search(asks[0], loose);
   const seen = new Set<string>();
   return [...found.values()].sort((a, b) => b.worth - a.worth).filter((f) => !seen.has(f.same) && seen.add(f.same)).slice(0, most).map((f) => f.id);

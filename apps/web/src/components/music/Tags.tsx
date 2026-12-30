@@ -418,7 +418,7 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
       {asking && !found?.choices.length ? (
         <p className="mu-none" role="status">
           Asking MusicBrainz…
-          {slow && <small>It takes one question a second, so this can last a little.</small>}
+          {found?.waits ? <small>It is busy. This goes on by itself in {music.many(found.waits, "second")}.</small> : slow && <small>It takes one question a second, so this can last a little.</small>}
         </p>
       ) : error ? (
         <p className="mu-none">{error}</p>
@@ -460,7 +460,7 @@ function Matching({ album, onDone, close }: { album: string; onDone: (now: strin
           ))}
           {asking && (
             <p className="mu-none" role="status">
-              Looking for more…
+              {found?.waits ? `MusicBrainz is busy. Looking for more in ${music.many(found.waits, "second")}…` : "Looking for more…"}
             </p>
           )}
         </div>

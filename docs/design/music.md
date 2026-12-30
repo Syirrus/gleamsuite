@@ -103,6 +103,7 @@ Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the 
 - **A picture** in the file or its folder wins, unless someone chose the found one by hand.
 - No AI: choosing between close matches turned out to be a matter of counting, and so nothing about the music goes to a model.
 - **Choosing by hand does not hold the phone up.** The search goes on by itself on the server, and the screen asks every moment what is there by now. It goes before the library that is gone through by itself.
+- **MusicBrainz takes about one question a second** from one address, whichever programs ask, and refuses all of them for a while after too many. Then nothing is asked until the time is over, longer each time up to 30 seconds, and half as fast for five minutes after that. The screen says how long it takes.
 
 ## A locked phone
 

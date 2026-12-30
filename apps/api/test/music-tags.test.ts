@@ -36,6 +36,8 @@ let asked: { url: string; agent: string }[] = [];
 let down = false;
 /** How long each answer of the outside takes. */
 let slow = 0;
+/** So many questions are refused before it answers again. */
+let refuses = 0;
 const req = async (method: "GET" | "POST" | "PUT", url: string, payload?: object, as = ann) => {
   const res = await app.inject({ method, url: `/api${url}`, headers: { cookie: as }, ...(payload ? { payload } : {}) });
   return { status: res.statusCode, raw: res.rawPayload, headers: res.headers, json: res.body && /json/.test(String(res.headers["content-type"])) ? res.json() : null };
@@ -88,7 +90,7 @@ beforeAll(async () => {
     const url = new URL(q.url!, "http://x");
     const say = (v: unknown) => a.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(v));
     if (slow) await new Promise((r) => setTimeout(r, slow));
-    if (down) return a.writeHead(503).end();
+    if (down || (refuses > 0 && refuses--)) return a.writeHead(503).end();
     if (url.pathname === "/ws/release/") {
       const words = url.searchParams.get("query")!;
       return say({ releases: RELEASES.filter((r) => words.toLowerCase().includes(r.title.toLowerCase())).map(({ media: _, ...r }) => r) });
@@ -247,6 +249,30 @@ describe("switched on", () => {
     }
     expect(asked.slice(0, 4).map((a) => a.url.slice(0, 24))).toEqual(["/ws/release/?query=relea", `/ws/release/${uuid(1)}`, `/ws/release/${uuid(3)}`, `/ws/release/${uuid(2)}`].map((u) => u.slice(0, 24)));
   });
+  it("waits when it asked too often, says for how long, and goes on by itself", async () => {
+    const bus = (await albums()).find((a) => a.title === "Night Bus")!;
+    const at = `${M}/tags/albums/${bus.id}?title=Night%20Bus&artist=KWAME`;
+    forget();
+    asked = [];
+    refuses = 2;
+    services.again = 1_200;
+    try {
+      const since = Date.now();
+      const library = releaseOf(uuid(3));
+      let now = await req("GET", at);
+      expect(now.json).toMatchObject({ more: true, waits: expect.any(Number), choices: [] });
+      expect(now.json.waits).toBeGreaterThan(0);
+      for (let n = 0; now.json.more && n < 10; n++) now = await req("GET", at);
+      expect(now.json).toMatchObject({ more: false, waits: 0, choices: [{ release: uuid(2) }] });
+      expect((await library)?.title).toBe("Third");
+      // Nothing was asked while it was shut: 1.2 and 2.4 seconds.
+      expect(Date.now() - since).toBeGreaterThan(3_500);
+      expect(asked.filter((a) => a.url.startsWith("/ws/"))).toHaveLength(5);
+    } finally {
+      services.again = 1;
+      refuses = 0;
+    }
+  }, 20_000);
   it("says so when nobody answers, and asks again the next time", async () => {
     const bus = (await albums()).find((a) => a.title === "Night Bus")!;
     const at = `${M}/tags/albums/${bus.id}?title=Third&artist=Marisol`;
@@ -254,7 +280,7 @@ describe("switched on", () => {
     down = true;
     const away = await req("GET", at);
     down = false;
-    expect([away.status, away.json.error]).toEqual([502, "MusicBrainz does not answer right now. Try again later."]);
+    expect([away.status, away.json.error]).toEqual([502, "MusicBrainz takes no more questions for the moment. Try again in a few minutes."]);
     expect((await req("GET", at)).json).toMatchObject({ more: false, choices: [{ release: uuid(3) }] });
   });
   it("gives everything to a container that was set up anew", async () => {
@@ -274,7 +300,7 @@ describe("switched on", () => {
     down = true;
     wake();
     await sweepTags();
-    expect((await req("GET", `${M}/tags`)).json).toMatchObject({ busy: false, trouble: expect.stringMatching(/^MusicBrainz does not answer/) });
+    expect((await req("GET", `${M}/tags`)).json).toMatchObject({ busy: false, trouble: expect.stringMatching(/^MusicBrainz takes no more questions/) });
     down = false;
     wake();
     await sweepTags();

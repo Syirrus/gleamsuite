@@ -309,4 +309,6 @@ export interface TagChoices {
   choices: TagChoice[];
   /** It is still being looked for: ask again in a moment. */
   more: boolean;
+  /** MusicBrainz takes no questions for so many seconds. Then it goes on by itself. */
+  waits: number;
 }

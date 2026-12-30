@@ -14,8 +14,8 @@ import type { Job } from "./hearer.ts";
 const HEARER = fileURLToPath(new URL("./hearer.ts", import.meta.url));
 export type What = Job["what"];
 /** Goes up when the same song would come out differently. */
-const FORM: Record<What, number> = { light: 1 };
-const LONGEST_MS: Record<What, number> = { light: 15 * 60_000 };
+const FORM: Record<What, number> = { light: 1, words: 1 };
+const LONGEST_MS: Record<What, number> = { light: 15 * 60_000, words: 30_000 };
 const MOST_BYTES = 600_000_000;
 const MOST_WAITING = 20;
 

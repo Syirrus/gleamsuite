@@ -1,18 +1,20 @@
 "use client";
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, Ellipsis, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, X } from "lucide-react";
+import { ChevronDown, Ellipsis, ListMusic, MicVocal, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, X } from "lucide-react";
 import { music } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { Slide, type Part } from "@/lib/motion";
 import { current, drop, jump, move, onPlace, place, playingNow, restore, seek, setMixed, setRepeat, step, toggle, usePlaying, useWords, type Item, type Playing } from "@/lib/music/player";
+import { useLyrics } from "@/lib/music/lyrics";
 import { carriesOn, EdgeStrip, useSwipe } from "@/components/app/gestures";
 import { Sheet } from "@/components/app/Sheet";
 import { Bars, Cover } from "./bits";
 import { LightStage, LookSheet } from "./Light";
-import { onLeave, setNowOpen, setQueueBeside, useLook, useNowOpen, useQueueBeside } from "./open";
+import { onLeave, setNowOpen, setQueueBeside, setWordsOn, useLook, useNowOpen, useQueueBeside, useWordsOn } from "./open";
 import { SongSheet } from "./sheets";
 import { Sortable } from "./Sortable";
+import { whyNot, WordList } from "./Words";
 import "./music.css";
 
 /* What plays: a slim bar, the whole screen that its cover grows into, and the queue. */
@@ -325,6 +327,12 @@ function Whole({ song }: { song: Item }) {
   const [here, setHere] = React.useState(false);
   const lit = look !== "off";
   const [alone, setAlone] = React.useState(false);
+  const wordsOn = useWordsOn();
+  const told = useLyrics(song.id, wordsOn && here);
+  const lyrics = told?.words?.lyrics ?? null;
+  const timed = lyrics?.kind === "timed" ? lyrics.lines : null;
+  const list = !lit && lyrics && lyrics.kind !== "none" ? lyrics : null;
+  const sorry = whyNot(told, lit);
   const part = music.wash(song.tint, useDark());
 
   /* ---- the cover grows out of the slim bar, and goes back into it ---- */
@@ -399,7 +407,7 @@ function Whole({ song }: { song: Item }) {
     };
   }, [slide, turn]);
   useSwipe(box, "y", (direction, target) => {
-    if (closing.current || direction < 0 || (target instanceof Element && target.closest("input"))) return null;
+    if (closing.current || direction < 0 || (target instanceof Element && target.closest("input, .mu-words"))) return null;
     turn.rest(0.5);
     // Taken hold of while it still comes in, it goes back the way it came.
     const start = slide.hold(parts());
@@ -467,6 +475,7 @@ function Whole({ song }: { song: Item }) {
       ref={whole}
       className="mu-now"
       data-lit={lit || undefined}
+      data-words={!!list || undefined}
       data-alone={(lit && alone) || undefined}
       tabIndex={-1}
       aria-label="Now playing"
@@ -478,7 +487,7 @@ function Whole({ song }: { song: Item }) {
       }}
     >
       <div ref={ground} className="mu-ground">
-        {lit && here && <LightStage song={song} next={next} look={look} alone={alone} controls={box} />}
+        {lit && here && <LightStage song={song} next={next} look={look} alone={alone} words={timed} controls={box} />}
       </div>
       <div ref={box} className="mu-in">
         <header data-fades>
@@ -498,12 +507,21 @@ function Whole({ song }: { song: Item }) {
           <div ref={track} className="mu-track">
             {covers.map((c, i) => c && <Cover key={c.uid} id={c.cover} tint={c.tint} size="l" data-side={i - 1} />)}
           </div>
+          {list && <WordList key={song.uid} lyrics={list} />}
+          {sorry && !alone && (
+            <p key={`${song.uid}${sorry}`} className="mu-sorry" role="status">
+              {sorry}
+            </p>
+          )}
         </div>
         <div className="mu-title-row" data-fades>
           <div key={song.uid}>
             <h2>{song.title}</h2>
             <p>{song.artist}</p>
           </div>
+          <button type="button" className="app-ic" aria-label="Words of the song" aria-pressed={wordsOn} onClick={() => setWordsOn(!wordsOn)}>
+            <MicVocal size={21} strokeWidth={1.9} />
+          </button>
           <button type="button" className="app-ic" aria-label={`More for ${song.title}`} onClick={() => setSheet("song")}>
             <Ellipsis size={24} strokeWidth={2} />
           </button>

@@ -665,6 +665,16 @@ const MIGRATIONS: { id: string; sql: string }[] = [
     );
     create index music_tags_state on music_tags(state, at desc)`,
   },
+  {
+    // The words of songs as LRCLIB had them, by what it was asked. Null: it had none.
+    id: "033_music_lyrics",
+    sql: `create table music_lyrics (
+      id text primary key,
+      words jsonb,
+      at timestamptz not null default now()
+    );
+    create index music_lyrics_at on music_lyrics(at desc)`,
+  },
 ];
 
 export let db: Db;

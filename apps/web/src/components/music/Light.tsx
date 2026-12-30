@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { AudioLines, Disc3, Mountain, Orbit, Sun, Waves } from "lucide-react";
-import type { musicLight } from "@gleamsuite/core";
+import type { musicLight, musicLyrics } from "@gleamsuite/core";
 import { coverUrl, usePlaying, type Item } from "@/lib/music/player";
 import { rgb } from "@/lib/music/light/brush";
 import { lights } from "@/lib/music/light/heard";
@@ -54,7 +54,7 @@ function useAwake(on: boolean) {
 }
 
 /** `alone`: without the controls. `controls`: the box they are in, whose head and lower part leave the middle free. */
-export function LightStage({ song, next, look, alone, controls }: { song: Item; next: Item | null; look: Look; alone: boolean; controls: React.RefObject<HTMLElement | null> }) {
+export function LightStage({ song, next, look, alone, words, controls }: { words: musicLyrics.Line[] | null; song: Item; next: Item | null; look: Look; alone: boolean; controls: React.RefObject<HTMLElement | null> }) {
   const host = React.useRef<HTMLDivElement>(null);
   const stage = React.useRef<Stage | null>(null);
   const behind = useBehind();
@@ -71,6 +71,7 @@ export function LightStage({ song, next, look, alone, controls }: { song: Item; 
     };
   }, []);
   React.useLayoutEffect(() => stage.current!.show(look, behind), [look, behind]);
+  React.useLayoutEffect(() => stage.current!.words(words), [words]);
 
   /* the middle that is free */
   const once = React.useRef(false);

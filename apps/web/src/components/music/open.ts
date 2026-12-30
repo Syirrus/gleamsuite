@@ -61,3 +61,6 @@ export const setLook = look.set;
 const behind = flag("gleamsuite.music.behind", true);
 export const useBehind = behind.use;
 export const setBehind = behind.set;
+const words = flag("gleamsuite.music.words");
+export const useWordsOn = words.use;
+export const setWordsOn = words.set;

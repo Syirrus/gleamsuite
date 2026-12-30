@@ -54,6 +54,20 @@ The usual way to a picture that follows the sound leads the sound through the br
 - **Only the part of the scale that a song uses** fills the picture, so a lone cello does too. A song takes about one to three seconds the first time, about 0.5 MB for four minutes.
 - `ffmpeg` opens the kinds of files that Music plays and nothing else, and follows no file that names other files.
 
+## Words
+
+| Part | Does | Place |
+| --- | --- | --- |
+| Reading them | LRC with a time for each line or word, plain text, limits | `packages/core/src/music-lyrics.ts` |
+| Out of the files | Tags of all kinds, `.lrc` beside the song; both turned into LRC | `addons/music/src/lyrics.ts` |
+| Order of the sources, LRCLIB | File with times, LRCLIB with times, then without | `apps/api/src/musicLyrics.ts`, table `music_lyrics` |
+| Showing them | A list in place of the cover, or two lines over a moving picture | `components/music/Words.tsx`, `lib/music/light/verse.ts` |
+
+- **No pretended times.** Words without times stand still. That is why they do not show over a picture.
+- **LRCLIB is asked by GleamSuite's server,** off until an admin wants it, once for each song, and only when someone opens the words. The browser never talks to it. The container has no way out.
+- **Only for the same recording:** at most three seconds longer or shorter, with names that are alike. Otherwise all lines would be late.
+- **A locked phone gets no words.** Nobody can read them there.
+
 ## Missing covers and tags
 
 Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the Cover Art Archive; the container keeps having no way out.

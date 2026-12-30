@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -7,7 +7,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import * as musicLight from "../../../packages/core/src/music-light.ts";
 import { Ears } from "../src/ears.ts";
 import { FPS, Light, RATE, Spectrum } from "../src/light.ts";
+import { lrcOf, wordsBeside, wordsIn } from "../src/lyrics.ts";
 import { soundOf } from "../src/sound.ts";
+import { id3, silence } from "./songs.ts";
 
 const base = mkdtempSync(path.join(tmpdir(), "gs-ears-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -61,6 +63,29 @@ describe("how loud a song is", () => {
     expect(Math.max(...lightOf(new Float32Array(RATE)).all)).toBe(0);
     expect(read(new Light().end()).frames).toBeLessThan(3);
     expect(musicLight.readLight(new ArrayBuffer(40))).toBeNull();
+  });
+});
+
+describe("the words that came with a song", () => {
+  const file = path.join(base, "Sung.mp3");
+  writeFileSync(file, Buffer.concat([id3({ TIT2: "Sung" }), silence(40)]));
+  it("lie beside it, in whatever letters", async () => {
+    expect(await wordsBeside(file)).toBeNull();
+    writeFileSync(path.join(base, "Sung.lrc"), Buffer.from("[00:01.00]Caf\u00e9", "latin1"));
+    expect(await wordsBeside(file)).toBe("[00:01.00]Café");
+    writeFileSync(path.join(base, "Sung.lrc"), "[00:01.00]Björk");
+    expect(await wordsBeside(file)).toBe("[00:01.00]Björk");
+    rmSync(path.join(base, "Sung.lrc"));
+    writeFileSync(path.join(base, "secret"), "x");
+    symlinkSync(path.join(base, "secret"), path.join(base, "Sung.lrc"));
+    expect(await wordsBeside(file)).toBeNull();
+  });
+  it("are in its tags, with times or without", async () => {
+    expect(await wordsIn(file)).toEqual([]);
+    const line = { timeStampFormat: 2 as const, syncText: [{ text: "One", timestamp: 1_000 }, { text: "Two", timestamp: 61_500 }] };
+    expect(lrcOf(line)).toBe("[00:01.000]One\n[01:01.500]Two");
+    expect(lrcOf({ timeStampFormat: 2, syncText: [{ text: "Leave ", timestamp: 1_000 }, { text: "it\n", timestamp: 1_400 }, { text: "on", timestamp: 2_000 }] })).toBe("[00:01.000]<00:01.000>Leave <00:01.400>it \n[00:02.000]<00:02.000>on");
+    expect(lrcOf({ text: "Just words", syncText: [] })).toBe("Just words");
   });
 });
 

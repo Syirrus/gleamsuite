@@ -4,6 +4,7 @@ import { MUSIC, music, musicTags, type User } from "@gleamsuite/core";
 import { isLocked, personEvenLocked, requireAdmin } from "../auth";
 import { gate } from "../addons";
 import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, musicHeard, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
+import { lyricsOf, lyricsOn, switchLyrics } from "../musicLyrics";
 import { pictureOf } from "../musicBrainz";
 import { choicesFor, choose, findsOf, sayNo, sayYes, switchTags, sweepTags, tagState, takeAllBack, takeBack, wake } from "../musicTags";
 import { HttpError, notFound, rateLimiter } from "../util";
@@ -11,6 +12,8 @@ import { byHand } from "./addons";
 
 const allowLook = rateLimiter(10, 10 * 60_000);
 const allowSearch = rateLimiter(300, 60_000);
+/** Songs that are looked up, not those that were before. */
+const allowWords = rateLimiter(200, 10 * 60_000);
 const allowAsk = rateLimiter(40, 10 * 60_000);
 const SONG = z.string().regex(/^[0-9a-f]{16}$/);
 const one = z.object({ id: SONG });
@@ -86,6 +89,10 @@ export async function musicRoutes(app: FastifyInstance) {
     const user = await byHand(req);
     return musicHeard(user, one.parse(req.params).id, "light", reply);
   });
+  app.get(`${base}/songs/:id/words`, async (req) => {
+    const user = await byHand(req);
+    return lyricsOf(user, one.parse(req.params).id, () => allowWords(user.id));
+  });
   app.get(`${base}/covers/:id/:size`, async (req, reply) => {
     const user = await evenLocked(req, { cover: (req.params as { id: string }).id });
     const { id, size } = one.extend({ size: z.enum(["s", "m", "l"]) }).parse(req.params);
@@ -139,6 +146,18 @@ export async function musicRoutes(app: FastifyInstance) {
     wake();
     return tagState();
   });
+  /* ---- the words of songs: whether they are looked up ---- */
+  app.get(`${base}/lyrics`, async (req) => {
+    await boss(req);
+    return { on: await lyricsOn() };
+  });
+  app.put(`${base}/lyrics`, async (req) => {
+    await boss(req);
+    const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
+    await switchLyrics(on);
+    return { on };
+  });
+
   /** What an album may be, by its own names or by those that someone typed. */
   app.get(`${tags}/albums/:id`, async (req) => {
     const user = await boss(req);

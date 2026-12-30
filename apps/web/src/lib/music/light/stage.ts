@@ -1,8 +1,10 @@
+import type { musicLyrics } from "@gleamsuite/core";
 import { musicLight } from "@gleamsuite/core";
 import { onPlace, place } from "../player";
 import { blend, clamp, mix, Sound, type Paint, type Scene } from "./brush";
 import { aurora, bars, halo, ridges } from "./looks";
 import { Tunnel } from "./tunnel";
+import { Verse } from "./verse";
 
 /*
  * The moving picture behind the player. It has two canvases, one for the tunnel and one for everything that is drawn
@@ -26,6 +28,7 @@ export class Stage {
   private readonly x: CanvasRenderingContext2D;
   private deep: { el: HTMLCanvasElement; tunnel: Tunnel | null } | null = null;
   private readonly sound = new Sound();
+  private readonly verse = new Verse();
   private look = "";
   private behind = false;
   private paint: Paint = PLAIN;
@@ -92,6 +95,11 @@ export class Stage {
     if (o.cover !== undefined) this.cover = o.cover;
     this.redraw();
   }
+  /** Words that have times, or none. */
+  words(lines: musicLyrics.Line[] | null) {
+    this.verse.set(lines);
+    this.redraw();
+  }
   /** Between which heights the controls leave it free. */
   room(to: Box, smooth: boolean) {
     if (smooth && this.box.bottom) this.want = to;
@@ -112,8 +120,8 @@ export class Stage {
   private fit() {
     const { width, height } = this.host.getBoundingClientRect();
     [this.w, this.h] = [width, height];
-    this.size();
-    if (!this.going && width) this.draw(0);
+    // At once: it is empty after it was given another size.
+    if (width) this.draw(0);
   }
   private get dpr(): number {
     return Math.max(Math.min(1, window.devicePixelRatio), Math.min(2, window.devicePixelRatio || 1) * this.fine);
@@ -174,25 +182,27 @@ export class Stage {
   private draw(dt: number) {
     const { w, h, x, box, sound, paint, under, pos: t } = this;
     if (!w || !h || !this.look) return;
+    this.size();
     const bottom = box.bottom || h;
     sound.listen(t, dt || 0.6);
     if (under) this.deep!.tunnel!.draw({ t, w, h, dpr: Math.min(2, window.devicePixelRatio || 1) * this.fine, y: (box.top + bottom) / 2, gain: this.look === "tunnel" ? 1 : DIM, sound, paint });
     const pen = PEN[this.look] ?? (this.look === "tunnel" && !under ? aurora : null);
-    if (pen) pen({ x, w, h, top: box.top, bottom, t, dt, sound, paint, over: under, cover: this.cover });
+    const scene: Scene = { x, w, h, top: box.top, bottom, t, dt, sound, paint, over: under, cover: this.cover };
+    if (pen) pen(scene);
     else x.clearRect(0, 0, w, h);
+    this.verse.draw(scene, "bottom");
   }
   /** Less sharp when it cannot keep up. If that does not help, it is something else, and it goes back to how it was. */
   private keepUp(n: number) {
     if (this.settled || document.hidden) return;
     if (this.was && n < this.was * 1.08) {
       [this.fine, this.settled] = [1, true];
-      return this.size();
+      return;
     }
     this.was = 0;
     if (n >= SLOW || this.fine <= LEAST) return;
     this.was = n;
     this.fine = clamp(this.fine * 0.78, LEAST, 1);
-    this.size();
   }
 }
 

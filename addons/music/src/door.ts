@@ -3,11 +3,13 @@ import { constants, createReadStream, existsSync, readFileSync } from "node:fs";
 import { open, readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { SIZES, type Covers, type Size } from "./covers.ts";
 import type { Ears, What } from "./ears.ts";
 import { fixesIn, PICTURE } from "./fixes.ts";
 import type { Keeper } from "./keeper.ts";
 import { KINDS } from "./kinds.ts";
+import { wordsBeside } from "./lyrics.ts";
 import { SORTS, type Of, type Shelf, type Sort } from "./shelf.ts";
 
 /* The door to this container. Only GleamSuite has its key. Nothing behind it changes a file in the music folder. */
@@ -228,6 +230,14 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; ears
       }
       case "GET songs/:id/light":
         return heard(res, one(), "light");
+      case "GET songs/:id/words": {
+        const song = await placeOf(one());
+        const beside = await wordsBeside(song.file);
+        const said = await ears.hear("words", song, song.file, WAIT_MS);
+        // A file that cannot be read has none. While a long look keeps it waiting, it is asked again.
+        const inside = "file" in said ? (JSON.parse(gunzipSync(await readFile(said.file)).toString("utf8")) as string[]) : [];
+        return json(res, 200, { words: [...(beside ? [beside] : []), ...inside], later: "done" in said });
+      }
     }
     if (req.method === "GET" && first === "covers" && Object.hasOwn(SIZES, what)) return send(req, res, covers.file(one(), what as Size), "image/jpeg", "private, max-age=31536000, immutable");
     throw nothing();

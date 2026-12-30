@@ -76,7 +76,7 @@ export function SaveCode({ version, share, folderId, onClose }: { version: CodeV
           </span>
         </label>
         <p className="text-sm text-muted">
-          {page ? "One file with everything in it. It opens in GleamSuite and in any browser, and has no way to the internet there either." : "The program as text. It runs in Re:Search, and wherever Python is installed."}
+          {page ? "One file with everything in it. It opens in GleamSuite and in any browser, and has no way to the internet there either." : "The program as text. It opens and runs in GleamSuite, and wherever Python is installed."}
           {share && " It is saved in your Drive first, then you choose who gets the link, with a password or an end date if you like."}
         </p>
         <div className="flex flex-wrap justify-end gap-2">

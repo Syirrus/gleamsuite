@@ -177,7 +177,7 @@ Ask **Re:Search** for a small program, and it runs beside the chat, on the phone
 - **A mistake goes back to the assistant by itself, once.** After that a bar says what is wrong, with **Fix it** beside it.
 - **Eight to begin with** are on the start page, among them a snake game in 3D, a quiz and a dashboard. In the app they are under **Games, pages and tools** in a new chat.
 - **Code** shows how it is written, and you can change it by hand. **Messages** shows what it prints.
-- **Keep it or give it away.** Save it to Drive and share it with a link, with a password or an end date if you like, or download one `.html` file that opens in any browser. In Drive, **Change it in Re:Search** goes on with a page.
+- **Keep it or give it away.** Save it to Drive and share it with a link, with a password or an end date if you like, or download one `.html` file that opens in any browser. In Drive, a page or a Python program opens and runs, and **Change it in Re:Search** goes on with it.
 - **Libraries are built in:** Tailwind CSS, three.js, Chart.js, D3, Matter.js and React. For Python there are NumPy, pandas, Matplotlib and SymPy. The first Python program takes some seconds longer, as the browser loads about 30 MB from your GleamSuite, once.
 - **It is locked in.** A program runs only in your browser and never on the server. It cannot see your files or your account and has no way to the internet. It can still draw what it likes, so never type a password into one. How that works is in [docs/design/programs.md](docs/design/programs.md).
 - **What does not work:** Python programs with windows, such as pygame, and with `input()`. Ask for a web page instead.

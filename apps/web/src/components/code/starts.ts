@@ -72,13 +72,15 @@ export async function beginStart(s: Start, chat: boolean): Promise<{ id: string;
   return beginWith({ ...s, text: await res.text(), chat });
 }
 
-/** A page from Drive to go on with. One that was made here comes back as it was written, without what was put around it. */
+export const isScript = (file: Pick<FileMeta, "name">) => /\.py$/i.test(file.name);
+
+/** A page or a Python program from Drive to go on with. One that was made here comes back as it was written, without what was put around it. */
 export async function changeHere(file: Pick<FileMeta, "id" | "name">, chat: boolean): Promise<{ id: string; title: string }> {
   const res = await fetch(`/api/files/${file.id}/download`);
-  if (!res.ok) throw new Error("The page could not be read. Check your connection and try again.");
-  const html = await res.text();
-  const made = sourceOf(html) ?? { lang: "html" as const, text: html };
-  if (made.text.length > MOST) throw new Error("This page is too long to be changed in a chat. Up to 150,000 characters work.");
-  const name = file.name.replace(/\.html?$/i, "");
+  if (!res.ok) throw new Error("The file could not be read. Check your connection and try again.");
+  const text = await res.text();
+  const made = isScript(file) ? { lang: "py" as const, text } : (sourceOf(text) ?? { lang: "html" as const, text });
+  if (made.text.length > MOST) throw new Error("This file is too long to be changed in a chat. Up to 150,000 characters work.");
+  const name = file.name.replace(/\.(?:html?|py)$/i, "");
   return beginWith({ ...made, ask: `Open ${name} so I can change it`, title: name, said: `Here is **${name}** from your Drive. What I change is a copy: the file stays as it is until you save.`, chat });
 }

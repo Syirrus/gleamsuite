@@ -324,7 +324,7 @@ function Ask({ code }: { code: Code }) {
 
 const PAIR = 2;
 /** The program to read and to change. What is typed lies unseen over the coloured lines. */
-function Editor({ text, lang, bad, at, onChange, onRun }: { text: string; lang: CodeVersion["lang"]; bad?: number; /** The line to show. */ at?: { line: number } | null; onChange?: (text: string) => void; onRun?: () => void }) {
+export function Editor({ text, lang, bad, at, onChange, onRun }: { text: string; lang: CodeVersion["lang"]; bad?: number; /** The line to show. */ at?: { line: number } | null; onChange?: (text: string) => void; onRun?: () => void }) {
   const box = React.useRef<HTMLDivElement>(null);
   const field = React.useRef<HTMLTextAreaElement>(null);
   const html = React.useMemo(() => paint(text, lang), [text, lang]);

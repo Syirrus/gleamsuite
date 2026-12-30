@@ -40,7 +40,7 @@ What changed in each version, newest first. The version an install runs is shown
   - Say what should be different, and it changes. Every version stays. Whoever wants to, can read the code and change it by hand.
   - A new program with a mistake goes back to the assistant once by itself. After that, "Fix it" is one tap.
   - Eight programs to begin with are on the start page and in a new chat in the app.
-  - Save it to Drive, share it with a link, or download it as one `.html` file that opens anywhere. A page in Drive has "Change it in Re:Search".
+  - Save it to Drive, share it with a link, or download it as one `.html` file that opens anywhere. In Drive, pages and Python programs open and run, and "Change it in Re:Search" goes on with them.
   - Tailwind CSS, three.js, Chart.js, D3, Matter.js and React are built in, and NumPy, pandas, Matplotlib and SymPy for Python. All come from your own GleamSuite.
   - Programs run only in your browser, cut off from your account and the internet, and never on the server. An admin can switch this off in Settings › AI.
 - **Charts, made anew.** One kind of chart in Sheets and Slides, drawn by GleamSuite in the colours of the page. There are ten kinds, among them stacked and sideways bars, bars with a line, a ring and one large number.

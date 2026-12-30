@@ -7,6 +7,59 @@ import { ScaledSlide } from "./SlideView";
 import { toHex6, type SlideData } from "@gleamsuite/core/slides";
 import type { MediaKind } from "./SlidesToolbar";
 
+/** Asked before a download as PowerPoint, when its charts can go there in two ways or something of them would be lost. */
+export function PowerPointDialog({ flies, loses, onDownload, onClose }: { flies: boolean; loses: string[]; onDownload: (charts: "real" | "fly") => void; onClose: () => void }) {
+  const [charts, setCharts] = React.useState<"real" | "fly">("real");
+  const choice = (value: "real" | "fly", label: string, hint: string) => (
+    <label className={cn("flex cursor-pointer items-start gap-3 rounded-lg border p-3", charts === value ? "border-accent bg-accent/5" : "border-border hover:bg-surface-2")}>
+      <input type="radio" name="charts" checked={charts === value} onChange={() => setCharts(value)} className="mt-1 accent-accent" />
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{label}</span>
+        <span className="mt-0.5 block text-sm text-muted">{hint}</span>
+      </span>
+    </label>
+  );
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Download as PowerPoint"
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              onDownload(charts);
+              onClose();
+            }}
+          >
+            Download
+          </Button>
+        </>
+      }
+    >
+      {flies && (
+        <>
+          <p className="mb-3 text-sm text-muted">Some charts here change from one slide to the next. PowerPoint can have them in two ways.</p>
+          <div className="space-y-2" role="radiogroup" aria-label="Charts that change from slide to slide">
+            {choice("real", "Charts you can edit", "Their numbers can be changed in PowerPoint. Each chart grows on its own slide.")}
+            {choice("fly", "Charts that move", "The bars fly from slide to slide, as they do here. They are shapes, so their numbers cannot be changed in PowerPoint. Versions before 2019 fade instead.")}
+          </div>
+        </>
+      )}
+      {!!loses.length && (
+        <div className={cn("text-sm", flies && "mt-4")}>
+          <p className="text-muted">PowerPoint has no counterpart for this, so it is left out:</p>
+          <ul className="mt-1 list-disc pl-5">
+            {loses.map((l) => <li key={l}>{l[0]!.toUpperCase() + l.slice(1)}</li>)}
+          </ul>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
 const FONTS: { label: string; value: string }[] = [
   { label: "System sans", value: "system-ui, sans-serif" },
   { label: "Helvetica / Arial", value: "'Helvetica Neue', Arial, sans-serif" },

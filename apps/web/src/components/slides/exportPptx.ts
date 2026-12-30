@@ -1,9 +1,10 @@
 import { asBitmap } from "@/lib/drawings";
 import type PptxGenJS from "pptxgenjs";
-import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, listMarks, parasOf, safeLink, shapeOf, type MasterSlide, type SlideElement } from "@gleamsuite/core";
+import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, isEmptyChart, listMarks, parasOf, safeLink, shapeOf, type MasterSlide, type SlideElement } from "@gleamsuite/core";
+import { ChartWriter, type PptxCharts } from "./pptxCharts";
 import { connectorXml, dashType } from "./pptxLines";
 import {
-  LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y, hasText, linkColor, listStep, lookOf, resolveFill, resolveStroke, resolveText, toHex6, tableLayout, verticalAlign, type SlideData,
+  LINE_HEIGHT, TEXT_PAD_X, TEXT_PAD_Y, flyingCharts, hasText, isChart, linkColor, listStep, lookOf, resolveFill, resolveStroke, resolveText, slideChartFrame, toHex6, tableLayout, verticalAlign, type SlideData,
 } from "@gleamsuite/core/slides";
 
 const inch = (px: number) => px / 96;
@@ -175,7 +176,7 @@ export interface PptxResult {
   skipped: number;
 }
 
-export async function buildPptx(slides: SlideData[], master: MasterSlide, title: string): Promise<PptxResult> {
+export async function buildPptx(slides: SlideData[], master: MasterSlide, title: string, charts: PptxCharts = "real"): Promise<PptxResult> {
   const { default: PptxGenJS } = await import("pptxgenjs");
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_16x9";
@@ -185,7 +186,8 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
   const box = (el: SlideElement) => ({ x: inch(el.x), y: inch(el.y), w: inch(el.w), h: inch(el.h) });
 
   const added: SlideElement[][] = [];
-  for (const data of slides) {
+  const flying = flyingCharts(slides);
+  for (const [i, data] of slides.entries()) {
     const slide = pptx.addSlide();
     const placed: SlideElement[] = [];
     added.push(placed);
@@ -198,6 +200,21 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
       if (el.type === "line") {
         slide.addShape(pptx.ShapeType.line, { ...box(el), objectName: `line ${placed.length}`, line: { color: "000000" } });
         placed.push(el);
+        continue;
+      }
+
+      if (isChart(el)) {
+        if (isEmptyChart(el.chart.data, el.chart.kind)) continue;
+        // Its place is kept, and the chart is put there once the library has written the slide.
+        slide.addShape(pptx.ShapeType.rect, { ...box(el), objectName: `chart ${placed.length}` });
+        placed.push(el);
+        const name = flying[i]!.names.get(el.id);
+        const own = charts === "drawn" || (charts === "fly" && name) ? slideChartFrame(el, data.background, master).title : null;
+        if (own) {
+          const at = { ...own, x: el.x + own.x, y: el.y + own.y };
+          slide.addText(textRuns(at, master), { ...box(at), margin: pt(TEXT_PAD_X), valign: "top", fit: "none", isTextBox: true, ...(charts === "fly" ? { objectName: `!!${name!} title` } : {}) });
+          placed.push(at);
+        }
         continue;
       }
 
@@ -272,11 +289,16 @@ export async function buildPptx(slides: SlideData[], master: MasterSlide, title:
 
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync((await pptx.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+  const writer = new ChartWriter(zip, () => new JSZip(), master, fontFace(master.bodyFont));
   for (const [i, data] of slides.entries()) {
     const path = `ppt/slides/slide${i + 1}.xml`;
     const xml = await zip.file(path)!.async("string");
-    zip.file(path, tidyLines(tidyNumbers(tidyTables(tidyParagraphs(xml), data.elements.filter((el) => el.table))), added[i]!, data.elements, master));
+    const tidy = tidyLines(tidyNumbers(tidyTables(tidyParagraphs(xml), data.elements.filter((el) => el.table))), added[i]!, data.elements, master);
+    zip.file(path, await writer.slide(i + 1, tidy, data, added[i]!, charts, flying[i]!));
   }
+  await writer.finish();
+  // Some services refuse a file whose folders are listed as well.
+  for (const [path, entry] of Object.entries(zip.files)) if (entry.dir) delete zip.files[path];
   const blob = await zip.generateAsync({
     type: "blob", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   });

@@ -171,3 +171,10 @@ export function textBoxHeight(el: SlideElement, master: MasterSlide): number {
   const { t, b } = textPads(el);
   return el.text ? Math.ceil(layoutText(el, master).height + t + b) : 0;
 }
+
+/** How wide a box has to be for its text to need no further line. */
+export function textBoxWidth(el: SlideElement, master: MasterSlide): number {
+  const { l, r } = textPads(el);
+  const { lines } = layoutText({ ...el, w: 100_000, align: "left" }, master);
+  return Math.ceil(Math.max(0, ...lines.map((line) => line.indent + line.pieces.reduce((n, p) => n + p.w, 0))) + l + r) + 1;
+}

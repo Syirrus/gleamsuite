@@ -15,6 +15,8 @@ export interface ReadSeries {
   values: (number | null)[];
   labels: string[];
   labelsRef?: string;
+  /** How the labels are written when they are numbers, such as dates. */
+  labelFormat?: string;
   xs?: (number | null)[];
 }
 export interface ReadChart {
@@ -27,6 +29,12 @@ export interface ReadChart {
   format: string;
   /** Whether it looks as it did: 3D and other finery is left out. */
   plain: boolean;
+  /** What its main colour is said in. */
+  paint?: Element;
+  /** How GleamSuite had it come in, when it wrote the file. */
+  play?: "steps" | "none";
+  /** The title stands in the middle, as Office puts it by itself. */
+  centered: boolean;
 }
 
 /** The points of a cache or a list, empty ones included. */
@@ -50,7 +58,7 @@ const FLAT: Record<string, ChartKind | undefined> = {
 const is3D = /3D|ofPie/;
 
 /** What GleamSuite kept for itself in a chart it wrote, when nobody changed the title since. */
-function keptLook(xml: Document, title: string): { type: ChartKind; look: ChartLook; title: string } | null {
+function keptLook(xml: Document, title: string): { type: ChartKind; look: ChartLook; title: string; play?: "steps" | "none" } | null {
   const own = all(xml, "ext").find((e) => e.getAttribute("uri") === GLEAM_EXT);
   const raw = own && all(own, "chart")[0]?.getAttribute("look");
   if (!raw || raw.length > 4000) return null;
@@ -59,7 +67,7 @@ function keptLook(xml: Document, title: string): { type: ChartKind; look: ChartL
     if (!isChartKind(k.type) || typeof k.title !== "string") return null;
     // It comes from a file, so it is checked like anything else that was asked for.
     const look = withLook({}, readLook((k.look ?? {}) as Record<string, unknown>));
-    return { type: k.type, look: lookOfChart(look), title: k.said === title || k.type === "number" ? k.title.slice(0, 160) : title };
+    return { type: k.type, look: lookOfChart(look), title: k.said === title || k.type === "number" ? k.title.slice(0, 160) : title, ...(k.play === "steps" || k.play === "none" ? { play: k.play } : {}) };
   } catch {
     return null;
   }
@@ -88,6 +96,7 @@ export function readOfficeChart(xml: Document): ReadChart | null {
       values: numbers(child(s, "val") ?? child(s, "yVal")),
       labels: points(cat ?? xs),
       labelsRef: refOf(cat ?? xs),
+      ...(cat && all(cat, "numRef").length ? { labelFormat: all(cat, "formatCode")[0]?.textContent ?? "" } : {}),
       ...(xs ? { xs: numbers(xs) } : {}),
     };
   };
@@ -126,19 +135,33 @@ export function readOfficeChart(xml: Document): ReadChart | null {
   let series = nodes.map(read);
   if (type === "pie" || type === "ring") series = series.slice(0, 1);
 
-  // One bar in a series of its own, laid over the gap the other leaves: that is the one that stands out.
+  // One point in a series of its own: what stands out, so that it can come in later.
+  let lead = nodes[0]!;
+  const single = series.length === 2 && ["line", "area", "scatter"].includes(type) ? series[1]!.values.flatMap((v, i) => (v === null ? [] : [i])) : [];
+  if (single.length === 1 && (series[0]!.values[single[0]!] ?? series[1]!.values[single[0]!]) === series[1]!.values[single[0]!]) {
+    const at = single[0]!;
+    look.highlight = series[0]!.labels[at] || undefined;
+    lead = nodes[1]!;
+    series = [{ ...series[0]!, values: series[0]!.values.map((v, i) => (i === at ? series[1]!.values[at]! : v)) }];
+  }
+  // One bar in the gap the other series leaves.
   if (bars && bars.series.length === 2 && val(child(bars.node, "overlap")) === "100" && !/stacked/i.test(val(child(bars.node, "grouping")))) {
     const [rest, lit] = series as [ReadSeries, ReadSeries];
     const at = lit.values.findIndex((v) => v !== null);
     if (at >= 0 && lit.values.filter((v) => v !== null).length === 1 && (rest.values[at] ?? null) === null) {
       look.highlight = rest.labels[at] || undefined;
+      lead = nodes[1]!;
       series = [{ ...rest, values: rest.values.map((v, i) => (i === at ? lit.values[at]! : v)) }, ...series.slice(2)];
       if (type === "combo" && series.length === 1) type = "bar";
     }
   } else if ((type === "bar" || type === "stacked" || type === "sideways") && series.length === 1) {
     const own = children(nodes[0]).filter((n) => n.localName === "dPt");
-    if (own.length === 1) look.highlight = series[0]!.labels[Number(val(child(own[0], "idx")))] || undefined;
+    if (own.length === 1) {
+      look.highlight = series[0]!.labels[Number(val(child(own[0], "idx")))] || undefined;
+      lead = own[0]!;
+    }
   }
+  if (type === "pie" || type === "ring") lead = children(nodes[0]).find((n) => n.localName === "dPt") ?? lead;
   if (!look.highlight) delete look.highlight;
 
   const kept = keptLook(xml, words);
@@ -155,6 +178,9 @@ export function readOfficeChart(xml: Document): ReadChart | null {
     series,
     ...(xTitle ? { xName: all(xTitle, "t").map((t) => t.textContent ?? "").join("").trim() } : {}),
     format: child(valueAxis, "numFmt")?.getAttribute("formatCode") || (all(nodes[0]!, "formatCode").at(-1)?.textContent ?? "General"),
+    ...(child(lead, "spPr") ? { paint: child(lead, "spPr")! } : {}),
+    ...(kept?.play ? { play: kept.play } : {}),
+    centered: !!title && !all(title, "manualLayout").length,
     plain: !drawn.some((n) => is3D.test(n.localName)) && !/percentStacked/.test(val(child(bars?.node, "grouping"))),
   };
 }

@@ -36,6 +36,15 @@ What changed in each version, newest first. The version an install runs is shown
   - **Words in time with the song.** Tap the microphone beside the title. They come from your files or an `.lrc` file beside them. An admin can switch on looking up the rest at LRCLIB, for free; it then sees title, artist, album and length of a song. Off at first.
   - **Sheet music that follows the song,** with the words under the notes: running past, on the pages of a book, or falling on a keyboard. Your server listens to a song and writes down what it hears, so some notes are wrong; those it was unsure of are faint. An admin switches it on in Music's settings.
   - It only reads your folder, and its container has no way to the internet.
+- **Charts, made anew.** One kind of chart in Sheets and Slides, drawn by GleamSuite in the colours of the page. There are ten kinds, among them stacked and sideways bars, bars with a line, a ring and one large number.
+  - Make one bar stand out, add the average or a goal, and let the title count: "{top} was the best month" always names the right one.
+  - The assistant picks the kind and the title. The numbers come straight from the cells, never from the AI. Change a chart by asking: "make it cleaner", "highlight Q3", "show the average".
+  - In Sheets a chart moves when a number changes. With Reduce Motion on, nothing moves anywhere.
+  - Excel files carry charts in both directions.
+- **Charts on slides.** Add one from a spreadsheet, from a table on the slide, or type the numbers.
+  - When the spreadsheet changes, the chart shows **Update**. One click brings the new numbers in.
+  - While you present, bars grow and lines are drawn, or one step comes with each click. When the next slide shows the same things in another way, the chart changes into it.
+  - PowerPoint files get real charts with their numbers and animations, and fades and slide-ins too. Opening a PowerPoint file brings its charts along. If your charts go on from slide to slide, you choose between charts you can edit in PowerPoint and shapes that fly there.
 - **No blank screen after a tap on a notification.** When GleamSuite does not answer at once, for example because the phone just woke up and Tailscale did not yet, the app shows "Connecting" after a moment, keeps trying by itself and opens as soon as there is an answer. A tap also leads to the right page when the app was closed.
 - **The anonymizer keeps web results apart from your files.** A word you took off the list came back as a label when a search result happened to have it, with a note about hidden names above the answer while “Hidden in this chat” said 0. Now it stays off. Where a word still on your list comes up in a search result, the note shows only if that word is in the answer.
 - **Settings shows the exact build** below the version, on the web and in the phone app, for admins. When the page, the server and Sys:Admin are not from the same build, it says which one is older and what to do.

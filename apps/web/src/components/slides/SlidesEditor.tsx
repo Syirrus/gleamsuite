@@ -47,14 +47,14 @@ import { useTemplateOnOpen } from "@/lib/templates";
 import { Filmstrip, type FilmstripPeer } from "./Filmstrip";
 import { Stage } from "./Stage";
 import { SlidesToolbar, type MediaKind } from "./SlidesToolbar";
-import { MasterDialog, MediaUrlDialog, ThemeDialog } from "./dialogs";
+import { MasterDialog, MediaUrlDialog, PowerPointDialog, ThemeDialog } from "./dialogs";
 import { textShortcut, useTextTools } from "./textTools";
 import type { CellMove } from "./SlideTextEditor";
 import { selectedRange, type CellSelection } from "./TableOverlay";
 import {
   cellId, tableLayout, DEFAULT_MASTER, LAYOUTS, LOCAL_ORIGIN, addSlide, appendOutline, applyLayout, buildSlide, clamp, clampBox, clean, deleteSlide,
   duplicateSlide, isLayout, metaMap, moveSlide, nextZ, putElements, readMaster, readSlides, readThemeId, removeElements, reorderZ, replaceElements,
-  setMaster, setSlideField, slidesArray, boxById, cellsMap, putBoxes, setTransition, setSkip, hasText, isChart, isNoColor, writeText, chartOfRows, insertChart, arrangeElements,
+  setMaster, setSlideField, slidesArray, boxById, cellsMap, putBoxes, setTransition, setSkip, flyingCharts, hasText, isChart, isNoColor, slideChartLoses, writeText, chartOfRows, insertChart, arrangeElements,
   type OutlineEntry, type SlideAgentState, type SlideData,
 } from "@gleamsuite/core/slides";
 import { newShape } from "./shapeTools";
@@ -228,7 +228,7 @@ export default function SlidesEditor({ id }: { id: string }) {
   const [cells, setCells] = React.useState<CellSelection | null>(null);
   /** The kind of line the next press on the slide draws. */
   const [drawing, setDrawing] = React.useState<SlideLine | null>(null);
-  const [dialog, setDialog] = React.useState<{ kind: "master" } | { kind: "theme" } | { kind: "url"; media: MediaKind } | { kind: "chart" } | { kind: "numbers"; id?: string } | null>(null);
+  const [dialog, setDialog] = React.useState<{ kind: "master" } | { kind: "theme" } | { kind: "url"; media: MediaKind } | { kind: "chart" } | { kind: "numbers"; id?: string } | { kind: "powerpoint"; flies: boolean; loses: string[] } | null>(null);
   const lastIndex = React.useRef(0);
 
   const foundIndex = slides.findIndex((s) => s.id === currentId);
@@ -750,12 +750,20 @@ export default function SlidesEditor({ id }: { id: string }) {
     router.push(`/slides/${id}/present?presenter=1&slide=${index + 1}`);
   };
 
-  const exportPptx = async () => {
+  /** Asks first when the charts of the deck leave a choice, or would lose something. */
+  const askPptx = () => {
+    const charts = slides.flatMap((s) => s.elements.filter(isChart));
+    const flies = charts.length > 0 && flyingCharts(slides).some((s) => s.names.size);
+    const loses = [...new Set(charts.flatMap(slideChartLoses))];
+    if (flies || loses.length) setDialog({ kind: "powerpoint", flies, loses });
+    else void exportPptx("real");
+  };
+  const exportPptx = async (charts: "real" | "fly") => {
     if (!collab) return;
     toast("Preparing the PowerPoint file");
     try {
       const { buildPptx } = await import("./exportPptx");
-      const { blob, skipped } = await buildPptx(slides, master, collab.file.name);
+      const { blob, skipped } = await buildPptx(slides, master, collab.file.name, charts);
       downloadBlob(blob, `${collab.file.name}.pptx`);
       if (skipped) toast(`${skipped} image or media ${skipped === 1 ? "file" : "files"} could not be downloaded and were left out`, "error");
     } catch (err) {
@@ -778,7 +786,7 @@ export default function SlidesEditor({ id }: { id: string }) {
       }, LOCAL_ORIGIN);
       const n = result.slides.length;
       toast(
-        `Imported ${n} ${n === 1 ? "slide" : "slides"}.${result.skipped.length ? ` Left out: ${result.skipped.join(", ")}.` : ""} Animations are not carried over.`,
+        `Imported ${n} ${n === 1 ? "slide" : "slides"}.${result.skipped.length ? ` Left out: ${result.skipped.join(", ")}.` : ""}`,
       );
     } catch (err) {
       toast(`Could not import ${file.name}: ${errorMessage(err)}`, "error");
@@ -814,7 +822,8 @@ export default function SlidesEditor({ id }: { id: string }) {
     toast("Making the PDF");
     try {
       const { buildPptx } = await import("./exportPptx");
-      const { blob } = await buildPptx(slides, master, collab.file.name);
+      // What makes the PDF draws charts in its own way, so they go there as they look here.
+      const { blob } = await buildPptx(slides, master, collab.file.name, "drawn");
       await downloadAsPdf(blob, "pptx", collab.file.name);
     } catch (err) {
       toast(`Could not make the PDF: ${errorMessage(err)}`, "error");
@@ -906,7 +915,7 @@ export default function SlidesEditor({ id }: { id: string }) {
           { label: "Theme", icon: <Palette size={14} />, disabled: readOnly, onSelect: () => setDialog({ kind: "theme" }) },
           { label: "Edit master", icon: <SlidersHorizontal size={14} />, disabled: readOnly, onSelect: () => setDialog({ kind: "master" }) },
           { label: "Import PowerPoint (.pptx)", icon: <Upload size={14} />, separator: true, disabled: readOnly, onSelect: () => pptxInput.current?.click() },
-          { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, onSelect: () => void exportPptx() },
+          { label: "Download as PowerPoint (.pptx)", icon: <Download size={14} />, onSelect: askPptx },
           ...(pdf ? [{ label: "Download as PDF", icon: <Download size={14} />, onSelect: () => void downloadPdf() }] : []),
           { label: "Print or save as PDF", icon: <Printer size={14} />, onSelect: exportPdf },
           { label: spellLabel(spell), separator: true, onSelect: toggleSpell },
@@ -1103,6 +1112,7 @@ export default function SlidesEditor({ id }: { id: string }) {
               onClose={() => setDialog(null)}
             />
           )}
+          {dialog?.kind === "powerpoint" && <PowerPointDialog flies={dialog.flies} loses={dialog.loses} onDownload={(charts) => void exportPptx(charts)} onClose={() => setDialog(null)} />}
           {dialog?.kind === "chart" && canEdit && <SheetChartDialog onPick={addChart} onClose={() => setDialog(null)} />}
           {dialog?.kind === "numbers" && canEdit && (
             <NumbersDialog

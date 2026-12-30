@@ -260,7 +260,7 @@ export function chartSlices(data: ChartData, sorted = false): { label: string; v
 }
 
 /** The order the places are shown in. */
-const orderOf = (data: ChartData, kind: ChartKind, look: ChartLook): number[] => {
+export const orderOf = (data: ChartData, kind: ChartKind, look: ChartLook): number[] => {
   const places = data.categories.map((_, i) => i);
   if (!look.sorted || kind === "line" || kind === "area" || kind === "scatter" || kind === "number") return places;
   const all = placeTotals(data, kind);

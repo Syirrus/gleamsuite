@@ -1,8 +1,9 @@
 import { MAX_TABLE_COLS, MAX_TABLE_ROWS, SLIDE_THEMES, TABLE_FONT_SIZE, canJoin, lineEnds, newId, newTable, putCells, textOf, withParas, type SlideElement, type SlideTable, type TableCell, type VAlign } from "@gleamsuite/core";
 import { kid, kids, num, readParas, type TextSource } from "./importText";
 import { colorIn, fillIn, themeColors, type ThemeColors } from "./pptxColors";
+import { readSlideChart } from "./pptxCharts";
 import { isLineNode, penOf, readLine, shapeFor, sideAt } from "./pptxLines";
-import { textBoxHeight, readableOn, settleTable, type SlideData } from "@gleamsuite/core/slides";
+import { textBoxHeight, textBoxWidth, readableOn, settleTable, type SlideData, type SlideTransition } from "@gleamsuite/core/slides";
 
 const W = 960;
 const H = 540;
@@ -142,12 +143,21 @@ function readTable(tbl: Element, scale: number, source: TextSource, theme: Theme
   return { table: putCells(table, cells), stroke: line, cut: allRows.length > rows.length || widths.length > cols };
 }
 
+/** How a slide comes in, as the one of the two ways here that is closest. */
+function transitionOf(doc: Document): SlideTransition | undefined {
+  // A newer one stands beside an older one that says the same as well as it can.
+  const how = deep(doc, "transition").at(-1);
+  const effect = Array.from(how?.children ?? []).find((c) => c.localName !== "sndAc" && c.localName !== "extLst")?.localName;
+  return !effect || effect === "cut" ? undefined : /^(?:cover|push|pull|wipe|pan|ferris|conveyor|reveal|flythrough)$/.test(effect) ? "slide" : "fade";
+}
+
 const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 /**
  * Reads a PowerPoint file into slides: text boxes, titles and body text with their lists, links and formatting,
- * tables, shapes, lines and what they are attached to, pictures, plain backgrounds and speaker notes. Colours of the
- * theme come over as plain colours. Charts, SmartArt and animations are not carried over.
+ * tables, charts with their numbers, shapes, lines and what they are attached to, pictures, plain backgrounds, speaker
+ * notes and how a slide comes in. Colours of the theme come over as plain colours. SmartArt and the animations of
+ * anything but charts are not carried over.
  */
 export async function importPptx(data: ArrayBuffer, upload: (image: File) => Promise<string>): Promise<PptxImport> {
   const JSZip = (await import("jszip")).default;
@@ -225,6 +235,7 @@ export async function importPptx(data: ArrayBuffer, upload: (image: File) => Pro
     };
     const color = colorOn(given);
     const elements: SlideElement[] = [];
+    const timing = deep(doc, "timing")[0];
     /** The elements by their number in the file, and the lines that name them. */
     const byNumber = new Map<string, SlideElement>();
     const joined: { line: SlideElement; end: "from" | "to"; number: string }[] = [];
@@ -244,7 +255,12 @@ export async function importPptx(data: ArrayBuffer, upload: (image: File) => Pro
 
     const walk = async (tree: Element | null, frame: Frame) => {
       for (const node of Array.from(tree?.children ?? [])) {
-        if (node.localName === "grpSp") {
+        if (node.localName === "AlternateContent") {
+          // Newer kinds of content; what stands in for them in older versions says nothing.
+          const newer = kid(node, "Choice");
+          if (deep(newer, "graphicFrame").length) skip("charts of a kind that GleamSuite does not have");
+          else await walk(newer, frame);
+        } else if (node.localName === "grpSp") {
           const x = kid(kid(node, "grpSpPr"), "xfrm");
           const outer = xfrmBox(x);
           const chOff = kid(x, "chOff");
@@ -334,6 +350,15 @@ export async function importPptx(data: ArrayBuffer, upload: (image: File) => Pro
           const anchor = [node, ...above].map((s) => kid(kid(s, "txBody"), "bodyPr")?.getAttribute("anchor")).find(Boolean);
           const valign = ANCHORS[anchor ?? "t"] ?? "top";
           if (words && valign !== (shape ? "middle" : "top")) full.valign = valign;
+          // Text that does not wrap runs out of its box, to the side it is aligned to.
+          if (!shape && !box.rotation && [node, ...above].map((s) => kid(kid(s, "txBody"), "bodyPr")?.getAttribute("wrap")).find(Boolean) === "none") {
+            const more = textBoxWidth(full, SLIDE_THEMES[0]!.master) - full.w;
+            if (more > 0) {
+              const side = full.align ?? "left";
+              full.x = Math.round(Math.max(0, full.x - (side === "center" ? more / 2 : side === "right" ? more : 0)));
+              full.w = Math.min(full.w + more, W - full.x);
+            }
+          }
           // PowerPoint lets text run out of its box; here the box grows to hold it.
           if (!shape && !box.rotation) full.h = Math.max(box.h, Math.min(textBoxHeight(full, SLIDE_THEMES[0]!.master), H - box.y));
           add(node, clean(full));
@@ -357,7 +382,24 @@ export async function importPptx(data: ArrayBuffer, upload: (image: File) => Pro
             const { rotation: _, ...at } = place(placed);
             add(node, clean(settleTable({ id: newId(), type: "table", ...at, z: ++z, stroke, table }, SLIDE_THEMES[0]!.master)));
             if (cut) skip(`table rows after the first ${MAX_TABLE_ROWS} and columns after the first ${MAX_TABLE_COLS}`);
-          } else skip("charts and diagrams");
+          } else {
+            const shown = deep(node, "chart")[0];
+            const part = shown ? slideRels.get(shown.getAttributeNS("http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id") ?? shown.getAttribute("r:id") ?? "")?.target : undefined;
+            const chartDoc = part && raw ? await read(part) : null;
+            if (!chartDoc) {
+              skip(shown ? "charts that could not be read" : "diagrams");
+              continue;
+            }
+            const { rotation: _, ...at } = place(frame(raw!));
+            const number = kid(kid(node, "nvGraphicFramePr"), "cNvPr")?.getAttribute("id") ?? "";
+            const made = readSlideChart(chartDoc, at, theme, scale, timing, number);
+            if (!made) {
+              skip("charts of a kind that GleamSuite does not have");
+              continue;
+            }
+            made.left.forEach(skip);
+            add(node, { ...made.el, z: ++z });
+          }
         }
       }
     };
@@ -378,7 +420,10 @@ export async function importPptx(data: ArrayBuffer, upload: (image: File) => Pro
           .join("\n")
           .trim()
       : "";
-    slides.push({ layout: "blank", background, notes, elements });
+    const moved = new Set(deep(timing, "spTgt").map((t) => t.getAttribute("spid") ?? ""));
+    if ([...moved].some((number) => byNumber.get(number)?.type !== "chart")) skip("animations of anything but charts");
+    const transition = transitionOf(doc);
+    slides.push({ layout: "blank", background, notes, elements, ...(transition ? { transition } : {}) });
   }
   if (!slides.length) throw new Error("No slides were found in this file");
   return { slides, skipped: [...skipped.keys()] };

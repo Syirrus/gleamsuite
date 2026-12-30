@@ -1,6 +1,7 @@
 "use client";
 import * as React from "react";
 import type { CodeLang } from "@gleamsuite/core";
+import { PYTHON_VERSION, isPythonFile } from "@gleamsuite/core/code-python";
 
 /** What a running program tells. */
 export type Told =
@@ -23,6 +24,20 @@ function heard(data: unknown): Told | null {
   if (m.t === "stands") return { t: "stands", empty: m.empty === true };
   if (m.t === "keep") return typeof m.data === "string" && m.data.length < 120_000 ? { t: "keep", data: m.data } : null;
   return m.t === "clear" || m.t === "left" || m.t === "escape" ? { t: m.t } : null;
+}
+
+/** Python asks for the files it consists of, since its frame can load nothing. It gets those, and nothing else there is. */
+async function handIn(frame: HTMLIFrameElement, m: { n?: unknown; file?: unknown }) {
+  const to = frame.contentWindow;
+  if (typeof m.n !== "number") return;
+  let data: ArrayBuffer | null = null;
+  try {
+    const res = isPythonFile(m.file) ? await fetch(`/kit/python/${PYTHON_VERSION}/${m.file}`, { credentials: "same-origin" }) : null;
+    if (res?.ok) data = await res.arrayBuffer();
+  } catch {
+    /* it says so itself */
+  }
+  to?.postMessage({ n: m.n, data }, "*", data ? [data] : []);
 }
 
 /**
@@ -67,6 +82,7 @@ export function RunFrame({ lang, text, name, keepAs, onTold }: { lang: CodeLang;
         if (m?.t === "ready") start(m.at).catch(fail);
         return;
       }
+      if (lang === "py" && e.data?.gsRun === 1 && e.data.t === "want") return void (++count <= 200 && handIn(frame.current, e.data));
       const m = heard(e.data);
       if (!m || ++count > 2_000) return;
       if (m.t !== "keep") return tell.current(m);

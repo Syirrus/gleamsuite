@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { ChevronRight, Copy, GitBranch, SearchCheck } from "lucide-react";
-import { isFix, type ResearchSource } from "@gleamsuite/core";
+import { isFix, programIn, type ResearchSource } from "@gleamsuite/core";
 import { Menu, useToast } from "@gleamsuite/ui";
 import { ReadForThis } from "@/components/research/ResearchSources";
 import { copyText } from "@/lib/clipboard";
@@ -202,7 +202,7 @@ const Answered = React.memo(function Answered({ turn, at, first, sources, number
         <div className="rs-acts">
           <CopyButton text={() => answerText(turn)} />
           {turn.key && onBranch && <BranchButton turnKey={turn.key} onBranch={onBranch} />}
-          {onCheck && (
+          {onCheck && !programIn(turn.said) && (
             <button type="button" className="rs-pill" onClick={() => onCheck(turn.said)}>
               <SearchCheck size={17} className="text-accent" /> Check the facts
             </button>

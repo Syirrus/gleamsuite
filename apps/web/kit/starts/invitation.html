@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garden Party</title>
+<script src="/kit/tailwind.js"></script>
+<style>
+  .blob { position: absolute; border-radius: 50%; filter: blur(50px); animation: drift 16s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translate(50px, 40px) scale(1.15); } }
+  .rise { animation: rise .8s cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(26px); } }
+  @media (prefers-reduced-motion: reduce) { .blob, .rise { animation: none; } }
+</style>
+</head>
+<body class="bg-emerald-950 text-emerald-50 antialiased">
+<section class="relative grid min-h-dvh place-items-center overflow-hidden px-6 py-16">
+  <div class="blob -left-24 top-0 h-80 w-80 bg-lime-500/50"></div>
+  <div class="blob -right-20 bottom-0 h-96 w-96 bg-amber-400/40" style="animation-delay: -6s"></div>
+  <div class="relative w-full max-w-2xl text-center">
+    <p class="rise text-lg text-lime-200">You are invited</p>
+    <h1 class="rise mt-3 text-6xl font-black tracking-tight sm:text-8xl" style="animation-delay: .08s">Garden party</h1>
+    <p class="rise mx-auto mt-6 max-w-md text-lg leading-relaxed text-emerald-100" style="animation-delay: .16s">Long tables, music, and a grill that stays on until the last of us goes home.</p>
+    <dl class="rise mt-10 grid gap-3 text-left sm:grid-cols-3" style="animation-delay: .24s">
+      <div class="rounded-3xl bg-white/10 p-5 backdrop-blur"><dt class="text-sm text-lime-200">When</dt><dd id="when" class="mt-1 text-lg font-semibold"></dd></div>
+      <div class="rounded-3xl bg-white/10 p-5 backdrop-blur"><dt class="text-sm text-lime-200">Where</dt><dd class="mt-1 text-lg font-semibold">12 Orchard Lane</dd></div>
+      <div class="rounded-3xl bg-white/10 p-5 backdrop-blur"><dt class="text-sm text-lime-200">Bring</dt><dd class="mt-1 text-lg font-semibold">Something sweet</dd></div>
+    </dl>
+    <p class="rise mt-10 text-emerald-200" style="animation-delay: .32s">It begins in</p>
+    <div id="count" class="rise mt-3 flex justify-center gap-3" style="animation-delay: .32s"></div>
+  </div>
+</section>
+<script>
+// Change the words above, and the day here. Months count from 0, so 5 is June.
+const now = new Date();
+const PARTY = new Date(now.getFullYear() + (now.getMonth() >= 5 ? 1 : 0), 5, 20, 16, 0);
+
+document.getElementById("when").textContent = PARTY.toLocaleDateString("en", { month: "long", day: "numeric" }) + ", 4 pm";
+const names = ["days", "hours", "minutes", "seconds"];
+document.getElementById("count").innerHTML = names
+  .map((name) => `<div class="w-20 rounded-2xl bg-lime-300 py-3 text-emerald-950"><b class="block text-3xl font-black tabular-nums"></b><span class="text-xs font-medium">${name}</span></div>`)
+  .join("");
+const boxes = document.querySelectorAll("#count b");
+function tick() {
+  const s = Math.max(0, Math.floor((PARTY - Date.now()) / 1000));
+  [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].forEach((n, i) => (boxes[i].textContent = n));
+}
+tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

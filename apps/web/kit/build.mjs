@@ -1,14 +1,15 @@
 /*
  * Puts the libraries that a project in Re:Search or an HTML page may use into public/kit, each as one plain script that
  * sets a global. They come from the packages in package-lock.json, so nothing is loaded from anyone else's server.
- * Runs before `dev` and `build`.
+ * Runs before `dev` and `build`. With --python the libraries for Python are loaded as well: see python.mjs.
  */
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { putPython } from "./python.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, "../public/kit");
@@ -22,6 +23,11 @@ async function packageOf(name) {
     if (about?.name === name) return { dir, version: about.version, license: about.license };
     if (dir === path.dirname(dir)) throw new Error(`${name} is not installed`);
   }
+}
+/** What the program that uses these files knows of them, from one place. */
+async function fromCore(file) {
+  const { outputFiles } = await build({ entryPoints: [path.join(here, "../../../packages/core/src", file)], bundle: true, write: false, format: "esm", logLevel: "warning" });
+  return import(`data:text/javascript,${encodeURIComponent(outputFiles[0].text)}`);
 }
 const banner = async (...names) => `/*! ${(await Promise.all(names.map(async (n) => { const p = await packageOf(n); return `${n} ${p.version} (${p.license})`; }))).join(", ")} */`;
 
@@ -61,6 +67,7 @@ const PLAIN = { chart: ["chart.js", "dist/chart.umd.min.js"], tailwind: ["@tailw
 await mkdir(out, { recursive: true });
 await Promise.all([
   copyFile(path.join(here, "frame.html"), path.join(out, "frame.html")),
+  cp(path.join(here, "starts"), path.join(out, "starts"), { recursive: true }),
   ...Object.entries(MADE).map(async ([name, { from, code }]) =>
     build({
       stdin: { contents: code, resolveDir: here, loader: "js" },
@@ -76,4 +83,7 @@ await Promise.all([
     await writeFile(path.join(out, `${name}.js`), `${await banner(pack)}\n${code.replace(/\n?\/\/# sourceMappingURL=\S+\s*$/, "\n")}`);
   }),
 ]);
-if (process.argv.includes("--python")) await (await import("./python.mjs")).putPython(path.join(out, "python"), { find, copyFile });
+const { PYTHON_PACKAGES, PYTHON_VERSION } = await fromCore("code-python.ts");
+const { dir: pack, version } = await packageOf("pyodide");
+if (version !== PYTHON_VERSION) throw new Error(`packages/core/src/code-python.ts expects pyodide ${PYTHON_VERSION}, and ${version} is installed`);
+await putPython(path.join(out, "python"), { pack, libraries: PYTHON_PACKAGES, load: process.argv.includes("--python") });

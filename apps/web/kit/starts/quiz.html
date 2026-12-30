@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quick Quiz</title>
+<style>
+  :root { --ink: #17233b; --soft: #5d6b86; --go: #3d5afe; --good: #12805c; --bad: #c62f3e; }
+  * { box-sizing: border-box; margin: 0; }
+  body { display: grid; place-items: center; min-height: 100dvh; padding: 20px; background: linear-gradient(160deg, #dfe8ff, #f7ecff); color: var(--ink); font: 17px/1.45 system-ui, sans-serif; }
+  main { width: min(100%, 540px); padding: clamp(22px, 6vw, 38px); border-radius: 30px; background: #fff; box-shadow: 0 24px 60px -24px rgb(45 60 130 / .4); }
+  .track { height: 8px; margin-bottom: 26px; overflow: hidden; border-radius: 4px; background: #e9edf7; }
+  .track i { display: block; height: 100%; border-radius: 4px; background: var(--go); transform: scaleX(0); transform-origin: left; transition: transform .5s cubic-bezier(.22, 1, .36, 1); }
+  small { color: var(--soft); font-size: 15px; }
+  h1 { margin: 6px 0 22px; font-size: clamp(23px, 6vw, 29px); letter-spacing: -.02em; line-height: 1.22; text-wrap: balance; }
+  button { display: block; width: 100%; min-height: 56px; margin-top: 10px; padding: 12px 20px; border: 2px solid #dfe5f3; border-radius: 18px; background: #fff; color: inherit; font: inherit; font-weight: 560; text-align: left; cursor: pointer; transition: transform .2s, border-color .2s, background .2s; }
+  button:active { transform: scale(.98); }
+  button:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+  @media (hover: hover) { button:not(:disabled):hover { border-color: var(--go); } }
+  .good { border-color: var(--good); background: #e5f6ef; color: var(--good); }
+  .bad { border-color: var(--bad); background: #fdecee; color: var(--bad); }
+  .go { margin-top: 20px; border-color: var(--go); background: var(--go); color: #fff; text-align: center; }
+  .why { min-height: 76px; padding-top: 16px; color: var(--soft); }
+  .in { animation: in .45s cubic-bezier(.22, 1, .36, 1); }
+  @keyframes in { from { opacity: 0; transform: translateY(16px); } }
+  .score { margin: 10px 0 4px; font-size: 76px; font-weight: 800; letter-spacing: -.05em; line-height: 1; }
+</style>
+</head>
+<body>
+<main>
+  <div class="track"><i id="track"></i></div>
+  <div id="stage"></div>
+</main>
+<script>
+// The right answer comes first. They are shown in a new order each time.
+const QUESTIONS = [
+  { ask: "Which planet has the most moons that we know of?", answers: ["Saturn", "Jupiter", "Neptune", "Mars"], why: "Saturn has far more than a hundred, most of them small." },
+  { ask: "How many hearts does an octopus have?", answers: ["Three", "One", "Two", "Eight"], why: "Two pump blood through the gills, and one through the rest of the body." },
+  { ask: "What is the largest ocean on Earth?", answers: ["The Pacific", "The Atlantic", "The Indian Ocean", "The Arctic"], why: "The Pacific covers about a third of the surface of the Earth." },
+  { ask: "Which metal is liquid at room temperature?", answers: ["Mercury", "Tin", "Lead", "Zinc"], why: "Mercury melts at about 39 degrees below zero." },
+  { ask: "Who painted the Mona Lisa?", answers: ["Leonardo da Vinci", "Michelangelo", "Raphael", "Botticelli"], why: "He began it around 1503. Today it hangs in the Louvre in Paris." },
+];
+
+const stage = document.getElementById("stage");
+const track = document.getElementById("track");
+let at = 0;
+let score = 0;
+
+const mix = (list) => list.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+const make = (tag, text, name = "") => Object.assign(document.createElement(tag), { textContent: text, className: name });
+function show(...parts) {
+  const box = make("div", "", "in");
+  box.append(...parts);
+  stage.replaceChildren(box);
+  track.style.transform = `scaleX(${at / QUESTIONS.length})`;
+}
+
+function question() {
+  const { ask, answers, why } = QUESTIONS[at];
+  const text = make("p", "", "why");
+  const buttons = mix(answers).map((answer) => {
+    const button = make("button", answer);
+    button.onclick = () => {
+      const right = answer === answers[0];
+      if (right) score += 1;
+      for (const b of buttons) {
+        b.disabled = true;
+        if (b.textContent === answers[0]) b.className = "good";
+      }
+      if (!right) button.className = "bad";
+      text.textContent = why;
+      at += 1;
+      const next = make("button", at < QUESTIONS.length ? "Next question" : "See how you did", "go");
+      next.onclick = at < QUESTIONS.length ? question : end;
+      text.after(next);
+      next.focus({ preventScroll: true });
+    };
+    return button;
+  });
+  show(make("small", `Question ${at + 1} of ${QUESTIONS.length}`), make("h1", ask), ...buttons, text);
+}
+
+function end() {
+  const part = score / QUESTIONS.length;
+  const best = Math.max(score, Number(localStorage.getItem("best") || 0));
+  localStorage.setItem("best", best);
+  const again = make("button", "Play again", "go");
+  again.onclick = () => ((at = score = 0), question());
+  show(make("small", "Your result"), make("p", `${score}/${QUESTIONS.length}`, "score"), make("h1", part === 1 ? "All of them right." : part >= 0.6 ? "Well done." : "The next round will go better."), make("small", `Your best so far: ${best}`), again);
+}
+
+question();
+</script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Focus Timer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { --tint: #ff8a5c; display: grid; place-items: center; min-height: 100dvh; padding: 20px; overflow: hidden; background: #1b1d2a; color: #f5f3ee; font: 17px/1.4 system-ui, sans-serif; user-select: none; }
+  body[data-kind="break"] { --tint: #5cd6b0; }
+  main { display: grid; justify-items: center; gap: clamp(20px, 4vh, 34px); width: 100%; }
+  .dial { container-type: size; position: relative; display: grid; place-items: center; width: min(76vw, 52vh, 400px); aspect-ratio: 1; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+  circle { fill: none; stroke: #2e3144; stroke-width: 5; }
+  #ring { stroke: var(--tint); stroke-linecap: round; transition: stroke .5s; }
+  #time { font-size: 23cqw; font-weight: 250; font-variant-numeric: tabular-nums; letter-spacing: -.04em; line-height: 1; }
+  #kind { margin-top: 8px; color: #b4b6c6; text-align: center; }
+  .row { display: flex; gap: 12px; }
+  button { min-height: 52px; padding: 0 24px; border: 0; border-radius: 26px; background: #2e3144; color: inherit; font: inherit; font-weight: 600; cursor: pointer; transition: transform .2s, background .3s; }
+  button:active { transform: scale(.95); }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #go { min-width: 150px; background: var(--tint); color: #1b1d2a; }
+  .dots { display: flex; gap: 10px; height: 12px; }
+  .dots i { width: 12px; height: 12px; border-radius: 50%; background: #2e3144; transition: background .4s; }
+  .dots .on { background: var(--tint); }
+</style>
+</head>
+<body>
+<main>
+  <div class="dial">
+    <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="56"/><circle id="ring" cx="60" cy="60" r="56" pathLength="1" stroke-dasharray="1 1"/></svg>
+    <div><div id="time" role="timer">25:00</div><p id="kind">Focus</p></div>
+  </div>
+  <div class="dots" id="dots" aria-label="Rounds done"></div>
+  <div class="row"><button id="go">Start</button><button id="skip">Skip</button></div>
+</main>
+<script>
+const FOCUS = 25;       // minutes
+const BREAK = 5;        // minutes
+const LONG_BREAK = 15;  // minutes, after all rounds
+const ROUNDS = 4;
+
+const $ = (id) => document.getElementById(id);
+let kind = "focus";
+let done = 0;
+let left = FOCUS * 60;   // seconds
+let ends = null;         // the moment it is over, while it runs
+
+const whole = () => (kind === "focus" ? FOCUS : done === ROUNDS ? LONG_BREAK : BREAK) * 60;
+const now = () => (ends ? Math.max(0, (ends - Date.now()) / 1000) : left);
+
+let audio;
+function chime() {
+  if (!audio) return;
+  [523, 659, 784].forEach((tone, i) => {
+    const from = audio.currentTime + i * 0.22;
+    const note = audio.createOscillator();
+    const loud = audio.createGain();
+    note.frequency.value = tone;
+    loud.gain.setValueAtTime(0.0001, from);
+    loud.gain.exponentialRampToValueAtTime(0.25, from + 0.02);
+    loud.gain.exponentialRampToValueAtTime(0.0001, from + 1.1);
+    note.connect(loud).connect(audio.destination);
+    note.start(from);
+    note.stop(from + 1.2);
+  });
+}
+
+function next(byHand) {
+  if (kind === "focus") {
+    done += 1;
+    kind = "break";
+  } else {
+    if (done === ROUNDS) done = 0;
+    kind = "focus";
+  }
+  left = whole();
+  ends = null;
+  if (!byHand) chime();
+}
+
+function draw() {
+  if (ends && now() <= 0) next(false);
+  const s = Math.ceil(now());
+  $("time").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  $("kind").textContent = kind === "focus" ? "Focus" : done === ROUNDS ? "Long break" : "Break";
+  $("go").textContent = ends ? "Pause" : left < whole() ? "Go on" : "Start";
+  $("ring").style.strokeDashoffset = 1 - now() / whole();
+  document.body.dataset.kind = kind;
+  [...$("dots").children].forEach((dot, i) => dot.classList.toggle("on", i < done));
+  requestAnimationFrame(draw);
+}
+
+$("go").onclick = () => {
+  audio = audio || new AudioContext();
+  audio.resume();
+  if (ends) {
+    left = now();
+    ends = null;
+  } else {
+    ends = Date.now() + left * 1000;
+  }
+};
+$("skip").onclick = () => next(true);
+$("dots").innerHTML = "<i></i>".repeat(ROUNDS);
+draw();
+</script>
+</body>
+</html>

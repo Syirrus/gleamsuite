@@ -4,6 +4,7 @@ import { MOST_BY_HAND, codeVersions, fixAsk, isFix, splitRequest, type CodeVersi
 import type { Turn } from "@gleamsuite/core/agent";
 import { useToast } from "@gleamsuite/ui";
 import { api, errorMessage } from "@/lib/api";
+import { takeOpening } from "./starts";
 
 /*
  * The programs of a conversation, for the cards in its answers and the pane they run in. Every version is worked out
@@ -136,6 +137,13 @@ export function useCode(o: {
       if (latest.current.front && !latest.current.away) setPane({ seat: null });
     }
   }, [busy, last, o.of]);
+
+  // A conversation that began with a program there is already.
+  const { front, research } = o;
+  const any = versions.length > 0;
+  React.useEffect(() => {
+    if (front && any && research && takeOpening(research)) setPane({ seat: null });
+  }, [front, any, research]);
 
   const acts = React.useMemo(() => {
     const ask = (text: string) => latest.current.ask(text);

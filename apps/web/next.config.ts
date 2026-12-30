@@ -33,6 +33,8 @@ const config: NextConfig = {
         source: "/kit/frame.html",
         headers: [{ key: "Content-Security-Policy", value: ROOM }],
       },
+      // The frame has an origin of its own, and scripts with imports need to be let in there. Its version is in the address.
+      { source: "/kit/python/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }, { key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },
   experimental: {

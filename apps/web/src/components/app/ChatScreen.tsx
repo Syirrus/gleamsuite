@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { ArrowDown, BookOpen, ChevronDown, ChevronLeft, ExternalLink, Pencil, SquarePen, Trash2 } from "lucide-react";
+import { ArrowDown, BookOpen, ChevronDown, ChevronLeft, ExternalLink, Pencil, SquarePen, Trash2, Sparkles } from "lucide-react";
 import { RESEARCH_TITLE, chosenServers, greeting, serverNames, type AddonChoice } from "@gleamsuite/core";
 import type { FileRun } from "@gleamsuite/core/agent";
 import { WorkspaceLogo, useToast } from "@gleamsuite/ui";
@@ -31,6 +31,7 @@ import { Sheet } from "./Sheet";
 // These are large and rarely needed at first.
 const FactCheckDialog = dynamic(() => import("@/components/editor/FactCheck").then((m) => m.FactCheckDialog), { ssr: false });
 const CodeLayer = dynamic(() => import("@/components/code/CodeLayer").then((m) => m.CodeLayer), { ssr: false });
+const Starts = dynamic(() => import("@/components/code/Starts").then((m) => m.Starts), { ssr: false });
 const MakeDialog = dynamic(() => import("@/components/research/MakeDialog").then((m) => m.MakeDialog), { ssr: false });
 
 const STARTS = ["What did I work on this week?", "Tidy my Drive", "Write a thank-you note", "Help me plan my weekend"];
@@ -177,6 +178,7 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
   const busy = working(run) || (!!sending && !sending.problem);
   const canWeb = !!status?.webSearch && !status.simple;
   const last = run?.turn;
+  const [beginning, setBeginning] = React.useState(false);
   const { code, ready: program } = useCode({
     on: !!status?.runCode && !view.addon, of: chat, turns: React.useMemo(() => (last ? [...view.turns, last] : view.turns), [view.turns, last]), busy, front, research: view.id,
     ask: (text) => void chat.ask(text, status, { research: false, web: web && canWeb, refs: [], code: program }),
@@ -437,6 +439,11 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         </button>
         {empty && view.load === "ready" && !unset && (
           <div className="app-chips">
+            {!view.addon && status?.runCode && status.research && (
+              <button type="button" className="app-chip" onClick={() => setBeginning(true)}>
+                <Sparkles size={17} className="shrink-0 text-accent" /> Games, pages and tools
+              </button>
+            )}
             {(view.addon ? SERVER_STARTS : STARTS).map((s) => (
               <button key={s} type="button" className="app-chip" onClick={() => send(s)}>
                 {s}
@@ -498,6 +505,21 @@ export function ChatScreen({ chat, front }: { chat: Chat; /** Nothing lies on to
         <PlusSheet attach={attach} onClose={() => setSheet(null)} />
       )}
       {sheet === "about" && view.id && <ChatOptions chat={chat} onClose={() => setSheet(null)} onGone={app.newChat} />}
+      {beginning && (
+        <Sheet label="Games, pages and tools" onClose={() => setBeginning(false)}>
+          <h2>Games, pages and tools</h2>
+          <p className="app-hint" style={{ margin: "0 0 14px" }}>
+            Pick one, and it runs. Then say what you want changed. Or just ask for what you have in mind.
+          </p>
+          <Starts
+            chat
+            onOpen={(made) => {
+              setBeginning(false);
+              app.openChat(made.id);
+            }}
+          />
+        </Sheet>
+      )}
       {making && view.id && <MakeDialog research={{ id: view.id, title: view.title }} kind="doc" onClose={() => setMaking(false)} />}
       {checking !== null && (
         <FactCheckDialog

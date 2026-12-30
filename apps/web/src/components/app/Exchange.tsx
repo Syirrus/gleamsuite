@@ -425,6 +425,8 @@ export const Exchange = React.memo(function Exchange({ chat, at, view, turn, run
   const hid = busy ? run?.hid : (done?.hid ?? run?.hid);
   const covered = useCovered([asked, said], hid, !busy);
   const [peeks, setPeeks] = React.useState(false);
+  // Also in a chat that is opened again.
+  const next = run ? run.nextSteps : (turn?.offered ?? []);
   const answer = React.useRef<HTMLDivElement>(null);
   useUnderlined(answer, !busy && !peeks && !!covered, hid, said);
   const shows = (media.length > 0 || map) && (
@@ -546,9 +548,9 @@ export const Exchange = React.memo(function Exchange({ chat, at, view, turn, run
             )}
           </div>
         )}
-        {!busy && last && !!run?.nextSteps.length && !run.staged.length && (
+        {!busy && last && next.length > 0 && !run?.staged.length && (
           <div className="app-more">
-            {run.nextSteps.map((s) => (
+            {next.map((s) => (
               <button key={s} type="button" className="app-chip" onClick={() => onAsk(s)}>
                 {s}
               </button>

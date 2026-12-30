@@ -1,6 +1,7 @@
 import { parse, type Node } from "acorn";
 import { transform } from "sucrase";
 import { CODE_KIT, type CodeKit, type CodeLang } from "./code";
+import { pythonPage } from "./code-python";
 
 /*
  * Makes the page that a program runs in. It goes into a frame with an origin of its own (`sandbox="allow-scripts"`),
@@ -204,6 +205,12 @@ addEventListener("error",function(e){if(/__stopped/.test(e.message)){e.stopImmed
   if(/ResizeObserver loop/.test(e.message))return;
   wrong(String(e.message).replace(/^Uncaught (?=\\w+:)/,""),e.lineno&&e.lineno-__SHIFT__)},true);
 addEventListener("unhandledrejection",function(e){var r=e.reason,l=r&&r.stack&&/(?:data:text\\/javascript[^\\n]*?|frame\\.html|<anonymous>):(\\d+):\\d+\\)?(?:\\n|$)/.exec(r.stack);if(r&&/__stopped/.test(r.message))return;wrong(r&&r.name?r.name+": "+r.message:str(r),l?+l[1]-__SHIFT__:0)});
+/* A link to a new window opens none here, but Safari connects before it finds out. */
+(function(){var ap=Reflect.apply,own=function(e){e.composedPath().forEach(function(n){if((n.localName==="a"||n.localName==="area")&&n.hasAttribute("target"))n.removeAttribute("target")})},
+  out=function(n){n=n instanceof Element&&n.closest("a,area");return!!n&&!n.isConnected},shadow=Element.prototype.attachShadow,click=HTMLElement.prototype.click,go=EventTarget.prototype.dispatchEvent;
+  addEventListener("click",own,true);
+  if(shadow)Element.prototype.attachShadow=function(o){var r=ap(shadow,this,[o]);r.addEventListener("click",own,true);return r};
+  HTMLElement.prototype.click=function(){if(!out(this))ap(click,this,[])};EventTarget.prototype.dispatchEvent=function(e){return out(this)?false:ap(go,this,[e])}})();
 addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]"),h=a&&a.getAttribute("href"),m=h&&/^\\s*javascript:([^]*)/i.exec(h),s;if(!m)return;
   if(!e.defaultPrevented&&!/^\\s*(?:void\\b[^;]*)?;?\\s*$/.test(m[1])){s=document.createElement("script");s.src="data:text/javascript;charset=utf-8,"+encodeURIComponent(m[1]);document.head.appendChild(s);s.remove()}e.preventDefault()});
 addEventListener("securitypolicyviolation",function(e){if(e.blockedURI==="inline")return tell({t:"log",warn:true,text:"A script that the program added while it ran was left out. Its code has to be part of the program."});tell({t:"log",warn:true,text:"Blocked: "+(e.blockedURI&&e.blockedURI!=="inline"&&e.blockedURI!=="eval"?e.blockedURI:e.violatedDirective)+". A program cannot load from or send to other servers."})});
@@ -273,6 +280,13 @@ export function kitsOf(o: Pick<BuildOptions, "lang" | "text" | "name">): CodeKit
 }
 
 export function buildPage(o: BuildOptions): Built {
+  if (o.lang === "py") {
+    const written = !!o.at;
+    const { body, script } = pythonPage(o.text, o.kit);
+    // It asks the page around it for its files, so there is no address that it may connect to.
+    const policy = policyOf(o.kit, written).replace("blob: data:;", "blob: data: 'wasm-unsafe-eval';").replace("connect-src data: blob:", "connect-src 'none'");
+    return { doc: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}">${body}${written ? `<script>${escapeScript(script)}</script>` : `<script src="data:text/javascript;charset=utf-8,${encodeURIComponent(script)}"></script>`}` };
+  }
   const page = asPage(o.lang, o.text, o.name);
   const kits: CodeKit[] = [];
   const want = (id: CodeKit | "") => void (id && !kits.includes(id) && kits.push(id));

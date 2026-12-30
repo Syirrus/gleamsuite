@@ -21,6 +21,6 @@ if (parent !== window && origin === "null") addEventListener("load", () => {
     // Nothing of this is left for the program to trip over.
     for (const name of ["ready", "told", "at"]) delete window[name];
   };
-  write(`\n\n\n<script>onerror = (text, u, line) => ((window.at = line), true); throw 0<\/script><script>onerror = (text) => ((window.told = /here/.test(text)), true)<\/script><script src="data:text/javascript,throw new Error('here')" onload="ready()" onerror="ready()"><\/script>`);
+  write(`\n\n\n<script>onerror = (text, u, line) => ((window.at = line || 4), true); throw new Error("here")<\/script><script>onerror = (text) => ((window.told = /here/.test(text)), true)<\/script><script src="data:text/javascript,throw new Error('here')" onload="ready()" onerror="ready()"><\/script>`);
 });
 </script>

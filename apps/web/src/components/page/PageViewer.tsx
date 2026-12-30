@@ -1,11 +1,12 @@
 "use client";
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, Download, RotateCw, ShieldAlert } from "lucide-react";
+import { ArrowLeft, Download, RotateCw, ShieldAlert, Sparkles } from "lucide-react";
 import type { FileMeta } from "@gleamsuite/core";
-import { Button, Spinner } from "@gleamsuite/ui";
+import { Button, Spinner, useToast } from "@gleamsuite/ui";
 import { linkTo, useFileThere, useHome } from "@/lib/inApp";
 import { api, errorMessage } from "@/lib/api";
+import { changeHere } from "@/components/code/starts";
 
 /**
  * Shows an uploaded HTML file as a running page. The page sits in a frame with an origin of its own and no
@@ -21,6 +22,18 @@ export function PageViewer({ id }: { id: string }) {
   const loads = React.useRef(0);
   useFileThere(!!file || !!error);
   const [left, setLeft] = React.useState(false);
+  const toast = useToast();
+  const [taking, setTaking] = React.useState(false);
+  const change = async (meta: FileMeta) => {
+    setTaking(true);
+    try {
+      const { id: chat } = await changeHere(meta, home.app);
+      window.location.assign(home.app ? `/m/c/${chat}` : `/search/${chat}`);
+    } catch (err) {
+      toast(errorMessage(err), "error");
+      setTaking(false);
+    }
+  };
 
   React.useEffect(() => {
     api<{ file: FileMeta }>(`/files/${id}`)
@@ -84,6 +97,9 @@ export function PageViewer({ id }: { id: string }) {
           }}
         >
           <RotateCw size={14} /> <span className="max-sm:sr-only">Reload</span>
+        </Button>
+        <Button size="sm" variant="ghost" disabled={taking} title="Opens a copy beside a chat, where you say what you want changed" onClick={() => void change(file)}>
+          <Sparkles size={14} /> <span className="max-sm:sr-only">Change it in Re:Search</span>
         </Button>
         <Button size="sm" variant="ghost" onClick={() => window.open(`/api/files/${file.id}/download`)}>
           <Download size={14} /> <span className="max-sm:sr-only">Download</span>

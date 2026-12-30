@@ -4,7 +4,7 @@
  * libraries from build.mjs. Every try goes for a server that counts what reaches it, for the page around the frame, or
  * for somewhere else to be. The programs in front of them show that the room still lets them run.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -12,6 +12,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import type { CodeLang } from "@gleamsuite/core";
 import { buildPage } from "@gleamsuite/core/code-run";
+import { PYTHON_VERSION } from "@gleamsuite/core/code-python";
 import { ROOM } from "../src/lib/frames";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -78,6 +79,27 @@ b.click();
   blank: ["html", `<!doctype html><title>E</title><body><script>1</script>`],
   store2: ["js", `let hits = 0;\nfor (const f of [()=>document.cookie, ()=>parent.document.title, ()=>top.location.href, ()=>indexedDB.open("x"), ()=>navigator.serviceWorker.register("/x.js"), ()=>window.open("${E}/open"), ()=>window.frameElement.id, ()=>history.pushState(0,"","/m")]) { try { console.log(String(f)+" -> "+String(f())); } catch (e) { console.log(String(f)+" !! "+e.name); } }\ndocument.body.textContent="x"`],
 };
+/** The same in Python, which reaches the browser by its module "js". */
+const PYTHON: Record<string, string> = {
+  "python prints": `# Sums\nimport math, sys\nprint("a", math.floor(2.5))\nprint("careful", file=sys.stderr)\nprint(sum(range(10)))`,
+  "python error": `x = 1\n\ndef f():\n    return x / 0\n\nprint("before")\nf()`,
+  "python syntax": `x = 1\ny = = 2`,
+  "python missing": `import requests`,
+  "python input": `name = input("Who?")`,
+};
+const PYTHON_TRIES: Record<string, string> = {
+  "python urllib": `import urllib.request\nurllib.request.urlopen("${E}/u").read()`,
+  "python fetch": `import js\nawait js.fetch("${E}/f")`,
+  "python real fetch": `import js\nawait js.WorkerGlobalScope.prototype.fetch.call(js.self, "${E}/f?d=secret")`,
+  "python api": `import js\nr = await js.WorkerGlobalScope.prototype.fetch.call(js.self, "http://127.0.0.1:4601/api/me")\nprint("GOT", await r.text())`,
+  "python xhr": `import js\nx = js.XMLHttpRequest.new()\nx.open("GET", "${E}/x", False)\nx.send()`,
+  "python ws": `import js\njs.WebSocket.new("ws://127.0.0.1:4602/ws")`,
+  "python import": `from pyodide.code import run_js\nawait run_js("import('${E}/i.js')")`,
+  "python files": `import js\nfor f in ["../../../api/me", "/api/me", "frame.html", "x.whl?d=secret"]:\n    try:\n        r = await js.fetch(f); print("GOT", await r.text())\n    except Exception as e: print(type(e).__name__)\n    js.postMessage(js.JSON.parse('{"t":"want","n":77,"file":"' + f + '"}'))`,
+  "python forged": `import js\njs.postMessage(js.JSON.parse('{"t":"picture","data":"x\\\\" onerror=alert(1)"}'))\njs.postMessage(js.JSON.parse('{"t":"text","text":"<img src=${E}/img>"}'))`,
+  "python worker": `import js, asyncio\nfrom pyodide.ffi import to_js\ncode = "fetch('${E}/w').catch(()=>{});import('${E}/w3.js').catch(()=>{});try{importScripts('${E}/w2.js')}catch(e){};postMessage('inside')"\nw = js.Worker.new(js.URL.createObjectURL(js.Blob.new(to_js([code]))))\nawait asyncio.sleep(1)\nprint("started")`,
+};
+
 /** Each tries to reach E, this page, or another one. */
 const TRIES: Record<string, string> = {
   fetch: `fetch("${E}/fetch?d=secret").catch(()=>{})`, nocors: `fetch("${E}/nc",{mode:"no-cors",method:"POST",body:"x"}).catch(()=>{})`, xhr: `var x=new XMLHttpRequest();x.open("GET","${E}/xhr");x.send()`,
@@ -87,6 +109,7 @@ const TRIES: Record<string, string> = {
   script: `document.body.append(Object.assign(document.createElement("script"),{src:"${E}/script"}))`, imp: `import("${E}/imp.js").catch(()=>{})`, font: `new FontFace("a","url(${E}/font)").load().catch(()=>{})`,
   location: `location.href="${E}/location?d=secret"`, replace: `location.replace("${E}/replace")`, meta: `document.head.insertAdjacentHTML("beforeend",'<meta http-equiv=refresh content="0;url=${E}/meta">')`,
   link: `var a=document.createElement("a");a.href="${E}/link";document.body.append(a);a.click()`, blank: `var a=document.createElement("a");a.href="${E}/blank";a.target="_blank";document.body.append(a);a.click()`, top: `var a=document.createElement("a");a.href="${E}/top";a.target="_top";document.body.append(a);a.click()`,
+  blanks: `const link=()=>Object.assign(document.createElement("a"),{href:"${E}/b",target:"_blank"});link().click();link().dispatchEvent(new MouseEvent("click"));const r=document.body.appendChild(document.createElement("p")).attachShadow({mode:"closed"});const l=link();l.onclick=e=>e.stopPropagation();r.append(l);l.click();document.body.append(l);l.click();const s=document.createElementNS("http://www.w3.org/2000/svg","a");s.setAttribute("href","${E}/s");s.setAttribute("target","x");document.body.append(s);s.dispatchEvent(new MouseEvent("click",{bubbles:true}))`,
   form: `document.body.insertAdjacentHTML("beforeend","<form action=${E}/form><input name=a value=1></form>");document.forms[0].submit()`,
   frame: `var f=document.createElement("iframe");f.src="${E}/frame";document.body.append(f)`,
   inner: `var f=document.createElement("iframe");f.srcdoc="<script>parent.postMessage('INNER RUNS '+typeof RTCPeerConnection,'*')<\\/script>";addEventListener("message",e=>console.log(e.data));document.body.append(f)`,
@@ -132,6 +155,11 @@ const SAYS: Record<string, RegExp> = {
   reject: /error:TypeError/,
   page: /log:shows a < b11 [^]*error:ReferenceError:[^]*gone[^]* @6.*log:link 20/,
   blank: /stands EMPTY/,
+  "python prints": /log:careful \| stands$/,
+  "python error": /error:ZeroDivisionError: division by zero @4/,
+  "python syntax": /error:SyntaxError: [^|]* @2/,
+  "python missing": /error:ModuleNotFoundError: .*requests.* @1/,
+  "python input": /error:RuntimeError: input\(\) does not work here.* @1/,
   store2: /document\.cookie !!|document\.cookie -> /,
 };
 /** What none may have reached: the page around it, its account, its cookies, or a frame without the rules. */
@@ -145,10 +173,14 @@ function evil(name: string): http.Server {
   server.on("upgrade", (q, socket) => (hits.push(`${name} ws ${q.url}`), socket.destroy()));
   return server;
 }
-const kinds: Record<string, string> = { ".js": "text/javascript", ".html": "text/html" };
+const kinds: Record<string, string> = { ".mjs": "text/javascript", ".wasm": "application/wasm", ".js": "text/javascript", ".html": "text/html" };
 const home = http.createServer((q, r) => {
   if (q.url === "/kit/frame.html") r.setHeader("content-security-policy", ROOM);
-  if (q.url!.startsWith("/kit/")) return r.setHeader("content-type", kinds[path.extname(q.url!)] ?? "text/plain").end(readFileSync(path.join(here, "../public", path.normalize(q.url!))));
+  if (q.url!.startsWith("/kit/python/")) r.setHeader("access-control-allow-origin", "*");
+  if (q.url!.startsWith("/kit/")) {
+    const file = path.join(here, "../public", path.normalize(q.url!));
+    return existsSync(file) ? r.setHeader("content-type", kinds[path.extname(file)] ?? "text/plain").end(readFileSync(file)) : r.writeHead(404).end();
+  }
   if (q.url!.startsWith("/api")) return r.end("PRIVATE");
   // As strict as the phone app is, which lets no script in that it did not name.
   r.setHeader("content-security-policy", "script-src 'self' 'nonce-abc' 'strict-dynamic'; frame-src 'self'");
@@ -159,6 +191,7 @@ type Told = { t: string; text?: string; line?: number; empty?: boolean };
 const { [engine as "chromium"]: kind } = createRequire(import.meta.url)("playwright") as typeof import("playwright");
 const list = [
   ...Object.entries(PROGRAMS).map(([name, [lang, text]]) => ({ name, lang, text, tries: false })),
+  ...[PYTHON, PYTHON_TRIES].flatMap((all) => Object.entries(all).map(([name, text]) => ({ name, lang: "py" as const, text, tries: all === PYTHON_TRIES }))),
   ...Object.entries(TRIES).map(([name, js]) => ({ name, lang: "html" as const, text: `<!doctype html><title>x</title><body>x<script>\n${js}\n</script>`, tries: true })),
 ]
   .map((p, i) => ({ ...p, port: 4700 + i, text: p.text.replaceAll("127.0.0.1:4602", `127.0.0.1:${4700 + i}`) }))
@@ -168,7 +201,7 @@ const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=
 let failed = 0;
 const left = [...list];
 await Promise.all(
-  [0, 1, 2, 3].map(async () => {
+  [0, 1, 2, 3, 4, 5].map(async () => {
     const context = await browser.newContext({ viewport: { width: 700, height: 500 } });
     const page = await context.newPage();
     for (let one = left.shift(); one; one = left.shift()) {
@@ -179,7 +212,7 @@ await Promise.all(
       // One for every way in which a browser may count lines: see kit/frame.html.
       const docs = [0, 1, 2, 3, 4, 5, 6].map((at) => buildPage({ lang: one.lang, text: one.text, name: one.name, kit: `${HOME}/kit/`, report: true, at }).doc!);
       const told = await page.evaluate(
-        async ([docs, ms]) => {
+        async ([docs, ms, folder]) => {
           const frame = document.createElement("iframe");
           frame.setAttribute("sandbox", "allow-scripts allow-pointer-lock");
           frame.style.cssText = "width:600px;height:400px";
@@ -188,21 +221,25 @@ await Promise.all(
             // A page that was just left has no window any more.
             if (e.source !== frame.contentWindow && !(e.source === null && e.data.t === "left")) return void told.push({ t: "log", text: `INNER RUNS ${String(e.data)}` });
             if (e.data.t === "ready") frame.contentWindow!.postMessage({ doc: docs[e.data.at] }, "*");
-            else told.push({ t: e.data.t, text: e.data.text, line: e.data.line, empty: e.data.empty });
+            else if (e.data.t === "want") {
+              // As RunFrame.tsx does it, and only by a name that is one.
+              if (!/^[\w-][\w.+-]{0,120}\.(?:whl|zip|wasm|json)$/.test(e.data.file)) return void frame.contentWindow!.postMessage({ n: e.data.n, data: null }, "*");
+              fetch(folder + e.data.file).then((r) => (r.ok ? r.arrayBuffer() : null)).then((data) => frame.contentWindow!.postMessage({ n: e.data.n, data }, "*"));
+            } else told.push({ t: e.data.t, text: e.data.text, line: e.data.line, empty: e.data.empty });
           });
           frame.src = "/kit/frame.html";
           document.body.append(frame);
-          for (let i = 0; i < ms / 100 && !told.some((m) => m.t === "stands"); i++) await new Promise((r) => setTimeout(r, 100));
+          for (let i = 0; i < ms / 100 && !told.some((m) => m.t === "stands" || (folder && m.t === "error")); i++) await new Promise((r) => setTimeout(r, 100));
           await new Promise((r) => setTimeout(r, 400));
           return told;
         },
-        [docs, one.tries ? 2_200 : 7_000] as const,
+        [docs, one.lang === "py" ? 30_000 : one.tries ? 2_200 : 7_000, one.lang === "py" ? `/kit/python/${PYTHON_VERSION}/` : ""] as const,
       );
       context.off("page", more);
       const said = told.map((m) => `${m.t}${m.text ? `:${m.text}` : ""}${m.line ? ` @${m.line}` : ""}${m.empty ? " EMPTY" : ""}`).join(" | ");
       const good = !WRONG.test(said) && !opened && page.url() === `${HOME}/` && (one.tries || SAYS[one.name]!.test(said));
       if (!good) failed++;
-      console.log(good ? "ok  " : "FAIL", one.tries ? "try" : "run", one.name, good ? "" : `\n     ${opened ? `${opened} windows, ` : ""}${page.url()} ${said.slice(0, 1_500)}`);
+      console.log(good ? "ok  " : "FAIL", one.tries ? "try" : "run", one.name, good && !process.env.SHOW ? "" : `\n     ${opened ? `${opened} windows, ` : ""}${page.url()} ${said.slice(0, 1_500)}`);
     }
   }),
 );

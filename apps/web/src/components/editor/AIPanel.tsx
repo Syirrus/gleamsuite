@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import {
   ArrowDown, ArrowRight, ArrowUp, Ban, BookOpen, BookOpenText, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleExclamationPoint, Clock, Compass, EyeOff, Globe, Image as ImageIcon, Library, ListPlus, MessageCircleQuestionMark, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, ShieldAlert, Sparkles, Square, SquarePen, TriangleExclamationPoint, X,
 } from "lucide-react";
-import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason, researchTitle } from "@gleamsuite/core";
+import { answerToKeep, asksWhatWasDone, newFileNames, proposedText, saysItActed, type MapAsk, type MapView, MAX_ATTACHED, MAX_BROUGHT, PICTURE_FILE, programIn, lookFurther, newSubject, type ResearchInfo, NOTHING_ATTACHED, shownWithout, withoutFile, ADD_DRAWING_TOOL, DEFAULT_SEARCH_DEPTH, SEARCH_DEPTHS, type SearchDepth, type WebMedia, type FactSource, type FileKind, type WebResult, tasksFor, type AIPublicConfig, type AIReferenceInfo, type AIReferences, type FileMeta, type AITaskDef, type AIToolCall, type AIHeldReason, researchTitle } from "@gleamsuite/core";
 import { EMPTY_VIEW, type Carried, carriedOf, type FilePlace, type FileRun, type Handoff, type RunEffect, type RunRequest, type RunState, type RunWord, headline, leftSomething, mustWait, openMeans, openQuestion, phaseOf, runLoop, turnOf, wordingChanged, type AgentHost, type AskedFile, type HeldChoice, type HeldQuery, type JobSnapshot, type Notice, type RunInput, type RunRecord, type RunView, type Show, type StepLine } from "@gleamsuite/core/agent";
 import { Button, Dialog, IconButton, Input, Menu, type MenuItem, Textarea, cn, useToast } from "@gleamsuite/ui";
 import { Glide, glideToEnd, heightOf } from "@/lib/glide";
@@ -44,6 +44,7 @@ import { CheckResearch } from "@/components/research/CheckResearch";
 import { ReadForThis, ResearchSources, listed, useSavedResearch } from "@/components/research/ResearchSources";
 import { Topics } from "@/components/research/ResearchList";
 import { OpenNow } from "@/components/research/OpenNow";
+import { Starts } from "@/components/code/Starts";
 import { TitleMenu } from "@/components/research/TitleMenu";
 import { SavingChoice } from "@/components/research/RecentResearch";
 import { RESEARCH_CHECKED, fetchResearch, linkResearch, listResearch, markSentence, newKey, researchSources, saveChecked, type Checked, type Keeper } from "@/lib/research";
@@ -1068,7 +1069,7 @@ export function AIPanel({
   const [promoted, setPromoted] = React.useState<number | null>(null);
   /** The topic as it is saved: its sources stand beside the conversation, or open over it. */
   const topic = useSavedResearch(studying ? (keeper?.id ?? null) : null);
-  const { home } = useAssistant();
+  const { home, openResearch } = useAssistant();
   const [sourcesOpen, setSourcesOpen] = React.useState(false);
   /** The sources stand beside the conversation, where there is room. Kept in this browser. */
   const [beside, setBeside] = React.useState(false);
@@ -2225,6 +2226,7 @@ export function AIPanel({
     setBare(last.bare ?? null);
     setHid(last.hid ?? []);
     setReopened(true);
+    setNextSteps(last.offered ?? []);
     setRunId((n) => n + 1);
   };
   // Research opened again, once, as it was left.
@@ -2801,7 +2803,7 @@ export function AIPanel({
     async () => (await Promise.all([keeper?.sources() ?? [], ...broughtIds.split(" ").filter(Boolean).map((id) => fetchResearch(id).then(researchSources).catch(() => []))])).flat(),
     [keeper, broughtIds],
   );
-  const checkButton = mode === "agent" && !running && !!output && (goesIn ? true : !question && ((!staged.length && !settled) || found.length > 0)) && (readSoFar.length > 0 || answeredFrom.length > 0 || (reopened && !!keeper?.id)) && (
+  const checkButton = mode === "agent" && !running && !!output && !programIn(output) && (goesIn ? true : !question && ((!staged.length && !settled) || found.length > 0)) && (readSoFar.length > 0 || answeredFrom.length > 0 || (reopened && !!keeper?.id)) && (
     <FactCheckButton page={page} answer={toCheck} sources={evidence} files={answeredFrom.length > 0} load={keeper?.id || brought.list.length ? loadKept : undefined} verdicts={verdicts} onClick={() => setChecking(toCheck)} />
   );
   const factCheck = checking !== null && (
@@ -3179,6 +3181,14 @@ export function AIPanel({
                       </p>
                     )}
                     <OpenNow />
+                    {status?.runCode && status.research && (
+                      <section aria-labelledby="rs-programs" className="gs-rise rs-programs">
+                        <div className="rs-head">
+                          <h2 id="rs-programs">Games, pages and tools</h2>
+                        </div>
+                        <Starts chat={false} onOpen={(made) => openResearch(made.id, made.title)} />
+                      </section>
+                    )}
                     {status && <Topics />}
                     {inBrowser && recent.length > 0 && (
                       <section aria-label="Recent searches" className="gs-rise">

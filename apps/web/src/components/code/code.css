@@ -130,3 +130,20 @@
 /* A frame around what fills the window would be the window's in name only. */
 .code-side:has(.code-pane[data-full]) { animation: none; }
 @media (prefers-reduced-motion: reduce) { .code-side { animation: none; } }
+
+/* Programs to begin with. */
+.code-starts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 14px 12px; margin: 0; padding: 0; list-style: none; }
+.code-starts button { position: relative; display: block; width: 100%; border-radius: 16px; text-align: left; transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.code-starts button:active { transform: scale(0.97); }
+.code-starts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.code-starts img { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; border-radius: 16px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--border); transition: opacity 0.25s; }
+.code-starts [aria-busy="true"] img { opacity: 0.45; }
+.code-starts b, .code-starts small { display: block; overflow: hidden; padding-inline: 4px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.code-starts b { margin-top: 8px; font-size: 0.9375rem; font-weight: 580; }
+.code-starts small { color: var(--muted); font-size: 0.8125rem; }
+@media (hover: hover) { .code-starts button:hover { transform: translateY(-2px); } }
+/* On the start page of Re:Search they are one line, so that the topics stay in sight. */
+.rs-programs .code-starts { grid-template-columns: none; grid-auto-columns: 9.25rem; grid-auto-flow: column; margin: 0 -8px; padding: 3px 8px 8px; overflow-x: auto; scroll-padding-inline: 8px; scroll-snap-type: x proximity; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8px calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent, #000 8px calc(100% - 28px), transparent); }
+.rs-programs .code-starts::-webkit-scrollbar { display: none; }
+.rs-programs .code-starts li { scroll-snap-align: start; }
+.gs-wall .rs-programs small { color: color-mix(in srgb, var(--text) 72%, var(--muted)); }

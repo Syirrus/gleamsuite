@@ -1,4 +1,4 @@
-import { researchTitle, type CodeLang, type FileMeta } from "@gleamsuite/core";
+import { researchTitle, sourceOf, type CodeLang, type FileMeta } from "@gleamsuite/core";
 import { newKey, type Turn } from "@gleamsuite/core/agent";
 import { api } from "@/lib/api";
 
@@ -77,7 +77,6 @@ export async function changeHere(file: Pick<FileMeta, "id" | "name">, chat: bool
   const res = await fetch(`/api/files/${file.id}/download`);
   if (!res.ok) throw new Error("The page could not be read. Check your connection and try again.");
   const html = await res.text();
-  const { sourceOf } = await import("@gleamsuite/core/code-run");
   const made = sourceOf(html) ?? { lang: "html" as const, text: html };
   if (made.text.length > MOST) throw new Error("This page is too long to be changed in a chat. Up to 150,000 characters work.");
   const name = file.name.replace(/\.html?$/i, "");

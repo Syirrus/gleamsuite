@@ -3,7 +3,7 @@ import { gzip } from "node:zlib";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import * as Y from "yjs";
-import { CODE_CHARS, CODE_RULES, FIND_DOCS_TOOL, skillsIn, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, untilLooping, withoutSaved } from "@gleamsuite/core";
+import { CODE_CHARS, CODE_RULES, FIND_DOCS_TOOL, skillsIn, TEXT_FILE, docsFirst, MAX_BROUGHT, PLACE_KINDS, TRAVEL_BY, isPlaceKind, type WebMedia, type WebResult, WEB_RESULTS, searchAllowance, searchLeaks, AI_TASKS, HIDDEN_KINDS, MAX_ATTACHED, MAX_OPENED, MAX_META, MAX_WEB_PAGES, PAGE_CHARS, PDF_CELLS, PDF_TROUBLE, PICTURE_FILE, READABLE_PICTURE, TEXT_SIDE, MAX_PHOTOS, photoNote, agentTools, buildAgentSystem, buildPrompt, isEditorKind, looksLikePdf, pageRanges, pdfExcerpt, referenceText, scannedPages, cleanScan, SCAN_CARE, SCAN_PROBLEM, SCAN_PROMPT, SCAN_SYSTEM, PHOTO_CARE, PHOTO_PROMPT, PHOTO_SYSTEM, NAMES_SYSTEM, mergeSpotted, namesPrompt, readNames, type Spotted, type UserPrefs, type PdfText, type ScanProgress, type PdfTrouble, type AIAgentMessage, type AICapabilities, type AIOtherModel, type AIPublicConfig, type AIReferenceFolder, type AIReferenceInfo, type AIReferences, type AIStreamEvent, type AIUsageRow, type FileKind, HELD_BACK, MAX_HIDDEN_CHARS, lookAtPages, lookAtPhoto, lookAtText, type FileLook, type HeldBack, type LookBlock, type User, sourceOf, untilLooping, withoutSaved } from "@gleamsuite/core";
 import { AIError, PROVIDER_DEFAULTS, complete, createProvider } from "@gleamsuite/core/ai";
 import { getCtx, holdReply, requireAdmin, requireUser, type Ctx } from "../auth";
 import { formulaResults } from "../fileWork";
@@ -157,7 +157,7 @@ async function fileText(row: FileRow, cap: number, about: string, userId: string
     return { ...out, readable: true };
   }
   if (row.blob_key && (TEXT_FILE.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) {
-    const all = (await readAll(row.blob_key)).toString("utf8");
+    const all = await wordsIn(row.name, row.blob_key);
     const held = shield && (await shield.holds(row, lookAtText(row.name, all)));
     if (held) return heldBack(held);
     return { text: all.slice(0, cap), truncated: all.length > cap, readable: true };
@@ -165,6 +165,12 @@ async function fileText(row: FileRow, cap: number, about: string, userId: string
   if (row.blob_key && isPdfFile(row)) return pdfFileText(row.blob_key, Number(row.size), cap, about, userId, shield && { of: shield, row });
   if (shield && isPicture(row)) return photoText(row, cap, shield);
   return { text: "", truncated: false, readable: false };
+}
+
+/** What a text file says. A page made in Re:Search carries its libraries along, and counts as it was written. */
+async function wordsIn(name: string, blobKey: string): Promise<string> {
+  const all = (await readAll(blobKey)).toString("utf8");
+  return (/\.html?$/i.test(name) && sourceOf(all)?.text) || all;
 }
 
 /** All the text of a file, for its person to look through. Null when there is none to look at. */
@@ -175,7 +181,7 @@ export async function lookOf(row: FileRow): Promise<{ blocks: LookBlock[]; unrea
     return { blocks: blocksOfState(kind, state), ...(kind === "sheet" ? { typed: () => blocksOfState(kind, state, { typed: true }), results: async () => blocksOfState(kind, state, { results: await formulaResults(state) }) } : {}) };
   }
   if (!row.blob_key) return null;
-  if ((TEXT_FILE.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, (await readAll(row.blob_key)).toString("utf8")) };
+  if ((TEXT_FILE.test(row.name) || /^text\//.test(row.mime ?? "")) && Number(row.size) <= 2 * 1024 ** 2) return { blocks: lookAtText(row.name, await wordsIn(row.name, row.blob_key)) };
   if (!isPdfFile(row)) {
     const { read, named } = isPicture(row) ? await scanPages(row.blob_key) : { read: null, named: null };
     const text = read?.get(1);
@@ -1685,7 +1691,7 @@ export async function aiRoutes(app: FastifyInstance) {
       out = referenceText(file.kind as FileKind, doc, cap);
       doc.destroy();
     } else if (v.blob_key && (TEXT_FILE.test(file.name) || /^text\//.test(file.mime ?? "")) && Number(v.size) <= 2 * 1024 ** 2) {
-      const all = (await readAll(v.blob_key)).toString("utf8");
+      const all = await wordsIn(file.name, v.blob_key);
       out = { text: all.slice(0, cap), truncated: all.length > cap };
     } else if (v.blob_key && isPdfFile(file)) {
       const pdf = await pdfFileText(v.blob_key, Number(v.size), cap, "", user.id);

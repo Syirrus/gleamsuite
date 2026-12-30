@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { CODE_RULES, applyChanges, codeBlocks, codeName, codeNow, codeVersions, fixAsk, madeWith, programIn, runsHere, saidParts, speaksOfCode, withoutPrograms, withoutSaved, withSaved } from "../src";
-import { buildPage, guardLoops, oneFile, policyOf, sourceOf } from "../src/code-run";
+import { CODE_RULES, applyChanges, codeBlocks, codeName, codeNow, codeVersions, fixAsk, madeWith, programIn, runsHere, saidParts, sourceOf, speaksOfCode, withoutPrograms, withoutSaved, withSaved } from "../src";
+import { buildPage, guardLoops, oneFile, policyOf } from "../src/code-run";
 
 const PAGE = `<!doctype html>\n<title>Snake</title>\n<body>\n<script>\nlet speed = 5;\nfunction step() {\n  move(speed);\n}\n</script>`;
 const fenced = (lang: string, code: string) => `Here it is.\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\nHave fun.`;

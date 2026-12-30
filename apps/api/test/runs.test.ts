@@ -898,3 +898,44 @@ it("works on ten requests of one person at most, also when they all come at once
   letGo();
   cookie = before;
 });
+
+describe("programs", () => {
+  const page = (n: number) => `<!doctype html>\n<title>Tips</title>\n<p>${n}</p>\n<script>\nlet add = ${n};\n</script>`;
+  const turn = (key: string, ask: string, text: string) => ({ key, ask, said: `Here it is.\n\n\`\`\`html\n${text}\n\`\`\``, proposed: [], outcome: "none" });
+  const turns = [turn("turn-aaaa", "Make a tip counter", page(1)), turn("turn-bbbb", "Now by two", page(2))];
+  const heard = async (instruction: string, more: object = {}) => {
+    const from = model.heard.length;
+    await settled((await ask(instruction, { turns, ...more })).id);
+    return model.heard.slice(from).find((h) => h.includes(instruction))!;
+  };
+
+  it("go along once, as they are now or as the version that is on", async () => {
+    const before = cookie;
+    await person("fay");
+    const now = await heard("Make the button bigger");
+    expect(now).toContain("<code_now>");
+    expect(now).toContain("let add = 2;");
+    expect(now).not.toContain("let add = 1;");
+    expect(now).toContain("The program stood here");
+    const older = await heard("Make the button smaller", { on: "turn-aaaa" });
+    expect(older).toContain("let add = 1;");
+    expect(older).not.toContain("let add = 2;");
+    cookie = before;
+  });
+
+  it("are switched on and off by an admin only, and then nobody is told how to write them", async () => {
+    const before = cookie;
+    await person("gil");
+    expect((await req("GET", "/ai/config")).json.runCode).toBe(true);
+    await db.query("update users set is_admin = false where id = 'gil'");
+    expect((await req("PUT", "/settings/ai/mode", { runCode: false })).status).toBe(403);
+    await db.query("update users set is_admin = true where id = 'gil'");
+    expect((await req("PUT", "/settings/ai/mode", { runCode: false })).json.runCode).toBe(false);
+    const off = await heard("Make the button round");
+    expect(off).not.toContain("<code_now>");
+    expect(off).not.toContain("so it has to work as it stands");
+    await req("PUT", "/settings/ai/mode", { runCode: true });
+    expect(await heard("Make the button square")).toContain("so it has to work as it stands");
+    cookie = before;
+  });
+});

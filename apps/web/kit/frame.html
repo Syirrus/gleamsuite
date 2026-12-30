@@ -13,7 +13,8 @@ if (parent !== window && origin === "null") addEventListener("load", () => {
     document.close();
   };
   // Errors are to name what is wrong, and the right line. Chrome and Safari do for a script that comes as an address,
-  // Firefox only for one that is written into the page, and counts its lines in its own way. So two mistakes are made.
+  // Firefox only for one that is written into the page, and counts its lines in its own way. So two mistakes are made,
+  // of the ordinary kind: what is thrown on purpose Firefox tells of either way.
   window.ready = () => {
     onerror = null;
     addEventListener("message", (e) => e.source === parent && typeof e.data?.doc === "string" && write(e.data.doc));
@@ -21,6 +22,6 @@ if (parent !== window && origin === "null") addEventListener("load", () => {
     // Nothing of this is left for the program to trip over.
     for (const name of ["ready", "told", "at"]) delete window[name];
   };
-  write(`\n\n\n<script>onerror = (text, u, line) => ((window.at = line || 4), true); throw new Error("here")<\/script><script>onerror = (text) => ((window.told = /here/.test(text)), true)<\/script><script src="data:text/javascript,throw new Error('here')" onload="ready()" onerror="ready()"><\/script>`);
+  write(`\n\n\n<script>onerror = (text, u, line) => ((window.at = line || 4), true); here()<\/script><script>onerror = (text) => ((window.told = /here/.test(text)), true)<\/script><script src="data:text/javascript,here()" onload="ready()" onerror="ready()"><\/script>`);
 });
 </script>

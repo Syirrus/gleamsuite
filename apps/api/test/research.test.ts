@@ -57,8 +57,9 @@ const start = async (who: Person, ask: string) => (await who.req("POST", "/resea
 const open = async (who: Person, id: string) => (await who.req("GET", `/research/${id}`)).json;
 /** A text file in someone's Drive; returns its id. */
 const upload = async (who: Person, name: string, text: string): Promise<string> => {
-  const init = (await who.req("POST", "/uploads", { name, size: text.length, mime: "text/plain", parentId: null })).json;
-  await app.inject({ method: "PUT", url: `/api/uploads/${init.uploadId}/chunks/0`, headers: { cookie: Object.entries(who.cookies).map(([k, v]) => `${k}=${v}`).join("; "), "content-type": "application/octet-stream" }, payload: Buffer.from(text) });
+  const init = (await who.req("POST", "/uploads", { name, size: Buffer.byteLength(text), mime: "text/plain", parentId: null })).json;
+  const headers = { cookie: Object.entries(who.cookies).map(([k, v]) => `${k}=${v}`).join("; "), "content-type": "application/octet-stream" };
+  for (let i = 0; i < init.chunks; i++) await app.inject({ method: "PUT", url: `/api/uploads/${init.uploadId}/chunks/${i}`, headers, payload: Buffer.from(text).subarray(i * init.chunkSize, (i + 1) * init.chunkSize) });
   const { json } = await who.req("POST", `/uploads/${init.uploadId}/complete`);
   return json.id ?? json.file.id;
 };
@@ -512,6 +513,32 @@ describe("research", () => {
     await sweepQuick();
     expect((await ann.req("GET", `/research/${branch}`)).status).toBe(404);
     for (const id of [mash, soup, used]) expect((await ann.req("GET", `/research/${id}`)).status).toBe(200);
+  });
+
+  it("keeps what a person changed in a program by hand, for them alone", async () => {
+    const id = await start(bob, "A tip counter");
+    const said = "Here.\n\n```html\n<!doctype html>\n<p>1</p>\n```";
+    await bob.req("PUT", `/research/${id}/turns/turn-one`, { turn: answer(said) });
+    const mine = [{ text: "<!doctype html>\n<p>2</p>\u0000", of: "turn-one" }];
+    const put = (who: Person, body: object, key = "turn-one") => who.req("PUT", `/research/${id}/turns/${key}/code`, body);
+    expect((await put(bob, { mine })).status).toBe(200);
+    expect((await open(bob, id)).turns[0].turn).toMatchObject({ said, mine: [{ text: "<!doctype html>\n<p>2</p>", of: "turn-one" }] });
+    expect((await put(ann, { mine: [] })).status).toBe(404);
+    expect((await put(bob, { mine }, "turn-two")).status).toBe(404);
+    expect((await put(bob, { mine: Array(40).fill(mine[0]) })).status).toBe(400);
+    expect((await put(bob, { mine: [{ text: "x".repeat(400_000) }] })).status).toBe(400);
+  });
+
+  it("reads a page that was made here as it was written, without the libraries in it", async () => {
+    const { oneFile } = await import("@gleamsuite/core/code-run");
+    const text = '<!doctype html><title>Sales</title><canvas id="c"></canvas><script src="/kit/chart.js"></script><script>new Chart(c, {})</script>';
+    const page = oneFile({ lang: "html", text, name: "Sales", inline: () => "/* the whole library */" }).doc!;
+    expect(page).toContain("the whole library");
+    const file = await upload(bob, "Sales.html", page);
+    const id = await start(bob, "Sales");
+    await bob.req("PUT", `/research/${id}/turns/turn-one`, { turn: answer("It shows sales."), files: [file] });
+    const [source] = (await open(bob, id)).sources;
+    expect((await bob.req("GET", `/research/${id}/texts?ids=${source.id}`)).json.texts[0].text).toBe(text);
   });
 
   it("can be switched off by an admin without losing what is there", async () => {

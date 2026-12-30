@@ -1,6 +1,6 @@
 import { parse, type Node } from "acorn";
 import { transform } from "sucrase";
-import { CODE_KIT, type CodeKit, type CodeLang } from "./code";
+import { CODE_KIT, CODE_SOURCE, type CodeKit, type CodeLang } from "./code";
 import { pythonPage } from "./code-python";
 
 /*
@@ -361,18 +361,6 @@ export function buildPage(o: BuildOptions): Built {
 
 /* ---------------- one file ---------------- */
 
-const SOURCE = "gleamsuite/source";
-
-/** What a page made here was written as; null for any other page. */
-export function sourceOf(html: string): { lang: CodeLang; text: string } | null {
-  const m = new RegExp(`<script type="${SOURCE}" data-lang="(html|js|jsx)">([^<]*)</script>\\s*$`).exec(html);
-  try {
-    return m && { lang: m[1] as CodeLang, text: decodeURIComponent(m[2]!) };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The program as one file that opens in any browser: everything it needs is in it, and it still cannot reach the
  * internet. What was written stays in it as it was, so it can be gone on with.
@@ -380,6 +368,6 @@ export function sourceOf(html: string): { lang: CodeLang; text: string } | null 
 export function oneFile(o: Omit<BuildOptions, "report" | "kept" | "kit" | "inline"> & { inline: (id: CodeKit) => string }): Built {
   const built = buildPage({ ...o, kit: "" });
   if (!built.doc) return built;
-  const source = `<script type="${SOURCE}" data-lang="${o.lang}">${encodeURIComponent(o.text)}</script>`;
+  const source = `<script type="${CODE_SOURCE}" data-lang="${o.lang}">${encodeURIComponent(o.text)}</script>`;
   return { doc: `${built.doc}\n${source}\n` };
 }

@@ -272,6 +272,20 @@ export function madeWith(lang: CodeLang, text: string): string {
   return lang === "js" ? "JavaScript" : "Web page";
 }
 
+/* ---------------- saved as a page ---------------- */
+
+export const CODE_SOURCE = "gleamsuite/source";
+
+/** What a page made here was written as; null for any other page. */
+export function sourceOf(html: string): { lang: CodeLang; text: string } | null {
+  const m = new RegExp(`<script type="${CODE_SOURCE}" data-lang="(html|js|jsx)">([^<]*)</script>\\s*$`).exec(html);
+  try {
+    return m && { lang: m[1] as CodeLang, text: decodeURIComponent(m[2]!) };
+  } catch {
+    return null;
+  }
+}
+
 /* ---------------- what the model gets ---------------- */
 
 export const CODE_NOW_TAG = "code_now";

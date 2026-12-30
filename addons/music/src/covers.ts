@@ -69,6 +69,7 @@ export function tintOf(px: ArrayLike<number>): string {
   return `#${hex(pick.r)}${hex(pick.g)}${hex(pick.b)}`;
 }
 
+let drawn = 0;
 export class Covers {
   private readonly place: { folder: string };
   constructor(place: { folder: string }) {
@@ -99,8 +100,10 @@ export class Covers {
     for (const [name, most] of Object.entries(SIZES) as [Size, number][]) {
       const bytes = await draw(Math.max(1, Math.min(most, side))).encode("jpeg", name === "s" ? 80 : 86);
       const to = this.file(cover, name);
-      await writeFile(`${to}.new`, bytes);
-      await rename(`${to}.new`, to);
+      // Two albums may have the same picture, and be drawn at the same moment.
+      const fresh = `${to}.${process.pid}-${++drawn}.new`;
+      await writeFile(fresh, bytes);
+      await rename(fresh, to);
     }
     return { cover, tint: tintOf(draw(48).getContext("2d").getImageData(0, 0, 48, 48).data) };
   }

@@ -1,9 +1,10 @@
 import { hkdfSync, timingSafeEqual } from "node:crypto";
 import { constants, createReadStream, existsSync, readFileSync } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, readFile, realpath } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import path from "node:path";
 import { SIZES, type Covers, type Size } from "./covers.ts";
+import type { Ears, What } from "./ears.ts";
 import { fixesIn, PICTURE } from "./fixes.ts";
 import type { Keeper } from "./keeper.ts";
 import { KINDS } from "./kinds.ts";
@@ -25,6 +26,8 @@ class Trouble extends Error {
 }
 const nothing = () => new Trouble("There is nothing here.", 404);
 
+/** Most songs are done within this. */
+const WAIT_MS = 8_000;
 const MOST_BODY = 200_000;
 /** Lookups for a hundred thousand songs. */
 const MOST_FIXES = 40_000_000;
@@ -67,8 +70,8 @@ export function rangeOf(header: string | undefined, size: number): { from: numbe
   return from <= to && from < size ? { from, to } : "none";
 }
 
-export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root: string; secret: string; log?: (line: string) => void }): HttpServer {
-  const { shelf, covers, keeper, root, log = () => {} } = o;
+export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; ears: Ears; root: string; secret: string; log?: (line: string) => void }): HttpServer {
+  const { shelf, covers, keeper, ears, root, log = () => {} } = o;
   const key = Buffer.from(`Bearer ${doorKey(o.secret)}`);
   const allowed = (req: IncomingMessage) => {
     const shown = Buffer.from(req.headers.authorization ?? "");
@@ -101,6 +104,26 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
     } finally {
       await handle.close();
     }
+  }
+
+  /** Where a song lies, if it still does. */
+  async function placeOf(id: string) {
+    const song = shelf.fileOf(id);
+    if (!song) throw nothing();
+    const [base, file] = await Promise.all([realpath(root), realpath(path.join(root, song.path))]).catch(() => {
+      throw new Trouble("This file is not there any more.", 404);
+    });
+    if (!file.startsWith(base + path.sep)) throw nothing();
+    return { ...song, id, file };
+  }
+  /** What was found out by listening to a song. While that takes its time, how far it is. */
+  async function heard(res: ServerResponse, id: string, what: What): Promise<void> {
+    const song = await placeOf(id);
+    const said = await ears.hear(what, song, song.file, WAIT_MS);
+    if ("failed" in said) throw new Trouble("This song could not be listened to.", 422);
+    if ("done" in said) return json(res, 202, said);
+    const all = await readFile(said.file);
+    if (!res.destroyed) res.writeHead(200, { "content-type": "application/gzip", "content-length": all.length, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" }).end(all);
   }
 
   const json = (res: ServerResponse, status: number, body: unknown) => {
@@ -200,13 +223,11 @@ export function openDoor(o: { shelf: Shelf; covers: Covers; keeper: Keeper; root
         return json(res, 200, made);
       }
       case "GET songs/:id/file": {
-        const song = there(shelf.fileOf(one()));
-        const [base, file] = await Promise.all([realpath(root), realpath(path.join(root, song.path))]).catch(() => {
-          throw new Trouble("This file is not there any more.", 404);
-        });
-        if (!file.startsWith(base + path.sep)) throw nothing();
-        return send(req, res, file, KINDS[song.kind] ?? "application/octet-stream", "private, max-age=3600");
+        const song = await placeOf(one());
+        return send(req, res, song.file, KINDS[song.kind] ?? "application/octet-stream", "private, max-age=3600");
       }
+      case "GET songs/:id/light":
+        return heard(res, one(), "light");
     }
     if (req.method === "GET" && first === "covers" && Object.hasOwn(SIZES, what)) return send(req, res, covers.file(one(), what as Size), "image/jpeg", "private, max-age=31536000, immutable");
     throw nothing();

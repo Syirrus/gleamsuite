@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Covers } from "./covers.ts";
 import { openDoor } from "./door.ts";
+import { Ears } from "./ears.ts";
 import { Keeper } from "./keeper.ts";
 import { Shelf } from "./shelf.ts";
 
@@ -17,8 +18,9 @@ mkdirSync(at.covers, { recursive: true });
 const shelf = new Shelf(at.index);
 const log = (line: string) => console.error(line);
 const keeper = new Keeper(shelf, at, log);
+const ears = new Ears(path.join(data, "heard"), log);
 const port = Number(process.env.PORT ?? 8080);
-const door = openDoor({ shelf, covers: new Covers({ folder: at.covers }), keeper, root, secret, log });
+const door = openDoor({ shelf, covers: new Covers({ folder: at.covers }), keeper, ears, root, secret, log });
 door.listen(port, () => {
   console.log(`Music is ready on port ${port}`);
   keeper.start();
@@ -27,6 +29,7 @@ door.listen(port, () => {
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     keeper.close();
+    ears.close();
     door.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 2_000).unref();
   });

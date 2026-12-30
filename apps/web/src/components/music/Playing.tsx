@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { ChevronDown, Ellipsis, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
+import { ChevronDown, Ellipsis, ListMusic, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Sparkles, X } from "lucide-react";
 import { music } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
 import { Slide, type Part } from "@/lib/motion";
@@ -9,7 +9,8 @@ import { current, drop, jump, move, onPlace, place, playingNow, restore, seek, s
 import { carriesOn, EdgeStrip, useSwipe } from "@/components/app/gestures";
 import { Sheet } from "@/components/app/Sheet";
 import { Bars, Cover } from "./bits";
-import { onLeave, setNowOpen, setQueueBeside, useNowOpen, useQueueBeside } from "./open";
+import { LightStage, LookSheet } from "./Light";
+import { onLeave, setNowOpen, setQueueBeside, useLook, useNowOpen, useQueueBeside } from "./open";
 import { SongSheet } from "./sheets";
 import { Sortable } from "./Sortable";
 import "./music.css";
@@ -318,7 +319,12 @@ function Whole({ song }: { song: Item }) {
   const track = React.useRef<HTMLDivElement>(null);
   const [slide] = React.useState(() => new Slide(1));
   const [turn] = React.useState(() => new Slide(0.5));
-  const [sheet, setSheet] = React.useState<"queue" | "song" | null>(null);
+  const [sheet, setSheet] = React.useState<"queue" | "song" | "look" | null>(null);
+  const look = useLook();
+  /** The picture begins once the screen is there, so that nothing slows its way in. */
+  const [here, setHere] = React.useState(false);
+  const lit = look !== "off";
+  const [alone, setAlone] = React.useState(false);
   const part = music.wash(song.tint, useDark());
 
   /* ---- the cover grows out of the slim bar, and goes back into it ---- */
@@ -355,7 +361,7 @@ function Whole({ song }: { song: Item }) {
     slide.go(parts(), to, {
       ...o,
       then: () => {
-        if (!to) return slide.rest(0);
+        if (!to) return slide.rest(0), setHere(true);
         from.current?.removeAttribute("data-away");
         setNowOpen(false);
       },
@@ -363,6 +369,7 @@ function Whole({ song }: { song: Item }) {
   };
   const close = () => {
     if (closing.current) return;
+    flushSync(() => setAlone(false));
     turn.rest(0.5);
     measure();
     go(1);
@@ -459,6 +466,8 @@ function Whole({ song }: { song: Item }) {
     <dialog
       ref={whole}
       className="mu-now"
+      data-lit={lit || undefined}
+      data-alone={(lit && alone) || undefined}
       tabIndex={-1}
       aria-label="Now playing"
       style={{ ...tint(song), "--p": `${part}%` } as React.CSSProperties}
@@ -468,18 +477,24 @@ function Whole({ song }: { song: Item }) {
         close();
       }}
     >
-      <div ref={ground} className="mu-ground" />
+      <div ref={ground} className="mu-ground">
+        {lit && here && <LightStage song={song} next={next} look={look} alone={alone} controls={box} />}
+      </div>
       <div ref={box} className="mu-in">
         <header data-fades>
           <button type="button" className="app-ic" aria-label="Close" onClick={close}>
             <ChevronDown size={27} strokeWidth={1.9} />
           </button>
           <span>{song.album}</span>
+          <button type="button" className="app-ic" aria-label="What you see" aria-pressed={lit} onClick={() => setSheet("look")}>
+            <Sparkles size={21} strokeWidth={1.9} />
+          </button>
           <button type="button" className="app-ic" aria-label="Queue" onClick={() => setSheet("queue")}>
             <ListMusic size={22} strokeWidth={1.9} />
           </button>
         </header>
         <div ref={art} className="mu-art">
+          {lit && <button type="button" className="mu-only" aria-label={alone ? "Show the controls" : "Show the picture alone"} onClick={() => setAlone(!alone)} />}
           <div ref={track} className="mu-track">
             {covers.map((c, i) => c && <Cover key={c.uid} id={c.cover} tint={c.tint} size="l" data-side={i - 1} />)}
           </div>
@@ -505,6 +520,7 @@ function Whole({ song }: { song: Item }) {
         </div>
       </div>
       {sheet === "queue" && <QueueSheet onClose={() => setSheet(null)} />}
+      {sheet === "look" && <LookSheet onClose={() => setSheet(null)} />}
       {sheet === "song" && <SongSheet chosen={{ song }} onClose={() => setSheet(null)} />}
       <EdgeStrip />
     </dialog>

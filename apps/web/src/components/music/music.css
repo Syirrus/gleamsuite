@@ -153,7 +153,7 @@
 .mu-now :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .mu-ground { position: absolute; inset: 0; background: linear-gradient(var(--bg) var(--top), color-mix(in srgb, var(--glow) 40%, var(--bg)) calc(var(--top) + 55px), color-mix(in srgb, var(--glow) 82%, var(--bg)) calc(var(--top) + 125px), var(--glow) calc(var(--top) + 210px), color-mix(in srgb, var(--c, var(--bg)) calc(var(--p, 0%) * 0.3), var(--bg))); will-change: opacity; }
 .mu-in { position: absolute; inset: 0; display: flex; flex-direction: column; padding: calc(8px + env(safe-area-inset-top, 0px)) 26px calc(26px + env(safe-area-inset-bottom, 0px)); }
-.mu-in > header { display: grid; grid-template-columns: 46px 1fr 46px; align-items: center; margin: 0 -14px; font-size: 0.875rem; font-weight: 600; text-align: center; }
+.mu-in > header { display: grid; grid-template-columns: 92px 1fr 46px 46px; align-items: center; margin: 0 -14px; font-size: 0.875rem; font-weight: 600; text-align: center; }
 .mu-in > header > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mu-art { display: grid; flex: 1; place-items: center; min-height: 0; margin: 0 -26px; padding: 0 26px; container-type: size; }
 .mu-track { position: relative; width: min(100cqw, 100cqh - 20px); aspect-ratio: 1; will-change: transform; }
@@ -177,6 +177,39 @@
 .mu-ctl { display: flex; align-items: center; justify-content: center; gap: 28px; margin-top: 8px; }
 .mu-ctl .app-ic { width: 62px; height: 62px; }
 .mu-ctl .mu-main { width: 78px; height: 78px; background: var(--text) !important; color: var(--bg); }
+
+/* ---------------- a moving picture in place of the cover ---------------- */
+
+/* It is dark whatever the look of the app, so what stands on it is light. Sheets above it keep the look of the app. */
+.mu-now[data-lit] > .mu-in { --text: #f4f1ea; --bg: var(--g, #0b1118); --accent: #fff; isolation: isolate; color: var(--text); }
+.mu-light { position: absolute; inset: 0; overflow: hidden; background: var(--g, #0b1118); animation: mu-lit 0.6s ease-out both; }
+@keyframes mu-lit { from { opacity: 0; } }
+.mu-light > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mu-light > [hidden] { display: none; }
+/* The clock keeps the colour of the page: up there an iPhone would follow half a second late. On a light page the picture lies below it like a sheet. */
+.mu-light::after { position: absolute; inset: 0 0 auto; height: calc(var(--top) + 26px); background: linear-gradient(var(--page) var(--top), transparent); content: ""; }
+.mu-now { --page: var(--bg); }
+html:not(.dark) .mu-light { top: var(--top); border-radius: 26px 26px 0 0; }
+html:not(.dark) .mu-light::after { display: none; }
+.mu-now[data-lit] > .mu-in::before, .mu-now[data-lit] > .mu-in::after { position: absolute; right: 0; left: 0; z-index: -1; pointer-events: none; transition: opacity 0.35s; content: ""; }
+.mu-now[data-lit] > .mu-in::before { top: var(--top); height: 76px; border-radius: 26px 26px 0 0; background: linear-gradient(color-mix(in srgb, var(--g, #0b1118) 78%, transparent) 30%, transparent); }
+.mu-now[data-lit] > .mu-in::after { bottom: 0; height: 300px; background: linear-gradient(transparent, color-mix(in srgb, var(--g, #0b1118) 88%, transparent) 46%); }
+.mu-now[data-lit] .mu-track { opacity: 0; transition: opacity 0.45s; }
+.mu-now[data-lit] .mu-track[data-turns] { opacity: 1; transition-duration: 0.12s; }
+.mu-now[data-leaving] .mu-track { opacity: 1; transition-duration: 0.1s; }
+.mu-now[data-leaving] > .mu-in::before, .mu-now[data-leaving] > .mu-in::after { opacity: 0; }
+.mu-now[data-lit] [data-fades] { transition: opacity 0.35s; }
+.mu-now[data-lit] .mu-title-row h2 { text-shadow: 0 1px 14px color-mix(in srgb, var(--g, #0b1118) 80%, transparent); }
+.mu-only { position: absolute; inset: 0; z-index: 1; outline-offset: -10px !important; }
+.mu-now[data-lit] .mu-art { position: relative; }
+.mu-now[data-alone] [data-fades] { opacity: 0; pointer-events: none; }
+.mu-now[data-alone] > .mu-in::before, .mu-now[data-alone] > .mu-in::after { opacity: 0; }
+.mu-now[data-alone] .mu-art { position: static; }
+.mu-now[data-alone] .mu-only { z-index: 3; }
+.mu-wait { position: absolute; inset: calc(var(--top) + 66px) 24px auto; z-index: 1; margin: 0 auto; width: fit-content; max-width: calc(100% - 48px); padding: 8px 16px; border-radius: 19px; background: rgb(0 0 0 / 0.42); color: #f4f1ea; font-size: 0.875rem; line-height: 1.4; text-align: center; text-wrap: balance; animation: app-in 0.35s ease-out; }
+.mu-looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin: 4px 0 14px; }
+.mu-looks button { display: grid; justify-items: center; gap: 7px; padding: 15px 6px 12px; border-radius: 20px; background: var(--surface-2); font-size: 0.9375rem; font-weight: 550; transition: background 0.2s, color 0.2s; }
+.mu-looks [aria-checked="true"] { background: var(--text); color: var(--bg); }
 
 /* ---------------- sheets and the queue ---------------- */
 
@@ -231,6 +264,12 @@
   .mu-title-row h2 { font-size: clamp(1.75rem, 3.2vw, 2.6rem); line-height: 1.1; white-space: normal; }
   .mu-sk { grid-row: 4; }
   .mu-ctl { grid-row: 5; }
+  .mu-now[data-lit] .mu-in { display: flex; max-width: none; padding-bottom: 34px; }
+  .mu-now[data-lit] .mu-in > header { margin: 0 -40px; }
+  .mu-now[data-lit] .mu-in > :is(.mu-title-row, .mu-sk, .mu-ctl) { width: 100%; max-width: 680px; margin-inline: auto; }
+  .mu-now[data-lit] .mu-title-row h2 { font-size: 1.75rem; }
+  .mu-now[data-lit] .mu-track { width: min(60cqw, 100cqh - 20px); }
+  html:not(.dark) .mu-light, .mu-now[data-lit] > .mu-in::before { border-radius: 0; }
 }
 @media (hover: hover) and (pointer: fine) {
   .mu-al:hover > .mu-cv { transform: translateY(-3px); }
@@ -245,6 +284,12 @@
   .mu-art { grid-row: 2 / 6; width: min(42vw, 100dvh - 80px); margin: 0; padding: 0; }
   .mu-title-row { grid-row: 3; margin: 0; }
   .mu-ctl .app-ic { width: 52px; height: 52px; }
+  .mu-now[data-lit] .mu-in { grid-template: 46px 1fr auto auto / 1fr auto; }
+  .mu-now[data-lit] .mu-art { grid-area: 2 / 1 / 3 / 3; width: auto; }
+  .mu-now[data-lit] .mu-title-row { grid-area: 3 / 1; }
+  .mu-now[data-lit] .mu-ctl { grid-area: 3 / 2; margin: 0; }
+  .mu-now[data-lit] .mu-sk { grid-area: 4 / 1 / 5 / 3; }
+  .mu-now[data-lit] > .mu-in::after { height: 170px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .mu-dock *, .mu-now *, .mu-side * { animation: none !important; transition: none !important; }

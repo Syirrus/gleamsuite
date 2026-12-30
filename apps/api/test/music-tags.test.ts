@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { music, musicTags } from "@gleamsuite/core";
 import { Covers } from "../../../addons/music/src/covers";
 import { openDoor } from "../../../addons/music/src/door";
+import { Ears } from "../../../addons/music/src/ears";
 import { Keeper } from "../../../addons/music/src/keeper";
 import { look } from "../../../addons/music/src/look";
 import { Shelf } from "../../../addons/music/src/shelf";
@@ -104,7 +105,7 @@ beforeAll(async () => {
   const drawn = new Covers({ folder: covers });
   await look({ root, shelf, covers: drawn });
   shelf.note("last", JSON.stringify({ at: 1, songs: 8, fresh: 8, gone: 0, others: 0, closed: 0 }));
-  door = openDoor({ shelf, covers: drawn, keeper: new Keeper(shelf, { root, index: path.join(base, "library.db"), covers }), root, secret: SECRET });
+  door = openDoor({ shelf, covers: drawn, keeper: new Keeper(shelf, { root, index: path.join(base, "library.db"), covers }), ears: new Ears(path.join(base, "heard")), root, secret: SECRET });
   await new Promise<void>((done) => door.listen(0, "127.0.0.1", done));
   config.music = { url: `http://127.0.0.1:${(door.address() as AddressInfo).port}`, secret: SECRET };
   app = await buildApp();

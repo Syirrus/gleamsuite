@@ -490,7 +490,7 @@ export class Shelf {
     return { artists: get<Artist>(ARTIST, "r", 12), albums: get<Album>(ALBUM, "a", 24), songs: get<Song>(SONG, "s", 60) };
   }
   /** Where a song lies in the folder. */
-  fileOf(id: string): { path: string; kind: string; mtime: number; size: number } | null {
-    return (this.db.prepare("select path, kind, mtime, size from songs where id = ?").get(id) as { path: string; kind: string; mtime: number; size: number } | undefined) ?? null;
+  fileOf(id: string): { path: string; kind: string; mtime: number; size: number; seconds: number } | null {
+    return (this.db.prepare("select path, kind, mtime, size, seconds from songs where id = ?").get(id) as { path: string; kind: string; mtime: number; size: number; seconds: number } | undefined) ?? null;
   }
 }

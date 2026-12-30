@@ -1,14 +1,17 @@
 import "./own-data";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { music } from "@gleamsuite/core";
+import { musicLight, type music } from "@gleamsuite/core";
 import { Covers } from "../../../addons/music/src/covers";
 import { openDoor } from "../../../addons/music/src/door";
+import { Ears } from "../../../addons/music/src/ears";
 import { Keeper } from "../../../addons/music/src/keeper";
 import { look } from "../../../addons/music/src/look";
 import { Shelf } from "../../../addons/music/src/shelf";
@@ -45,7 +48,7 @@ beforeAll(async () => {
   shelf = new Shelf(path.join(base, "library.db"));
   const drawn = new Covers({ folder: covers });
   await look({ root, shelf, covers: drawn });
-  door = openDoor({ shelf, covers: drawn, keeper: new Keeper(shelf, { root, index: path.join(base, "library.db"), covers }), root, secret: SECRET });
+  door = openDoor({ shelf, covers: drawn, keeper: new Keeper(shelf, { root, index: path.join(base, "library.db"), covers }), ears: new Ears(path.join(base, "heard")), root, secret: SECRET });
   await new Promise<void>((done) => door.listen(0, "127.0.0.1", done));
   config.music = { url: `http://127.0.0.1:${(door.address() as AddressInfo).port}`, secret: SECRET };
   app = await buildApp();
@@ -76,7 +79,7 @@ describe("who may use it", () => {
     expect((await req("GET", "/addons")).json.addons).toEqual([expect.objectContaining({ id: "music", mine: true })]);
     expect((await req("GET", "/addons", undefined, bob)).json.addons).toEqual([]);
     const { id, cover } = (await songs())[0]!;
-    for (const url of ["/state", "/home", "/songs", "/playlists", "/now", "/search?q=a", `/songs/${id}/file`, `/covers/${cover}/s`]) {
+    for (const url of ["/state", "/home", "/songs", "/playlists", "/now", "/search?q=a", `/songs/${id}/file`, `/songs/${id}/light`, `/covers/${cover}/s`]) {
       expect((await req("GET", `${M}${url}`, undefined, bob)).status, url).toBe(403);
       expect((await req("GET", `${M}${url}`, undefined, "")).status, url).toBe(401);
     }
@@ -214,6 +217,18 @@ describe("what belongs to a person", () => {
   });
 });
 
+describe("what the moving pictures are drawn from", () => {
+  const has = spawnSync("ffmpeg", ["-version"]).status === 0;
+  it.skipIf(!has)("comes packed, for a song that there is", async () => {
+    const [song] = await songs();
+    const got = await req("GET", `${M}/songs/${song!.id}/light`);
+    expect(got.status).toBe(200);
+    expect(got.headers).toMatchObject({ "content-type": "application/octet-stream", "content-encoding": "gzip", "x-content-type-options": "nosniff" });
+    expect(musicLight.readLight(new Uint8Array(gunzipSync(got.raw)).buffer)!.frames).toBeGreaterThan(25);
+    expect((await req("GET", `${M}/songs/${"0".repeat(16)}/light`)).status).toBe(404);
+  }, 30_000);
+});
+
 describe("a locked phone", () => {
   it("still gets the next song and its cover, and nothing else", async () => {
     const [a, b, c] = await songs();
@@ -224,6 +239,8 @@ describe("a locked phone", () => {
     expect((await req("PATCH", `${M}/now`, { song: b!.id, at: 1, seconds: 3 })).status).toBe(200);
     // Only what was waiting to be played.
     expect((await req("GET", `${M}/songs/${c!.id}/file`)).status).toBe(423);
+    // Nobody looks at a picture on a locked phone.
+    expect((await req("GET", `${M}/songs/${b!.id}/light`)).status).toBe(423);
     expect((await req("GET", `${M}/covers/0123456789abcdef/m`)).status).toBe(423);
     for (const url of ["/state", "/home", "/songs", "/playlists", "/now", "/search?q=a", `/albums/${a!.albumId}`]) expect((await req("GET", `${M}${url}`)).status, url).toBe(423);
     expect((await req("PUT", `${M}/now`, { songs: [], before: null, at: 0, seconds: 0, repeat: "off" })).status).toBe(423);

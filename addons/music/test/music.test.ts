@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { apart, twins, worth } from "../src/copies.ts";
 import { Covers, fits, sizeOf, tintOf } from "../src/covers.ts";
 import { doorKey, openDoor, rangeOf } from "../src/door.ts";
+import { Ears } from "../src/ears.ts";
 import { Keeper } from "../src/keeper.ts";
 import { fixesIn, markOf, mend } from "../src/fixes.ts";
 import { coverFile, look, order } from "../src/look.ts";
@@ -34,6 +35,7 @@ const newAt = (name: string) => {
 const at = newAt("data");
 const shelf = new Shelf(at.index);
 const covers = new Covers({ folder: at.covers });
+const ears = new Ears(path.join(base, "heard"));
 const once = () => look({ root, shelf, covers });
 const all = () => shelf.songs({ offset: 0, limit: 200 }).items;
 
@@ -59,6 +61,7 @@ beforeAll(async () => {
   await once();
 });
 afterAll(() => {
+  ears.close();
   shelf.close();
   rmSync(base, { recursive: true, force: true });
 });
@@ -171,7 +174,7 @@ describe("looking again", () => {
 describe("the door", () => {
   const secret = "a secret that is long enough for this";
   const keeper = new Keeper(shelf, at);
-  const door = openDoor({ shelf, covers, keeper, root, secret });
+  const door = openDoor({ shelf, covers, keeper, ears, root, secret });
   let url = "";
   const ask = (p: string, o: RequestInit = {}, key = doorKey(secret)) => fetch(url + p, { ...o, headers: { authorization: `Bearer ${key}`, ...o.headers } });
   beforeAll(async () => {
@@ -400,6 +403,13 @@ describe("tags and covers that were looked up", () => {
     expect(mend(said, { title: ["a", "b"], year: [null, 2008] })).toEqual({ ...said, title: "b" });
     expect(markOf([{ id: "1", seconds: 2.1, said }, { id: "2", seconds: 3, said }])).toBe(markOf([{ id: "2", seconds: 3, said }, { id: "1", seconds: 2.2, said }]));
   });
+  it("draws the same picture for several albums at once", async () => {
+    const same = square("#7a3fb0", 700);
+    const o = new Covers({ folder: newAt("same").covers });
+    const made = await Promise.all(Array.from({ length: 12 }, () => o.make(same)));
+    expect(new Set(made.map((m) => m.cover)).size).toBe(1);
+    expect(existsSync(o.file(made[0]!.cover, "l"))).toBe(true);
+  });
   it("shows them in place of the files' own, and gives them back", async () => {
     const own = newAt("mended");
     const top = path.join(base, "mended-music");
@@ -460,7 +470,7 @@ describe("tags and covers that were looked up", () => {
     const [first] = all();
     const key = { authorization: `Bearer ${doorKey("s".repeat(24))}` };
     const keeper = new Keeper(shelf, at);
-    const server = openDoor({ shelf, covers, keeper, root, secret: "s".repeat(24) });
+    const server = openDoor({ shelf, covers, keeper, ears, root, secret: "s".repeat(24) });
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
     const send = (method: string, url: string, body?: string | Uint8Array<ArrayBuffer>) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${url}`, { method, headers: key, ...(body ? { body } : {}) });
     expect((await send("PUT", "/fixes", "{}")).status).toBe(400);

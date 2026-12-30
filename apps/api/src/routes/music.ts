@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MUSIC, music, musicTags, type User } from "@gleamsuite/core";
 import { isLocked, personEvenLocked, requireAdmin } from "../auth";
 import { gate } from "../addons";
-import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
+import { addTo, albumOf, albumRun, changeAt, chooseCopy, dropPlaylist, keepNow, keepPlace, listenedTo, musicAsk, musicFile, musicHeard, newPlaylist, nowOf, playlist, playlistsOf, recentOf, renamePlaylist, waitsToPlay } from "../music";
 import { pictureOf } from "../musicBrainz";
 import { choicesFor, choose, findsOf, sayNo, sayYes, switchTags, sweepTags, tagState, takeAllBack, takeBack, wake } from "../musicTags";
 import { HttpError, notFound, rateLimiter } from "../util";
@@ -80,6 +80,11 @@ export async function musicRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const user = await evenLocked(req, { song: id });
     return musicFile(user, `/songs/${one.parse(req.params).id}/file`, req, reply);
+  });
+  /** For the moving pictures: only for someone who looks at them, so not for a locked device. */
+  app.get(`${base}/songs/:id/light`, async (req, reply) => {
+    const user = await byHand(req);
+    return musicHeard(user, one.parse(req.params).id, "light", reply);
   });
   app.get(`${base}/covers/:id/:size`, async (req, reply) => {
     const user = await evenLocked(req, { cover: (req.params as { id: string }).id });

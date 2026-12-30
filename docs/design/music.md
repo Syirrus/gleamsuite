@@ -36,6 +36,24 @@ One audio element outside of every screen, song after song. An iPhone lets an el
 - The queue goes to the server a moment after a change, the place every 15 seconds. Another device goes on from there, paused.
 - A song that cannot be played is left out, with a message. After four in a row it stops.
 
+## Moving pictures
+
+The usual way to a picture that follows the sound leads the sound through the browser's own mixer. On an iPhone that music stops when the screen goes off. So the server listens to the song beforehand, and the player needs nothing but the place in it. The audio element stays as it is.
+
+| Part | Does | Place |
+| --- | --- | --- |
+| Listening | `ffmpeg` decodes the file; 48 parts of the sound, 30 times a second | `addons/music/src/sound.ts`, `light.ts` |
+| Order | One song at a time, in a process of its own that gives way to all others; results kept up to 600 MB | `ears.ts`, `hearer.ts` |
+| Reading it, and the colours of a cover | No browser, all tested | `packages/core/src/music-light.ts` |
+| Drawing | Tunnel with the graphics chip (WebGL 2), the others with a pen | `apps/web/src/lib/music/light/` |
+
+- **Off until someone chooses a picture, on each device by itself.** Off means that nothing is loaded or drawn.
+- **Drawn only while the song plays and the picture is seen.** Paused, it stands still and costs nothing.
+- **When a device cannot keep up,** it draws less sharply. If that does not help, it goes back to full sharpness.
+- **The place in the song** is said by the audio element only now and then. In between a clock goes on, and is led back so slowly that nobody sees it.
+- **Only the part of the scale that a song uses** fills the picture, so a lone cello does too. A song takes about one to three seconds the first time, about 0.5 MB for four minutes.
+- `ffmpeg` opens the kinds of files that Music plays and nothing else, and follows no file that names other files.
+
 ## Missing covers and tags
 
 Off until an admin switches it on. GleamSuite's server asks MusicBrainz and the Cover Art Archive; the container keeps having no way out.

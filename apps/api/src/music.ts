@@ -53,6 +53,27 @@ export async function musicFile(user: User, path: string, req: FastifyRequest, r
   return res.body ? reply.send(Readable.fromWeb(res.body as import("node:stream/web").ReadableStream)) : reply.send();
 }
 
+/** Numbers that were found out by listening to a song, or how far that is. */
+export async function musicHeard(user: User, song: string, what: "light", reply: FastifyReply): Promise<FastifyReply> {
+  const { place } = await gate(user, MUSIC);
+  let res: Response;
+  let all: Buffer;
+  try {
+    res = await fetch(`${place.url}/songs/${song}/${what}`, { redirect: "error", signal: AbortSignal.timeout(25_000), headers: { authorization: `Bearer ${place.key}` } });
+    all = Buffer.from(await res.arrayBuffer());
+  } catch {
+    throw new Away("away", MUSIC);
+  }
+  if (res.status === 401) throw new Away("refused", MUSIC);
+  if (res.status === 404) throw notFound();
+  if (res.status === 422) throw new HttpError(422, "This song could not be listened to.");
+  if (res.status === 202) return reply.status(202).header("cache-control", "no-store").send({ done: Number((JSON.parse(all.toString("utf8")) as { done?: unknown }).done) || 0 });
+  if (res.status !== 200 || all.length > MOST_HEARD) throw new HttpError(502, "Music could not do that.");
+  // Packed once by the addon, and opened by the browser.
+  return reply.header("content-type", "application/octet-stream").header("content-encoding", "gzip").header("cache-control", "private, max-age=86400").header("x-content-type-options", "nosniff").header("content-security-policy", "default-src 'none'; sandbox").send(all);
+}
+const MOST_HEARD = 40_000_000;
+
 /* ---- playlists ---- */
 
 interface Row {

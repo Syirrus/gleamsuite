@@ -14,6 +14,8 @@ RUN npm ci --omit=dev --ignore-scripts --workspace @gleamsuite/music && rm -rf n
 FROM node:24-alpine
 ENV NODE_ENV=production
 WORKDIR /app
+# Opens the songs that are listened to for the moving pictures. See src/sound.ts.
+RUN apk add --no-cache ffmpeg
 COPY --from=deps /repo/node_modules ./node_modules
 COPY addons/music/package.json addons/music/addon.json ./
 COPY addons/music/src ./src

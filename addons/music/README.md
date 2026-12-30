@@ -14,6 +14,7 @@ An optional addon for GleamSuite. It plays your own music from a folder on your 
 - **It goes on while the phone is locked** and while you do something else in GleamSuite. Pause, next, previous and the place in the song are on the lock screen.
 - **It goes on where you were.** The queue and the place in it are kept, so you can pause on the computer and play on the phone.
 - **Playlists**, kept in GleamSuite and never in your music folder. They and the queue are each person's own; the library is the same for everyone who may use Music.
+- **Moving pictures** that follow the song, in the colours of its cover: Tunnel, Aurora, Ridges, Halo and Bars. Tap the stars at the top of the large player. Tap the picture to see it alone. They are off at first and set for each device, because they take battery; off means that nothing is drawn. The first time a song is seen, the server listens to it for a few seconds.
 - **While you dictate** the music pauses, and goes on afterwards.
 
 What it does not do yet: keep songs on the phone for when it is offline, know a song by its sound, or play without the short gap between two songs. WMA, APE, WavPack, DSD and files with copy protection cannot be played, because browsers do not know them. Settings in Music says how many of those there are.
@@ -77,10 +78,11 @@ No AI takes part in it. Albums with no useful names in the tags or the folders a
 - The container has no way to the internet, the database or your other files, and a file system it cannot write to, apart from its own index and covers.
 - Found covers are given to it by GleamSuite, and drawn anew in a process of its own before anyone sees them.
 - Only GleamSuite can ask it for anything. The key is made from the secret, which itself is never sent.
+- To draw the moving pictures, songs are opened by `ffmpeg`, one at a time, in a process of its own with low priority.
 - Links inside the folder are not followed, so nothing outside it can be played.
 - Files are read by a process of its own that is stopped when one of them keeps it busy. Covers are drawn anew before they reach a browser.
 - **A locked phone** still gets the songs and covers that were waiting in the queue, so that the music goes on. It gets no other song, no list and no name. Signed out, it gets nothing.
 
-Its volume holds the index and small covers only. You need no backup of it: it is read again from your music. Playlists, and the tags that were looked up, are in GleamSuite's database and in its backup.
+Its volume holds the index, small covers and what it found out by listening to songs (600 MB at most). You need no backup of it: it is read again from your music. Playlists, and the tags that were looked up, are in GleamSuite's database and in its backup.
 
 How it is built is in [the design](../../docs/design/music.md).

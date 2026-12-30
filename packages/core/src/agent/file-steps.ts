@@ -104,10 +104,11 @@ export function withFileSteps<T extends AgentTools>(inner: T, host: FileStepsHos
   const own = (calls: AIToolCall[]) => calls.filter((c) => !isFileStep(c));
   const otherSteps = (calls: AIToolCall[]) => calls.filter(isFileStep).map((c) => stepOf(host, c));
   const mine = <R>(calls: AIToolCall[], fn: ((calls: AIToolCall[]) => R) | undefined, none: R): R => (fn && !isFileStep(calls.at(-1)!) ? fn(own(calls)) : none);
-  const { validate, recorded, replaces, gaps, preview, check } = inner;
+  const { validate, recorded, replaces, gaps, preview, check, complete } = inner;
   return {
     ...inner,
     otherSteps,
+    complete: complete && ((call, files) => (isFileStep(call) ? Promise.resolve(call) : complete(call, files))),
     describe: (call, earlier = []) => (isFileStep(call) ? stepOf(host, call).summary : inner.describe(call, own(earlier))),
     mustReview: (calls) => calls.some(isFileStep) || !!inner.mustReview?.(calls),
     validate: (calls) => {

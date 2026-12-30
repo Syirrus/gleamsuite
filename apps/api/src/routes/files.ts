@@ -30,11 +30,14 @@ import { db } from "../db";
 import { folderName, noteDrive } from "../changes";
 import { currentState, editDocument, markEdited, noteEditor, replaceState, saveVersion } from "../rooms";
 import { fileDetails } from "../details";
+import { sheetNumbers } from "../fileWork";
 import { passOnResearch, purgeResearch } from "../research";
 import { readAll, storage } from "../storage";
 import { copyScans, dropScans } from "../scans";
-import { HttpError, contentDisposition, forbidden, id, notFound } from "../util";
+import { HttpError, contentDisposition, forbidden, id, notFound, rateLimiter } from "../util";
 
+/** Working out a spreadsheet takes a thread of its own for a moment. */
+const allowNumbers = rateLimiter(60, 60 * 1000);
 const PAGE_MAX_BYTES = 5 * 1024 ** 2;
 const MAX_RECOVERED_BYTES = 60 * 1024 ** 2;
 // Exact types only: a stored type is whatever the uploader claimed, and a list such as "text/plain, text/html" must never pass.
@@ -711,6 +714,18 @@ export async function fileRoutes(app: FastifyInstance) {
     const state = (await currentState(fileId)) ?? Buffer.alloc(0);
     reply.header("content-type", "application/octet-stream").header("content-length", state.length).header("cache-control", "private, no-store");
     return reply.send(state);
+  });
+
+  /** What a spreadsheet has for a chart on a slide: its tables, its charts, and the numbers in one of them, worked out. */
+  app.get("/files/:id/numbers", async (req) => {
+    const ctx = await getCtx(req);
+    const { id: fileId } = req.params as { id: string };
+    const { file } = await requireAccess(ctx, fileId, "viewer");
+    if (file.kind !== "sheet") throw new HttpError(400, "Only a spreadsheet has numbers for a chart");
+    const word = z.string().max(200).optional();
+    const { whole, ...ask } = z.object({ sheet: word, range: word, chart: word, whole: z.literal("1").optional() }).parse(req.query);
+    if (!allowNumbers(ctx.user?.id ?? `guest:${req.ip}`)) throw new HttpError(429, "Too many requests at once. Wait a minute and try again.");
+    return sheetNumbers(file.name, await currentState(fileId), { ...ask, whole: !!whole });
   });
 
   /**

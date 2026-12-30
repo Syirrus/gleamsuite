@@ -1,7 +1,9 @@
 import type { Easel, Pen } from "../agent/easel";
 import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, parasOf, shapeOf, shapePath, type MasterSlide, type SlideElement } from "../index";
+import { PART_TAG, partPlace, partText } from "../index";
+import { drawSlideChart, isChart, slideChartFrame } from "./chart";
 import { fontOf, layoutText } from "./text-layout";
-import { LINE_HEIGHT, hasText, resolveFill, resolveStroke, textPads, verticalAlign, type ResolvedText, type SlideData } from "./model";
+import { LINE_HEIGHT, hasText, resolveFill, resolveStroke, mixColors, textPads, verticalAlign, type ResolvedText, type SlideData } from "./model";
 import { tableLayout } from "./table-layout";
 
 function placeholder(ctx: Pen, el: SlideElement, label: string) {
@@ -113,6 +115,45 @@ function drawWords(ctx: Pen, el: SlideElement, master: MasterSlide) {
   }
 }
 
+function drawChartOn(easel: Easel, ctx: Pen, el: SlideElement, slide: SlideData, master: MasterSlide) {
+  if (!isChart(el)) return;
+  const frame = slideChartFrame(el, slide.background, master);
+  const { ground } = frame.colors;
+  if (resolveFill(el, master)) {
+    ctx.fillStyle = ground;
+    ctx.fillRect(el.x, el.y, el.w, el.h);
+  }
+  if (frame.title) drawWords(ctx, { ...frame.title, x: el.x + frame.title.x, y: el.y + frame.title.y }, master);
+  ctx.translate(el.x + frame.plot.x, el.y + frame.plot.y);
+  ctx.textBaseline = "alphabetic";
+  ctx.lineJoin = "round";
+  for (const part of drawSlideChart(el.chart, frame).parts) {
+    const at = partPlace(part, part.v);
+    const pale = Number(at.opacity) * (part.t === "area" ? 0.16 : 1);
+    if (part.t === "text") {
+      const size = part.size ?? 11;
+      ctx.font = `${part.bold ? 700 : 400} ${size}px ${frame.font}`;
+      ctx.textAlign = part.anchor === "middle" ? "center" : (part.anchor ?? "start");
+      ctx.fillStyle = part.fill;
+      ctx.fillText(partText(part, part.v), Number(at.x), Number(at.y));
+      continue;
+    }
+    const tag = PART_TAG[part.t];
+    const [x, y, r] = [Number(at.cx), Number(at.cy), Number(at.r)];
+    const path = easel.path(tag === "line" ? `M${at.x1},${at.y1}L${at.x2},${at.y2}` : tag === "circle" ? `M${x - r},${y}a${r},${r} 0 1 0 ${2 * r},0a${r},${r} 0 1 0 ${-2 * r},0Z` : String(at.d));
+    if (part.fill) {
+      ctx.fillStyle = mixColors(part.fill, ground, pale);
+      ctx.fill(path);
+    }
+    if (part.stroke) {
+      ctx.strokeStyle = part.stroke;
+      ctx.lineWidth = part.wide ?? 1;
+      ctx.setLineDash(part.dash && part.t !== "line" ? part.dash.split(/[\s,]+/).map(Number) : []);
+      ctx.stroke(path);
+    }
+  }
+}
+
 /** The fonts a slide's text is set in, as CSS names them. */
 function fontsOn(slide: SlideData, master: MasterSlide): string[] {
   const boxes = slide.elements.flatMap((el) => (el.table ? tableLayout(el, master).cells.map((c) => c.el) : [el]));
@@ -139,6 +180,7 @@ export async function slideImage(easel: Easel, slide: SlideData, master: MasterS
     }
     if (hasText(el)) drawBox(easel, ctx, el, master);
     else if (el.table) drawTable(ctx, el, master);
+    else if (el.type === "chart") drawChartOn(easel, ctx, el, slide, master);
     else if (el.type === "line") drawConnector(easel, ctx, el, slide, master);
     else if (el.type === "image") {
       const img = el.src ? await easel.picture(el.src) : null;

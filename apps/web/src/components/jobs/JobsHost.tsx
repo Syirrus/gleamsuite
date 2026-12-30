@@ -301,6 +301,7 @@ export function JobsHost({ signedIn, children }: { signedIn: boolean; children: 
           return maybe()?.alwaysReview;
         },
         mustReview: (calls) => maybe()?.mustReview?.(calls) ?? false,
+        complete: (call, files) => maybe()?.complete?.(call, files) ?? Promise.resolve(call),
         validate: (calls) => maybe()?.validate?.(calls),
         recorded: (calls) => maybe()?.recorded?.(calls) ?? "",
         replaces: (calls) => maybe()?.replaces?.(calls) ?? -1,

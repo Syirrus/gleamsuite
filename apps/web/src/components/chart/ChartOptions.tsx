@@ -83,8 +83,8 @@ export function ChartOptions({ anchor, beside, type, look, data, onChange, onClo
   }, [anchor, beside, type]);
   React.useEffect(() => {
     const down = (e: PointerEvent) => {
-      const at = e.target as Node;
-      if (!panel.current?.contains(at) && !anchor?.contains(at)) close.current();
+      const at = e.target as Element;
+      if (!panel.current?.contains(at) && !anchor?.contains(at) && !at.closest("[data-palette]")) close.current();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;

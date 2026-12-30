@@ -454,7 +454,7 @@ export function TasksSection() {
  */
 export function TasksPill() {
   // The app on the phone shows in its chats what is going on.
-  return /^\/m(\/|$)/.test(usePathname()) ? null : <Pill />;
+  return /^\/m(\/|$)|^\/slides\/[^/]+\/present$/.test(usePathname()) ? null : <Pill />;
 }
 
 /** The list on top of a page. On a phone it comes from below, and can be pulled down again. */

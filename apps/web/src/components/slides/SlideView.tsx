@@ -3,7 +3,9 @@ import * as React from "react";
 import { Film, ImageIcon, Music } from "lucide-react";
 import { LINE_WIDTH, SHAPES, SLIDE_H, SLIDE_W, dashOf, drawLine, shapeOf, shapePath, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import { RichText } from "./RichText";
-import { TEXT_PAD_X, TEXT_PAD_Y, hasText, resolveFill, resolveStroke, textPads, verticalAlign, tableLayout, type SlideData } from "@gleamsuite/core/slides";
+import { SlideChartView } from "./SlideChart";
+import type { SlidePlay } from "./play";
+import { TEXT_PAD_X, TEXT_PAD_Y, hasText, isChart, resolveFill, resolveStroke, textPads, verticalAlign, tableLayout, type SlideData } from "@gleamsuite/core/slides";
 
 export interface SlideViewProps {
   slide: SlideData;
@@ -21,6 +23,8 @@ export interface SlideViewProps {
   hideTextId?: string | null;
   /** Lets the viewer open links in the text. Off for thumbnails and while editing. */
   links?: boolean;
+  /** How the slide comes in when it is presented; without it everything is simply there. */
+  play?: SlidePlay;
 }
 
 export function boxCss(el: SlideElement): React.CSSProperties {
@@ -104,13 +108,15 @@ function Placeholder({ icon, label }: { icon: React.ReactNode; label: string }) 
 }
 
 function ElementView({
-  el, elements, master, media, playable, hideTextId, links,
-}: { el: SlideElement; elements: SlideElement[]; master: MasterSlide; media: "static" | "live" | "playable"; playable: boolean; hideTextId?: string | null; links?: boolean }) {
+  el, slide, master, media, playable, hideTextId, links, play,
+}: { el: SlideElement; slide: SlideData; master: MasterSlide; media: "static" | "live" | "playable"; playable: boolean; hideTextId?: string | null; links?: boolean; play?: SlidePlay }) {
   const box = boxCss(el);
+
+  if (isChart(el)) return <SlideChartView el={el} elements={slide.elements} background={slide.background} master={master} media={media} play={play} />;
 
   if (el.type === "table") return el.table ? <TableView el={el} master={master} hideTextId={hideTextId} links={links} /> : null;
 
-  if (el.type === "line") return <LineView el={el} master={master} elements={elements} />;
+  if (el.type === "line") return <LineView el={el} master={master} elements={slide.elements} />;
 
   if (hasText(el)) {
     const { l, t, r, b } = textPads(el);
@@ -166,7 +172,7 @@ function ElementView({
   );
 }
 
-function SlideViewImpl({ slide, master, number, media = "static", playableId, hideTextId, links }: SlideViewProps) {
+function SlideViewImpl({ slide, master, number, media = "static", playableId, hideTextId, links, play }: SlideViewProps) {
   return (
     <div
       style={{
@@ -178,9 +184,11 @@ function SlideViewImpl({ slide, master, number, media = "static", playableId, hi
         fontFamily: master.bodyFont,
       }}
     >
-      {slide.elements.map((el) => (
-        <ElementView key={el.id} el={el} elements={slide.elements} master={master} media={media} playable={playableId === el.id} hideTextId={hideTextId} links={links} />
-      ))}
+      {play?.leaving && <div className="slides-leaving" style={{ background: play.leaving }} />}
+      {slide.elements.map((el) => {
+        const view = <ElementView key={el.id} el={el} slide={slide} master={master} media={media} playable={playableId === el.id} hideTextId={hideTextId} links={links} play={play} />;
+        return play?.enter?.has(el.id) ? <div key={el.id} className={`slides-enter-${play.enter.get(el.id)!}`}>{view}</div> : view;
+      })}
       {master.footer && (
         <div
           style={{
@@ -212,7 +220,7 @@ export const SlideView = React.memo(
   SlideViewImpl,
   (a, b) =>
     sameSlide(a.slide, b.slide) && a.master === b.master && a.number === b.number && a.media === b.media &&
-    a.playableId === b.playableId && a.hideTextId === b.hideTextId && a.links === b.links,
+    a.playableId === b.playableId && a.hideTextId === b.hideTextId && a.links === b.links && a.play === b.play,
 );
 
 /** A slide scaled to a given width. */

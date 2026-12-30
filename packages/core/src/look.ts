@@ -5,7 +5,7 @@
 import * as Y from "yjs";
 import type { LookBlock } from "./anonymizer";
 import { parseCsv } from "./csv";
-import { DOC_FRAGMENT, DOC_PAGE, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, SLIDES_LIST, parseCellKey, referenceText, type CellData, type SheetTab, type SlideElement } from "./schema";
+import { chartLines, DOC_FRAGMENT, DOC_PAGE, SHEETS_CELLS, SHEETS_CHARTS, SHEETS_DV, SHEETS_PICTURES, SHEETS_SETTINGS, SHEETS_TABS, SLIDES_LIST, parseCellKey, referenceText, type CellData, type SheetTab, type SlideElement } from "./schema";
 import { formatDefaults, shownText } from "./sheets/format";
 import { tableTexts, joinTable, readTableCells } from "./slide-table";
 import type { FileKind } from "./types";
@@ -90,7 +90,12 @@ function slideBlocks(doc: Y.Doc): LookBlock[] {
     for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) {
       const table = joinTable(e, cells.get(e.id));
       if (table) out.push(...tableTexts(table).map((r) => row(r.map(flat))));
-      else if (e.text?.trim()) for (const line of e.text.split("\n")) out.push({ as: e.role === "title" ? "h2" : "p", text: tidy(line) });
+      else if (e.chart) {
+        const { title, source } = e.chart;
+        // The rows as rows, so that a column of names is seen as one.
+        out.push(...chartLines({ ...e.chart, title: "" }).map((line) => row(line.split(" | ").map(flat))));
+        for (const said of [title, source?.name, source?.tab]) if (said?.trim()) out.push({ as: "note", text: tidy(said) });
+      } else if (e.text?.trim()) for (const line of e.text.split("\n")) out.push({ as: e.role === "title" ? "h2" : "p", text: tidy(line) });
       if (e.alt?.trim()) out.push({ as: "note", text: tidy(e.alt) });
     }
     const notes = slide.get("notes");

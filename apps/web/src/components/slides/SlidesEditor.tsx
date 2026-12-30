@@ -19,6 +19,7 @@ import {
   newId,
   spansIn,
   styleBox,
+  suggestKind,
   tableSpans,
   tableTexts,
   withParas,
@@ -26,6 +27,7 @@ import {
   withText,
   type AITaskDef,
   type MasterSlide,
+  type SlideChart,
   type SlideElement,
   type SlideLayout,
   type SlideLine,
@@ -52,11 +54,13 @@ import { selectedRange, type CellSelection } from "./TableOverlay";
 import {
   cellId, tableLayout, DEFAULT_MASTER, LAYOUTS, LOCAL_ORIGIN, addSlide, appendOutline, applyLayout, buildSlide, clamp, clampBox, clean, deleteSlide,
   duplicateSlide, isLayout, metaMap, moveSlide, nextZ, putElements, readMaster, readSlides, readThemeId, removeElements, reorderZ, replaceElements,
-  setMaster, setSlideField, slidesArray, boxById, cellsMap, putBoxes, setTransition, setSkip, hasText, isNoColor, writeText, arrangeElements,
+  setMaster, setSlideField, slidesArray, boxById, cellsMap, putBoxes, setTransition, setSkip, hasText, isChart, isNoColor, writeText, chartOfRows, insertChart, arrangeElements,
   type OutlineEntry, type SlideAgentState, type SlideData,
 } from "@gleamsuite/core/slides";
 import { newShape } from "./shapeTools";
 import { TableMenu, copiedTable, tableElement } from "./tableTools";
+import { ChartTools, NumbersDialog, SheetChartDialog, withNumbers } from "./chartTools";
+import { useFreshNumbers } from "./chartNumbers";
 import { publishSlidePresence, useSlidePeers } from "./presence";
 import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
 import { createSlideAgent } from "./agent";
@@ -224,7 +228,7 @@ export default function SlidesEditor({ id }: { id: string }) {
   const [cells, setCells] = React.useState<CellSelection | null>(null);
   /** The kind of line the next press on the slide draws. */
   const [drawing, setDrawing] = React.useState<SlideLine | null>(null);
-  const [dialog, setDialog] = React.useState<{ kind: "master" } | { kind: "theme" } | { kind: "url"; media: MediaKind } | null>(null);
+  const [dialog, setDialog] = React.useState<{ kind: "master" } | { kind: "theme" } | { kind: "url"; media: MediaKind } | { kind: "chart" } | { kind: "numbers"; id?: string } | null>(null);
   const lastIndex = React.useRef(0);
 
   const foundIndex = slides.findIndex((s) => s.id === currentId);
@@ -325,6 +329,7 @@ export default function SlidesEditor({ id }: { id: string }) {
     const pen = { ...("stroke" in patch ? { stroke } : {}), ...("strokeWidth" in patch ? { strokeWidth } : {}), ...("dash" in patch ? { dash } : {}) };
     commit(boxes.flatMap((e) => {
       if (e.type === "line") return Object.keys(pen).length ? [{ ...e, ...pen, ...(isNoColor(pen.stroke ?? e.stroke) ? { stroke: undefined } : {}) }] : [];
+      if (e.chart) return "fill" in patch || "color" in patch ? [{ ...e, ...("fill" in patch ? { fill: patch.fill } : {}), ...("color" in patch ? { color } : {}) }] : [];
       if (!hasText(e)) return [];
       // A width or dashes need a border to show on.
       const edge = cellId(e.id) ? {} : "stroke" in pen || !Object.keys(pen).length || !isNoColor(e.stroke) ? pen : { stroke: master.bodyColor, ...pen };
@@ -424,6 +429,33 @@ export default function SlidesEditor({ id }: { id: string }) {
     const made = created ? readSlides(doc!).find((s) => s.id === current.id)?.elements.find((e) => e.id === created) : undefined;
     // An empty table is there to be typed into.
     if (made?.table && !rows.flat().some(Boolean)) setEditingId(tableLayout(made, master).cells[0]!.el.id);
+  };
+
+  /** The chart that is selected on its own, and whether its options are open. */
+  const chart = selected.length === 1 && isChart(selected[0]!) ? selected[0] : undefined;
+  const [chartOpen, setChartOpen] = React.useState<string | null>(null);
+  const fresh = useFreshNumbers(current?.elements ?? [], canEdit);
+  const renew = (elementId: string) => {
+    const el = current?.elements.find((e) => e.id === elementId);
+    const got = fresh.get(elementId);
+    if (el && isChart(el) && got) commit([withNumbers(el, got)]);
+  };
+  const addChart = (made: SlideChart) => {
+    if (!canEdit || !current) return;
+    const created = insertChart(doc, current.id, made);
+    if (!created) return;
+    setSelection([created]);
+    setChartOpen(created);
+  };
+  const startChart = (from: "sheet" | "rows" | "table") => {
+    if (from !== "table") return setDialog(from === "sheet" ? { kind: "chart" } : { kind: "numbers" });
+    if (!table?.table) return;
+    try {
+      const data = chartOfRows(tableTexts(table.table));
+      addChart({ kind: suggestKind(data), title: "", data });
+    } catch (err) {
+      toast(errorMessage(err), "error");
+    }
   };
 
   const changeTable = (next: SlideTable) => {
@@ -921,6 +953,13 @@ export default function SlidesEditor({ id }: { id: string }) {
       onLine={changeLine}
       onInsertTable={(rows, cols) => insertTable(Array.from({ length: rows }, () => Array<string>(cols).fill("")))}
       table={table && <TableMenu el={table} master={master} range={range} onChange={changeTable} />}
+      onInsertChart={startChart}
+      chart={chart && (
+        <ChartTools
+          el={chart} accent={master.accent} fresh={fresh.get(chart.id)} open={chartOpen === chart.id} onOpen={(open) => setChartOpen(open ? chart.id : null)}
+          onChange={(next) => commit([next])} onNumbers={() => setDialog({ kind: "numbers", id: chart.id })}
+        />
+      )}
       onFiles={(files) => void insertFiles(files)}
       onMediaUrl={(media) => setDialog({ kind: "url", media })}
       onPatch={patchSelected}
@@ -1017,6 +1056,9 @@ export default function SlidesEditor({ id }: { id: string }) {
                   onDropFiles={(files, at) => void insertFiles(files, at)}
                   drawing={canEdit ? drawing : null}
                   onDrawn={lineDrawn}
+                  onChart={setChartOpen}
+                  newer={new Set(fresh.keys())}
+                  onRenew={renew}
                 />
                 <NotesBox
                   key={current.id}
@@ -1058,6 +1100,20 @@ export default function SlidesEditor({ id }: { id: string }) {
               preview={current}
               number={index + 1}
               onPick={(theme: SlideTheme) => setMaster(doc, { ...theme.master, footer: master.footer }, theme.id)}
+              onClose={() => setDialog(null)}
+            />
+          )}
+          {dialog?.kind === "chart" && canEdit && <SheetChartDialog onPick={addChart} onClose={() => setDialog(null)} />}
+          {dialog?.kind === "numbers" && canEdit && (
+            <NumbersDialog
+              chart={dialog.id ? current?.elements.find((e) => e.id === dialog.id)?.chart : undefined}
+              onDone={(data) => {
+                const el = dialog.id && current?.elements.find((e) => e.id === dialog.id);
+                if (!el) return addChart({ kind: suggestKind(data), title: "", data });
+                // Numbers typed here are its own from now on.
+                const { source: _, ...rest } = el.chart!;
+                commit([{ ...el, chart: { ...rest, data } }]);
+              }}
               onClose={() => setDialog(null)}
             />
           )}

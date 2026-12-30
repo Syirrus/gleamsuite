@@ -1446,7 +1446,7 @@ async function work(host: AgentHost, o: RunInput, record: RunRecord, signal: Abo
           const previous = call.name === SAVE_ANSWER_TOOL ? latestAnswer(all) : undefined;
           // What was counted is put in by the app as well, so that no number passes through the model.
           const counts = call.name === SAVE_COUNTS_TOOL ? (record.counts ?? all.findLast((t) => t.counts?.length)?.counts ?? []) : null;
-          const filled = counts ? { call: { ...call, arguments: { ...call.arguments, counts } }, used: false } : call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call, used: false };
+          const filled = counts ? { call: { ...call, arguments: { ...call.arguments, counts } }, used: false } : call.name === SAVE_ANSWER_TOOL ? { call: { ...call, arguments: { ...call.arguments, answer: previous ? answerText(previous) : "" } }, used: !!previous } : { call: agent.complete ? await agent.complete(call, host.attached().info) : call, used: false };
           const summary = agent.describe(filled.call, proposed.map((p) => p.call));
           // Some rules hold for the plan as a whole: checked now, while the model can still change its mind.
           agent.validate?.([...proposed.map((p) => p.call), filled.call]);

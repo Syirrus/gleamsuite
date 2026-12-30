@@ -7,7 +7,8 @@ import { SLIDE_H, SLIDE_W, type MasterSlide } from "@gleamsuite/core";
 import { Button, IconButton, Spinner } from "@gleamsuite/ui";
 import { useCollab, useYObserve } from "@/lib/collab";
 import { ScaledSlide, SlideView } from "./SlideView";
-import { DEFAULT_MASTER, cellsMap, clamp, metaMap, readMaster, readSlides, shownSlides, slidesArray, type SlideData } from "@gleamsuite/core/slides";
+import { playInto, type SlidePlay } from "./play";
+import { DEFAULT_MASTER, cellsMap, clamp, metaMap, readMaster, readSlides, shownSlides, slideSteps, slidesArray, type SlideData } from "@gleamsuite/core/slides";
 import "./slides.css";
 
 export interface PresentProps {
@@ -19,14 +20,20 @@ export interface PresentProps {
   popup: boolean;
 }
 
-type SyncMessage = { type: "goto"; index: number } | { type: "hello" } | { type: "end" };
+type SyncMessage = { type: "goto"; index: number; taps?: number } | { type: "hello" } | { type: "end" };
+
+/** Where the show is: which slide, and how many further steps of its charts were tapped. */
+interface Place {
+  index: number;
+  taps: number;
+}
 
 /**
- * Current slide index, shared between the presenter and audience windows of
+ * Where the show is, shared between the presenter and audience windows of
  * one file over a BroadcastChannel. Either window can navigate.
  */
-function useDeckPosition(id: string, start: number, count: number, onEnd?: () => void) {
-  const [raw, setRaw] = React.useState(start);
+function useDeckPosition(id: string, start: number, slides: SlideData[], onEnd?: () => void) {
+  const [raw, setRaw] = React.useState<Place>({ index: start, taps: 0 });
   const channel = React.useRef<BroadcastChannel | null>(null);
   const latest = React.useRef({ raw, onEnd });
   React.useEffect(() => {
@@ -39,8 +46,8 @@ function useDeckPosition(id: string, start: number, count: number, onEnd?: () =>
     channel.current = chan;
     chan.onmessage = (event: MessageEvent<SyncMessage>) => {
       const message = event.data;
-      if (message?.type === "goto" && Number.isInteger(message.index)) setRaw(message.index);
-      else if (message?.type === "hello") chan.postMessage({ type: "goto", index: latest.current.raw } satisfies SyncMessage);
+      if (message?.type === "goto" && Number.isInteger(message.index)) setRaw({ index: message.index, taps: Number.isInteger(message.taps) ? message.taps! : 0 });
+      else if (message?.type === "hello") chan.postMessage({ type: "goto", ...latest.current.raw } satisfies SyncMessage);
       else if (message?.type === "end") latest.current.onEnd?.();
     };
     chan.postMessage({ type: "hello" } satisfies SyncMessage);
@@ -50,24 +57,31 @@ function useDeckPosition(id: string, start: number, count: number, onEnd?: () =>
     };
   }, [id]);
 
-  const index = clamp(raw, 0, Math.max(0, count - 1));
-  const go = (next: number) => {
-    const target = clamp(next, 0, Math.max(0, count - 1));
+  const last = Math.max(0, slides.length - 1);
+  const stepsOf = (i: number) => (slides[i] ? slideSteps(slides[i].elements) : 0);
+  const index = clamp(raw.index, 0, last);
+  const steps = stepsOf(index);
+  const taps = clamp(raw.taps, 0, steps);
+  const go = (next: number, taps = 0) => {
+    const target = { index: clamp(next, 0, last), taps };
     setRaw(target);
-    channel.current?.postMessage({ type: "goto", index: target } satisfies SyncMessage);
+    channel.current?.postMessage({ type: "goto", ...target } satisfies SyncMessage);
   };
+  /** One step on or back: the next part of a chart, or the next slide. A slide gone back to is shown whole. */
+  const next = () => (taps < steps ? go(index, taps + 1) : index < last && go(index + 1));
+  const back = () => (taps > 0 ? go(index, taps - 1) : index > 0 && go(index - 1, stepsOf(index - 1)));
   const end = () => channel.current?.postMessage({ type: "end" } satisfies SyncMessage);
-  return { index, go, end };
+  return { index, taps, steps, go, next, back, end, first: index === 0 && !taps, last: index >= last && taps >= steps };
 }
 
-function useNavigationKeys(index: number, count: number, go: (i: number) => void, onExit: () => void, onFullscreen?: () => void) {
-  const latest = React.useRef({ index, count, go, onExit, onFullscreen });
+function useNavigationKeys(deck: Pick<ReturnType<typeof useDeckPosition>, "go" | "next" | "back">, count: number, onExit: () => void, onFullscreen?: () => void) {
+  const latest = React.useRef({ deck, count, onExit, onFullscreen });
   React.useEffect(() => {
-    latest.current = { index, count, go, onExit, onFullscreen };
+    latest.current = { deck, count, onExit, onFullscreen };
   });
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const { index, count, go, onExit, onFullscreen } = latest.current;
+      const { deck, count, onExit, onFullscreen } = latest.current;
       const target = e.target;
       if (target instanceof HTMLElement && (["VIDEO", "AUDIO", "INPUT", "TEXTAREA"].includes(target.tagName) || (target.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")))) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -78,22 +92,22 @@ function useNavigationKeys(index: number, count: number, go: (i: number) => void
         case " ":
         case "Enter":
           e.preventDefault();
-          go(index + 1);
+          deck.next();
           break;
         case "ArrowLeft":
         case "ArrowUp":
         case "PageUp":
         case "Backspace":
           e.preventDefault();
-          go(index - 1);
+          deck.back();
           break;
         case "Home":
           e.preventDefault();
-          go(0);
+          deck.go(0);
           break;
         case "End":
           e.preventDefault();
-          go(count - 1);
+          deck.go(count - 1);
           break;
         case "Escape":
           onExit();
@@ -151,8 +165,9 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
     }
   }, [id, popup, router]);
 
-  const { index, go } = useDeckPosition(id, start, slides.length, popup ? () => window.close() : undefined);
-  useNavigationKeys(index, slides.length, go, exit, toggleFullscreen);
+  const deck = useDeckPosition(id, start, slides, popup ? () => window.close() : undefined);
+  const { index, taps } = deck;
+  useNavigationKeys(deck, slides.length, exit, toggleFullscreen);
 
   // L turns the laser pointer on and off; B and W blank the screen to black or white until pressed again.
   const [laser, setLaser] = React.useState(false);
@@ -197,11 +212,15 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
   const slide = slides[index];
   // Going back shows the slide at once: its entrance is for arriving, not for returning.
   const [seen, setSeen] = React.useState(index);
-  const [back, setBack] = React.useState(false);
+  const arrive = (from: number | null): SlidePlay => (slide && (from === null || index > from) ? playInto(from === index - 1 ? slides[from] : undefined, slide, master.background) : {});
+  const [coming, setComing] = React.useState(() => arrive(null));
   if (seen !== index) {
-    setBack(index < seen);
+    setComing(arrive(seen));
     setSeen(index);
   }
+  const play = React.useMemo<SlidePlay>(() => ({ ...coming, taps }), [coming, taps]);
+  // A chart that goes on keeps the slide in place, and the rest comes in around it.
+  const whole = coming.grow && !coming.from ? slide?.transition : undefined;
   const scale = Math.min(size.w / SLIDE_W, size.h / SLIDE_H);
 
   return (
@@ -213,7 +232,7 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("[data-slide-media], [data-present-controls], a[href]")) return;
         if (blank) setBlank(null);
-        else go(index + 1);
+        else deck.next();
       }}
     >
       {slide && (
@@ -228,8 +247,8 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
             transformOrigin: "0 0",
           }}
         >
-          <div key={slide.id} className={slide.transition && !back ? `slides-enter-${slide.transition}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
-            <SlideView slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="playable" links />
+          <div key={slide.id} className={whole ? `slides-enter-${whole}` : undefined} style={{ width: SLIDE_W, height: SLIDE_H }}>
+            <SlideView slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="playable" links play={play} />
           </div>
         </div>
       )}
@@ -239,13 +258,13 @@ function Show({ id, slides, master, numbers, start, popup }: DeckProps & { start
         data-present-controls
         className="slides-present-bar absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-lg bg-black/75 px-2 py-1 text-white"
       >
-        <IconButton label="Previous slide" className="text-white hover:bg-white/15" disabled={index === 0} onClick={() => go(index - 1)}>
+        <IconButton label="Previous" className="text-white hover:bg-white/15" disabled={deck.first} onClick={deck.back}>
           <ChevronLeft size={18} />
         </IconButton>
         <span className="px-1 text-sm tabular-nums" aria-live="polite">
           {slides.length ? index + 1 : 0} / {slides.length}
         </span>
-        <IconButton label="Next slide" className="text-white hover:bg-white/15" disabled={index >= slides.length - 1} onClick={() => go(index + 1)}>
+        <IconButton label="Next" className="text-white hover:bg-white/15" disabled={deck.last} onClick={deck.next}>
           <ChevronRight size={18} />
         </IconButton>
         <IconButton label="Laser pointer (L)" active={laser} className="text-white hover:bg-white/15" onClick={() => setLaser((on) => !on)}>
@@ -287,17 +306,19 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 
 function Presenter({ id, slides, master, numbers, start }: DeckProps & { start: number }) {
   const router = useRouter();
-  const { index, go, end } = useDeckPosition(id, start, slides.length);
+  const deck = useDeckPosition(id, start, slides);
+  const { index, taps, steps } = deck;
   const [startedAt, setStartedAt] = React.useState(() => Date.now());
   const [now, setNow] = React.useState(() => Date.now());
   const [mainRef, mainWidth] = useWidth<HTMLDivElement>();
   const [sideRef, sideWidth] = useWidth<HTMLDivElement>();
 
   const exit = () => {
-    end();
+    deck.end();
     router.push(`/slides/${id}`);
   };
-  useNavigationKeys(index, slides.length, go, exit);
+  useNavigationKeys(deck, slides.length, exit);
+  const play = React.useMemo<SlidePlay>(() => ({ taps }), [taps]);
 
   React.useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 500);
@@ -318,6 +339,7 @@ function Presenter({ id, slides, master, numbers, start }: DeckProps & { start: 
         <h1 className="text-sm font-semibold">Presenter view</h1>
         <span className="text-sm text-muted tabular-nums" aria-live="polite">
           Slide {slides.length ? index + 1 : 0} of {slides.length}
+          {steps > 0 && ` · step ${taps + 1} of ${steps + 1}`}
         </span>
         <span className="ml-auto flex items-center gap-1">
           <span className="font-mono text-lg tabular-nums" role="timer" aria-label="Elapsed time">
@@ -333,10 +355,10 @@ function Presenter({ id, slides, master, numbers, start }: DeckProps & { start: 
             <RotateCcw size={15} />
           </IconButton>
         </span>
-        <Button size="sm" disabled={index === 0} onClick={() => go(index - 1)}>
+        <Button size="sm" disabled={deck.first} onClick={deck.back}>
           <ChevronLeft size={14} /> Previous
         </Button>
-        <Button size="sm" variant="primary" disabled={index >= slides.length - 1} onClick={() => go(index + 1)}>
+        <Button size="sm" variant="primary" disabled={deck.last} onClick={deck.next}>
           Next <ChevronRight size={14} />
         </Button>
         <Button size="sm" onClick={openAudience} title="Opens the slides in a separate window to put on the shared screen">
@@ -351,7 +373,7 @@ function Presenter({ id, slides, master, numbers, start }: DeckProps & { start: 
         <div ref={mainRef} className="min-w-0">
           <p className="mb-1 text-xs font-medium text-muted">Current slide</p>
           {slide && mainWidth > 0 && (
-            <ScaledSlide width={mainWidth} className="rounded-sm ring-1 ring-border" slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="static" />
+            <ScaledSlide width={mainWidth} className="rounded-sm ring-1 ring-border" slide={slide} master={master} number={numbers.get(slide.id) ?? index + 1} media="static" play={play} />
           )}
           <p className="mt-2 text-xs text-muted">
             The audience window follows this view. Arrow keys, Space and Page Up or Down change slides in either window.

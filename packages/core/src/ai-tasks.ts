@@ -295,7 +295,7 @@ export interface AICapabilities {
 const SIMPLE_TOOLS: Record<string, string[]> = {
   docs: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "insert_text", "read_document", "insert_content", "replace_blocks", "delete_blocks", "replace_text", "format_text", "move_blocks"],
   sheets: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "read_range", "read_workbook", "test_formula", "set_cells", "set_range", "format_cells"],
-  slides: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "read_slide", "add_slide", "update_element", "add_element", "add_diagram", "add_table", "set_table_cells", "delete_element", "format_text", "move_elements"],
+  slides: ["cannot_do", "ask_user", "add_drawing", "read_drawing", "read_slide", "add_slide", "update_element", "add_element", "add_chart", "change_chart", "add_diagram", "add_table", "set_table_cells", "delete_element", "format_text", "move_elements"],
 };
 
 /**
@@ -579,6 +579,17 @@ const MARKDOWN =
 const SLIDE = "Slide number from the deck outline, starting at 1";
 const ELEMENT = "Element label from the deck outline, for example e2";
 const SLIDE_FONT = { type: "string", description: 'Font by name, such as Georgia, Lora, Roboto, Montserrat or Courier New; "theme" for the theme\'s own font' };
+
+/** Where the numbers of a chart on a slide come from. */
+const SLIDE_CHART_DATA = {
+  file: { type: "string", description: "Name of an attached spreadsheet to take the numbers from. Its formulas are worked out, and the chart can be brought up to date later." },
+  sheet: { type: "string", description: "Tab of that spreadsheet. Default: the first with a table" },
+  range: { type: "string", description: "Cells of that tab including the heading row, such as A1:B7: labels in the first column, numbers in the others. Default: its first table" },
+  table: { type: "string", description: "Instead of file: the label of a table on this slide, such as e2" },
+  table_slide: { type: "integer", description: "The slide that table is on, when it is another one" },
+  rows: { type: "array", items: { type: "array", items: { type: "string" } }, description: 'Instead of file: the figures as given, headings first, such as [["Month","Visitors"],["May","1,200"],["June","1,950"]]' },
+} as const;
+const CHART_ANIMATION = { type: "string", enum: ["grow", "steps", "none"], description: "How it comes in when presenting. grow, the default, draws itself; steps shows one part per click: first the bars, then what stands out, then the lines at the average and the goal, or one series after another; none does not move." } as const;
 
 const ELEMENT_STYLE = {
   text: {
@@ -1144,6 +1155,49 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           link: { type: "string", description: 'Web or email address the words link to, or "none" to remove their link' },
         },
         required: ["slide", "element", "words"],
+      },
+    },
+    {
+      name: "add_chart",
+      description:
+        "Add a chart to a slide, also to one added in this request. You choose the kind, what stands out and the words; the app draws it in the deck's colours and lets it grow when presenting. Take the numbers from where they are: file for an attached spreadsheet, table for a table in this deck. Only figures that stand in the request or in the text of the material go in rows, exactly as given; never make up, estimate or copy numbers out of a spreadsheet by hand. Without place, x, y, w and h it fills the space below the title.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
+          ...SLIDE_CHART_DATA,
+          title: { type: "string", description: `Leave out when the title of the slide says it. ${CHART_TITLE_WORDS}` },
+          ...CHART_LOOK_SCHEMA,
+          animation: CHART_ANIMATION,
+          color: { type: "string", description: "Main colour as hex. Default: the accent colour of the theme" },
+          place: { type: "string", enum: ["left", "right", "center"], description: "Where on the slide, below the title: the left half, the right half or across. Default: across" },
+          x: ELEMENT_STYLE.x,
+          y: ELEMENT_STYLE.y,
+          w: ELEMENT_STYLE.w,
+          h: ELEMENT_STYLE.h,
+        },
+        required: ["slide", "type"],
+      },
+    },
+    {
+      name: "change_chart",
+      description:
+        "Change a chart that is on a slide: its kind, title, what stands out, its numbers, colour or how it comes in. Give only what should change. Move, resize or delete it as any element.",
+      parameters: {
+        type: "object",
+        properties: {
+          slide: { type: "integer", description: SLIDE },
+          element: { type: "string", description: ELEMENT },
+          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
+          title: { type: "string", description: `New title; empty removes it. ${CHART_TITLE_WORDS}` },
+          ...CHART_LOOK_SCHEMA,
+          ...SLIDE_CHART_DATA,
+          renew: { type: "boolean", description: "true takes the numbers as they are now from the spreadsheet the chart was made from" },
+          animation: CHART_ANIMATION,
+          color: { type: "string", description: 'Main colour as hex, or "theme"' },
+        },
+        required: ["slide", "element"],
       },
     },
     {
@@ -2408,7 +2462,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     return [
       "You are an assistant inside a presentation editor. You help by reading the deck and by proposing edits through the tools.",
       HANDOFF_RULE,
-      "Keep slides brief: a short title and a few short points each, one idea per slide. Spread a long text over several slides and put the detail in the speaker notes, which only the speaker sees: every slide still needs its points on it, in body. Slides do not calculate: give figures from the material, rounded where that reads better.",
+      "Keep slides brief: a short title and a few short points each, one idea per slide. Spread a long text over several slides and put the detail in the speaker notes, which only the speaker sees: every slide still needs its points on it, in body. Slides do not calculate: give figures from the material, rounded where that reads better; a chart counts the places in its title itself.",
       "How edits work: every tool except read_slide only proposes a change. Proposed changes are shown to the user as a list and applied only after the user approves them. So do not ask for confirmation; propose the edits, then end with one or two sentences saying what you proposed.",
       "The deck is given below as an outline: each slide with its number and its elements, labelled e1, e2 and so on, with position (x, y from the top-left corner), size and text. A slide is 960 pixels wide and 540 high. Slide numbers and element labels always refer to the deck as it was given to you: they do not shift because of your own proposed edits, so keep using the original numbers in every step.",
       "Pictures, video and audio already on a slide can be moved, resized, turned, reordered and deleted like any element. Move or copy anything to another slide with move_elements. A picture already in the deck can be placed again on any slide. New drawings and clip art are made with add_drawing, also on a slide added in this request. New photos, video or audio cannot be added, and the text already put on a slide added in this request cannot be edited further in the same request: call cannot_do for those.",
@@ -2417,6 +2471,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
       "Keep elements inside the slide with a margin of about 40 pixels, do not let boxes overlap unless that is intended, and size a text box so its text fits: a line of text needs about 1.25 times the font size in height. To line elements up with each other or with the slide, or to space them evenly, use arrange_elements rather than working out x and y. Slides read best with a short title and at most five or six short lines.",
       "Text on slides is given to you, and written by you, in light Markdown: \"- \" for a bullet point, \"1. \" for a numbered one, two spaces in front per deeper level, **bold**, *italic*, ~~struck through~~ and [words](address) for a link. A change for the look of the whole deck (all titles, all text, the background, the footer, slide numbers) is one edit_master call. When you change an element's text you give all of it, so keep the marks of the lines that stay. Colour, size, font or underline for some words, and any style on words that are already there, is done with format_text.",
       "Tables: the outline gives each row of a table as a list of its cells; null is a cell that a merged one covers. Make tables with add_table, never from text boxes, bars (|) or a drawing. Write cells with set_table_cells, add or delete rows and columns with change_table, and change the look with format_table; right-align columns of figures.",
+      "Charts: show figures with add_chart, never as a drawing, a table of bars or shapes you place yourself. Say the one thing it shows in its title or the slide's, let that place stand out with highlight, and leave the slide's text box empty for it, or on a two-column slide the column it goes in. The same figures on the next slide in another type or with another highlight move from one into the other when presenting, so a story can go on over two or three slides. The outline gives the numbers of a chart; when the user asks for a cleaner or other look, use change_chart.",
       "Diagrams: make flow charts, processes, cycles, trees and organisation charts with add_diagram, never from text characters, single shapes you place yourself, or a drawing. Leave the slide's text box empty for it, or on a two-column slide the column it goes in. In the outline a line says what it runs from and to; lines attached to elements follow when you move those.",
       AGENT_RULES,
       filesRule("slides"),

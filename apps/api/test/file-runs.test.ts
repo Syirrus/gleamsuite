@@ -27,6 +27,7 @@ type Calls = [name: string, args: object][];
 const script: [RegExp, Calls[]][] = [
   [/Name the deck (\w+)/, [[["update_element", { slide: 1, element: "e1", text: "Named $1" }]]]],
   [/Add a slide about (\w+)/, [[["add_slide", { after_slide: 1, layout: "title-content", title: "$1", body: "- One\n- Two" }]]]],
+  [/Chart the season/, [[["add_slide", { after_slide: 1, layout: "title-content", title: "The season" }], ["add_chart", { slide: 2, type: "ring", title: "{top}", file: "Season", numbers: { data: {}, source: { fileId: "made up" } } }]]]],
   [/Draw a square/, [[["add_drawing", { slide: 1, svg: '<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="#f00"/></svg>', description: "A red square" }]]]],
   [/copy for (\w+)/, [[["update_element", { slide: 1, element: "e1", text: "Original" }], ["create_file", { name: "Deck for $1", from: "copy", request: "Name the deck Copied" }]]]],
   [/Ask the deck/, [[["continue_in_file", { item: 1, request: "Add a slide about otters" }]]]],
@@ -195,6 +196,28 @@ afterAll(async () => {
 });
 
 describe("the assistant of a presentation, with nobody there", () => {
+  it("makes a chart of an attached spreadsheet, with the numbers its cells show", async () => {
+    const [file, season] = [await deck(), await budget("Season")];
+    const { id } = await ask("Chart the season", { file: { id: file }, refs: [season] });
+    expect(await ended(id)).toMatchObject({ status: "review" });
+    await decide(id);
+    const made = (await slidesOf(file))[1]!.elements.find((e) => e.chart)!;
+    expect(made.chart).toMatchObject({ kind: "ring", data: { categories: ["Rent", "Food"], series: [{ name: "Cost", values: [900, 350] }] }, source: { fileId: season, name: "Season", range: "A1:B3", whole: true } });
+
+    // Without it attached the numbers stay where they are.
+    const alone = await deck();
+    const s = await ended((await ask("Chart the season", { file: { id: alone } })).id);
+    expect((s.staged ?? []).map((x) => x.call.name)).toEqual(["add_slide"]);
+    expect(heard.at(-1)).toContain("No spreadsheet is attached");
+
+    // The page asks for the same numbers, and only who may open the spreadsheet gets them.
+    const got = await req("GET", `/files/${season}/numbers?range=A1:B2`);
+    expect(got.json).toMatchObject({ name: "Season", sheets: [{ range: "A1:B3" }], charts: [], found: { range: "A1:B2", data: { categories: ["Rent"] } } });
+    expect((await req("GET", `/files/${season}/numbers?range=nowhere`)).status).toBe(400);
+    expect((await req("GET", `/files/${file}/numbers`)).status).toBe(400);
+    expect((await req("GET", `/files/${season}/numbers`, undefined, await person("evan"))).status).toBe(404);
+  });
+
   it("proposes, waits, and makes the changes once they are approved", async () => {
     const file = await deck();
     const before = await firstText(file);

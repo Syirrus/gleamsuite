@@ -90,9 +90,23 @@
 .slides-enter-slide {
   animation: slides-slide 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+/* The colour of the slide before, going away under a chart that stays. */
+@keyframes slides-leave {
+  to {
+    opacity: 0;
+  }
+}
+.slides-leaving {
+  position: absolute;
+  inset: 0;
+  animation: slides-leave 450ms ease-out forwards;
+}
 @media (prefers-reduced-motion: reduce) {
   .slides-enter-fade,
   .slides-enter-slide {
     animation: none;
+  }
+  .slides-leaving {
+    display: none;
   }
 }

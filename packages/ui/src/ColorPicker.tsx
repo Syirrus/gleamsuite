@@ -300,6 +300,7 @@ function Palette({
   return createPortal(
     <div
       ref={ref}
+      data-palette
       role="dialog"
       aria-label={label}
       style={style}

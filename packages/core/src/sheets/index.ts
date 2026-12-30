@@ -5,3 +5,4 @@ export * from "./pivot";
 export * from "./sample";
 export * from "./agent";
 export * from "./chart-data";
+export * from "./numbers";

@@ -11,6 +11,7 @@ import { Button, ColorPicker, IconButton, Menu, Select } from "@gleamsuite/ui";
 import { ToolbarDivider } from "@/components/editor/EditorChrome";
 import { DOC_FONTS, fontName } from "@/components/docs/fonts";
 import { ChangeShape, InsertLine, InsertShape, LineMenu, StrokeMenu } from "./shapeTools";
+import { InsertChart } from "./chartTools";
 import { InsertTable } from "./tableTools";
 import type { TextTools } from "./textTools";
 import { LAYOUTS, TRANSITIONS, hasText, isShape, resolveFill, resolveStroke, toHex6, type Arrange, type SlideData, type SlideTransition } from "@gleamsuite/core/slides";
@@ -39,6 +40,9 @@ export interface SlidesToolbarProps {
   onInsertTable: (rows: number, cols: number) => void;
   /** The Table menu while a table is selected. */
   table: React.ReactNode;
+  onInsertChart: (from: "sheet" | "rows" | "table") => void;
+  /** The tools of a chart while one is selected. */
+  chart: React.ReactNode;
   onFiles: (files: File[]) => void;
   onMediaUrl: (kind: MediaKind) => void;
   onPatch: (patch: Partial<SlideElement>) => void;
@@ -56,7 +60,7 @@ const FONT_SIZES = [10, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 54, 64, 80, 
 const ACCEPT: Record<MediaKind, string> = { image: "image/*", video: "video/*", audio: "audio/*" };
 
 export function SlidesToolbar({
-  slide, master, selected, text, onUndo, onRedo, onInsertText, onInsertShape, onShape, onInsertLine, drawing, joins, onLine, onInsertTable, table, onFiles, onMediaUrl, onPatch, onOrder, onArrange, onDelete, onLayout, onBackground, onTransition,
+  slide, master, selected, text, onUndo, onRedo, onInsertText, onInsertShape, onShape, onInsertLine, drawing, joins, onLine, onInsertTable, table, onInsertChart, chart, onFiles, onMediaUrl, onPatch, onOrder, onArrange, onDelete, onLayout, onBackground, onTransition,
 }: SlidesToolbarProps) {
   const fileRef = React.useRef<HTMLInputElement>(null);
   const [accept, setAccept] = React.useState(ACCEPT.image);
@@ -68,7 +72,7 @@ export function SlidesToolbar({
   };
 
   const first = selected[0];
-  const fillable = selected.filter((e) => hasText(e) || e.table);
+  const fillable = selected.filter((e) => hasText(e) || e.table || e.chart);
   const firstText = fillable[0];
   const shapes = selected.filter(isShape);
   const lines = selected.filter((e) => e.type === "line");
@@ -99,6 +103,7 @@ export function SlidesToolbar({
       <InsertShape disabled={noSlide} onPick={onInsertShape} />
       <InsertLine disabled={noSlide} active={drawing} joins={joins} onPick={onInsertLine} />
       <InsertTable disabled={noSlide} onInsert={onInsertTable} />
+      <InsertChart disabled={noSlide} onSheet={() => onInsertChart("sheet")} onType={() => onInsertChart("rows")} onTable={table ? () => onInsertChart("table") : undefined} />
       <Menu
         trigger={
           <IconButton label="Insert image" disabled={noSlide}>
@@ -223,6 +228,12 @@ export function SlidesToolbar({
         <>
           <ToolbarDivider />
           {table}
+        </>
+      )}
+      {chart && (
+        <>
+          <ToolbarDivider />
+          {chart}
         </>
       )}
       {lines.length > 0 && lines.length === selected.length && (

@@ -44,24 +44,20 @@ export interface PaintOptions {
   ms?: number;
   /** How much later each next part in line starts. */
   each?: number;
-  /** Start from an empty page. */
-  fresh?: boolean;
+  /** How long everything waits where it is before it moves. */
+  wait?: number;
 }
 
-export function paintChart(svg: SVGSVGElement, parts: ChartPart[], { ms = 0, each = 0, fresh = false }: PaintOptions = {}): void {
+export function paintChart(svg: SVGSVGElement, parts: ChartPart[], { ms = 0, each = 0, wait = 0 }: PaintOptions = {}): void {
   let all = drawn.get(svg);
   if (!all) drawn.set(svg, (all = { parts: new Map(), frame: 0 }));
   const kept = all;
   cancelAnimationFrame(kept.frame);
-  if (fresh) {
-    svg.replaceChildren();
-    kept.parts.clear();
-  }
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) ms = 0;
   const now = performance.now();
   // Many bars in line would keep people waiting: together they take no longer than a second.
   const last = Math.max(0, ...parts.map((p) => p.i ?? 0));
-  const wait = last * each > 900 ? 900 / last : each;
+  const pause = last * each > 900 ? 900 / last : each;
   const named = new Set<string>();
   for (const part of parts) {
     named.add(part.k);
@@ -82,10 +78,10 @@ export function paintChart(svg: SVGSVGElement, parts: ChartPart[], { ms = 0, eac
       else k.el.removeAttribute(name);
     }
     put(k.el, look);
-    Object.assign(k, { part, from: k.now, to: part.v, at: now + (part.i ?? 0) * wait, gone: false });
+    Object.assign(k, { part, from: k.now, to: part.v, at: now + wait + (part.i ?? 0) * pause, gone: false });
     svg.append(k.el);
   }
-  for (const [name, k] of kept.parts) if (!named.has(name)) Object.assign(k, { from: k.now, to: { ...k.now, o: 0 }, at: now, gone: true });
+  for (const [name, k] of kept.parts) if (!named.has(name)) Object.assign(k, { from: k.now, to: { ...k.now, o: 0 }, at: now + wait, gone: true });
   const turn = (time: number) => {
     let more = false;
     for (const [name, k] of kept.parts) {
@@ -102,3 +98,6 @@ export function paintChart(svg: SVGSVGElement, parts: ChartPart[], { ms = 0, eac
   };
   turn(now);
 }
+
+/** A chart that is there but has not come in yet: its axes and words, with everything that grows still at its start. */
+export const holdChart = (svg: SVGSVGElement, parts: ChartPart[]): void => paintChart(svg, parts.map((p) => ({ ...p, v: { ...p.v, ...p.from } })));

@@ -47,6 +47,12 @@ export interface ChartData {
   unit?: ChartUnit;
 }
 
+/** The colours of the series, on light and on dark, as chart.css has them. Neighbours are apart for the colour-blind as well. */
+export const CHART_SERIES = {
+  light: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
+  dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
+};
+
 export const MAX_SERIES = 8;
 export const MAX_POINTS = 200;
 

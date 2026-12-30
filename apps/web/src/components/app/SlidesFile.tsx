@@ -6,10 +6,11 @@ import * as Y from "yjs";
 import { SLIDE_H, SLIDE_W, parasOf, type MasterSlide, type SlideElement } from "@gleamsuite/core";
 import { ASSISTANT_ORIGIN } from "@gleamsuite/core/sync";
 import {
-  LOCAL_ORIGIN, boxById, cellId, cellsMap, hasText, isPlaceholder, metaMap, readMaster, readSlides, slidesArray, writeText, type SlideData,
+  LOCAL_ORIGIN, boxById, cellId, cellsMap, hasText, isChart, isPlaceholder, metaMap, readMaster, readSlides, slidesArray, writeText, type SlideData,
 } from "@gleamsuite/core/slides";
 import { publishSlidePresence } from "@/components/slides/presence";
 import { ScaledSlide, sameSlide } from "@/components/slides/SlideView";
+import type { SlidePlay } from "@/components/slides/play";
 import { SlideTextEditor } from "@/components/slides/SlideTextEditor";
 import { cellNear } from "@/components/slides/TableOverlay";
 import { useYObserve } from "@/lib/collab";
@@ -21,6 +22,9 @@ import "@/components/slides/slides.css";
 
 /** A finger is not exact: this far beside a small box still means it, in pixels on the screen. */
 const SLACK = 18;
+/** Charts of a slide beside the one in front wait there to grow, and do so once. */
+const WAITING: SlidePlay = { hold: true };
+const GROWING: SlidePlay = { grow: true, wait: 160 };
 /** Space at the sides of the list. */
 const SIDE = 16;
 
@@ -222,6 +226,15 @@ function Viewer({ doc, slides, master, start, show, readOnly, manager, thumb, on
 
   const [move] = React.useState(() => new Slide(0));
   const going = React.useRef(false);
+  // Charts grow the first time their slide comes in front. The one that comes out of the list was seen there.
+  const [grown, setGrown] = React.useState<ReadonlySet<string>>(() => new Set([start]));
+  const front = slide?.id;
+  React.useEffect(() => {
+    if (!front) return;
+    const timer = setTimeout(() => setGrown((was) => (was.has(front) ? was : new Set(was).add(front))), 1500);
+    return () => clearTimeout(timer);
+  }, [front]);
+  const playOf = (s: SlideData, here: boolean): SlidePlay | undefined => (grown.has(s.id) || !s.elements.some(isChart) ? undefined : here ? GROWING : WAITING);
   const page = () => pages.current!.querySelector<HTMLElement>("[data-here] .app-page-slide");
   /** From its place in the list to its place here. */
   const grow = (): Part[] => {
@@ -357,7 +370,7 @@ function Viewer({ doc, slides, master, start, show, readOnly, manager, thumb, on
           <div key={s.id} className="app-page" data-here={i === at || undefined} aria-hidden={i !== at}>
             {placed && Math.abs(i - at) <= 1 && (
               <div className="app-page-slide" style={{ width: SLIDE_W * scale, height: SLIDE_H * scale }}>
-                <ScaledSlide slide={s} master={master} number={i + 1} width={SLIDE_W * scale} media={i === at ? "playable" : "static"} links={i === at} />
+                <ScaledSlide slide={s} master={master} number={i + 1} width={SLIDE_W * scale} media={i === at ? "playable" : "static"} links={i === at} play={playOf(s, i === at)} />
                 {i === at && outline && (
                   <i aria-hidden style={{ left: outline.x * scale, top: outline.y * scale, width: outline.w * scale, height: outline.h * scale, rotate: outline.rotation ? `${outline.rotation}deg` : undefined }} />
                 )}

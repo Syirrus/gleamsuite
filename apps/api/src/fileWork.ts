@@ -1,10 +1,11 @@
 import * as Y from "yjs";
 import { cellKey, docBlockTexts, fileShape, parseCellKey, type FormulaResult, type AIModule, type AIToolCall, type FileKind, type FileShape } from "@gleamsuite/core";
 import { withFileSteps, type AgentTools, type CallApi, type DrawingStore, type FileStepTools, type RunFile } from "@gleamsuite/core/agent";
-import { SheetStore, sheetInput, sheetTools } from "@gleamsuite/core/sheets";
-import { measureWith, readMaster, readSlides, slideTools } from "@gleamsuite/core/slides";
+import { SheetStore, numbersOf, sheetInput, sheetTools, type NumbersAsk, type SheetNumbers } from "@gleamsuite/core/sheets";
+import { measureWith, numbersPath, readMaster, readSlides, slideTools } from "@gleamsuite/core/slides";
 import { parseRangeA1 } from "@gleamsuite/core/formula";
 import { startFormulas } from "./formulas";
+import { HttpError } from "./util";
 import { ruler } from "./ruler";
 
 /*
@@ -66,12 +67,13 @@ interface Opened {
 }
 
 /** The tools for one kind of file, on a document that nobody else has. */
-async function toolsFor(file: OpenFile, doc: Y.Doc, { drawings, here, zone }: Needs, note: (text: string) => void): Promise<Opened> {
+async function toolsFor(file: OpenFile, doc: Y.Doc, { api, drawings, here, zone }: Needs, note: (text: string) => void): Promise<Opened> {
   if (file.kind === "slides") {
     const tools = slideTools({
       fileId: file.id,
       doc,
       drawings,
+      numbers: (from, ask) => api(numbersPath(from, ask)),
       state: () => {
         const slides = readSlides(doc);
         const currentId = slides.some((s) => s.id === here?.at) ? here!.at! : (slides[0]?.id ?? null);
@@ -136,6 +138,26 @@ export async function formulaResults(state: Uint8Array | null): Promise<FormulaR
     doc.destroy();
   }
   return (sheetId, row, col) => shown.get(cellKey(sheetId, row, col)) ?? null;
+}
+
+/** The tables and charts of a spreadsheet, and the numbers asked for, for a chart in another file. */
+export async function sheetNumbers(name: string, state: Uint8Array | null, ask: NumbersAsk): Promise<SheetNumbers> {
+  const doc = new Y.Doc();
+  let store: SheetStore | undefined;
+  try {
+    if (state?.length) Y.applyUpdate(doc, state);
+    const sheet: SheetStore = new SheetStore({ doc, readOnly: true }, { startWorker: () => startFormulas("", (why) => sheet.giveUp(why)) });
+    store = sheet;
+    await sheet.settled();
+    try {
+      return { name, ...numbersOf(sheet, ask) };
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+  } finally {
+    store?.destroy();
+    doc.destroy();
+  }
 }
 
 export async function openFileWork(file: OpenFile, state: Uint8Array, needs: Needs): Promise<FileWork> {

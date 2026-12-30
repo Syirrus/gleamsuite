@@ -119,7 +119,7 @@ const clip = (s: string, n = VALUE_CHARS) => {
 /* ------------------------------ the shape of a file ------------------------------ */
 
 const LOOKS = ["fontSize", "bold", "italic", "underline", "strike", "align", "valign", "color", "font", "fill", "stroke", "strokeWidth", "dash", "shape", "rotation"] as const;
-const ELEMENT: Record<string, string> = { text: "text box", rect: "shape", ellipse: "shape", image: "picture", video: "video", audio: "sound", table: "table", line: "line" };
+const ELEMENT: Record<string, string> = { text: "text box", rect: "shape", ellipse: "shape", image: "picture", video: "video", audio: "sound", table: "table", line: "line", chart: "chart" };
 const ROLE: Record<string, string> = { title: "title", subtitle: "subtitle", body: "main text" };
 
 function slidesShape(doc: Y.Doc): FileShape {
@@ -142,6 +142,12 @@ function slidesShape(doc: Y.Doc): FileShape {
       if (table) {
         fields.push([e.id, what, `${table.rows.length} rows, ${table.cols.length} columns`, look]);
         tableTexts(table).forEach((row, r) => row.forEach((text, c) => fields.push([`${e.id}:${table.rows[r]!.id}/${table.cols[c]!.id}`, `table, row ${r + 1}, column ${c + 1}`, text])));
+      } else if (e.chart) {
+        const { data, title, kind, source: _, ...settings } = e.chart;
+        look.type = kind;
+        if (Object.keys(settings).length) look.settings = JSON.stringify(settings);
+        look.numbers = sumOf(JSON.stringify(data));
+        fields.push([e.id, what, title, look]);
       } else fields.push([e.id, what, e.text ?? e.alt ?? "", look]);
     }
     fields.push(["notes", "speaker notes", String(slide.get("notes") ?? "")], ["background", "background", String(slide.get("background") ?? "")]);

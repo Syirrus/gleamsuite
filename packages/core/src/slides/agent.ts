@@ -3,8 +3,10 @@ import {
   LINE_WIDTH, MAX_TABLE_COLS, MAX_TABLE_ROWS, SHAPE_CHOICES, SIDES, SLIDE_THEMES, asLink, canJoin, cellAt, choiceOf, cleanDrawing, clearSides, copyElements, deleteCols, deleteRows, facingSides, fitDrawing, fromMarkdown, insertCols, insertRows, joinPoint, layoutElements, lineEnds, listBox,
   mergeTable, newId, ownLooks, pointsFrom, rewrite, shapeFields, shapeLabel, spansIn, splitTable, styleBox, styleWords, tableOf, tableRange, tableSpans, textOf, toMarkdown, withEnds, withParas,
   type AIToolCall, type LineEnd, type LineJoin, type ListKind, type MasterSlide, type ShapeChoice, type Side, type SlideElement, type SlideLayout, type SlideLine, type SlideTable, type TableRange, type TextPara, type TextStyle, type VAlign,
-  fingerprint, DOC_FONTS, fontName,
+  fingerprint, DOC_FONTS, fontName, tableTexts, chartNumbers, chartSteps, chartTitle, chartWords, lookOfChart, lookWords as chartLookWords, readKind, readLook, readTitle, withLook,
+  type AIReferenceInfo, type ChartData, type ChartKind, type ChartLook, type ChartSource, type LookPatch, type SlideChart,
 } from "../index";
+import type { NumbersAsk, SheetNumbers } from "../sheets/numbers";
 import type { AgentTools } from "../agent/host";
 import type { Easel } from "../agent/easel";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type DrawingSource, type DrawingStore } from "../agent/drawings";
@@ -38,6 +40,7 @@ import {
   type SlideData,
   isTransition, setTransition, applyLayout, isStarter,
 } from "./model";
+import { askAgain, chartOfRows, chartRows, isChart } from "./chart";
 import { diagramElements, type Diagram } from "./diagram";
 import { slideImage } from "./draw";
 import { resizeTable, settleTable, tableLayout, withBox } from "./table-layout";
@@ -78,6 +81,8 @@ export interface SlideAgentHost {
   drawings: DrawingStore;
   /** Draws slides for models that accept images. Without one, there are no pictures of them. */
   easel?: Easel;
+  /** Reads the numbers for a chart out of a spreadsheet that the person may open. */
+  numbers?: (fileId: string, ask: NumbersAsk) => Promise<SheetNumbers>;
   onApplied: (newSlideId: string | null) => void;
 }
 
@@ -179,7 +184,21 @@ function tableLines(el: SlideElement, index: number, limit: number): string[] {
   ];
 }
 
+/** A chart as its settings and its numbers. */
+function chartOutline(el: SlideElement & { chart: SlideChart }, index: number, limit: number): string {
+  const { chart } = el;
+  const rows = chartRows(chart);
+  const shown = limit === Infinity ? rows : rows.slice(0, 16);
+  const look = chartLookWords(lookOfChart(chart));
+  return [
+    `  e${index + 1} chart, x=${el.x} y=${el.y} w=${el.w} h=${el.h}, type ${chart.kind}${chart.title ? `, title ${JSON.stringify(chart.title)}` : ""}${look.length ? `, ${look.join(", ")}` : ""}${chart.play === "steps" ? ", one part per click when presenting" : chart.play === "none" ? ", does not move" : ""}${el.color ? `, color ${el.color}` : ""}${el.fill ? `, fill ${el.fill}` : ""}${chart.source ? `, numbers from the spreadsheet ${JSON.stringify(chart.source.name)}, tab ${JSON.stringify(chart.source.tab)}, ${chart.source.range}` : ""}`,
+    ...shown.map((row, r) => `    ${r ? `row ${r}` : "headings"}: ${JSON.stringify(row)}`),
+    ...(shown.length < rows.length ? [`    (${rows.length - shown.length} more rows; call read_slide to see them)`] : []),
+  ].join("\n");
+}
+
 function elementLine(el: SlideElement, index: number, limit: number, elements: SlideElement[]): string {
+  if (isChart(el)) return chartOutline(el, index, limit);
   if (el.table) return tableLines(el, index, limit).join("\n");
   if (el.type === "line") return `  e${index + 1} ${kind(el)} ${[lineWords(el, elements), ...penWords(el)].join(", ")}`;
   const style = [
@@ -234,7 +253,7 @@ function outline(base: Base): string {
 }
 
 /** The tools that work on a slide added earlier in the same request. */
-const ADDERS = ["add_diagram", "add_drawing", "add_element", "add_table", "draw_line"];
+const ADDERS = ["add_chart", "add_diagram", "add_drawing", "add_element", "add_table", "draw_line"];
 const ON_NEW_SLIDES = `${ADDERS.slice(0, -1).join(", ")} and ${ADDERS.at(-1)!}`;
 
 function slideAt(base: Base, value: unknown, what = "slide"): { slide: SlideData; n: number } {
@@ -408,10 +427,13 @@ function liveSlide(doc: Y.Doc, id: string): SlideData | undefined {
   return readSlides(doc).find((s) => s.id === id);
 }
 
+/** A text box of the layout that nobody has written in. */
+const isVacant = (e: SlideElement) => e.role === "body" && (!e.text?.trim() || isStarter(e.text));
+
 /** An empty text placeholder a drawing now covers makes way for it, as it would for a picture in other editors. */
 function clearCovered(doc: Y.Doc, slide: SlideData, box: { x: number; y: number; w: number; h: number }) {
   const covered = slide.elements.filter((e) => {
-    if (e.role !== "body" || e.text?.trim()) return false;
+    if (!isVacant(e)) return false;
     const across = Math.min(e.x + e.w, box.x + box.w) - Math.max(e.x, box.x);
     const down = Math.min(e.y + e.h, box.y + box.h) - Math.max(e.y, box.y);
     return across > 0 && down > 0;
@@ -555,12 +577,85 @@ function placeArg(value: unknown): Place | null {
 /** The space for a drawing below a slide's title: a half, the whole width, or with nothing named the empty text box. */
 function spaceOn(slide: SlideData, place: Place | null) {
   const title = slide.elements.find((e) => e.role === "title");
-  const empty = place ? undefined : slide.elements.find((e) => e.role === "body" && !e.text?.trim());
+  const empty = place ? undefined : slide.elements.find(isVacant);
   if (empty) return { x: empty.x, y: empty.y, w: empty.w, h: empty.h };
   // A title in the middle of the slide, as on a title slide, leaves more room above or below it.
   const under = title ? title.y + title.h + 20 : 40;
   const [y, bottom] = under <= 330 ? [under, 490] : [40, title!.y - 20];
   return { x: place === "right" ? 495 : 60, y, w: place === "left" || place === "right" ? 405 : 840, h: bottom - y };
+}
+
+/* ------------------------------- Charts ------------------------------- */
+
+/**
+ * Where a chart put in by hand goes: into the empty text box or the free space of the slide. A chart that fills that
+ * space makes room beside it; anything else stays, and the new one goes on top in the middle. Returns its id.
+ */
+export function insertChart(doc: Y.Doc, slideId: string, chart: SlideChart): string | null {
+  const slide = readSlides(doc).find((s) => s.id === slideId);
+  if (!slide) return null;
+  const space = spaceOn(slide, null);
+  const there = slide.elements.filter((e) => !isVacant(e) && e.role !== "title" && e.type !== "line" && e.x < space.x + space.w && e.x + e.w > space.x && e.y < space.y + space.h && e.y + e.h > space.y);
+  const wide = there.length === 1 && isChart(there[0]!) && there[0]!.w > 600 && !there[0]!.rotation ? there[0]! : null;
+  const half = wide && (wide.w - 30) / 2;
+  const box = wide ? { x: wide.x + half! + 30, y: wide.y, w: half!, h: wide.h } : there.length || space.h < 160 ? { x: 220, y: 130, w: 520, h: 320 } : space;
+  const el: SlideElement = clean({ id: newId(), type: "chart", ...box, z: nextZ(slide), chart });
+  doc.transact(() => {
+    clearCovered(doc, slide, el);
+    putElements(doc, slideId, [...(wide ? [{ ...wide, w: half! }] : []), el]);
+  }, LOCAL_ORIGIN);
+  return el.id;
+}
+
+/** What the app put into a call that names a spreadsheet, see `complete`. */
+interface TakenNumbers {
+  data: ChartData;
+  source: ChartSource;
+}
+/** The numbers a call gives or points at; null when it says nothing of them. */
+function chartNumbersArg(base: Base, a: Record<string, unknown>): { data: ChartData; source?: ChartSource; from: string } | null {
+  const taken = a.numbers as TakenNumbers | undefined;
+  if (taken) return { ...taken, from: `${quote(taken.source.name)} (${taken.source.tab}, ${taken.source.range})` };
+  if (a.table != null) {
+    const { slide, n } = slideAt(base, a.table_slide ?? a.slide, "table_slide");
+    const { table, label } = tableAt(slide, n, a.table);
+    try {
+      return { data: chartOfRows(tableTexts(table)), from: `the table on slide ${n}` };
+    } catch (err) {
+      fail(`${label} on slide ${n} cannot be drawn as a chart. ${(err as Error).message}`);
+    }
+  }
+  if (a.rows == null) return null;
+  return { data: chartOfRows(rowsArg(a.rows, "rows")), from: "" };
+}
+function playArg(value: unknown): SlideChart["play"] | null {
+  const said = wordOf(value);
+  if (/step|click|tap/.test(said)) return "steps";
+  if (/^(?:none|no|off|false)$/.test(said)) return "none";
+  if (said !== "grow") fail("animation must be grow, steps or none.");
+  return null;
+}
+function colorArg(value: unknown): string | null {
+  if (wordOf(value) === "theme") return null;
+  if (typeof value !== "string" || !COLOR.test(value)) fail('color must be a hex colour such as #1a7f5a, or "theme".');
+  return value as string;
+}
+/** Leaves out the setting that says "as usual". */
+const withPlay = (chart: SlideChart, play: SlideChart["play"] | null): SlideChart => {
+  const { play: _, ...rest } = chart;
+  return play ? { ...rest, play } : rest;
+};
+function checkKind(data: ChartData, type: ChartKind) {
+  if (type === "scatter" && !data.xs) fail("A chart of points needs numbers in its first column as well. Give such rows, or take another type.");
+  if ((type === "pie" || type === "ring") && data.series[0]!.values.some((v) => v !== null && v < 0)) fail(`A ${chartWords(type)} cannot show negative numbers. Take another type.`);
+}
+/** The title with its numbers filled in, as a person reads it. */
+const saidTitle = (title: string, data: ChartData, type: ChartKind, look: ChartLook) => quote(chartTitle(title, data, type, look, chartNumbers(data.unit)), 80);
+
+function chartAt(slide: SlideData, n: number, value: unknown) {
+  const { el, label } = elementAt(slide, n, value);
+  if (!isChart(el)) return fail(`${label} on slide ${n} is not a chart but ${el.table ? "a table: make a chart of it with add_chart and table" : `a ${kind(el)}`}.`);
+  return { el, label };
 }
 
 /** The cell of a table that format_text works in, as a text box; null when the element is not a table. */
@@ -750,7 +845,10 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
           },
         };
       }
-      if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.valign || patch.bold !== undefined || patch.list !== undefined || "font" in patch || "underline" in patch || "strike" in patch)) {
+      if (isChart(el)) {
+        const other = Object.keys(patch).filter((k) => !["x", "y", "w", "h", "fill", "color", "font", "fontSize"].includes(k));
+        if (other.length) fail(`${label} is a chart: only x, y, w, h, fill, color, font and font_size (of its smallest words) change here. Use change_chart for the rest.`);
+      } else if (!hasText(el) && (patch.text !== undefined || patch.fontSize !== undefined || patch.color || patch.align || patch.valign || patch.bold !== undefined || patch.list !== undefined || "font" in patch || "underline" in patch || "strike" in patch)) {
         fail(`${label} is ${el.type === "image" ? "an image" : `a ${el.type} element`} and has no text; only its position and size can change.`);
       }
       return {
@@ -938,6 +1036,79 @@ function plan(base: Base, call: AIToolCall, source: DrawingSource = unsaved): St
           const el = fitTable({ id: newId(), type: "table", x, y: clamp(patch.y ?? space.y, 0, 500), w, h: 0, z: nextZ(now), table: withWidths(table, widths, w) }, base.master);
           clearCovered(doc, now, el);
           putElements(doc, now.id, [clean(el)]);
+        },
+      };
+    }
+    case "add_chart": {
+      const given = chartNumbersArg(base, a) ?? fail("Give the numbers: file with sheet and range for a spreadsheet, table for a table of this deck, or rows with figures the user gave.");
+      const type = readKind(a.type);
+      checkKind(given.data, type);
+      const look = withLook({}, readLook(a, given.data.categories));
+      const title = a.title == null ? "" : readTitle(a.title);
+      const play = a.animation == null ? null : playArg(a.animation);
+      const color = a.color == null ? null : colorArg(a.color);
+      const place = placeArg(a.place);
+      const patch = stylePatch({ x: a.x, y: a.y, w: a.w, h: a.h });
+      const fresh = newSlide(base, a);
+      const at = fresh ? null : slideAt(base, a.slide);
+      const n = at?.n ?? Number(a.slide);
+      const chart = withPlay({ kind: type, title, ...look, data: given.data, ...(given.source ? { source: given.source } : {}) }, play);
+      const parts = play === "steps" ? chartSteps(given.data, type, look).length : 0;
+      return {
+        summary: `Slide ${n}: add a ${chartWords(type)}${place ? ` ${PLACES[place]}` : ""}${title ? ` titled ${saidTitle(title, given.data, type, look)}` : ""}${given.from ? ` of ${given.from}` : ` of ${given.data.categories.length} ${given.data.categories.length === 1 ? "row" : "rows"}`}${Object.keys(look).length ? `, ${chartLookWords(look).join(", ")}` : ""}${parts > 1 ? `, in ${parts} steps when presenting` : ""}`,
+        needs: at ? [{ slide: at.slide.id }] : [],
+        run: (doc, inserted) => {
+          const now = liveSlide(doc, at?.slide.id ?? inserted.get(`new ${fresh}`) ?? "");
+          if (!now) return;
+          const space = spaceOn(now, place);
+          const w = clamp(patch.w ?? (patch.x === undefined ? space.w : 960 - 40 - patch.x), 120, 960);
+          const h = clamp(patch.h ?? (patch.y === undefined ? space.h : 540 - 40 - patch.y), 80, 540);
+          const box = clampBox({ x: patch.x ?? space.x, y: patch.y ?? space.y, w, h });
+          const el: SlideElement = { id: newId(), type: "chart", ...box, z: nextZ(now), chart, ...(color ? { color } : {}) };
+          const name = wordOf(a.name);
+          if (name) inserted.set(nameKey(now.id, name), el.id);
+          clearCovered(doc, now, el);
+          putElements(doc, now.id, [clean(el)]);
+        },
+      };
+    }
+    case "change_chart": {
+      const { slide, n } = slideAt(base, a.slide);
+      const { el, label } = chartAt(slide, n, a.element);
+      const given = chartNumbersArg(base, a);
+      const type = a.type == null ? undefined : readKind(a.type);
+      const data = given?.data ?? el.chart.data;
+      if (type || given) checkKind(data, type ?? el.chart.kind);
+      const look: LookPatch = readLook(a, data.categories);
+      const title = a.title == null ? undefined : readTitle(a.title);
+      const play = a.animation == null ? undefined : playArg(a.animation);
+      const color = a.color == null ? undefined : colorArg(a.color);
+      const next = (was: SlideChart): SlideChart => {
+        const { source, ...rest } = withLook({ ...was, ...(type ? { kind: type } : {}), ...(title === undefined ? {} : { title }), data }, look);
+        const from = given ? given.source : source;
+        const chart: SlideChart = { ...rest, ...(from ? { source: from } : {}) };
+        return play === undefined ? chart : withPlay(chart, play);
+      };
+      const parts = [
+        type && type !== el.chart.kind && `make it a ${chartWords(type)}`,
+        title !== undefined && (title ? `title it ${saidTitle(title, data, type ?? el.chart.kind, withLook(lookOfChart(el.chart), look))}` : "remove its title"),
+        given && (a.renew === true ? `take the numbers of now from ${given.from}` : given.from ? `show ${given.from}` : `show ${given.data.categories.length} other rows`),
+        ...chartLookWords(look),
+        play !== undefined && (play === "steps" ? "one part per click when presenting" : play === "none" ? "no movement" : "let it grow when presenting"),
+        color !== undefined && (color ? `color ${color}` : "the theme's color"),
+      ].filter((p): p is string => !!p);
+      if (!parts.length) fail("Nothing to change: give type, title, highlight, average, target, labels, sorted, show, animation, color, or new numbers. Its place and size change with update_element.");
+      return {
+        summary: `Slide ${n}, ${label} (chart): ${parts.join(", ")}`,
+        needs: [{ slide: slide.id, element: el.id }],
+        run: (doc) => {
+          const now = liveSlide(doc, slide.id)?.elements.find((e) => e.id === el.id);
+          if (!now || !isChart(now)) return;
+          // Only what was asked for changes: the numbers may have been renewed in the meantime.
+          const chart = next(now.chart);
+          const { color: was, ...rest } = now;
+          const paint = color === undefined ? was : (color ?? undefined);
+          putElements(doc, slide.id, [clean({ ...rest, chart: given ? chart : { ...chart, data: now.chart.data }, ...(paint ? { color: paint } : {}) })]);
         },
       };
     }
@@ -1350,7 +1521,7 @@ const lateness = (call: AIToolCall): number => (call.name === "delete_slide" ? 2
 const inOrder = (calls: AIToolCall[]): AIToolCall[] => [...calls].sort((a, b) => lateness(a) - lateness(b));
 
 /** Connects the editing assistant to a deck. */
-export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: SlideAgentHost): SlideTools {
+export function slideTools({ fileId, doc, state, drawings, easel, numbers, onApplied }: SlideAgentHost): SlideTools {
   const snapshot = (): Base => {
     const s = state();
     return { slides: s.slides, master: s.master, current: Math.max(0, s.slides.findIndex((x) => x.id === s.currentId)) };
@@ -1468,6 +1639,17 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
         }
         return;
       }
+      if (last?.name === "add_chart" && newSlide(base, last.arguments) <= added) {
+        const before = tryOut(calls.slice(0, -1)).after;
+        for (const slide of tryOut(calls).after) {
+          const was = before.find((s) => s.id === slide.id)?.elements ?? [];
+          const made = slide.elements.find((e) => isChart(e) && !was.some((b) => b.id === e.id));
+          const under = made && slide.elements.find((e) => was.some((b) => b.id === e.id) && ((e.type === "text" && e.text?.trim()) || e.table || e.type === "image" || e.type === "chart") &&
+            Math.min(e.x + e.w, made.x + made.w) - Math.max(e.x, made.x) > 10 && Math.min(e.y + e.h, made.y + made.h) - Math.max(e.y, made.y) > 10);
+          if (under) fail(`The chart would cover the ${kind(under)}${under.text ? ` ${quote(under.text)}` : ""}. First narrow or move that to one half of the slide with update_element and give the other half as place, or put the chart on a slide of its own.`);
+        }
+        return;
+      }
       if (last?.name === "add_diagram" && newSlide(base, last.arguments) <= added) {
         const before = tryOut(calls.slice(0, -1)).after;
         for (const slide of tryOut(calls).after) {
@@ -1487,7 +1669,7 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       const last = calls.at(-1);
       if (last?.name !== "add_slide") return "";
       const n = base.slides.length + calls.filter((c) => c.name === "add_slide").length;
-      return `This new slide is slide ${n} for ${ON_NEW_SLIDES}.${withoutText(last) ? " It has no text yet, as body was empty. Unless a drawing, table or diagram goes on it, call add_slide again with the same title and its points in body: that fills this slide." : ""}`;
+      return `This new slide is slide ${n} for ${ON_NEW_SLIDES}.${withoutText(last) ? " It has no text yet, as body was empty. Unless a chart, drawing, table or diagram goes on it, call add_slide again with the same title and its points in body: that fills this slide." : ""}`;
     },
     replaces: (calls) => {
       const last = calls.at(-1);
@@ -1539,6 +1721,34 @@ export function slideTools({ fileId, doc, state, drawings, easel, onApplied }: S
       if (call.name !== "read_slide") fail(`Unknown tool "${call.name}".`);
       const { n } = slideAt(base, call.arguments.slide);
       return slideBlock(base, n - 1, Infinity);
+    },
+    complete: async (call, files) => {
+      if (call.name !== "add_chart" && call.name !== "change_chart") return call;
+      // Only the app fills these in.
+      const { numbers: _, ...a } = call.arguments;
+      const own = call.name === "change_chart" && a.renew === true ? chartAt(slideAt(base, a.slide).slide, Number(a.slide), a.element).el.chart.source : undefined;
+      if (a.renew === true && !own) fail("The numbers of this chart do not come from a spreadsheet, so there is nothing to renew. Give the new ones in rows, or name an attached spreadsheet in file.");
+      if (!own && (a.file == null || a.file === "")) return { ...call, arguments: a };
+      const sheets = files.filter((f) => f.kind === "sheet");
+      const said = wordOf(a.file).replace(/\.(?:xlsx|csv)$/, "");
+      const file: AIReferenceInfo | undefined = own ? sheets.find((f) => f.id === own.fileId) : (sheets.find((f) => f.name.trim().toLowerCase() === said) ?? (sheets.length === 1 && sheets[0]!.name.toLowerCase().includes(said) ? sheets[0] : undefined));
+      if (!file) {
+        return fail(
+          own ? `The spreadsheet ${quote(own.name)} is not attached to this conversation, so its numbers cannot be read here. Say that the user can press Update on the chart, or add the spreadsheet with @ and ask again.`
+          : sheets.length ? `file must be one of the attached spreadsheets: ${sheets.map((f) => quote(f.name)).join(", ")}.`
+          : "No spreadsheet is attached to this conversation. Say that the user can add one with @ and its name. Do not type its numbers yourself.",
+        );
+      }
+      if (file.held) fail(`The anonymizer keeps ${quote(file.name)} back, so its numbers cannot be used yet. Say that the user can look it through first.`);
+      if (!numbers) return fail("Spreadsheets cannot be read here.");
+      const text = (v: unknown) => (v == null || v === "" ? undefined : String(v).slice(0, 200));
+      const range = text(a.range);
+      const inTab = range && /^'?(.+?)'?!/.exec(range)?.[1];
+      const { name, found } = await numbers(file.id, own ? askAgain(own) : { sheet: text(a.sheet) ?? inTab ?? undefined, range });
+      if (!found) return fail(`${quote(file.name)} has no table with a heading row, labels and numbers. Give the sheet and range of one.`);
+      const { data, ...where } = found;
+      const taken: TakenNumbers = { data, source: { fileId: file.id, name, ...where, at: Date.now() } };
+      return { ...call, arguments: { ...a, numbers: taken } };
     },
     describe: (call) => plan(base, call).summary,
     preview: (calls) => {

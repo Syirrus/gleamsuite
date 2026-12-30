@@ -1,9 +1,9 @@
 "use client";
 import * as React from "react";
 import {
-  chartInWords, chartNumbers, drawChart, isEmptyChart, placeTotals, type ChartColors, type ChartData, type ChartKind, type ChartLook,
+  chartInWords, chartNumbers, drawChart, isEmptyChart, placeTotals, type ChartColors, type ChartData, type ChartKind, type ChartLook, type ChartPart,
 } from "@gleamsuite/core";
-import { paintChart } from "./paint";
+import { holdChart, paintChart } from "./paint";
 import "./chart.css";
 
 /* How numbers are drawn as a chart: in a spreadsheet, on a slide, and under an answer. */
@@ -39,6 +39,14 @@ export interface ChartViewProps {
   step?: number;
   /** Whether it grows when it first appears. Later changes of its numbers always move, those of its size never. */
   grow?: boolean;
+  /** Waits to grow until this is no longer said. */
+  hold?: boolean;
+  /** Comes out of another chart, which was drawn just before in the same place. */
+  from?: ChartPart[];
+  /** How long it waits before it grows, in milliseconds. */
+  wait?: number;
+  /** Never moves: in a small picture of a page, and on paper. */
+  still?: boolean;
   /** Whether pointing at it shows the values. */
   tips?: boolean;
   empty?: React.ReactNode;
@@ -46,22 +54,28 @@ export interface ChartViewProps {
 
 const NO_LOOK: ChartLook = {};
 
-export function ChartView({ data, type, look = NO_LOOK, title = "", width, height, colors = PAGE_COLORS, scale = 1, step, grow = false, tips = true, empty }: ChartViewProps) {
+export function ChartView({ data, type, look = NO_LOOK, title = "", width, height, colors = PAGE_COLORS, scale = 1, step, grow = false, hold = false, from, wait = 0, still = false, tips = true, empty }: ChartViewProps) {
   const svg = React.useRef<SVGSVGElement>(null);
   const [tip, setTip] = React.useState<Tip | null>(null);
   // The data is read anew at every change in the file; only different numbers are a different chart.
   const key = JSON.stringify([data, type, look, colors, step]);
   const drawing = React.useMemo(() => drawChart(data, type, look, { w: width, h: height, colors, scale, step }), [key, width, height, scale]);
   const before = React.useRef<string | null>(null);
+  const painted = React.useRef<typeof drawing | null>(null);
   const none = isEmptyChart(data, type);
 
   React.useLayoutEffect(() => {
     if (!svg.current) return;
+    if (hold) return holdChart(svg.current, drawing.parts);
     const first = before.current === null;
-    const moves = first ? grow : before.current !== key;
+    // The same drawing again would put what is on its way at its end.
+    if (!first && painted.current === drawing) return;
+    painted.current = drawing;
+    const moves = !still && (first ? grow || !!from : before.current !== key);
     before.current = key;
-    paintChart(svg.current, drawing.parts, moves ? { ms: 700, each: first ? 60 : 12 } : {});
-  }, [drawing, key, grow]);
+    if (first && from && moves) paintChart(svg.current, from);
+    paintChart(svg.current, drawing.parts, moves ? { ms: 700, each: first && !from ? 60 : 12, wait: first ? wait : 0 } : {});
+  }, [drawing, key, grow, hold, from, wait, still]);
   React.useEffect(() => {
     if (none) before.current = null;
   }, [none]);

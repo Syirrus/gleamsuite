@@ -33,6 +33,12 @@ export interface AgentTools {
    * or null when nothing is left of it.
    */
   looksInto?: (call: AIToolCall) => { files: AskedFile[]; without: (ids: ReadonlySet<string>) => AIToolCall | null };
+  /**
+   * Puts into a proposed change what only the app knows, such as the numbers of a chart, which never pass through the
+   * model. `files` are the ones attached to the conversation: nothing is taken from any other. Throws with a message
+   * for the model.
+   */
+  complete?: (call: AIToolCall, files: readonly AIReferenceInfo[]) => Promise<AIToolCall>;
   /** Files whose text the tools have read, by id. */
   opened?: () => string[];
   /** Something was read while the anonymizer was off, so it was never checked for private words. */

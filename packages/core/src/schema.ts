@@ -23,7 +23,7 @@ import { LIST_INDENT, fromMarkdown, pointsFrom, withParas, type TextPara } from 
 import type { LineDash, ShapeKind, SlideLine } from "./slide-shapes";
 import { joinTable, readTableCells, tableTexts, type SlideTable, type VAlign } from "./slide-table";
 import type { FileKind } from "./types";
-import type { ChartKind, ChartLook } from "./chart";
+import type { ChartData, ChartKind, ChartLook } from "./chart";
 
 export const DOC_FRAGMENT = "content";
 /** Y.Map with a document's page setup: header, footer (text) and numbers (whether pages are numbered). */
@@ -211,7 +211,35 @@ export interface ConditionalFormat {
 export const SLIDE_W = 960;
 export const SLIDE_H = 540;
 
-export type SlideElementType = "text" | "rect" | "ellipse" | "image" | "video" | "audio" | "table" | "line";
+export type SlideElementType = "text" | "rect" | "ellipse" | "image" | "video" | "audio" | "table" | "line" | "chart";
+
+/** Where the numbers of a chart on a slide come from, to fetch them again. */
+export interface ChartSource {
+  fileId: string;
+  /** The name of the spreadsheet when the numbers were taken. */
+  name: string;
+  /** The tab, by its id and by its name. */
+  sheet: string;
+  tab: string;
+  range: string;
+  /** The range is a whole table: rows added to it later belong to the chart as well. */
+  whole?: true;
+  /** The chart of the spreadsheet it was made from, whose cells it follows. */
+  chart?: string;
+  /** When the numbers were taken, in milliseconds. */
+  at: number;
+}
+
+/** A chart on a slide. It has its own copy of the numbers, so the deck shows them to whoever may open it. */
+export interface SlideChart extends ChartLook {
+  kind: ChartKind;
+  /** Can hold places the chart counts itself, such as "{top} sold most" (see chart.ts). */
+  title: string;
+  data: ChartData;
+  source?: ChartSource;
+  /** How it comes in when presenting: it grows by itself, one part per tap, or it is just there. */
+  play?: "steps" | "none";
+}
 
 export interface SlideElement {
   id: string;
@@ -255,6 +283,17 @@ export interface SlideElement {
   valign?: VAlign;
   /** Rows and columns of a table. Its cells are stored apart, see slide-table.ts; elements read from a deck have them here. */
   table?: SlideTable;
+  /** The chart of an element of that type. */
+  chart?: SlideChart;
+}
+
+/** What a chart on a slide says, a line for each row of its numbers. */
+export function chartLines({ title, data }: SlideChart): string[] {
+  return [
+    ...(title.trim() ? [title.trim()] : []),
+    [data.xName ?? "", ...data.series.map((s) => s.name)].join(" | "),
+    ...data.categories.map((c, i) => [c, ...data.series.map((s) => s.values[i] ?? "")].join(" | ")),
+  ];
 }
 
 export type SlideLayout = "title" | "title-content" | "two-column" | "section" | "blank";
@@ -461,6 +500,7 @@ export function referenceText(kind: FileKind, doc: Y.Doc, limit = 20_000): { tex
       for (const e of list.sort((a, b) => a.y - b.y || a.x - b.x)) {
         const table = joinTable(e, cells.get(e.id));
         if (table) parts.push(...tableTexts(table).map((row) => row.map((t) => t.replace(/\s+/g, " ").trim()).join(" | ")));
+        else if (e.chart) parts.push(...chartLines(e.chart));
         else if (e.text?.trim()) parts.push(e.text.trim());
       }
       const notes = slide.get("notes");
@@ -493,6 +533,7 @@ export function extractText(kind: FileKind, doc: Y.Doc, limit = 200_000): string
       const elements = slide.get("elements") as Y.Map<SlideElement> | undefined;
       elements?.forEach((e) => {
         if (e.text) out.push(e.text, "\n");
+        if (e.chart) out.push(chartLines(e.chart).join("\n"), "\n");
         const table = joinTable(e, cells.get(e.id));
         if (table) for (const row of tableTexts(table)) out.push(row.filter(Boolean).join(" "), "\n");
       });

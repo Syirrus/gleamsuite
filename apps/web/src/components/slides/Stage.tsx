@@ -1,16 +1,17 @@
 "use client";
 import * as React from "react";
 import type { Editor } from "@tiptap/core";
-import { Play, Square } from "lucide-react";
+import { Play, RefreshCw, Square } from "lucide-react";
 import {
-  SHAPES, SLIDE_H, SLIDE_W, followLines, moveElements, shapeOf, tableTexts,
+  SHAPES, SLIDE_H, SLIDE_W, chartTitle, followLines, moveElements, shapeOf, tableTexts,
   type LineJoin, type MasterSlide, type SlideElement, type SlideLine, type TableRange, type TextPara,
 } from "@gleamsuite/core";
 import { JoinDots, LineGrip, LineHandles, plainLine, pullEnd, startLine, type LineEndName } from "./LineOverlay";
 import { SlideTextEditor, type CellMove } from "./SlideTextEditor";
 import { SlideView, boxCss } from "./SlideView";
+import type { SlidePlay } from "./play";
 import { TableOverlay, cellNear, type CellSelection } from "./TableOverlay";
-import { boxById, clean, hasText, isMedia, isPlaceholder, cellId, resizeTable, tableLayout, type SlideData } from "@gleamsuite/core/slides";
+import { boxById, clean, hasText, isChart, isMedia, isPlaceholder, cellId, resizeTable, tableLayout, type SlideData } from "@gleamsuite/core/slides";
 
 export interface StageProps {
   slide: SlideData;
@@ -42,6 +43,11 @@ export interface StageProps {
   /** The kind of line to draw with the next press; null when lines are not being drawn. */
   drawing: SlideLine | null;
   onDrawn: (line: SlideElement | null) => void;
+  /** Opens the options of a chart. */
+  onChart: (id: string) => void;
+  /** Charts whose spreadsheet has new numbers, and what takes them. */
+  newer: ReadonlySet<string>;
+  onRenew: (id: string) => void;
 }
 
 type Handle = { hx: -1 | 0 | 1; hy: -1 | 0 | 1; cursor: string; label: string };
@@ -80,6 +86,7 @@ const attached = (el: SlideElement) => !!el.line && !!(el.line.from || el.line.t
 /** What an element is called for people who cannot see it. */
 function nameOf(el: SlideElement): string {
   const kind = shapeOf(el);
+  if (isChart(el)) return `Chart: ${chartTitle(el.chart.title, el.chart.data, el.chart.kind, el.chart) || el.chart.data.series.map((s) => s.name).join(", ")}`.slice(0, 90);
   const text = (el.text ?? (el.table ? tableTexts(el.table).flat().filter(Boolean).join(", ") : "")).slice(0, 40);
   const what = kind ? SHAPES[kind].label : el.type === "rect" ? "Rectangle" : `${el.type[0]!.toUpperCase()}${el.type.slice(1)}`;
   return text ? `${what}: ${text}` : what;
@@ -107,7 +114,7 @@ function snap(points: number[], lines: number[], threshold: number): { delta: nu
 }
 
 export function Stage({
-  slide, master, number, readOnly, selection, onSelect, editingId, onEdit, onCommit, onText, onTextEditor, onLink, cells, range, onCells, onCellMove, onPasteCells, peerSelections, onDropFiles, drawing, onDrawn,
+  slide, master, number, readOnly, selection, onSelect, editingId, onEdit, onCommit, onText, onTextEditor, onLink, cells, range, onCells, onCellMove, onPasteCells, peerSelections, onDropFiles, drawing, onDrawn, onChart, newer, onRenew,
 }: StageProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -148,6 +155,14 @@ export function Stage({
     () => (override || draft ? { ...slide, elements: followLines([...slide.elements.map((e) => override?.[e.id] ?? e), ...(draft ? [draft] : [])]) } : slide),
     [slide, override, draft],
   );
+
+  // A chart grows when it is put on the slide in front, not when a slide that has it is opened.
+  const known = React.useRef<{ slide: string; charts: Set<string>; play?: SlidePlay }>({ slide: "", charts: new Set() });
+  const charts = slide.elements.filter(isChart).map((e) => e.id);
+  if (known.current.slide !== slide.id) known.current = { slide: slide.id, charts: new Set(charts) };
+  const added = charts.filter((id) => !known.current.charts.has(id));
+  if (added.length) known.current.play = { grow: new Set(added) };
+  known.current.charts = new Set(charts);
 
   const toLogical = (e: { clientX: number; clientY: number }) => {
     const rect = canvasRef.current!.getBoundingClientRect();
@@ -485,6 +500,7 @@ export function Stage({
           playableId={playingId}
           hideTextId={editingId}
           links={readOnly}
+          play={known.current.play}
         />
 
         {!readOnly && (
@@ -507,12 +523,14 @@ export function Stage({
                   role="button"
                   aria-label={nameOf(el)}
                   aria-pressed={selected}
+                  data-chart-grip={el.chart ? el.id : undefined}
                   onPointerDown={(e) => startMove(e, el)}
                   onPointerMove={onPointerMove}
                   onPointerUp={onPointerUp}
                   onPointerCancel={onPointerUp}
                   onDoubleClick={(e) => {
-                    if (hasText(el)) {
+                    if (el.chart) onChart(el.id);
+                    else if (hasText(el)) {
                       pressed.current = { id: el.id, at: { x: e.clientX, y: e.clientY } };
                       onSelect([el.id]);
                       onEdit(el.id);
@@ -590,6 +608,21 @@ export function Stage({
                 {playingId === single.id ? "Back to moving" : "Use player"}
               </button>
             )}
+
+            {!override && slide.elements.filter((e) => newer.has(e.id)).map((e) => (
+              <button
+                key={e.id}
+                type="button"
+                title="The spreadsheet of this chart has new numbers"
+                onPointerDown={(ev) => ev.stopPropagation()}
+                onDoubleClick={(ev) => ev.stopPropagation()}
+                onClick={() => onRenew(e.id)}
+                className="absolute flex items-center rounded-full bg-accent font-medium text-accent-fg shadow-md"
+                style={{ right: SLIDE_W - e.x - e.w + px(6), top: e.y + px(6), gap: px(5), fontSize: px(12), padding: `${px(4)}px ${px(10)}px` }}
+              >
+                <RefreshCw size={px(12)} /> Update
+              </button>
+            ))}
 
             {single?.type === "line" && <LineHandles el={single} px={px} onStart={(e, end) => startEnd(e, single, end)} {...dragging} />}
             {pull && <JoinDots elements={slide.elements} at={pull.at} join={pull.join} px={px} />}

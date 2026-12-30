@@ -1,14 +1,15 @@
 import * as React from "react";
 import * as Y from "yjs";
-import { readMaster, readSlides, slideTools, type SlideAgentState } from "@gleamsuite/core/slides";
+import { numbersPath, readMaster, readSlides, slideTools, type SlideAgentState } from "@gleamsuite/core/slides";
 import type { AgentConfig } from "@/components/editor/EditorChrome";
+import { api } from "@/lib/api";
 import { drawingsOf } from "@/lib/drawings";
 import { browserEasel } from "@/lib/easel";
 import { SlideAgentPreview } from "./AgentPreview";
 
 /** The editing assistant of a deck that is open in this browser. */
 export function createSlideAgent(fileId: string, doc: Y.Doc, state: () => SlideAgentState, onApplied: (newSlideId: string | null) => void): AgentConfig {
-  const tools = slideTools({ fileId, doc, state, drawings: drawingsOf(fileId), easel: browserEasel, onApplied });
+  const tools = slideTools({ fileId, doc, state, drawings: drawingsOf(fileId), easel: browserEasel, numbers: (from, ask) => api(numbersPath(from, ask)), onApplied });
   return {
     ...tools,
     here: () => {

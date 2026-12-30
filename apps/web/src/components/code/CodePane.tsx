@@ -38,6 +38,8 @@ export function CodePane({ code, live, phone, onClose, folderId }: { code: Code;
   const [tab, setTab] = React.useState<Tab>("result");
   const [round, setRound] = React.useState(1);
   const [stopped, setStopped] = React.useState(false);
+  /** Python comes to an end; a page goes on until it is stopped. */
+  const [ended, setEnded] = React.useState(false);
   const [lines, setLines] = React.useState<Line[]>([]);
   const [hush, setHush] = React.useState<Trouble | null>(null);
   const [full, setFull] = React.useState(false);
@@ -55,6 +57,7 @@ export function CodePane({ code, live, phone, onClose, folderId }: { code: Code;
     setOf(v.seat);
     setTab("result");
     setStopped(false);
+    setEnded(false);
     setLines([]);
     setHush(null);
     setEdited(null);
@@ -74,13 +77,15 @@ export function CodePane({ code, live, phone, onClose, folderId }: { code: Code;
   const printed = React.useRef(false);
   const onTold = (m: Told) => {
     if (!v) return;
+    const script = v.lang === "py";
+    if (script && (m.t === "error" || m.t === "stands")) setEnded(true);
     if (m.t === "runs") {
       started.current = Date.now();
       printed.current = false;
     } else if (m.t === "error") {
       say(m.text, { bad: true, line: m.line });
       // The first is the cause; what follows is mostly from it.
-      if (!code.troubles.get(v.seat) || code.troubles.get(v.seat)?.kind) code.report(v.seat, { text: m.text, line: m.line }, !started.current || Date.now() - started.current < SOON_MS);
+      if (!code.troubles.get(v.seat) || code.troubles.get(v.seat)?.kind) code.report(v.seat, { text: m.text, line: m.line }, script || !started.current || Date.now() - started.current < SOON_MS);
     } else if (m.t === "log") {
       printed.current = true;
       say(m.text, { bad: m.warn });
@@ -103,6 +108,7 @@ export function CodePane({ code, live, phone, onClose, folderId }: { code: Code;
     setLines([]);
     setHush(null);
     setStopped(false);
+    setEnded(false);
     setTab("result");
     started.current = 0;
     setRound((r) => r + 1);
@@ -234,7 +240,11 @@ export function CodePane({ code, live, phone, onClose, folderId }: { code: Code;
               </button>
             ))}
           </div>
-          {runs ? (
+          {runs && ended ? (
+            <button type="button" className="code-run" disabled={!!draft} aria-label="Run again" onClick={run}>
+              <RotateCw size={16} strokeWidth={2.25} /> <span>Run again</span>
+            </button>
+          ) : runs ? (
             <button type="button" className="code-run" disabled={!v || !!draft} aria-label="Stop" onClick={() => setStopped(true)}>
               <Square size={15} fill="currentColor" /> <span>Stop</span>
             </button>

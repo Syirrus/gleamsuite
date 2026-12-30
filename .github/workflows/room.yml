@@ -7,7 +7,7 @@ on:
     paths:
       - apps/web/kit/**
       - apps/web/src/lib/frames.ts
-      - packages/core/src/code-run.ts
+      - packages/core/src/code-*.ts
       - .github/workflows/room.yml
   workflow_dispatch:
 
@@ -30,6 +30,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: node apps/web/kit/build.mjs
+      - run: node apps/web/kit/build.mjs --python
       - run: npm install --no-save --no-audit --no-fund playwright@1.63.0 && npx playwright install --with-deps ${{ matrix.engine }}
       - run: node --import tsx apps/web/kit/escape.mts ${{ matrix.engine }}

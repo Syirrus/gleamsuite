@@ -82,7 +82,7 @@
 .rs-dock > [role="note"] { padding: 7px 8px 7px 16px; border-radius: 20px; font-size: 0.84375rem; }
 .rs-end { position: absolute; bottom: calc(100% + 10px); left: 50%; z-index: 3; margin-left: -20px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.4); opacity: 0; transform: translateY(8px); visibility: hidden; transition: opacity 0.2s, transform 0.25s, visibility 0s 0.25s; }
 .rs-end[data-on] { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
-@container dock (max-width: 28rem) { .rs-dock .gs-mode > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@container dock (max-width: 35rem) { .rs-dock .gs-mode > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 
 /* ---------------- the start page ---------------- */
 .rs-big { margin: 0; padding-top: 18px; font-size: 1.6rem; font-weight: 650; letter-spacing: -0.03em; line-height: 1.15; }

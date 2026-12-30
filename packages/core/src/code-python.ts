@@ -30,13 +30,15 @@ def _gs_pictures(show):
     logging.getLogger("matplotlib.font_manager").setLevel(logging.ERROR)
     import matplotlib
     matplotlib.use("agg")
-    import matplotlib.pyplot as plt, io, base64
+    import matplotlib.pyplot as plt, io, base64, warnings
     plt.rcParams.update({"figure.dpi": 100, "savefig.dpi": 200, "font.size": 11})
     def out(*_, **__):
         sys.stdout.flush()
         for n in plt.get_fignums():
             f = io.BytesIO()
-            plt.figure(n).savefig(f, format="png", bbox_inches="tight", pad_inches=0.15)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                plt.figure(n).savefig(f, format="png", bbox_inches="tight", pad_inches=0.15)
             show(base64.b64encode(f.getvalue()).decode())
         plt.close("all")
     plt.show = out

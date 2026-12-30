@@ -47,6 +47,17 @@ function Card({ turn, parts, writing }: { turn: number; parts: NonNullable<Retur
   const name = v?.name ?? (lang && codeName(lang, block.text)) ?? before?.name ?? "New program";
   const src = code.pictures.get(seat);
   const trouble = code.troubles.get(seat);
+  const card = React.useRef<HTMLButtonElement>(null);
+  const had = React.useRef(!!src);
+  // The picture comes a while after the answer. Whoever was at the end of the chat still is.
+  React.useLayoutEffect(() => {
+    if (had.current || !src) return;
+    had.current = true;
+    const grown = card.current?.querySelector(".code-shot")?.clientHeight ?? 0;
+    let box = card.current?.parentElement;
+    while (box && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement;
+    if (box && grown && box.scrollHeight - box.scrollTop - box.clientHeight - grown < 80) box.scrollTo({ top: box.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [src]);
   const open = code.open && code.shown?.seat === seat;
   const tail = React.useMemo(() => {
     if (!writing) return null;
@@ -56,7 +67,7 @@ function Card({ turn, parts, writing }: { turn: number; parts: NonNullable<Retur
   }, [writing, change, block.text, lang, before?.lang]);
   const made = change && writing ? applyChanges(before?.text ?? "", block.text).made : 0;
   return (
-    <button type="button" className="code-card" data-open={open || undefined} data-writing={writing || undefined} disabled={writing || !v} aria-label={writing ? `Writing ${name}` : `Open ${name}`} onClick={() => code.look(seat)}>
+    <button ref={card} type="button" className="code-card" data-open={open || undefined} data-writing={writing || undefined} disabled={writing || !v} aria-label={writing ? `Writing ${name}` : `Open ${name}`} onClick={() => code.look(seat)}>
       {tail ? (
         <span className="code-tail" aria-hidden>
           <span dangerouslySetInnerHTML={{ __html: tail.map((l) => `<b>${l || " "}</b>`).join("") }} />

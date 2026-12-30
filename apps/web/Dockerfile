@@ -12,6 +12,8 @@ COPY addons/music/package.json addons/music/
 RUN npm ci --workspace @gleamsuite/web --workspace @gleamsuite/core --workspace @gleamsuite/ui --include-workspace-root
 COPY packages packages
 COPY apps/web apps/web
+# The libraries for Python in Re:Search, checked against their sums. The browser gets them from here and from nowhere else.
+RUN node apps/web/kit/build.mjs --python
 # Which commit this is, for Settings.
 ARG BUILD=""
 RUN NEXT_PUBLIC_BUILD="$BUILD" npm run build -w @gleamsuite/web

@@ -36,6 +36,13 @@ What changed in each version, newest first. The version an install runs is shown
   - **Words in time with the song.** Tap the microphone beside the title. They come from your files or an `.lrc` file beside them. An admin can switch on looking up the rest at LRCLIB, for free; it then sees title, artist, album and length of a song. Off at first.
   - **Sheet music that follows the song,** with the words under the notes: running past, on the pages of a book, or falling on a keyboard. Your server listens to a song and writes down what it hears, so some notes are wrong; those it was unsure of are faint. An admin switches it on in Music's settings.
   - It only reads your folder, and its container has no way to the internet.
+- **Games, pages and tools in Re:Search.** Ask for a game, a quiz, a calculator, a dashboard or a calculation in Python, and it runs beside the chat, on the phone over it.
+  - Say what should be different, and it changes. Every version stays. Whoever wants to, can read the code and change it by hand.
+  - A new program with a mistake goes back to the assistant once by itself. After that, "Fix it" is one tap.
+  - Eight programs to begin with are on the start page and in a new chat in the app.
+  - Save it to Drive, share it with a link, or download it as one `.html` file that opens anywhere. A page in Drive has "Change it in Re:Search".
+  - Tailwind CSS, three.js, Chart.js, D3, Matter.js and React are built in, and NumPy, pandas, Matplotlib and SymPy for Python. All come from your own GleamSuite.
+  - Programs run only in your browser, cut off from your account and the internet, and never on the server. An admin can switch this off in Settings › AI.
 - **Charts, made anew.** One kind of chart in Sheets and Slides, drawn by GleamSuite in the colours of the page. There are ten kinds, among them stacked and sideways bars, bars with a line, a ring and one large number.
   - Make one bar stand out, add the average or a goal, and let the title count: "{top} was the best month" always names the right one.
   - The assistant picks the kind and the title. The numbers come straight from the cells, never from the AI. Change a chart by asking: "make it cleaner", "highlight Q3", "show the average".

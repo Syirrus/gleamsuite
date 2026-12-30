@@ -124,7 +124,7 @@ In **Settings > AI**, an admin sets the **thinking level** for everyone (Model d
 An uploaded `.html` file opens from Drive as a running page, and is shared like any other file. It is meant for
 single pages built around data, such as a dashboard or a report with charts, not for websites.
 
-- **Charts:** Chart.js ships with GleamSuite. A page loads it with `<script src="/kit/chart.js"></script>`.
+- **Libraries:** Chart.js, Tailwind CSS, three.js, D3, Matter.js and React ship with GleamSuite. A page loads Chart.js with `<script src="/kit/chart.js"></script>`; the others are `tailwind.js`, `three.js`, `d3.js`, `matter.js` and `react.js` there.
 - **One file:** styles, scripts and data go in the file itself; pictures and fonts must be embedded (data URLs).
   Pages can be up to 5 MB.
 - **Cut off:** a page runs in a sandbox with an origin of its own. It cannot read the viewer's session, cookies or
@@ -168,6 +168,21 @@ You can keep typing while the assistant is busy, in Drive, Re:Search, Docs, Shee
 - **Where you are stays yours.** For "near me" the page asks first: share your location, type a town, or neither. The services are contacted by your GleamSuite server and never by your browser, a search near you sends only a position rounded to about a kilometre, and only a route sends the exact starting point. A town or address goes out as you typed it. Your position is not saved with answers. Browsers share a location only over `https` or on `localhost`; without that you can still type a town. An admin can switch maps off in **Settings > AI**.
 - **Files and folders can be attached** to a question. The files taken from a folder are listed under it, and each can be removed on its own.
 - **Go on from any answer in a new topic,** with all sources so far or only those of that answer. In the assistants of Drive, Docs, Sheets and Slides, **Earlier in this conversation** opens any question asked before. Looking back sends nothing to the AI service.
+
+## Games, pages and tools
+
+Ask **Re:Search** for a small program, and it runs beside the chat, on the phone over it: a game, a quiz, a calculator, a dashboard, an invitation, a chart worked out in Python. You never have to look at code.
+
+- **Say what should be different,** and it changes. Every version stays, and you can go back to one.
+- **A mistake goes back to the assistant by itself, once.** After that a bar says what is wrong, with **Fix it** beside it.
+- **Eight to begin with** are on the start page, among them a snake game in 3D, a quiz and a dashboard. In the app they are under **Games, pages and tools** in a new chat.
+- **Code** shows how it is written, and you can change it by hand. **Messages** shows what it prints.
+- **Keep it or give it away.** Save it to Drive and share it with a link, with a password or an end date if you like, or download one `.html` file that opens in any browser. In Drive, **Change it in Re:Search** goes on with a page.
+- **Libraries are built in:** Tailwind CSS, three.js, Chart.js, D3, Matter.js and React. For Python there are NumPy, pandas, Matplotlib and SymPy. The first Python program takes some seconds longer, as the browser loads about 30 MB from your GleamSuite, once.
+- **It is locked in.** A program runs only in your browser and never on the server. It cannot see your files or your account and has no way to the internet. It can still draw what it likes, so never type a password into one. How that works is in [docs/design/programs.md](docs/design/programs.md).
+- **What does not work:** Python programs with windows, such as pygame, and with `input()`. Ask for a web page instead.
+
+How good a program gets depends on the model. An admin can switch this off in **Settings > AI**.
 
 ## Drawings and clip art
 
@@ -477,6 +492,7 @@ What an installer should know:
 - **You can sign in with a passkey** instead of a password, and see and end every sign-in, under Settings > Signing in.
 - **Removing access takes effect within a minute**, also for a document someone already has open.
 - **Uploads never run as part of the site.** Files open inside a sandbox or download; HTML pages run cut off from the account and the internet.
+- **So do programs that the assistant writes.** They run in the browser only, and [tests try to break out](docs/design/programs.md) in the engines of Chrome, Firefox and Safari.
 - **A folder's owner owns what others put in it.** Whoever shares a folder can open, move and delete the files other people create inside it.
 - **The optional converter is isolated.** It opens files from anyone, so it has no route to the database or the internet.
 - **So is the optional speech service.** It hears what people say, so it has no route to the database or the internet either, keeps no recordings and never logs what was said.

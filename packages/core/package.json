@@ -16,6 +16,7 @@
     "./sync": "./src/sync/index.ts",
     "./formula": "./src/formula/index.ts",
     "./code-run": "./src/code-run.ts",
+    "./page-lock": "./src/page-lock.ts",
     "./code-python": "./src/code-python.ts"
   },
   "scripts": {

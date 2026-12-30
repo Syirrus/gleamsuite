@@ -857,6 +857,18 @@ describe("api", () => {
     expect(String(shown.res.headers["content-type"])).toMatch(/^text\/plain/);
     expect(String(shown.res.headers["content-security-policy"])).toContain("sandbox");
 
+    // An HTML file does open as a page, locked in: nothing written into it runs but what comes as an address.
+    const page = await upload(cara, "page.html", Buffer.from(`<!doctype html><link rel=preconnect href="https://x.test"><p>é</p><script>go("é")</script>`));
+    const { res: opened } = await cara.req("GET", `/api/files/${page.json.file.id}/page`);
+    const text = opened.body;
+    const policy = String(opened.headers["content-security-policy"]);
+    expect(policy).toMatch(/^sandbox allow-scripts; default-src 'none'; script-src 'self' /);
+    expect(policy).not.toMatch(/script-src [^;]*unsafe-inline|allow-same-origin/);
+    expect(text).toContain("RTCPeerConnection");
+    expect(text).toContain("<p>é</p>");
+    expect(text).not.toMatch(/<link|<script>/);
+    expect((await bob.req("GET", `/api/files/${page.json.file.id}/page`)).status).toBe(404);
+
     // A deactivated account is signed out at once.
     expect((await ada.req("PATCH", `/api/users/${cara.user.id}`, { disabled: true })).status).toBe(200);
     expect((await cara.req("GET", "/api/auth/me")).status).toBe(401);

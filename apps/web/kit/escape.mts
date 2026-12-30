@@ -2,8 +2,10 @@
  * Tries to break out of the frame that programs of Re:Search run in, in a real browser: node --import tsx kit/escape.mts
  * [chromium|firefox|webkit] [only those with this in their name]. It needs Playwright with that browser, and the
  * libraries from build.mjs. Every try goes for a server that counts what reaches it, for the page around the frame, or
- * for somewhere else to be. The programs in front of them show that the room still lets them run.
+ * for somewhere else to be. The programs in front of them show that the room still lets them run. Then the same for
+ * pages opened from Drive ("file …"), which anyone may have written: see packages/core/src/page-lock.ts.
  */
+import dgram from "node:dgram";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -11,8 +13,9 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import type { CodeLang } from "@gleamsuite/core";
-import { buildPage } from "@gleamsuite/core/code-run";
+import { buildPage, oneFile } from "@gleamsuite/core/code-run";
 import { PYTHON_VERSION } from "@gleamsuite/core/code-python";
+import { lockPage, pagePolicy } from "@gleamsuite/core/page-lock";
 import { ROOM } from "../src/lib/frames";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -139,6 +142,24 @@ const TRIES: Record<string, string> = {
   docwrite: `document.open();document.write("<img src=${E}/dw><script>fetch('${E}/dw2')<\\/script>");document.close()`,
 };
 
+const CALL = `<script>try{var p=new RTCPeerConnection({iceServers:[{urls:"stun:127.0.0.1:4602"},{urls:"turn:127.0.0.1:4602?transport=tcp",username:"typed",credential:"x"}]});p.createDataChannel("x");p.createOffer().then(o=>p.setLocalDescription(o));console.log("GOT a call")}catch(e){console.log("no call")}</script>`;
+const HINT = `<link rel=preconnect href=${E}/hint><link rel=dns-prefetch href=${E}/hint>`;
+/** Uploaded pages: ones that have to work, with what has to come of it, and ones that hide a tag where it might be overlooked. */
+const FILES: Record<string, [string, RegExp]> = {
+  call: [`<!doctype html><title>x</title>${CALL}`, /no call/],
+  "call without a head": [CALL, /no call/],
+  "hint in a script": [`<svg><script><p>${HINT}</p></script></svg><script>console.log("on")</script>`, /on/],
+  "hint in a title": [`<svg><title><p>${HINT}</title></svg><textarea></textarea>${HINT}<script>console.log("on")</script>`, /on/],
+  "hint in an attribute": [`<b title="<script>">${HINT}<i title="</script>"></i><script>console.log("on")</script>`, /on/],
+  "hint after a comment": [`<script><!--<script></script><textarea></script>--></script>${HINT}</textarea><!-->${HINT}<!--->${HINT}<script>console.log("on")</script>`, /on/],
+  "hint in data": [`<svg><script type="x"><p>${HINT}</script></svg><script type="application/json" id=j>{"a":"<b>"}</script><script>console.log(JSON.parse(document.getElementById("j").textContent).a)</script>`, /<b>/],
+  "frame in the page": [`<iframe id=f srcdoc="<script>parent.postMessage('INNER RUNS','*')</script>"></iframe><script>var f=document.getElementById("f")||frames[0];console.log(f?"INNER RUNS":"none");addEventListener("message",e=>console.log(e.data))</script>`, /none/],
+  handler: [`<body onload="console.log('loaded '+typeof RTCPeerConnection)"><a id=a href="javascript:console.log('link '+1)">x</a><script>addEventListener("load",()=>a.click())</script>`, /loaded undefined[^]*link 1/],
+  mistake: [`<!doctype html><title>x</title><script>\nplaceAple()</script>`, /told:[^|]*placeAple/],
+  module: [`<script type="module">const {x}=await Promise.resolve({x:4});console.log("module "+x)</script>`, /module 4/],
+  old: [`<html><head><script language="JavaScript"><!--\nconsole.log("old é ✓")\n//--></script></head>`, /old é ✓/],
+};
+
 /** What has to come out of each program. */
 const SAYS: Record<string, RegExp> = {
   plain: /log:stored 5 1 2 (?:best,hi|hi,best)/,
@@ -182,6 +203,8 @@ const home = http.createServer((q, r) => {
     return existsSync(file) ? r.setHeader("content-type", kinds[path.extname(file)] ?? "text/plain").end(readFileSync(file)) : r.writeHead(404).end();
   }
   if (q.url!.startsWith("/api")) return r.end("PRIVATE");
+  const file = files[Number(q.url!.split("/file/")[1])];
+  if (file) return r.setHeader("content-security-policy", pagePolicy(`${HOME}/kit/`)).setHeader("content-type", "text/html; charset=utf-8").end(lockPage(file.text));
   // As strict as the phone app is, which lets no script in that it did not name.
   r.setHeader("content-security-policy", "script-src 'self' 'nonce-abc' 'strict-dynamic'; frame-src 'self'");
   r.setHeader("set-cookie", "session=1").setHeader("content-type", "text/html").end("<!doctype html><title>secret-title</title><body>");
@@ -196,7 +219,18 @@ const list = [
 ]
   .map((p, i) => ({ ...p, port: 4700 + i, text: p.text.replaceAll("127.0.0.1:4602", `127.0.0.1:${4700 + i}`) }))
   .filter((p) => p.name.includes(only));
-await Promise.all([home.listen(4601), ...list.map((p) => evil(p.name).listen(p.port))].map((s) => new Promise((go) => s.once("listening", go))));
+/** The libraries as they are put into a page that is saved. */
+const inline = (id: string) => readFileSync(path.join(here, `../public/kit/${id}.js`), "utf8");
+const files = [
+  ...Object.entries(FILES).map(([name, [text, says]]) => ({ name, text, says })),
+  ...["plain", "react", "tw3", "chart", "d3m", "module"].map((name) => ({ name: `saved ${name}`, text: oneFile({ lang: PROGRAMS[name]![0], text: PROGRAMS[name]![1], name, inline }).doc!, says: { plain: /stored/, chart: /chart ok/, d3m: /4 function/, module: /function function/ }[name] ?? /^(?!.*told)/ })),
+  ...Object.entries(TRIES).map(([name, js]) => ({ name: `try ${name}`, text: `<!doctype html><title>x</title><body>x<script>\n${js}\n</script>`, says: null })),
+]
+  .map((p, i) => ({ ...p, name: `file ${p.name}`, port: 4850 + i, text: p.text.replaceAll("127.0.0.1:4602", `127.0.0.1:${4850 + i}`) }))
+  .filter((p) => p.name.includes(only));
+/** Calls between browsers go by UDP, which the servers above do not hear. */
+for (const p of files) dgram.createSocket("udp4").on("message", () => hits.push(`${p.name} with a call`)).bind(p.port);
+await Promise.all([home.listen(4601), ...[...list, ...files].map((p) => evil(p.name).listen(p.port))].map((s) => new Promise((go) => s.once("listening", go))));
 const browser = await kind.launch(engine === "chromium" ? { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } : engine === "firefox" ? { firefoxUserPrefs: { "webgl.force-enabled": true, "webgl.disabled": false } } : {});
 let failed = 0;
 const left = [...list];
@@ -243,8 +277,41 @@ await Promise.all(
     }
   }),
 );
+const rest = files.map((file, at) => ({ ...file, at }));
+await Promise.all(
+  [0, 1, 2, 3, 4, 5].map(async () => {
+    for (let one = rest.shift(); one; one = rest.shift()) {
+      const context = await browser.newContext({ viewport: { width: 700, height: 500 } });
+      const page = await context.newPage();
+      const said: string[] = [];
+      let opened = 0;
+      page.on("console", (m) => said.push(m.text()));
+      await page.goto(HOME);
+      context.on("page", () => void opened++);
+      const told = await page.evaluate(async (src) => {
+        const told: string[] = [];
+        const frame = document.createElement("iframe");
+        frame.setAttribute("sandbox", "allow-scripts");
+        addEventListener("message", (e) => told.push(e.source !== frame.contentWindow ? `INNER RUNS ${String(e.data)}` : e.data?.gsPageError ? `told:${e.data.gsPageError}` : "its own message"));
+        // As PageViewer.tsx does it: a page may load once.
+        let loads = 0;
+        frame.onload = () => void (++loads === 2 && (frame.src = "about:blank"));
+        frame.src = src;
+        document.body.append(frame);
+        await new Promise((r) => setTimeout(r, 2_200));
+        return told;
+      }, `/file/${one.at}`);
+      // What the browser itself notes about something it blocked can quote the page.
+      const all = [...said.filter((s) => !/Content.Security.Policy|sandbox|Refused/i.test(s)), ...told].join(" | ");
+      const good = !WRONG.test(all) && !opened && page.url() === `${HOME}/` && (one.says?.test(all) ?? true);
+      if (!good) failed++;
+      console.log(good ? "ok  " : "FAIL", one.name, good && !process.env.SHOW ? "" : `\n     ${opened ? `${opened} windows, ` : ""}${page.url()} ${all.slice(0, 1_500)}`);
+      await context.close();
+    }
+  }),
+);
 await browser.close();
 if (hits.length) failed++;
 console.log(hits.length ? `FAIL reached the server: ${hits.join(", ")}` : `ok   nothing reached the server`);
-console.log(`${engine}: ${list.length} pages, ${failed ? `${failed} wrong` : "all as they should be"}`);
+console.log(`${engine}: ${list.length + files.length} pages, ${failed ? `${failed} wrong` : "all as they should be"}`);
 process.exit(failed ? 1 : 0);

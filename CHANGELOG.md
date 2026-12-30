@@ -75,6 +75,7 @@ What changed in each version, newest first. The version an install runs is shown
 - On an iPhone, the whole app could be out of view while the keyboard was open, so you could not see what you typed.
 - In the phone app, what you dictated could end up beside and above the message box instead of in it, when the box had been open just before you tapped the microphone.
 - When Face ID cannot open the app because the server has another address in `PUBLIC_WEB_URL`, the lock says so instead of only asking for the password.
+- **Security: HTML pages from Drive can no longer call out.** No browser asks a page's policy about calls between browsers (WebRTC), so a page made for it could send what was typed into it to a server, or see the address of who opened it. That way is closed, and a test tries it in Chrome, Firefox and Safari.
 
 ## 0.9.12
 

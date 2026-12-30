@@ -129,7 +129,8 @@ single pages built around data, such as a dashboard or a report with charts, not
   Pages can be up to 5 MB.
 - **Cut off:** a page runs in a sandbox with an origin of its own. It cannot read the viewer's session, cookies or
   files, cannot call the GleamSuite API, and cannot load from or send to any other server (no CDN scripts, no
-  remote pictures, no forms). What a page tries and is refused shows in a notice above it, as do its script errors.
+  remote pictures, no forms, no calls between browsers). A script that the page adds while it runs is left out: its
+  code has to be part of the file. What a page tries and is refused shows in a notice above it, as do its script errors.
 - **Still a stranger's page:** it can display anything, so the viewer bar names who made it and warns against
   typing a password into it.
 

@@ -8,6 +8,7 @@ on:
       - apps/web/kit/**
       - apps/web/src/lib/frames.ts
       - packages/core/src/code-*.ts
+      - packages/core/src/page-lock.ts
       - .github/workflows/room.yml
   workflow_dispatch:
 

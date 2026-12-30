@@ -2,6 +2,7 @@ import { parse, type Node } from "acorn";
 import { transform } from "sucrase";
 import { CODE_KIT, CODE_SOURCE, type CodeKit, type CodeLang } from "./code";
 import { pythonPage } from "./code-python";
+import { GUARD, attr, escapeScript, hushed, linkGuard, newlines, scriptsIn, tidy } from "./page-lock";
 
 /*
  * Makes the page that a program runs in. It goes into a frame with an origin of its own (`sandbox="allow-scripts"`),
@@ -18,8 +19,6 @@ export interface CodeProblem {
 
 export type Built = { doc: string; problem?: undefined } | { doc?: undefined; problem: CodeProblem };
 
-const escapeScript = (js: string) => js.replace(/<\/(script)/gi, "<\\/$1").replace(/<!--/g, "<\\!--");
-const newlines = (text: string) => "\n".repeat(text.split("\n").length - 1);
 const linesTo = (text: string, at: number) => text.slice(0, at).split("\n").length;
 
 /* ---------------- libraries ---------------- */
@@ -117,7 +116,7 @@ function problemOf(err: unknown, before: number): CodeProblem {
 /**
  * Nothing comes in and nothing goes out but the libraries of this GleamSuite. Where scripts come as addresses, none
  * may be `written` into the page. That leaves out addresses with "javascript:", which can put a page in the place of
- * this one that has not gone through COMMON. Never a nonce: a script that has one may import from anywhere.
+ * this one that has not gone through GUARD. Never a nonce: a script that has one may import from anywhere.
  */
 export const policyOf = (kit: string, written = true): string =>
   [
@@ -138,9 +137,7 @@ export const policyOf = (kit: string, written = true): string =>
 
 /**
  * What runs before the program, wherever it runs: storage that lasts as long as the page, dialogs that do not stop
- * everything, modules by name, and no way to talk to another computer that a policy does not know of: Safari connects
- * for <link rel=preconnect> whatever the policy says, and a frame would be a window without these rules. So neither tag
- * comes into being, however it is written. What this uses is taken before the program could put something else there.
+ * everything, and modules by name. GUARD comes right behind it.
  */
 const COMMON = `
 var __kit={three:"THREE",chart:"Chart",d3:"d3",matter:"Matter",react:"React"};
@@ -155,28 +152,6 @@ window.require=function(n){
   return m};
 window.__ready=function(f){var e={},go=function(){f(e)};document.readyState==="loading"?addEventListener("DOMContentLoaded",go,{once:true}):go()};
 window.__mount=function(e,app){var A=e.default||app;if(typeof A!=="function")return;var r=document.getElementById("root")||document.body.appendChild(document.createElement("div"));ReactDOM.createRoot(r).render(React.createElement(A))};
-for(const n of["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"])try{Object.defineProperty(window,n,{value:undefined,configurable:false,writable:false})}catch(e){}
-(function(){var ap=Reflect.apply,S=String,rep=S.prototype.replace,
-  tags=/<(?:link|iframe|frame|object|embed|portal|fencedframe)(?![\\w-])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi,name=/^(?:[^:]*:)?(link|iframe|frame|object|embed|portal|fencedframe)$/i,
-  clean=function(s){return ap(rep,S(s),[tags,"<!---->"])},
-  first=function(o,k,f){var was=o&&o[k];if(typeof was==="function")Object.defineProperty(o,k,{configurable:false,writable:false,value:function(){return ap(was,this,f(arguments))}})},
-  at=function(i){return function(a){var b=[],n;for(n=0;n<a.length;n++)b[n]=n===i?clean(a[n]):a[n];return b}},
-  E=Element.prototype,D=Document.prototype,R=window.ShadowRoot&&ShadowRoot.prototype,tail="",
-  put=function(end){return function(a){var s=tail,n,m;for(n=0;n<a.length;n++)s+=S(a[n]);s+=end;m="";
-    for(n=s.length-1;n>=0&&s.length-n<14;n--){if(s[n]===">")break;if(s[n]==="<"){if(ap(rep,ap(cut,s,[n]),[/^<[a-z]*$/i,""])==="")m=ap(cut,s,[n]),s=ap(cut,s,[0,n]);break}}
-    tail=m;return[clean(s)]}},cut=S.prototype.slice;
-  Object.freeze(RegExp.prototype);
-  [E,R].forEach(function(o){["innerHTML","outerHTML"].forEach(function(k){var d=o&&Object.getOwnPropertyDescriptor(o,k);if(d&&d.set)Object.defineProperty(o,k,{configurable:false,enumerable:true,get:d.get,set:function(v){ap(d.set,this,[v===null?"":clean(v)])}})});first(o,"setHTMLUnsafe",at(0));first(o,"setHTML",at(0))});
-  first(E,"insertAdjacentHTML",at(1));first(D,"write",put(""));first(D,"writeln",put("\\n"));first(D,"execCommand",at(2));first(Range.prototype,"createContextualFragment",at(0));first(DOMParser.prototype,"parseFromString",at(0));first(Document,"parseHTMLUnsafe",at(0));first(Document,"parseHTML",at(0));
-  first(D,"createElement",function(a){return[ap(rep,S(a[0]),[name,"x-$1"]),a[1]]});first(D,"createElementNS",function(a){return[a[0],ap(rep,S(a[1]),[name,"x-$1"]),a[2]]});
-  Object.defineProperty(window,"XSLTProcessor",{value:undefined,configurable:false,writable:false});
-  Object.defineProperty(XMLHttpRequest.prototype,"responseXML",{configurable:false,get:function(){return null}});
-  var x=Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype,"responseType");if(x&&x.set)Object.defineProperty(XMLHttpRequest.prototype,"responseType",{configurable:false,get:x.get,set:function(v){v=S(v);if(v!=="document")ap(x.set,this,[v])}});
-  var bad="iframe,frame,object,embed,portal,fencedframe,link",
-  drop=function(n){if(n.nodeType!==1)return;if(n.matches(bad))return n.remove();n.querySelectorAll(bad).forEach(function(x){x.remove()})},
-  watch=function(r){new MutationObserver(function(l){for(var i=0;i<l.length;i++)l[i].addedNodes.forEach(drop)}).observe(r,{childList:true,subtree:true})},
-  shadow=Element.prototype.attachShadow;
-  watch(document);if(shadow)Element.prototype.attachShadow=function(o){var r=ap(shadow,this,[o]);watch(r);return r}})();
 window.alert=function(m){var d=document.createElement("div");d.setAttribute("role","alert");d.textContent=String(m===undefined?"":m);d.style.cssText="position:fixed;z-index:2147483647;left:50%;top:18px;transform:translateX(-50%);max-width:min(88vw,460px);padding:12px 18px;border-radius:14px;background:#16181d;color:#fff;font:500 16px/1.4 system-ui,sans-serif;box-shadow:0 12px 34px rgb(0 0 0/.35);white-space:pre-wrap;transition:opacity .3s";(document.body||document.documentElement).appendChild(d);setTimeout(function(){d.style.opacity="0";setTimeout(function(){d.remove()},320)},3200)};
 window.confirm=function(){return true};window.prompt=function(m,d){return d===undefined?null:d};
 `;
@@ -205,12 +180,6 @@ addEventListener("error",function(e){if(/__stopped/.test(e.message)){e.stopImmed
   if(/ResizeObserver loop/.test(e.message))return;
   wrong(String(e.message).replace(/^Uncaught (?=\\w+:)/,""),e.lineno&&e.lineno-__SHIFT__)},true);
 addEventListener("unhandledrejection",function(e){var r=e.reason,l=r&&r.stack&&/(?:data:text\\/javascript[^\\n]*?|frame\\.html|<anonymous>):(\\d+):\\d+\\)?(?:\\n|$)/.exec(r.stack);if(r&&/__stopped/.test(r.message))return;wrong(r&&r.name?r.name+": "+r.message:str(r),l?+l[1]-__SHIFT__:0)});
-/* A link to a new window opens none here, but Safari connects before it finds out. */
-(function(){var ap=Reflect.apply,own=function(e){e.composedPath().forEach(function(n){if((n.localName==="a"||n.localName==="area")&&n.hasAttribute("target"))n.removeAttribute("target")})},
-  out=function(n){n=n instanceof Element&&n.closest("a,area");return!!n&&!n.isConnected},shadow=Element.prototype.attachShadow,click=HTMLElement.prototype.click,go=EventTarget.prototype.dispatchEvent;
-  addEventListener("click",own,true);
-  if(shadow)Element.prototype.attachShadow=function(o){var r=ap(shadow,this,[o]);r.addEventListener("click",own,true);return r};
-  HTMLElement.prototype.click=function(){if(!out(this))ap(click,this,[])};EventTarget.prototype.dispatchEvent=function(e){return out(this)?false:ap(go,this,[e])}})();
 addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]"),h=a&&a.getAttribute("href"),m=h&&/^\\s*javascript:([^]*)/i.exec(h),s;if(!m)return;
   if(!e.defaultPrevented&&!/^\\s*(?:void\\b[^;]*)?;?\\s*$/.test(m[1])){s=document.createElement("script");s.src="data:text/javascript;charset=utf-8,"+encodeURIComponent(m[1]);document.head.appendChild(s);s.remove()}e.preventDefault()});
 addEventListener("securitypolicyviolation",function(e){if(e.blockedURI==="inline")return tell({t:"log",warn:true,text:"A script that the program added while it ran was left out. Its code has to be part of the program."});tell({t:"log",warn:true,text:"Blocked: "+(e.blockedURI&&e.blockedURI!=="inline"&&e.blockedURI!=="eval"?e.blockedURI:e.violatedDirective)+". A program cannot load from or send to other servers."})});
@@ -233,14 +202,7 @@ addEventListener("load",function(){
 try{Object.defineProperty(window,"parent",{value:window});Object.defineProperty(window,"top",{value:window})}catch(e){}
 })();
 `;
-/** No links and frames in what the program is written as either: see COMMON. */
-const tidy = (html: string) => html.replace(/<(?:link|iframe|frame|object|embed|portal|fencedframe)(?![\w-])(?:"[^"]*"|'[^']*'|[^'">])*>?/gi, (tag) => `<!--${newlines(tag)}-->`);
 const oneLine = (js: string) => js.replace(/\n\s*/g, "");
-
-const SCRIPT = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-const attr = (tag: string, name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag)?.slice(1).find((v) => v !== undefined) ?? null;
-/** Comments and the like, in which a tag is only text. Their length stays, so places do. */
-const hushed = (html: string) => html.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, " "));
 
 /** A program of another kind as a page, with its first line on the first line. */
 function asPage(lang: CodeLang, text: string, name: string): string {
@@ -301,7 +263,7 @@ export function buildPage(o: BuildOptions): Built {
   /** A script of the program. The lines before it go along where the browser would not count them. */
   const run = (js: string, before: number, tag = "") => (written ? `<script${tag}>${afresh ? "\n".repeat(before) : ""}${escapeScript(js)}</script>` : `<script${tag.replace(/\s(?:async|defer|nomodule|charset|integrity|crossorigin)\b(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?/gi, "")} src="data:text/javascript;charset=utf-8,${encodeURIComponent("\n".repeat(before) + js)}"></script>`);
   try {
-    for (const m of quiet.matchAll(SCRIPT)) {
+    for (const m of scriptsIn(quiet)) {
       const body = page.slice(m.index + m[0].indexOf(">", 7) + 1, m.index + m[0].lastIndexOf("</"));
       const tag = m[1]!;
       const src = attr(tag, "src");
@@ -353,7 +315,7 @@ export function buildPage(o: BuildOptions): Built {
   if (!kits.includes("tailwind") && TAILWIND.test(page) && !/\.(?:flex|grid|hidden|rounded-\w+)\s*\{/.test(page)) want("tailwind");
   const scripts = kits.map((id) => (o.inline ? `<script data-kit="${id}">${escapeScript(o.inline(id))}</script>` : `<script src="${o.kit}${id}.js"></script>`)).join("");
   const setup = o.report ? REPORT.replaceAll("__SHIFT__", String(written ? at4 - (afresh ? 1 : 4) : 0)).replace("__KEPT__", () => JSON.stringify(o.kept ?? {}).replace(/</g, "\\u003c")) : "";
-  const head = `<meta http-equiv="Content-Security-Policy" content="${policyOf(o.inline ? "" : o.kit, written)}">${run(oneLine(setup + COMMON + STORE), 0)}${scripts}`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${policyOf(o.inline ? "" : o.kit, written)}">${run(oneLine(setup + COMMON + GUARD + STORE + (o.report ? linkGuard("here") : "")), 0)}${scripts}`;
   // In front of everything the program brings, so that nothing of it runs or loads before.
   const type = /^\s*<!doctype[^>]*>/i.exec(out)?.[0] ?? "";
   return { doc: `${type || "<!doctype html>"}${head}${out.slice(type.length)}` };

@@ -32,11 +32,15 @@ What stays possible: it can draw anything, also a form that looks like a sign-in
 
 A frame written with `srcdoc` takes over the policy of the page around it. So the frame opens `/kit/frame.html`, which has a policy of its own as a header, and gets its page by a message from the window around it. It writes that in, and the page brings a second, stricter policy as its first line.
 
-Browsers do not cover everything with their policies. Hints such as `<link rel="preconnect">` open a connection in Safari whatever the policy says. That is why a script that comes before everything else makes sure that links of this kind, frames and embedded objects never come into being, whichever way a page tries to add them. A link to a new window loses its target, because Safari connects before it finds that no window may open.
+Browsers do not cover everything with their policies. Hints such as `<link rel="preconnect">` open a connection in Safari whatever the policy says, and no browser asks the policy about calls between browsers (WebRTC). That is why a script that comes before everything else (`packages/core/src/page-lock.ts`) makes sure that calls, links of this kind, frames and embedded objects never come into being, whichever way a page tries to add them. A link to a new window loses its target, because Safari connects before it finds that no window may open.
 
 **No nonce in the policy.** A script that has one may load others from any address with `import()`.
 
 **Errors name the right line.** Browsers hide the errors of scripts from another origin, each in its own way: Chrome and Safari tell them for a script that comes as a `data:` address, Firefox for one written into the page. So the room makes two mistakes first, looks at what it is told, and the page is built the way this browser needs.
+
+## Pages opened from Drive
+
+An uploaded `.html` file may come from anyone, so `lockPage()` puts the same script in front of it when the server hands it out. Its own scripts become `data:` addresses, and the policy lets none in that is written into the page. So nothing can stand inside a script that a browser reads as a tag after all. The page is read once from start to end, however it is made, so it cannot keep the server busy.
 
 ## Python
 
@@ -56,7 +60,7 @@ A new program with a mistake goes back to the assistant once by itself. After th
 
 ## Breaking out, as a test
 
-`apps/web/kit/escape.mts` opens real browsers and lets programs try to reach a server that notes every connection: over sixty pages, some of which must work and most of which must not get out. GitHub runs it in the engines of Chrome, Firefox and Safari whenever one of these files changes (`.github/workflows/room.yml`).
+`apps/web/kit/escape.mts` opens real browsers and lets programs try to reach a server that notes every connection: over a hundred pages, beside the chat and opened from Drive, some of which must work and most of which must not get out. GitHub runs it in the engines of Chrome, Firefox and Safari whenever one of these files changes (`.github/workflows/room.yml`).
 
 ```bash
 node apps/web/kit/build.mjs --python

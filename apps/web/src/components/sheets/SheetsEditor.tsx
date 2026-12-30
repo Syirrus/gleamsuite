@@ -1,7 +1,7 @@
 "use client";
 import { copyText } from "@/lib/clipboard";
 import * as React from "react";
-import { ChartColumn, ChartLine, ChartPie, Download, ImagePlus, PanelTop, Printer, Table2, Upload } from "lucide-react";
+import { ChartColumn, Download, ImagePlus, PanelTop, Printer, Table2, Upload } from "lucide-react";
 import { extractFormula, type AITaskDef } from "@gleamsuite/core";
 import { parseA1, refToA1 } from "@gleamsuite/core/formula";
 import { Button, Dialog, Menu, useToast, type MenuItem } from "@gleamsuite/ui";
@@ -25,6 +25,7 @@ import { RowHeightDialog } from "./RowHeightDialog";
 import { SheetsToolbar } from "./Toolbar";
 import { buildXlsx, exportCsv, exportXlsx, importCsv, importXlsx, listOf } from "./io";
 import { rangeSize, sheetInput } from "@gleamsuite/core/sheets";
+import { justAdded } from "./Charts";
 import { SheetStore, useTopic } from "./store";
 import "./sheets.css";
 import { useFileActions } from "@/components/editor/fileActions";
@@ -139,13 +140,14 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     store.focusGrid();
   };
 
-  const insertChart = (type: "bar" | "line" | "pie") => {
+  const insertChart = () => {
     if (!store) return;
     if (rangeSize(store.dataSelection()) < 2) {
       toast("Select the cells to chart first, including the header row");
       return;
     }
-    store.addChart(type);
+    const id = store.addChart();
+    if (id) justAdded.set(store, id);
   };
 
   /** Puts a picture from this computer on the sheet, its corner on the active cell. */
@@ -263,9 +265,7 @@ export default function SheetsEditor({ fileId }: { fileId: string }) {
     ...fileActions.items,
   ];
   const insertItems: MenuItem[] = [
-    { label: "Bar chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: () => insertChart("bar") },
-    { label: "Line chart", icon: <ChartLine size={15} />, disabled: readOnly, onSelect: () => insertChart("line") },
-    { label: "Pie chart", icon: <ChartPie size={15} />, disabled: readOnly, onSelect: () => insertChart("pie") },
+    { label: "Chart", icon: <ChartColumn size={15} />, disabled: readOnly, onSelect: insertChart },
     { label: "Picture", icon: <ImagePlus size={15} />, separator: true, disabled: readOnly, onSelect: () => pictureInput.current?.click() },
     { label: "Pivot table", icon: <Table2 size={15} />, separator: true, onSelect: () => setDialog("pivot") },
   ];

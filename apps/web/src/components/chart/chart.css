@@ -8,6 +8,8 @@
   --gs-series-6: #008a17;
   --gs-series-7: #6a4ce2;
   --gs-series-8: #ec4647;
+  --gs-chart-line: color-mix(in srgb, var(--muted) 20%, transparent);
+  --gs-chart-quiet: color-mix(in srgb, var(--muted) 45%, var(--surface));
 }
 
 .dark :is(.gs-sheets, .gs-chart) {

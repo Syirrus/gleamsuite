@@ -1,16 +1,16 @@
 import type { Cell, ConditionalFormattingRule, Workbook, Worksheet } from "exceljs";
 import type JSZip from "jszip";
 import {
-  Merges, PAPER_MARGINS, chartSource, parseCellKey, parseCsv, toCsv,
-  type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type Paper, type SheetPicture, type SheetTab,
+  Merges, PAPER_MARGINS, chartSource, linesAcross, officeLoses, parseCellKey, parseCsv, toCsv,
+  type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type OfficeChart, type Paper, type SheetPicture, type SheetTab,
 } from "@gleamsuite/core";
-import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, parseRangeA1, renameSheetInFormula } from "@gleamsuite/core/formula";
+import { MAX_COLS, colToName, formatDate, isFormula, parseNumeric, parseRangeA1, quoteSheetName, renameSheetInFormula } from "@gleamsuite/core/formula";
 import { DOC_FONTS } from "@/components/docs/fonts";
 import { downloadBlob, uploadMedia } from "@/lib/api";
 import { asBitmap } from "@/lib/drawings";
 import { dateKind, DEFAULT_COL_W, DENSE_LIMIT, MAX_ROW_H, mayGrow, MIN_ROW_H, ROW_H, valueText } from "@gleamsuite/core/sheets";
 import type { SheetStore } from "./store";
-import { PLACEHOLDER, chartContent, placeCharts, readCharts, sheetPaths, type ChartContent, type FileChart } from "./xlsxCharts";
+import { PLACEHOLDER, chartContent, placeCharts, readCharts, sheetPaths, type FileChart } from "./xlsxCharts";
 import {
   hasDiagonal, notInExcel, readBorder, readColor, readDefaultFont, readExcelFormula, readExcelRule, readFill, readFont, readNumFmt, readTheme,
   toArgb, toDateFmt, toExcelBorder, toExcelFont, toExcelFormula, toExcelRule, toNumFmt,
@@ -22,6 +22,8 @@ const MAX_IMPORT_HEIGHTS = 5000;
 const MAX_IMPORT_MERGES = 5000;
 /** Empty cells brought in for their fill or borders alone. Some files style a million of them. */
 const MAX_IMPORT_LOOKS = 50_000;
+/** The hidden tab of a workbook made here with the lines across its charts. */
+const LINES_TAB = "Chart lines";
 
 const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -376,7 +378,27 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
     // The library takes this exact form too, though its types only name the rounded one.
     sheet.addImage(imageId, { tl: spot as unknown as { col: number; row: number }, ext: { width: p.w, height: p.h }, editAs: "oneCell" });
   }
-  const charts: { media: string; name: string; content: ChartContent }[] = [];
+  const charts: { media: string; name: string; content: OfficeChart }[] = [];
+  /** The lines across a chart have cells of their own, on a tab nobody sees, so that the average follows the numbers in Excel too. */
+  let hidden: Worksheet | null = null;
+  let lineCount = 0;
+  const lineCells = (content: OfficeChart): OfficeChart["lines"] => {
+    const known = !content.series.some((s) => s.values.includes(undefined));
+    const data = { categories: content.series[0]!.values.map(String), series: content.series.map((s) => ({ name: s.name, values: s.values.map((v) => v ?? null) })) };
+    return linesAcross(data, content.type, content.look).map(({ name, value }) => {
+      hidden ??= workbook.addWorksheet(worksheetName(LINES_TAB, taken), { state: "veryHidden" });
+      const col = ++lineCount;
+      const at = (row: number) => `$${colToName(col - 1)}$${row}`;
+      const n = data.categories.length;
+      const parts = content.type === "stacked" ? content.series : content.series.slice(0, 1);
+      const result = name === "Goal" || known ? value : undefined;
+      hidden.getCell(1, col).value = name;
+      hidden.getCell(2, col).value = name === "Goal" ? value : { formula: `SUM(${parts.map((s) => s.ref).join(",")})/COUNT(${parts[0]!.ref})`, result };
+      for (let row = 3; row <= n + 1; row++) hidden.getCell(row, col).value = { formula: at(2), result };
+      const tab = quoteSheetName(hidden.name);
+      return { name, value: result, nameRef: `${tab}!${at(1)}`, ref: `${tab}!${at(2)}:${at(n + 1)}` };
+    });
+  };
   for (const def of store.charts ?? []) {
     const sheet = sheets.get(def.sheetId);
     // The numbers can be on another tab.
@@ -398,6 +420,8 @@ export async function buildXlsxFrom(store: XlsxSource): Promise<{ blob: Blob; fi
       );
     // A chart without numbers draws nothing here either.
     if (!content) continue;
+    for (const lost of officeLoses(def.type, def)) left.add(lost);
+    content.lines = lineCells(content);
     const imageId = workbook.addImage({ base64: PLACEHOLDER, extension: "png" });
     sheet.addImage(imageId, { tl: excelSpot(store, def, heights.get(def.sheetId)) as unknown as { col: number; row: number }, ext: { width: def.w, height: def.h }, editAs: "oneCell" });
     charts.push({ media: `image${imageId + 1}.png`, name: `Chart ${charts.length + 1}`, content });
@@ -660,7 +684,7 @@ async function readPictures(fileId: string, workbook: Workbook, sheet: Worksheet
 function placeChart(chart: FileChart, grid: FileGrid): Omit<ChartDef, "id" | "sheetId"> {
   const from = spotOf(grid, chart.from);
   const size = "w" in chart.to ? chart.to : { w: spotOf(grid, chart.to).x - from.x, h: drop(grid, chart.from, chart.to) };
-  return { type: chart.type, title: chart.title, range: chart.range, ...from, w: Math.max(240, Math.round(size.w)), h: Math.max(180, Math.round(size.h)) };
+  return { ...chart.look, type: chart.type, title: chart.title, range: chart.range, ...from, w: Math.max(240, Math.round(size.w)), h: Math.max(180, Math.round(size.h)) };
 }
 
 /**
@@ -688,6 +712,7 @@ export async function importXlsx(store: SheetStore, data: ArrayBuffer): Promise<
   let sheets = 0;
   for (const sheet of workbook.worksheets) {
     if (budget <= 0) break;
+    if (sheet.state === "veryHidden" && sheet.name.startsWith(LINES_TAB)) continue;
     const entries: { row: number; col: number; data: CellData | null }[] = [];
     sheet.eachRow((row, r) => {
       row.eachCell((cell, c) => {

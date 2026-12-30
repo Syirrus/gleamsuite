@@ -4,3 +4,4 @@ export * from "./store";
 export * from "./pivot";
 export * from "./sample";
 export * from "./agent";
+export * from "./chart-data";

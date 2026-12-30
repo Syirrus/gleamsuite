@@ -4,8 +4,10 @@ import {
   type BorderLine, type BorderPlace, type BorderSide, type CellBorder, type CellData, type CellMerge, type CellRange, type CellStyle, type ChartDef, type ConditionalFormat, type DataValidation, type MergeWay, type Paper, type SheetFilter, type SheetPicture, type SheetTab,
 } from "../index";
 import { MAX_COLS, formatDate, commaNumberToPlain, dayFirstToIso, isCurrency, isDateFormat, isDayFirst, quoteSheetName, hasBrokenRef, isFormula, moveFormulaRefs, parseLiteral, parseNumeric, parseRangeA1, rangeToA1, renameSheetInFormula, restructureFormula, shiftFormula, type Scalar, type SheetTest } from "../formula";
+import { suggestKind, withLook, type ChartLook, type LookPatch } from "../chart";
 import { ASSISTANT_ORIGIN } from "../sync";
 import { createEngineHost, type EngineAnswer, type EngineQuery, type EngineRequest, type EngineResponse, type RawCell } from "../formula";
+import { chartDataOf } from "./chart-data";
 import { formatDefaults, formatValue, matchesRule, type Display, type FormatDefaults, dateKind } from "./format";
 import { MAX_ROW_H, MIN_ROW_H, RowFit, mayGrow, type FitCell } from "./rowFit";
 
@@ -2067,13 +2069,14 @@ export class SheetStore {
     return this.chartsOn();
   }
 
-  addChart(type: ChartDef["type"]): void {
-    if (this.readOnly) return;
+  /** Puts a chart of the selected cells in view, of the kind that suits them. */
+  addChart(): string | null {
+    if (this.readOnly) return null;
     const n = this.sheetCharts.length;
     const chart: ChartDef = {
       id: newId(),
       sheetId: this.activeSheet,
-      type,
+      type: suggestKind(chartDataOf(this, { sheetId: this.activeSheet, range: this.dataSelection() })),
       title: "",
       range: this.dataSelection(),
       x: Math.round(this.scroll.left + this.pinned.w + 120 + n * 24),
@@ -2082,6 +2085,7 @@ export class SheetStore {
       h: 300,
     };
     this.transact(() => this.charts.push([chart]));
+    return chart.id;
   }
 
   /** The charts on a tab, in the order the assistant numbers them. */
@@ -2107,14 +2111,14 @@ export class SheetStore {
     type: ChartDef["type"],
     range: CellRange,
     title = "",
-    { on = this.activeSheet, from = on, at, size }: { on?: string; from?: string; at?: Pos; size?: Partial<Pick<ChartDef, "w" | "h">> } = {},
+    { on = this.activeSheet, from = on, at, size }: { on?: string; from?: string; at?: Pos; size?: Partial<Pick<ChartDef, "w" | "h">> & ChartLook } = {},
   ): void {
     if (this.readOnly) return;
     const chart: ChartDef = {
       id: newId(),
       sheetId: on,
       type,
-      title: title.slice(0, 120),
+      title: title.slice(0, 160),
       range,
       ...(from === on ? {} : { dataSheetId: from }),
       ...(at ? this.cornerOf(at.row, at.col, on) : this.chartSpot(on, from, range)),
@@ -2126,7 +2130,7 @@ export class SheetStore {
   }
 
   /** Puts a chart, or a copy of it, on another tab or cell, with `patch` changed. Without `from` it goes on showing cells of the same tab. */
-  moveChart(id: string, to: { sheetId?: string; at?: Pos; copy?: boolean; from?: string; patch?: Partial<Pick<ChartDef, "type" | "title" | "range" | "w" | "h">> }): void {
+  moveChart(id: string, to: { sheetId?: string; at?: Pos; copy?: boolean; from?: string; patch?: Partial<Pick<ChartDef, "type" | "title" | "range" | "w" | "h">> & LookPatch }): void {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
     const { dataSheetId: _, ...chart } = this.charts.get(index);
@@ -2134,8 +2138,7 @@ export class SheetStore {
     const range = to.patch?.range ?? chart.range;
     const on = to.sheetId ?? chart.sheetId;
     const next: ChartDef = {
-      ...chart,
-      ...to.patch,
+      ...withLook(chart, to.patch ?? {}),
       ...(to.copy ? { id: newId() } : {}),
       sheetId: on,
       ...(from === on ? {} : { dataSheetId: from }),
@@ -2147,10 +2150,11 @@ export class SheetStore {
     });
   }
 
-  updateChart(id: string, patch: Partial<ChartDef>): void {
+  /** Changes a chart where it is. A setting of its look given as `null` is taken away. */
+  updateChart(id: string, patch: Partial<Omit<ChartDef, keyof ChartLook>> & LookPatch): void {
     const index = this.charts.toArray().findIndex((c) => c.id === id);
     if (this.readOnly || index < 0) return;
-    const next = { ...this.charts.get(index), ...patch };
+    const next = withLook(this.charts.get(index), patch);
     this.transact(() => {
       this.charts.delete(index, 1);
       this.charts.insert(index, [next]);

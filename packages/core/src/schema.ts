@@ -23,6 +23,7 @@ import { LIST_INDENT, fromMarkdown, pointsFrom, withParas, type TextPara } from 
 import type { LineDash, ShapeKind, SlideLine } from "./slide-shapes";
 import { joinTable, readTableCells, tableTexts, type SlideTable, type VAlign } from "./slide-table";
 import type { FileKind } from "./types";
+import type { ChartKind, ChartLook } from "./chart";
 
 export const DOC_FRAGMENT = "content";
 /** Y.Map with a document's page setup: header, footer (text) and numbers (whether pages are numbered). */
@@ -159,10 +160,11 @@ export interface CellRange {
   c2: number;
 }
 
-export interface ChartDef {
+export interface ChartDef extends ChartLook {
   id: string;
   sheetId: string;
-  type: "bar" | "line" | "pie";
+  type: ChartKind;
+  /** Can hold places the chart counts itself, such as "{top} sold most" (see chart.ts). */
   title: string;
   /** First column = labels, remaining columns = series; first row = headers. */
   range: CellRange;

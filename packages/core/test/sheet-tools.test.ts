@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { ROW_H, type AIToolCall } from "../src/index";
+import { ROW_H, chartTitle, type AIToolCall } from "../src/index";
 import { WorkbookEngine } from "../src/formula";
 import { createEngineHost } from "../src/formula/host";
 import { inZone } from "../src/formula/functions";
-import { SheetStore, sheetInput, sheetTools, type EngineWorker } from "../src/sheets";
+import { SheetStore, chartDataOf, sheetInput, sheetTools, type EngineWorker } from "../src/sheets";
 import { measureWith } from "../src/slides";
 
 const call = (name: string, args: Record<string, unknown>): AIToolCall => ({ id: name, name, arguments: args });
@@ -160,6 +160,34 @@ describe("work on more than the open tab", () => {
     await carryOut(tools, [call("change_chart", { chart: 1, sheet: "Charts", remove: true })]);
     expect(store.chartsOn(charts)).toHaveLength(0);
     expect(() => tools.describe(call("change_chart", { chart: 1, sheet: "Charts" }))).toThrow(/The charts are on: Sheet1/);
+  });
+
+  it("lets the assistant choose how a chart looks, with numbers that come from the cells", async () => {
+    const { store, tools } = sheet([["Month", "Sales"], ["Jan", "$10"], ["Feb", "$40"], ["Mar", "$30"]]);
+    const made = call("add_chart", { type: "column chart", range: "A1:B4", title: "{top} was best: {top value}", highlight: "highest", average: true, target: "$35" });
+    expect(tools.describe(made)).toBe("Add a bar chart of A1:B4 titled {top} was best: {top value}: highlight the highest, a line at the average, a goal line at 35");
+    await carryOut(tools, [made]);
+    const [chart] = store.chartsOn();
+    expect(chart).toMatchObject({ type: "bar", highlight: "max", average: true, target: 35 });
+    expect(chartDataOf(store, chart!)).toEqual({ categories: ["Jan", "Feb", "Mar"], series: [{ name: "Sales", values: [10, 40, 30] }], xName: "Month", unit: { before: "$" } });
+    expect(chartTitle(chart!.title, chartDataOf(store, chart!), "bar", chart)).toBe("Feb was best: $40");
+    expect(tools.getInput().context).toContain("(highlight the highest, a line at the average, a goal line at 35)");
+    // One thing changes, the rest stays; what is taken away leaves nothing behind.
+    await carryOut(tools, [call("change_chart", { chart: 1, type: "horizontal bars", highlight: "feb", average: false })]);
+    expect(store.chartsOn()[0]).toMatchObject({ type: "sideways", highlight: "feb", target: 35 });
+    expect(Object.keys(store.chartsOn()[0]!)).not.toContain("average");
+    // The numbers change, and so does the title.
+    store.setRaw(3, 1, "$90");
+    expect(chartTitle(chart!.title, chartDataOf(store, chart!), "bar", chart)).toBe("Mar was best: $90");
+
+    const wrong = (args: Record<string, unknown>) => () => tools.describe(call("change_chart", { chart: 1, ...args }));
+    expect(wrong({ type: "gantt" })).toThrow(/type must be one of: bar, stacked/);
+    expect(wrong({ title: "{sum} sold" })).toThrow(/\{sum\} is no place/);
+    expect(wrong({})).toThrow(/Nothing to change/);
+    // Labels that an earlier step writes are not there to be compared with yet.
+    const later = [call("set_cells", { cells: [{ cell: "A5", value: "Apr" }, { cell: "B5", value: "50" }] }), call("add_chart", { type: "line", range: "A1:B5", highlight: "Apr" })];
+    await expect(carryOut(tools, later)).resolves.toBeTruthy();
+    await expect(carryOut(tools, [call("add_chart", { type: "scatter", range: "A1:B4" })])).rejects.toThrow(/numbers in the first column/);
   });
 
   it("keeps a chart on its data when rows move, and lets it go with the data's tab", async () => {

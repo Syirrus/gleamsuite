@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./schema";
+export * from "./chart";
 export * from "./ai-tasks";
 export * from "./attached";
 export * from "./web-video";
@@ -53,3 +54,4 @@ export * from "./addon-skills";
 export * from "./addon-docs";
 export * from "./guides";
 export { mask } from "./mask";
+export * from "./office-chart";

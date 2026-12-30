@@ -1,131 +1,71 @@
 import type JSZip from "jszip";
-import type { CellRange, ChartDef } from "@gleamsuite/core";
+import {
+  MAX_SERIES, OFFICE_NS, escapeXml, lookOfChart, officeChartXml, unitOf, type CellRange, type ChartColors, type ChartDef, type ChartKind, type ChartLook, type OfficeChart,
+} from "@gleamsuite/core";
 import { colToName, parseRangeA1, quoteSheetName } from "@gleamsuite/core/formula";
+import { readOfficeChart, type ReadSeries } from "@/components/chart/readOffice";
 
 /**
  * Charts in Excel files. The library that writes the rest of the workbook does not know charts, so their parts of the
  * file are written and read here.
  */
 
-/** The light theme's series colours, as in chart.css: a file has no dark mode. */
-const SERIES = ["257DE0", "F47230", "00B894", "F2A600", "EE7FAC", "008A17", "6A4CE2", "EC4647"];
+/** The light theme's colours, as in chart.css: a file has no dark mode. */
+const COLORS: ChartColors = {
+  ink: "1f2328", muted: "59636e", line: "e3e5e8", quiet: "b9bfc6", ground: "ffffff",
+  series: ["257DE0", "F47230", "00B894", "F2A600", "EE7FAC", "008A17", "6A4CE2", "EC4647"],
+};
 
-const NS_CHART = "http://schemas.openxmlformats.org/drawingml/2006/chart";
-const NS_DRAW = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const { chart: NS_CHART, rel: NS_REL } = OFFICE_NS;
 const CHART_MIME = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
-
-const esc = (s: string) =>
-  // Control characters may not appear in XML at all.
-  // eslint-disable-next-line no-control-regex
-  s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /* --------------------------------- Writing --------------------------------- */
 
-/** What a chart shows, as the file needs it: where each part is, and the values as they are now. */
-export interface ChartContent {
-  type: ChartDef["type"];
-  title: string;
-  /** The name in the file of the tab the numbers are on. */
-  sheet: string;
-  /** Rows of the data, below the header. */
-  from: number;
-  to: number;
-  header: number;
-  /** Column of the labels, or null when the chart has only values. */
-  labels: { col: number; texts: string[] } | null;
-  /** A value of undefined is not known here, such as a formula in a file that is not open. */
-  series: { col: number; name: string; values: (number | null | undefined)[] }[];
-}
-
-/** Reads a chart's cells the way the editor draws it: names in the first row, labels in the first column. */
+/** Reads a chart's cells the way the editor draws it: names in the first row, labels in the first column. `sheet` is the name in the file of their tab. */
 export function chartContent(
   def: ChartDef,
   sheet: string,
   text: (row: number, col: number) => string,
+  /** A value of undefined is not known here, such as a formula in a file that is not open. */
   value: (row: number, col: number) => number | null | undefined,
-): ChartContent | null {
+): OfficeChart | null {
   const { r1, c1, r2, c2 } = def.range;
   const single = c1 === c2;
   const cols: number[] = [];
-  for (let c = single ? c1 : c1 + 1; c <= c2 && cols.length < SERIES.length; c++) cols.push(c);
+  for (let c = single ? c1 : c1 + 1; c <= c2 && cols.length < MAX_SERIES; c++) cols.push(c);
   // Whole-column selections bring empty rows along.
   let to = r2;
   while (to > r1 && cols.every((c) => value(to, c) === null)) to--;
   if (to <= r1) return null;
   const rows = Array.from({ length: to - r1 }, (_, i) => r1 + 1 + i);
+  const at = (col: number, from: number, till = from) => `${quoteSheetName(sheet)}!$${colToName(col)}$${from + 1}${till === from ? "" : `:$${colToName(col)}$${till + 1}`}`;
   const series = cols
-    .map((col) => ({ col, name: text(r1, col) || colToName(col), values: rows.map((r) => value(r, col)) }))
+    .map((col) => ({ col, name: text(r1, col) || colToName(col), nameRef: at(col, r1), ref: at(col, r1 + 1, to), values: rows.map((r) => value(r, col)) }))
     .filter((s) => s.values.some((v) => v !== null));
   if (!series.length) return null;
+  const first = series[0]!;
+  const seen = first.values.findIndex((v) => typeof v === "number" && v !== 0);
+  let last = first.values.length - 1;
+  while (last > 0 && first.values[last] === null) last--;
   return {
     type: def.type,
+    look: lookOfChart(def),
     title: def.title,
-    sheet,
-    header: r1,
-    from: r1 + 1,
-    to,
-    labels: single ? null : { col: c1, texts: rows.map((r) => text(r, c1)) },
-    // A pie has room for one.
-    series: def.type === "pie" ? series.slice(0, 1) : series,
+    // A round one has room for one.
+    series: def.type === "pie" || def.type === "ring" ? [first] : series,
+    labels: single ? null : { texts: rows.map((r) => text(r, c1)), ref: at(c1, r1 + 1, to) },
+    ...(def.type === "scatter" ? { xs: { values: rows.map((r, i) => (single ? i + 1 : (value(r, c1) ?? null))), ...(single ? {} : { ref: at(c1, r1 + 1, to) }) }, xName: single ? "" : text(r1, c1) } : {}),
+    unit: seen < 0 ? undefined : unitOf(text(r1 + 1 + seen, first.col), first.values[seen]!),
+    numberRef: at(first.col, r1 + 1 + last),
+    style: { colors: COLORS, size: 10, titleSize: 14 },
   };
-}
-
-function chartXml(chart: ChartContent): string {
-  const cells = (col: number, from: number, to = from) =>
-    esc(`${quoteSheetName(chart.sheet)}!$${colToName(col)}$${from + 1}${to === from ? "" : `:$${colToName(col)}$${to + 1}`}`);
-  const texts = (ref: string, list: string[]) =>
-    `<c:strRef><c:f>${ref}</c:f><c:strCache><c:ptCount val="${list.length}"/>${list.map((t, i) => (t ? `<c:pt idx="${i}"><c:v>${esc(t)}</c:v></c:pt>` : "")).join("")}</c:strCache></c:strRef>`;
-  const fill = (i: number) => `<a:solidFill><a:srgbClr val="${SERIES[i % SERIES.length]}"/></a:solidFill>`;
-  const series = chart.series
-    .map((s, i) => {
-      const look =
-        chart.type === "bar"
-          ? `<c:spPr>${fill(i)}</c:spPr><c:invertIfNegative val="0"/>`
-          : chart.type === "line"
-            ? `<c:spPr><a:ln w="28575" cap="rnd">${fill(i)}<a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr>${fill(i)}</c:spPr></c:marker>`
-            : s.values.map((_, n) => `<c:dPt><c:idx val="${n}"/><c:bubble3D val="0"/><c:spPr>${fill(n)}</c:spPr></c:dPt>`).join("");
-      const known = !s.values.includes(undefined);
-      return (
-        `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx>${texts(cells(s.col, chart.header), [s.name])}</c:tx>${look}` +
-        (chart.labels ? `<c:cat>${texts(cells(chart.labels.col, chart.from, chart.to), chart.labels.texts)}</c:cat>` : "") +
-        `<c:val><c:numRef><c:f>${cells(s.col, chart.from, chart.to)}</c:f>` +
-        // Without all its values the file leaves them out, and Excel reads the cells when it opens.
-        (known
-          ? `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${s.values.length}"/>${s.values.map((v, n) => (v === null ? "" : `<c:pt idx="${n}"><c:v>${v}</c:v></c:pt>`)).join("")}</c:numCache>`
-          : "") +
-        `</c:numRef></c:val>${chart.type === "line" ? '<c:smooth val="0"/>' : ""}</c:ser>`
-      );
-    })
-    .join("");
-  const grey = '<a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill>';
-  const axes =
-    `<c:catAx><c:axId val="111111111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr><a:ln w="9525">${grey}</a:ln></c:spPr><c:crossAx val="222222222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
-    `<c:valAx><c:axId val="222222222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="9525">${grey}</a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:crossAx val="111111111"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>`;
-  const ids = '<c:axId val="111111111"/><c:axId val="222222222"/>';
-  const plot =
-    chart.type === "bar"
-      ? `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${series}<c:gapWidth val="60"/>${ids}</c:barChart>${axes}`
-      : chart.type === "line"
-        ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${series}<c:marker val="1"/>${ids}</c:lineChart>${axes}`
-        : `<c:pieChart><c:varyColors val="1"/>${series}<c:firstSliceAng val="0"/></c:pieChart>`;
-  const title = chart.title
-    ? `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1400" b="0"/></a:pPr><a:r><a:rPr lang="en-US" sz="1400" b="0"/><a:t>${esc(chart.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`
-    : "";
-  return (
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<c:chartSpace xmlns:c="${NS_CHART}" xmlns:a="${NS_DRAW}" xmlns:r="${NS_REL}"><c:roundedCorners val="0"/><c:chart>${title}` +
-    `<c:autoTitleDeleted val="${chart.title ? 0 : 1}"/><c:plotArea><c:layout/>${plot}</c:plotArea>` +
-    (chart.series.length > 1 || chart.type === "pie" ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : "") +
-    // Hidden rows count here, as they do in GleamSuite.
-    '<c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>'
-  );
 }
 
 /** A one-pixel picture that holds a chart's place while the workbook is written. */
 export const PLACEHOLDER = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 /** Puts the charts where their placeholders are. `media` names each placeholder's picture in the file ("image3.png"). */
-export async function placeCharts(zip: JSZip, charts: { media: string; name: string; content: ChartContent }[]): Promise<void> {
+export async function placeCharts(zip: JSZip, charts: { media: string; name: string; content: OfficeChart }[]): Promise<void> {
   if (!charts.length) return;
   const drawings = Object.keys(zip.files).filter((path) => /^xl\/drawings\/drawing\d+\.xml$/.test(path));
   let types = await zip.file("[Content_Types].xml")!.async("string");
@@ -147,10 +87,10 @@ export async function placeCharts(zip: JSZip, charts: { media: string; name: str
       xml = xml.replace(
         picture,
         () =>
-          `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${shape}" name="${esc(chart.name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS_CHART}"><c:chart xmlns:c="${NS_CHART}" xmlns:r="${NS_REL}" r:id="${id}"/></a:graphicData></a:graphic></xdr:graphicFrame>`,
+          `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${shape}" name="${escapeXml(chart.name)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS_CHART}"><c:chart xmlns:c="${NS_CHART}" xmlns:r="${NS_REL}" r:id="${id}"/></a:graphicData></a:graphic></xdr:graphicFrame>`,
       );
       rels = rels.replace(rel, `<Relationship Id="${id}" Type="${NS_REL}/chart" Target="../charts/chart${number}.xml"/>`);
-      zip.file(`xl/charts/chart${number}.xml`, chartXml(chart.content));
+      zip.file(`xl/charts/chart${number}.xml`, officeChartXml(chart.content));
       zip.remove(`xl/media/${chart.media}`);
       types = types.replace("</Types>", `<Override PartName="/xl/charts/chart${number}.xml" ContentType="${CHART_MIME}"/></Types>`);
       changed = true;
@@ -173,7 +113,8 @@ interface Corner {
 }
 
 export interface FileChart {
-  type: ChartDef["type"];
+  type: ChartKind;
+  look: ChartLook;
   title: string;
   range: CellRange;
   /** The name of the tab the range is on. */
@@ -187,7 +128,7 @@ export interface SheetCharts {
   charts: FileChart[];
   /** Charts of a kind, or over cells laid out in a way, that GleamSuite cannot show. */
   skipped: number;
-  /** Charts shown as a plainer kind: stacked, 3D, area or doughnut. */
+  /** Charts shown plainer than they were, such as 3D ones. */
   simplified: number;
 }
 
@@ -196,7 +137,6 @@ const all = (node: Document | Element, name: string) => Array.from(node.getEleme
 const child = (node: Element | undefined, name: string) =>
   node ? (Array.from(node.childNodes) as Element[]).find((n) => n.nodeType === 1 && n.localName === name) : undefined;
 const childText = (node: Element | undefined, name: string) => child(node, name)?.textContent ?? "";
-const val = (node: Element | undefined) => node?.getAttribute("val") ?? "";
 
 /** "../charts/chart1.xml" seen from "xl/drawings/drawing1.xml". */
 function resolve(from: string, target: string): string {
@@ -209,19 +149,6 @@ function resolve(from: string, target: string): string {
   return parts.join("/");
 }
 
-const KINDS: Record<string, { type: ChartDef["type"]; plain: boolean }> = {
-  barChart: { type: "bar", plain: true },
-  bar3DChart: { type: "bar", plain: false },
-  lineChart: { type: "line", plain: true },
-  line3DChart: { type: "line", plain: false },
-  areaChart: { type: "line", plain: false },
-  area3DChart: { type: "line", plain: false },
-  pieChart: { type: "pie", plain: true },
-  pie3DChart: { type: "pie", plain: false },
-  ofPieChart: { type: "pie", plain: false },
-  doughnutChart: { type: "pie", plain: false },
-};
-
 /** "'My tab'!$B$2:$B$9" as a tab name and a range. */
 function readRef(ref: string | undefined): { sheet: string; range: CellRange } | null {
   const hit = /^(?:'((?:[^']|'')+)'|([^'!(),]+))!(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)$/i.exec((ref ?? "").trim());
@@ -230,12 +157,8 @@ function readRef(ref: string | undefined): { sheet: string; range: CellRange } |
 }
 
 /** The block of cells a chart covers, when its data is laid out as GleamSuite reads it: columns side by side, names above, labels left. */
-function dataBlock(series: Element[]): { sheet: string; range: CellRange } | null {
-  const ref = (s: Element, part: string) => {
-    const node = child(s, part);
-    return node ? readRef(all(node, "f")[0]?.textContent ?? "") : undefined;
-  };
-  const values = series.map((s) => ref(s, "val"));
+function dataBlock(series: ReadSeries[]): { sheet: string; range: CellRange } | null {
+  const values = series.map((s) => readRef(s.ref));
   // All of it on one tab, the chart's own or another.
   const sheet = values[0]?.sheet;
   if (sheet === undefined) return null;
@@ -247,29 +170,13 @@ function dataBlock(series: Element[]): { sheet: string; range: CellRange } | nul
   if (r1 < 1 || !values.every((v) => v!.range.r1 === r1 && v!.range.r2 === r2) || cols.some((c, i) => c !== cols[0]! + i)) return null;
   // The row above has to hold the names, or it would be read as names while it is something else.
   for (const s of series) {
-    const name = ref(s, "tx");
+    const name = s.nameRef ? readRef(s.nameRef) : undefined;
     if (name !== undefined && !(here(name) && name.range.r1 === r1 - 1 && name.range.r2 === r1 - 1)) return null;
   }
-  const labels = ref(series[0]!, "cat");
+  const labels = series[0]!.labelsRef ? readRef(series[0]!.labelsRef) : undefined;
   if (labels === undefined) return cols.length === 1 ? { sheet, range: { r1: r1 - 1, c1: cols[0]!, r2, c2: cols[0]! } } : null;
   if (!here(labels) || labels.range.c1 !== cols[0]! - 1 || labels.range.r1 !== r1) return null;
   return { sheet, range: { r1: r1 - 1, c1: labels.range.c1, r2, c2: cols[cols.length - 1]! } };
-}
-
-function readChart(xml: Document): { type: ChartDef["type"]; title: string; sheet: string; range: CellRange; plain: boolean } | null {
-  const chart = all(xml, "chart")[0];
-  const plot = child(chart, "plotArea");
-  if (!chart || !plot) return null;
-  const drawn = (Array.from(plot.childNodes) as Element[]).filter((n) => n.nodeType === 1 && /Chart$/.test(n.localName));
-  const kind = drawn.length === 1 ? KINDS[drawn[0]!.localName] : undefined;
-  if (!kind) return null;
-  const series = (Array.from(drawn[0]!.childNodes) as Element[]).filter((n) => n.nodeType === 1 && n.localName === "ser");
-  const data = dataBlock(kind.type === "pie" ? series.slice(0, 1) : series);
-  if (!data) return null;
-  const title = child(chart, "title");
-  const words = title ? all(title, "t").map((t) => t.textContent ?? "").join("") || (all(title, "v")[0]?.textContent ?? "") : "";
-  const stacked = /stacked/i.test(val(child(drawn[0], "grouping")));
-  return { type: kind.type, title: words.trim().slice(0, 120), ...data, plain: kind.plain && !stacked };
 }
 
 const corner = (node: Element | undefined): Corner => ({
@@ -320,8 +227,9 @@ export async function readCharts(zip: JSZip): Promise<Map<string, SheetCharts>> 
           const link = all(frame, "chart")[0];
           const path = link && rels.get(link.getAttributeNS(NS_REL, "id") || link.getAttribute("r:id") || "")?.path;
           const xml = path ? await load(path) : null;
-          const read = xml && readChart(xml);
-          if (!read || anchor.localName === "absoluteAnchor") {
+          const read = xml && readOfficeChart(xml);
+          const data = read && dataBlock(read.series);
+          if (!read || !data || anchor.localName === "absoluteAnchor") {
             found.skipped++;
             continue;
           }
@@ -329,9 +237,9 @@ export async function readCharts(zip: JSZip): Promise<Map<string, SheetCharts>> 
           const ext = child(anchor, "ext");
           found.charts.push({
             type: read.type,
+            look: read.look,
             title: read.title,
-            range: read.range,
-            sheet: read.sheet,
+            ...data,
             from: corner(child(anchor, "from")),
             to: ext ? { w: Number(ext.getAttribute("cx")) / EMU, h: Number(ext.getAttribute("cy")) / EMU } : corner(child(anchor, "to")),
           });

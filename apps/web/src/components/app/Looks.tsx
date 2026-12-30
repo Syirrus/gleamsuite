@@ -3,7 +3,7 @@ import * as React from "react";
 import { ChevronRight, EyeOff, FileText, Globe, Table2 } from "lucide-react";
 import { countState, stillUnseen, type AddonCount, type AddonDoubt, type AddonLook, type AddonTable, type DocSource, type FileMeta } from "@gleamsuite/core";
 import { useToast } from "@gleamsuite/ui";
-import { ChartView } from "@/components/sheets/ChartView";
+import { ChartView } from "@/components/chart/ChartView";
 import { api, errorMessage } from "@/lib/api";
 import { docPlace, useOpenDoc } from "./DocFrom";
 import { Output, withOutput } from "./Output";

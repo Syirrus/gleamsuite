@@ -1,54 +1,40 @@
 "use client";
 import * as React from "react";
-import { Trash2 } from "lucide-react";
-import { chartSource, type ChartDef } from "@gleamsuite/core";
-import { colToName, quoteSheetName, rangeToA1 } from "@gleamsuite/core/formula";
+import { SlidersHorizontal, Trash2 } from "lucide-react";
+import { CHART_NAMES, chartTitle, lookOfChart, type ChartDef } from "@gleamsuite/core";
+import { quoteSheetName, rangeToA1 } from "@gleamsuite/core/formula";
 import { IconButton } from "@gleamsuite/ui";
-import type { Box, SheetStore, Within } from "@gleamsuite/core/sheets";
-import { ChartView, MAX_SERIES, type ChartData } from "./ChartView";
+import { chartDataOf, type Box, type SheetStore, type Within } from "@gleamsuite/core/sheets";
+import { ChartOptions } from "@/components/chart/ChartOptions";
+import { ChartView } from "@/components/chart/ChartView";
 import { useFloating, useTopic } from "./store";
 
-const MAX_POINTS = 200;
 const HEADER_H = 34;
 
-/** First row = series names, first column = category labels, everything else = numbers. */
-function readChartData(store: SheetStore, def: ChartDef): ChartData {
-  const { r1, c1 } = def.range;
-  const from = chartSource(def);
-  const r2 = Math.min(def.range.r2, r1 + MAX_POINTS);
-  const text = (r: number, c: number) => store.display(r, c, from).text;
-  const num = (r: number, c: number) => {
-    const v = store.getValue(r, c, from);
-    return typeof v === "number" ? v : null;
-  };
-  const single = def.range.c1 === def.range.c2;
-  const firstSeries = single ? c1 : c1 + 1;
-  const lastSeries = Math.min(def.range.c2, firstSeries + MAX_SERIES - 1);
+/** The chart that was just put in by hand: its options open with it. */
+export const justAdded = new WeakMap<SheetStore, string>();
+/** The charts that were there when a file was opened. A later one grows when it appears. */
+const known = new WeakMap<SheetStore, Set<string>>();
 
-  const categories: string[] = [];
-  const series: ChartData["series"] = [];
-  for (let c = firstSeries; c <= lastSeries; c++) series.push({ name: text(r1, c) || colToName(c), values: [] });
-  for (let r = r1 + 1; r <= r2; r++) {
-    categories.push(single ? String(r - r1) : text(r, c1) || String(r - r1));
-    series.forEach((s, i) => s.values.push(num(r, firstSeries + i)));
-  }
-  // Drop empty rows at the end, which whole-column selections bring along.
-  let end = categories.length;
-  while (end > 0 && series.every((s) => s.values[end - 1] === null)) end--;
-  categories.length = end;
-  series.forEach((s) => (s.values.length = end));
-  return { categories, series: series.filter((s) => s.values.some((v) => v !== null)) };
-}
-
-function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; within?: Within }) {
+function ChartCard({ store, def, within, grow }: { store: SheetStore; def: ChartDef; within?: Within; grow: boolean }) {
   const drag = useFloating(store, def.id);
   const [title, setTitle] = React.useState(def.title);
   React.useEffect(() => setTitle(def.title), [def.title]);
+  const [typing, setTyping] = React.useState(false);
+  const options = React.useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (justAdded.get(store) !== def.id) return;
+    justAdded.delete(store);
+    setOpen(true);
+  }, [store, def.id]);
   const top = store.lines.place(def.y);
   const box = drag ?? { x: def.x, y: top, w: def.w, h: def.h };
   if (within && (box.x >= within.w || box.y >= within.h)) return null;
-  const data = readChartData(store, def);
-  const fallbackTitle = `${def.type[0]!.toUpperCase()}${def.type.slice(1)} chart of ${def.dataSheetId ? `${quoteSheetName(store.sheetName(def.dataSheetId))}!` : ""}${rangeToA1(def.range)}`;
+  const data = chartDataOf(store, def);
+  const look = lookOfChart(def);
+  const said = chartTitle(def.title, data, def.type, look);
+  const fallbackTitle = `${CHART_NAMES[def.type]} from ${def.dataSheetId ? `${quoteSheetName(store.sheetName(def.dataSheetId))}!` : ""}${rangeToA1(def.range)}`;
 
   const begin = (e: React.MouseEvent, mode: "move" | "resize") => {
     if (store.readOnly || e.button !== 0) return;
@@ -80,7 +66,7 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
   return (
     <figure
       data-nogrid
-      aria-label={def.title || fallbackTitle}
+      aria-label={said || fallbackTitle}
       className="absolute z-[5] m-0 flex cursor-default flex-col rounded-lg border border-border bg-surface shadow-lg"
       style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
     >
@@ -90,16 +76,20 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
         onMouseDown={(e) => begin(e, "move")}
       >
         {store.readOnly ? (
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">{def.title || fallbackTitle}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{said || fallbackTitle}</span>
         ) : (
           <>
             <input
               aria-label="Chart title"
-              value={title}
+              title={typing ? undefined : said || undefined}
+              // While it is changed it shows its places for numbers, and else what they count.
+              value={typing ? title : said}
+              onFocus={() => setTyping(true)}
               placeholder={fallbackTitle}
               onChange={(e) => setTitle(e.target.value)}
               onMouseDown={(e) => e.stopPropagation()}
               onBlur={() => {
+                setTyping(false);
                 if (title !== def.title) store.updateChart(def.id, { title: title.trim() });
               }}
               onKeyDown={(e) => {
@@ -107,17 +97,12 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
               }}
               className="min-w-0 flex-1 truncate rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium placeholder:text-muted hover:border-border focus:border-accent focus:outline-none"
             />
-            <select
-              aria-label="Chart type"
-              value={def.type}
-              onMouseDown={(e) => e.stopPropagation()}
-              onChange={(e) => store.updateChart(def.id, { type: e.target.value as ChartDef["type"] })}
-              className="h-6 rounded border border-border bg-surface px-1 text-xs"
-            >
-              <option value="bar">Bar</option>
-              <option value="line">Line</option>
-              <option value="pie">Pie</option>
-            </select>
+            <IconButton ref={options} label="Chart options" aria-expanded={open} className="h-6 w-6" onMouseDown={(e) => e.stopPropagation()} onClick={() => setOpen(!open)}>
+              <SlidersHorizontal size={14} />
+            </IconButton>
+            {open && (
+              <ChartOptions anchor={options.current} beside={options.current?.closest("figure")} type={def.type} look={look} data={data} onChange={(patch) => store.updateChart(def.id, patch)} onClose={() => setOpen(false)} />
+            )}
             <IconButton label="Delete chart" className="h-6 w-6" onMouseDown={(e) => e.stopPropagation()} onClick={() => store.removeChart(def.id)}>
               <Trash2 size={14} />
             </IconButton>
@@ -125,7 +110,7 @@ function ChartCard({ store, def, within }: { store: SheetStore; def: ChartDef; w
         )}
       </figcaption>
       <div className="min-h-0 flex-1 p-2">
-        <ChartView data={data} type={def.type} width={Math.max(60, box.w - 18)} height={Math.max(60, box.h - HEADER_H - 18)} />
+        <ChartView data={data} type={def.type} look={look} title={said} grow={grow} width={Math.max(60, box.w - 18)} height={Math.max(60, box.h - HEADER_H - 18)} />
       </div>
       {!store.readOnly && (
         <span
@@ -155,11 +140,18 @@ export const InGrid = ({ children }: { children: React.ReactNode }) => (
 export function ChartLayer({ store, within }: { store: SheetStore; within?: Within }) {
   useTopic(store, "charts");
   useTopic(store, "data");
+  let there = known.get(store);
+  if (!there) known.set(store, (there = new Set(store.charts.toArray().map((c) => c.id))));
+  const before = there;
+  const charts = store.sheetCharts;
+  React.useEffect(() => {
+    for (const c of charts) before.add(c.id);
+  });
   return (
     <>
-      {store.sheetCharts.map((def) => (
+      {charts.map((def) => (
         <InGrid key={def.id}>
-          <ChartCard store={store} def={def} within={within} />
+          <ChartCard store={store} def={def} within={within} grow={!before.has(def.id)} />
         </InGrid>
       ))}
     </>

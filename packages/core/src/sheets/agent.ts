@@ -1,6 +1,8 @@
 import { BORDER_PLACES, BORDER_STYLES, DOC_FONTS, MERGE_WAYS, SHEET_TAB_TOOLS, chartSource, cleanDrawing, parseCellKey, type AIToolCall, type BorderLine, type BorderPlace, type CellRange, type CellStyle, type ChartDef, type MergeWay, type SheetPicture } from "../index";
 import { colToName, hasBrokenRef, isError, isFormula, nameToCol, parseA1, parseRangeA1, quoteSheetName, rangeToA1, refToA1, CURRENCY_CODES, DATE_FORMATS, DATE_FORMAT_IDS, FUNCTION_NAMES, isCurrency, isDateFormat, type SheetInfo } from "../formula";
 import { drawingWords, hasDrawing, readDrawing, saveDrawings, unsaved, type AgentTools, type DrawingSource, type DrawingStore } from "../agent";
+import { chartWords, lookOfChart, lookWords, readKind, readLook, readTitle, withLook, type ChartKind, type LookPatch } from "../chart";
+import { chartDataOf } from "./chart-data";
 import { valueText } from "./format";
 import { AGG_LABELS, computePivot, pivotSource, writePivot, type Aggregation } from "./pivot";
 import { MAX_ROW_H, MIN_ROW_H } from "./rowFit";
@@ -143,11 +145,14 @@ function hasData(store: SheetStore, sheetId: string, range: CellRange, before: B
   return false;
 }
 
-const CHART_TYPES = ["bar", "line", "pie"];
-const chartType = (value: unknown): ChartDef["type"] => {
-  const type = String(value ?? "").toLowerCase();
-  return CHART_TYPES.includes(type) ? (type as ChartDef["type"]) : fail("type must be bar, line or pie.");
-};
+/** The look asked for a chart, checked against its labels where they are known. */
+function chartLook(store: SheetStore, before: Before | null, a: Record<string, unknown>, type: ChartKind, target: CellRange, sheetId: string): LookPatch {
+  // What an earlier step writes or moves is not in the cells yet.
+  const known = before && !before.moves && !before.writes.some((w) => w.sheetId === sheetId) && !isNew(sheetId);
+  const data = known ? chartDataOf(store, { sheetId, range: target }) : null;
+  if (data && type === "scatter" && !data.xs) fail("A chart of points needs numbers in the first column of its range as well. Give a range whose first two columns are numbers, or take another type.");
+  return readLook(a, data?.categories);
+}
 
 /** The cells a chart shows, checked: `sheetId` is their tab. */
 function chartRange(store: SheetStore, before: Before | null, value: unknown, sheetId: string): CellRange {
@@ -507,7 +512,7 @@ function planOn(call: AIToolCall, store: SheetStore, active: string, before: Bef
       };
     }
     case "add_chart": {
-      const type = chartType(a.type);
+      const type = readKind(a.type);
       const at = splitTab(a.range);
       const spot = splitTab(a.cell);
       // Other tools call the tab they work on "sheet". Here it can only be meant for the data when there is some on it.
@@ -518,12 +523,15 @@ function planOn(call: AIToolCall, store: SheetStore, active: string, before: Bef
       const on = tabId(store, active, tabs, a.to_sheet, spot.tab, forChart ? a.sheet : null);
       const where = spot.cells === undefined || spot.cells === null || spot.cells === "" ? undefined : cell(spot.cells);
       const size = chartSize(a);
-      const title = typeof a.title === "string" ? a.title.trim() : "";
+      const title = typeof a.title === "string" ? readTitle(a.title) : "";
+      const look = withLook({}, chartLook(store, strict ? before : null, a, type, target, from));
+      const words = lookWords(look);
       return {
         summary:
-          `Add a ${type} chart of ${label(store, active, from, rangeToA1(target), tabs)}${title ? ` titled ${quote(title)}` : ""}` +
-          (on === active ? "" : ` on the tab ${quote(tabName(store, tabs, on))}`),
-        run: (store, real) => store.addChartFor(type, target, title, { on: real(on), from: real(from), at: where, size }),
+          `Add a ${chartWords(type)} of ${label(store, active, from, rangeToA1(target), tabs)}${title ? ` titled ${quote(title)}` : ""}` +
+          (on === active ? "" : ` on the tab ${quote(tabName(store, tabs, on))}`) +
+          (words.length ? `: ${words.join(", ")}` : ""),
+        run: (store, real) => store.addChartFor(type, target, title, { on: real(on), from: real(from), at: where, size: { ...size, ...look } }),
       };
     }
     case "change_chart": {
@@ -539,21 +547,25 @@ function planOn(call: AIToolCall, store: SheetStore, active: string, before: Bef
       const data = a.range === undefined || a.range === null || a.range === "" ? null : splitTab(a.range);
       const from = data?.tab ? tabId(store, active, tabs, data.tab) : chartSource(chart);
       const target = data && chartRange(store, strict ? before : null, data.cells, from);
-      const patch: Partial<ChartDef> = {
-        ...(a.type === undefined || a.type === null ? {} : { type: chartType(a.type) }),
-        ...(typeof a.title === "string" ? { title: a.title.trim().slice(0, 120) } : {}),
+      const type = a.type === undefined || a.type === null ? undefined : readKind(a.type);
+      const look = chartLook(store, strict ? before : null, a, type ?? chart.type, target ?? chart.range, from);
+      const patch: Partial<Pick<ChartDef, "type" | "title" | "range" | "w" | "h">> & LookPatch = {
+        ...look,
+        ...(type ? { type } : {}),
+        ...(typeof a.title === "string" ? { title: readTitle(a.title) } : {}),
         ...(target ? { range: target } : {}),
         ...chartSize(a),
       };
       const parts = [
         to !== now || copy ? `${copy ? "copy" : "move"} to the tab ${quote(tabName(store, tabs, to))}` : "",
         at && `place at ${refToA1(at.row, at.col)}`,
-        patch.type && `make it a ${patch.type} chart`,
+        patch.type && `make it a ${chartWords(patch.type)}`,
         patch.title !== undefined && (patch.title ? `title ${quote(patch.title)}` : "remove the title"),
         target && `show ${label(store, active, from, rangeToA1(target), tabs)}`,
+        ...lookWords(look),
         (patch.w || patch.h) && `make it ${patch.w ?? chart.w} × ${patch.h ?? chart.h} pixels`,
       ].filter(Boolean);
-      if (!parts.length) fail(a.to_sheet ? "The chart is already on that tab." : "Nothing to change: give to_sheet, cell, type, title, range, width, height or remove.");
+      if (!parts.length) fail(a.to_sheet ? "The chart is already on that tab." : "Nothing to change: give to_sheet, cell, type, title, range, highlight, average, target, labels, sorted, width, height or remove.");
       return {
         summary: `${Name}: ${parts.join(", ")}`,
         run: (store, real) => store.moveChart(chart.id, { sheetId: real(to), at, copy, from: real(from), patch }),
@@ -953,7 +965,8 @@ export function workbookMap(store: SheetStore, active: string, maxErrors = MAX_E
     });
     const charts = store.chartsOn(t.id).map((c, i) => {
       const at = t.id === store.activeSheet ? store.cellAt(c.x, c.y) : null;
-      return `chart ${i + 1}, ${c.type}${c.title ? ` ${quote(c.title)}` : ""}, of ${label(store, t.id, chartSource(c), rangeToA1(c.range))}${at ? ` at ${refToA1(at.row, at.col)}` : ""}, ${c.w}×${c.h} pixels`;
+      const look = lookWords(lookOfChart(c));
+      return `chart ${i + 1}, ${c.type}${c.title ? ` ${quote(c.title)}` : ""}${look.length ? ` (${look.join(", ")})` : ""}, of ${label(store, t.id, chartSource(c), rangeToA1(c.range))}${at ? ` at ${refToA1(at.row, at.col)}` : ""}, ${c.w}×${c.h} pixels`;
     });
     const shown = `${charts.length ? `. Charts: ${charts.join("; ")}` : ""}${pictures.length ? `. Pictures: ${pictures.join("; ")}` : ""}`;
     if (!used) return `- ${t.name}${mark}: ${shown ? "no cells filled" : "empty"}${shown}`;

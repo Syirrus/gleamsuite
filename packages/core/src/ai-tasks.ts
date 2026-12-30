@@ -1,5 +1,6 @@
 import type { AnonymizerSetting, LabelledWord, LooseWord } from "./anonymizer";
 import { BORDER_PLACES, BORDER_STYLES } from "./borders";
+import { CHART_KINDS, CHART_KIND_WORDS, CHART_LOOK_SCHEMA, CHART_TITLE_WORDS } from "./chart";
 import { MERGE_WAYS } from "./merges";
 import { CURRENCY_CODES, DATE_FORMATS, FUNCTION_NAMES } from "./formula";
 import { DOC_FONTS } from "./fonts";
@@ -1944,13 +1945,14 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     {
       name: "add_chart",
       description:
-        "Add a bar, line or pie chart. The first column of the range holds the labels, the other columns the numbers; the first row holds the headers. The chart can stand on another tab than its data: give the data with its tab, such as Prices!A1:B6, and the chart's tab in to_sheet. For a chart on a new tab, call add_sheet first and then this with that name. It follows the data when that changes, so never copy the data along.",
+        "Add a chart. You choose the kind, what stands out and the words; the numbers are always read from the cells. The first column of the range holds the labels, the other columns the numbers; the first row holds the headers. The chart can stand on another tab than its data: give the data with its tab, such as Prices!A1:B6, and the chart's tab in to_sheet. For a chart on a new tab, call add_sheet first and then this with that name. It follows the data when that changes, so never copy the data along.",
       parameters: {
         type: "object",
         properties: {
-          type: { type: "string", enum: ["bar", "line", "pie"] },
+          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
           range: { type: "string", description: "Data range including the header row, such as A1:B6, or Prices!A1:B6 when it is not on the tab the user is on" },
-          title: { type: "string", description: "Optional chart title" },
+          title: { type: "string", description: CHART_TITLE_WORDS },
+          ...CHART_LOOK_SCHEMA,
           to_sheet: { type: "string", description: "Name of the tab the chart goes on. Leave out for the tab the user is on." },
           cell: { type: "string", description: "Cell its top left corner goes on. Leave out for a free place." },
           width: { type: "integer", description: "In pixels, default 460" },
@@ -1961,7 +1963,7 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
     },
     {
       name: "change_chart",
-      description: "Change a chart that is there: move or copy it to another tab, place it on another cell, change its kind, title, data or size, or remove it. Charts are listed under their tab with a number. A moved chart goes on showing the same cells.",
+      description: "Change a chart that is there: move or copy it to another tab, place it on another cell, change its kind, title, data, size or what stands out, or remove it. Charts are listed under their tab with a number. A moved chart goes on showing the same cells.",
       parameters: {
         type: "object",
         properties: {
@@ -1970,8 +1972,9 @@ export const AGENT_TOOLS: Partial<Record<AIModule, AIToolDef[]>> = {
           to_sheet: { type: "string", description: "Name of the tab to move it to, also one added in this request" },
           copy: { type: "boolean", description: "true leaves the chart where it is and puts a copy in the new place" },
           cell: { type: "string", description: "Cell its top left corner goes on" },
-          type: { type: "string", enum: ["bar", "line", "pie"] },
-          title: { type: "string", description: "New title; empty removes it" },
+          type: { type: "string", enum: [...CHART_KINDS], description: CHART_KIND_WORDS },
+          title: { type: "string", description: `New title; empty removes it. ${CHART_TITLE_WORDS}` },
+          ...CHART_LOOK_SCHEMA,
           range: { type: "string", description: "New data range including the header row, such as Prices!A1:C6" },
           width: { type: "integer", description: "In pixels" },
           height: { type: "integer", description: "In pixels" },
@@ -2456,7 +2459,7 @@ function agentSystem(module: AIModule, input: Pick<AITaskInput, "context" | "met
     "The file can have several tabs; they are listed below with the formulas that show an error. You can read and change any tab by naming it (the sheet argument, or Sales!B2 in front of the cells); without a name an edit goes to the tab the user is on. A tab added with add_sheet can be used by its name in the later steps of the same request.",
     "Fixing formulas: when asked to fix errors, or when the request depends on cells that show errors, work it out yourself instead of asking where the problem is. Start from the formulas listed as showing an error (read_workbook lists all of them). A formula with #REF! in its own text lost a cell it used; when what it said before is given, that tells you what it was meant to read. Find where that data is now with read_range and trace_cell, on any tab, write the corrected formula, check it with test_formula, and propose it with set_cells. Repair the formulas whose own text is broken: cells that show an error only because they read a broken cell recover once it is fixed. If the data a formula was meant to read is gone, or you cannot tell which data it meant, call ask_user rather than guessing.",
     "Because nothing is applied while you work, read_range keeps showing the sheet as it was. When one proposed step moves cells (inserting or deleting rows or columns), write later steps with the positions as they will be after that step.",
-    "Charts and pictures float over the cells and are listed under their tab with a number. Change or move a chart with change_chart, a picture with change_picture. Drawings and clip art are made with add_drawing; photos cannot be made.",
+    "Charts and pictures float over the cells and are listed under their tab with a number. Change or move a chart with change_chart, a picture with change_picture. A good chart makes one point: pick the kind that fits, let what matters stand out with highlight, and say the finding in the title with places for the numbers. For \"cleaner\" or \"nicer\", change the look of the chart that is there instead of adding another. Drawings and clip art are made with add_drawing; photos cannot be made.",
     "Merged cells are listed under their tab. A merged cell has one value, in its first cell; the cells under it are empty, and writing into one of those splits it again. Merge only titles and labels, not the cells of a table that is sorted, filtered or calculated with. Filtering hides rows without deleting them, so prefer set_filter over deleting rows when the user wants to see only some of the data.",
     `Use A1 references. Formulas start with "=" and may use only these functions: ${SUPPORTED_FUNCTIONS.join(", ")}. Use commas between arguments. A formula can read another tab by putting its name first: Sales!B2, or 'Q1 totals'!A1:C9 when the name has spaces. Dates are numbers of days, so they can be added, subtracted and compared; in a cell write a date as the plain value 2026-03-09 (never in another order, and no DATE() unless it is part of a formula starting with "="), inside a formula use DATE(2026,3,9), and give a cell the date number_format when a formula's result should read as a date. How dates and money look is a format, not part of the value: put plain numbers (decimal point, no thousands separators, whatever the spreadsheet shows) and yyyy-mm-dd dates in cells and choose the look with format_cells (currency, date_format) or set_spreadsheet_formats.`,
     AGENT_RULES,

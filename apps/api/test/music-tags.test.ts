@@ -19,6 +19,7 @@ import { config } from "../src/config";
 import { db } from "../src/db";
 import { version } from "../package.json";
 import { findReleases, forget, pictureOf, releaseIn, releaseOf, services } from "../src/musicBrainz";
+import { settingOf } from "../src/addons";
 import { sweepTags, wake } from "../src/musicTags";
 
 /* Covers and tags that are looked up: the real addon behind its door, and a stand-in for MusicBrainz and its covers. */
@@ -308,6 +309,49 @@ describe("switched on", () => {
     expect((await req("GET", `${M}/tags`)).json.trouble).toBeNull();
     expect((await albums()).find((a) => a.title === "Third")).toMatchObject({ year: 2001 });
   });
+  it("stops at once when Music is switched off, also in the middle", async () => {
+    for (const n of [1, 2, 3, 4, 5, 6]) put(`More${n}/1.mp3`, { TIT2: `T${n}`, TPE1: `Band ${n}`, TPE2: `Band ${n}`, TALB: `Album ${n}`, TRCK: "1" }, 90);
+    await look({ root, shelf, covers: new Covers({ folder: path.join(base, "covers") }) });
+    before = files();
+    forget();
+    asked = [];
+    slow = 60;
+    wake();
+    const going = sweepTags();
+    while (!asked.length) await new Promise((r) => setTimeout(r, 5));
+    const was = await settingOf("music");
+    expect((await req("PUT", M, { on: false })).status).toBe(200);
+    const then = asked.length;
+    await going;
+    slow = 0;
+    // The album it was at may finish its question.
+    expect(asked.length - then).toBeLessThanOrEqual(2);
+    expect(new Set(asked.flatMap((a) => /Album\D*(\d)/.exec(decodeURIComponent(a.url))?.[1] ?? [])).size).toBe(1);
+    await req("PUT", M, { on: true, who: "chosen", people: was!.people });
+    wake();
+    await sweepTags();
+    expect((await req("GET", `${M}/tags`)).json).toMatchObject({ trouble: null, missed: expect.any(Number) });
+  });
+  it("leaves alone what an admin chose while it was looking", async () => {
+    for (const [n, [t, f]] of ([["Uno", 200], ["Dos", 300], ["Tres", 400]] as const).entries()) put(`Again/${n + 1}.mp3`, { TIT2: t, TPE1: "Marisol", TPE2: "Marisol", TALB: "Third", TRCK: String(n + 1), TCON: "Jazz", TPOS: "3" }, f + 60);
+    for (const [n, [t, f]] of ([["Mile", 200], ["Porch", 300], ["Rain", 400]] as const).entries()) put(`By hand/${n + 1}.mp3`, { TIT2: t, TPE1: "Hale", TPE2: "Hale", TALB: "Long Way (Live)", TRCK: String(n + 1) }, f);
+    await look({ root, shelf, covers: new Covers({ folder: path.join(base, "covers") }) });
+    before = files();
+    const mine = (await albums()).find((a) => a.title === "Long Way (Live)")!;
+    forget();
+    asked = [];
+    slow = 150;
+    wake();
+    const going = sweepTags();
+    while (!asked.some((a) => a.url.includes("Long"))) await new Promise((r) => setTimeout(r, 5));
+    const { mark } = await (await fetch(`${config.music!.url}/tags/${mine.id}`, { headers: { authorization: `Bearer ${(await import("../src/addons")).placeOf("music")!.key}` } })).json() as { mark: string };
+    // What a person said a moment ago.
+    await db.query("insert into music_tags (id, mark, album, song, state, title, artist, found, wants, parts, fixes, did) values ('byhand', $1, $2, 'x', 'in', 'Long Way (Live)', 'Hale', null, '[]', '[]', '[]', '[{\"part\":\"year\",\"songs\":3,\"rows\":[[\"\",\"2001\"]]}]')", [mark, mine.id]);
+    await going;
+    slow = 0;
+    const [row] = await db.query<{ state: string; fixes: unknown[]; found: unknown; picture: unknown }>("select state, fixes, found, picture from music_tags where mark = $1", [mark]);
+    expect(row).toMatchObject({ state: "in", fixes: [], found: null, picture: null });
+  });
   it("follows no address that leads elsewhere", async () => {
     await expect(pictureOf(`release/${uuid(9)}`, 250)).rejects.toThrow(/does not answer/);
     expect(await pictureOf("../../etc", 250)).toBeNull();
@@ -316,7 +360,7 @@ describe("switched on", () => {
   });
   it("takes all of it back and never touched a file", async () => {
     expect((await req("POST", `${M}/tags/undo`, {})).json).toMatchObject({ on: false, waits: 0, filled: 0, missed: 0 });
-    expect((await albums()).map((a) => a.title).sort()).toEqual(["At home", "Full", "Hale - Long Way", "Night Bus", "Third"]);
+    expect((await albums()).map((a) => a.title).filter((t) => !/^Album|Live/.test(t)).sort()).toEqual(["At home", "Full", "Hale - Long Way", "Night Bus", "Third"]);
     expect((await albums()).find((a) => a.title === "Night Bus")).toMatchObject({ cover: null, year: null });
     expect(files()).toEqual(before);
   });

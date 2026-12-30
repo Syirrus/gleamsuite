@@ -51,6 +51,8 @@ const placeNow = async (): Promise<Place> => {
   return place;
 };
 const isOn = async () => (await getSetting<{ on: boolean }>(ON))?.on === true;
+/** Asks again and again while it goes on: neither this nor Music itself may have been switched off meanwhile. */
+const stillOn = async () => (await isOn()) && (await settingOf(MUSIC))?.on === true;
 async function needsOn(): Promise<void> {
   if (!(await isOn())) throw new HttpError(409, "Switch on looking up covers and tags first.");
 }
@@ -79,9 +81,15 @@ const asInFiles = (a: tags.TagAlbum): tags.TagAlbum => ({ ...a, songs: a.songs.m
 const main = (a: tags.TagAlbum) => a.songs.filter((s) => s.as === s.id).length;
 const coverPart = (a: tags.TagAlbum): tags.PartOf => ({ part: "cover", songs: main(a), rows: [] });
 
-/** Puts down what is to be shown for an album, over what was there. */
-async function keep(a: tags.TagAlbum, o: { state: Row["state"]; found?: Row["found"]; wants?: Changes; wantPicture?: string | null; parts?: tags.PartOf[]; fixes?: Changes; picture?: string | null; over?: boolean }): Promise<void> {
-  const [old] = await db.query<Row>("select * from music_tags where mark = $1", [a.mark]);
+/**
+ * Puts down what is to be shown for an album, over what was there. By itself (`alone`) it never does so over what a
+ * person chose while it was looking; false then.
+ */
+const keep = (a: tags.TagAlbum, o: Kept): Promise<boolean> => db.tx((q) => keepIn(q, a, o));
+interface Kept { state: Row["state"]; found?: Row["found"]; wants?: Changes; wantPicture?: string | null; parts?: tags.PartOf[]; fixes?: Changes; picture?: string | null; over?: boolean; alone?: boolean }
+async function keepIn(q: Parameters<Parameters<typeof db.tx>[0]>[0], a: tags.TagAlbum, o: Kept): Promise<boolean> {
+  const [old] = await q<Row>("select * from music_tags where mark = $1 for update", [a.mark]);
+  if (o.alone && old && old.state !== "none") return false;
   const fixes = tags.together([old?.fixes ?? [], o.fixes ?? []]);
   const picture = o.picture ?? old?.picture ?? null;
   // How it was called before anything was done to it.
@@ -89,13 +97,15 @@ async function keep(a: tags.TagAlbum, o: { state: Row["state"]; found?: Row["fou
   const did = [...(picture ? [coverPart(a)] : []), ...tags.partsOf({ ...asInFiles(a), artist: was.artist }, fixes)];
   const row = [
     old?.id ?? id(), a.mark, a.id, a.songs.find((s) => s.as === s.id)?.id ?? a.songs[0]?.id ?? "", o.state === "none" && did.length ? "in" : o.state, was.title, was.artist, was.cover,
-    JSON.stringify(o.found ?? old?.found ?? null), JSON.stringify(o.wants ?? []), o.wantPicture ?? null, JSON.stringify(o.parts ?? []), JSON.stringify(fixes), picture, o.picture ? o.over === true : (old?.over ?? false), JSON.stringify(did),
+    JSON.stringify(o.found ?? old?.found ?? null), JSON.stringify(o.wants ?? []), o.wantPicture ?? null, JSON.stringify(o.parts ?? []), JSON.stringify(fixes), picture, o.picture ? o.over === true : (old?.over ?? false), JSON.stringify(did), o.alone === true,
   ];
-  await db.query(
+  const done = await q(
     `insert into music_tags (id, mark, album, song, state, title, artist, cover, found, wants, want_picture, parts, fixes, picture, over, did)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12::jsonb, $13::jsonb, $14, $15, $16::jsonb)
      on conflict (mark) do update set album = excluded.album, song = excluded.song, state = excluded.state, title = excluded.title, artist = excluded.artist, cover = excluded.cover,
-       found = excluded.found, wants = excluded.wants, want_picture = excluded.want_picture, parts = excluded.parts, fixes = excluded.fixes, picture = excluded.picture, over = excluded.over, did = excluded.did, at = now()`, row);
+       found = excluded.found, wants = excluded.wants, want_picture = excluded.want_picture, parts = excluded.parts, fixes = excluded.fixes, picture = excluded.picture, over = excluded.over, did = excluded.did, at = now()
+     where not $17::boolean or music_tags.state = 'none' returning id`, row);
+  return done.length > 0;
 }
 const foundOf = (r: tags.Release): Row["found"] => ({ release: r.id, title: r.title, artist: r.artist, year: r.year });
 
@@ -104,6 +114,7 @@ async function lookUp(place: Place, a: tags.TagAlbum): Promise<boolean> {
   const asks = tags.asksFor(a);
   const fits: { r: tags.Release; fit: tags.Fit }[] = [];
   for (const one of asks.length ? await findReleases(asks, main(a), 3) : []) {
+    if (!(await stillOn())) return false;
     const r = await releaseOf(one);
     if (!r) continue;
     const fit = tags.fitOf(a, r, asks);
@@ -113,7 +124,7 @@ async function lookUp(place: Place, a: tags.TagAlbum): Promise<boolean> {
   fits.sort((x, y) => y.fit.score - x.fit.score);
   const [best, next] = fits;
   if (!best || best.fit.part < 0.5) {
-    await keep(a, { state: "none" });
+    await keep(a, { state: "none", alone: true });
     return false;
   }
   const { r, fit } = best;
@@ -123,6 +134,7 @@ async function lookUp(place: Place, a: tags.TagAlbum): Promise<boolean> {
   let picture: string | null = null;
   if (!a.cover) {
     for (const name of picturesOf(r)) {
+      if (!(await stillOn())) return false;
       if (sure ? await givePicture(place, name) : await pictureOf(name, 250)) {
         picture = name;
         break;
@@ -133,8 +145,8 @@ async function lookUp(place: Place, a: tags.TagAlbum): Promise<boolean> {
   const wantPicture = sure ? null : picture;
   const parts = [...(wantPicture ? [coverPart(a)] : []), ...tags.partsOf(a, wants)];
   const fills = sure && (fill.length > 0 || !!picture);
-  await keep(a, { state: parts.length ? "waits" : fills ? "in" : "none", found: foundOf(r), wants, wantPicture, parts, ...(sure ? { fixes: fill, picture } : {}) });
-  return fills;
+  const kept = await keep(a, { state: parts.length ? "waits" : fills ? "in" : "none", found: foundOf(r), wants, wantPicture, parts, ...(sure ? { fixes: fill, picture } : {}), alone: true });
+  return kept && fills;
 }
 
 /* ---- lending it to the container ---- */
@@ -161,10 +173,13 @@ export function lend(place: Place): Promise<void> {
       }
     };
     const { lacks } = await told<{ lacks: string[] }>(place, "PUT", "/fixes", { rev, songs: [...songs.values()] });
-    if (lacks.length && (await isOn())) {
+    if (lacks.length && (await stillOn())) {
       // The container is new. Names first, then the pictures one by one.
       await send(`${rev}-part`);
-      for (const name of lacks) if (!(await givePicture(place, name))) await db.query("update music_tags set picture = null, over = false where picture = $1", [name]);
+      for (const name of lacks) {
+        if (!(await stillOn())) break;
+        if (!(await givePicture(place, name))) await db.query("update music_tags set picture = null, over = false where picture = $1", [name]);
+      }
     }
     await send(rev);
     await follow(place);
@@ -264,7 +279,7 @@ async function goThrough(place: Place, stopped: () => boolean): Promise<void> {
   };
   try {
     for (const [n, { id: album }] of todo.entries()) {
-      if (stopped() || !(await isOn()) || !(await takeTurn(me, { done: n, total: todo.length }))) return;
+      if (stopped() || !(await stillOn()) || !(await takeTurn(me, { done: n, total: todo.length }))) return;
       const a = await told<tags.TagAlbum>(place, "GET", `/tags/${album}`).catch((err: unknown) => {
         // It is gone, or is called something else by now.
         if (err instanceof HttpError && err.status === 404) return null;

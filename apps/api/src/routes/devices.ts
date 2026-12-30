@@ -116,7 +116,7 @@ export async function deviceRoutes(app: FastifyInstance) {
     const { session } = await here(req);
     const rows = await db.query("update sessions set locked_at = now(), sure_at = null where id = $1 and lock_after is not null returning id", [session]);
     if (!rows.length) throw new HttpError(400, "This device has no lock");
-    cutLines(session);
+    cutLines(session, true);
     return { ok: true };
   });
 

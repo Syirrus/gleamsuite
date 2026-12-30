@@ -73,24 +73,46 @@ const EDITION = /\s*[([{][^()[\]{}]*\b(?:remaster(?:ed)?|deluxe|edition|expanded
 export const plainName = (s: string): string => s.replace(EDITION, "").replace(/\s+(?:feat|ft|featuring)\.?\s.*$/i, "").replace(/\s+/g, " ").trim() || s.trim();
 const fold = (s: string): string =>
   plainName(s).normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ß/g, "ss").replace(/ø/g, "o").replace(/æ/g, "ae").replace(/&|\+/g, " and ").replace(/['’‘`´.]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^(?:the|an?) (?=.)/, "") || s.trim().toLowerCase();
-function far(a: string, b: string): number {
+/** How many letters are different. More than `most` is not counted to its end: it is `most + 1` then. */
+function far(a: string, b: string, most: number): number {
+  if (Math.abs(a.length - b.length) > most) return most + 1;
   let row = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {
-    const next = [i];
-    for (let j = 1; j <= b.length; j++) next.push(Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    // What lies further from the middle than `most` is too far already.
+    const [from, to] = [Math.max(1, i - most), Math.min(b.length, i + most)];
+    const next = new Array<number>(b.length + 1).fill(most + 1);
+    if (from === 1) next[0] = i;
+    let least = next[0]!;
+    for (let j = from; j <= to; j++) {
+      next[j] = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      least = Math.min(least, next[j]!);
+    }
+    if (least > most) return most + 1;
     row = next;
   }
   return row[b.length]!;
 }
-/** 1 for the same name, 0 for nothing in common. Case, accents, signs and what an edition adds do not count. */
-export function alike(a: string, b: string): number {
-  const [x, y] = [fold(a).slice(0, 120), fold(b).slice(0, 120)];
-  if (!x || !y) return 0;
-  // Numbers in a name mean something: "Vol. 1" is not "Vol. 2".
-  const digits = (s: string) => (s.match(/\d+/g) ?? []).join(" ");
-  const same = 1 - far(x, y) / Math.max(x.length, y.length);
-  return x !== y && digits(x) !== digits(y) ? Math.min(same, 0.5) : same;
+interface Name {
+  text: string;
+  /** Numbers in a name mean something: "Vol. 1" is not "Vol. 2". */
+  digits: string;
 }
+const nameOf = (s: string): Name => {
+  const text = fold(s.slice(0, 500)).slice(0, 120);
+  return { text, digits: (text.match(/\d+/g) ?? []).join(" ") };
+};
+/** 0 when they are less alike than `least`. */
+function near(x: Name, y: Name, least = 0): number {
+  if (!x.text || !y.text) return 0;
+  if (x.text === y.text) return 1;
+  const other = x.digits !== y.digits;
+  if (other && least > 0.5) return 0;
+  const long = Math.max(x.text.length, y.text.length);
+  const same = 1 - far(x.text, y.text, Math.ceil(long * (1 - least))) / long;
+  return same < least ? 0 : other ? Math.min(same, 0.5) : same;
+}
+/** 1 for the same name, 0 for nothing in common. Case, accents, signs and what an edition adds do not count. */
+export const alike = (a: string, b: string): number => near(nameOf(a), nameOf(b));
 const VARIOUS = /^(?:various(?: artists?)?|va|verschiedene(?: interpreten)?)$/i;
 const byAlike = (a: string, b: string) => (VARIOUS.test(a.trim()) && VARIOUS.test(b.trim()) ? 1 : alike(a, b));
 
@@ -102,7 +124,7 @@ export interface Ask {
 }
 /** "2008 - The Slip [FLAC]" is "The Slip". */
 const folderName = (s: string) => s.replace(/_/g, " ").replace(/\s*[[{][^\]}]*[\]}]/g, "").replace(/\s*\((?:19|20)\d\d\)/g, "").replace(/^(?:\((?:19|20)\d\d\)|(?:19|20)\d\d)\s*[-.]?\s+/, "").replace(/\s+/g, " ").trim();
-/** The names to look for, the best first: those in the tags, then those of the folders. */
+/** The names to look for, the best first. Those of folders only when the tags do not say it: they may name anything. */
 export function asksFor(album: Pick<TagAlbum, "title" | "artist" | "folder" | "songs">): Ask[] {
   const out: Ask[] = [];
   const add = (title: string, artist: string) => {
@@ -110,7 +132,10 @@ export function asksFor(album: Pick<TagAlbum, "title" | "artist" | "folder" | "s
     if (one.title && one.artist && !out.some((o) => alike(o.title, one.title) > 0.97 && byAlike(o.artist, one.artist) > 0.97)) out.push(one);
   };
   const tagged = album.songs.some((s) => s.album);
-  if (tagged && album.artist) add(album.title, album.artist);
+  if (tagged && album.artist) {
+    add(album.title, album.artist);
+    return out;
+  }
   const [last = "", parent = ""] = album.folder.split("/").filter(Boolean).reverse().map(folderName);
   const [, artist, title] = /^(.+?)\s+[-–]\s+(?:(?:19|20)\d\d\s+[-–]\s+)?(.+)$/.exec(last) ?? [];
   if (artist && title) add(tagged ? album.title : title, artist);
@@ -134,14 +159,20 @@ export interface Fit {
 }
 export function fitOf(album: TagAlbum, release: Release, asks: Ask[] = asksFor(album)): Fit {
   const songs = album.songs.filter((s) => s.as === s.id).slice(0, 400);
+  const called = songs.map((s) => nameOf(s.title));
+  const tracks = release.tracks.slice(0, 2_000);
+  const names = tracks.map((t) => nameOf(t.title));
+  let looked = 0;
   const tries: { s: TagSong; t: Track; apart: number | null; weight: number }[] = [];
-  for (const s of songs) {
-    for (const t of release.tracks) {
+  for (const [i, s] of songs.entries()) {
+    for (const [j, t] of tracks.entries()) {
       const apart = s.seconds > 0 && t.seconds !== null ? Math.abs(s.seconds - t.seconds) : null;
       if (apart !== null && apart > 10) continue;
       const place = s.track === t.track && (s.disc ?? 1) === t.disc;
-      const name = alike(s.title, t.title);
       const close = apart !== null && apart <= 3;
+      // Hundreds of songs of unknown length against as many tracks: at some point only those in the same place.
+      if (!place && ++looked > 60_000) continue;
+      const name = near(called[i]!, names[j]!, !place || !close ? 0.85 : bare(s) ? 0 : 0.6);
       if (!(name >= 0.85 || (name >= 0.6 && close && place) || (bare(s) && place && apart !== null && apart <= 2))) continue;
       tries.push({ s, t, apart, weight: name + (place ? 0.3 : 0) + (apart === null ? 0 : (1 - apart / 10) * 0.5) });
     }

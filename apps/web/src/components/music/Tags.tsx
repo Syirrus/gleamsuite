@@ -50,7 +50,7 @@ export function TagSettings() {
           onChange={(next) => run(switchTags(next))}
           icon={<Sparkles size={22} strokeWidth={1.75} className="shrink-0" />}
           label="Look up what is missing"
-          about="Fills in covers, years, genres and names from MusicBrainz and the Cover Art Archive. They see the names of albums and artists, or of the folder when a file has no tags. Never your music, or who listens."
+          about="Fills in covers, years, genres and names from MusicBrainz and the Cover Art Archive. They see the names of albums and artists, or of the folder when the tags name none. Never your music, or who listens."
         />
         {(waits > 0 || filled > 0 || missed > 0) && (
           <button type="button" className="app-row" onClick={() => open("tags")}>

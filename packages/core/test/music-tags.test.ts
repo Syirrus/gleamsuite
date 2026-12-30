@@ -27,6 +27,8 @@ describe("names", () => {
     expect(asksFor(album(none, { artist: null, folder: "Music/Nine Inch Nails - 2008 - The Slip [FLAC]" }))).toEqual([{ title: "The Slip", artist: "Nine Inch Nails" }]);
     expect(asksFor(album(none, { artist: null, folder: "Nine Inch Nails/(2008) The Slip" }))).toEqual([{ title: "The Slip", artist: "Nine Inch Nails" }]);
     expect(asksFor(album(none, { artist: null, folder: "Music/Mixed" }))).toEqual([]);
+    // Folders may be named after people. What the tags say is enough.
+    expect(asksFor(album(some.map((n) => song(n)), { folder: "Rips from Anna Meyer/Demos 1998" }))).toEqual([{ title: "The Slip", artist: "Nine Inch Nails" }]);
   });
 });
 
@@ -55,6 +57,16 @@ describe("whether it is this album", () => {
   });
 });
 
+describe("a very large album", () => {
+  it("does not keep the server busy", () => {
+    const long = (n: number, end = "") => `The very long name of a movement in an opera that never ends, with all that is sung in it, and a number to it ${n % 7}${end}`;
+    const songs = Array.from({ length: 400 }, (_, i) => song(1, { id: `s${i}`, as: `s${i}`, seconds: 0, track: i + 1, title: long(i, "x") }));
+    const tracks = Array.from({ length: 1_000 }, (_, i) => ({ disc: 1, track: i + 1, title: long(i), artist: "A", seconds: null }));
+    const begun = performance.now();
+    expect(fitOf(album(songs), release(0, { tracks })).part).toBeGreaterThan(0.9);
+    expect(performance.now() - begun).toBeLessThan(4_000);
+  });
+});
 describe("what changes", () => {
   it("fills in what is missing and leaves the rest alone", () => {
     const a = album(some.map((n) => song(n, { year: null, genre: n === 1 ? "Rock" : "", track: n === 2 ? null : n })));

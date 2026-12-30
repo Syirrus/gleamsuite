@@ -1,7 +1,7 @@
 import "./own-data";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +17,7 @@ import { look } from "../../../addons/music/src/look";
 import { Shelf } from "../../../addons/music/src/shelf";
 import { changing, id3, silence, square } from "../../../addons/music/test/songs";
 import { buildApp } from "../src/app";
+import { cutLines } from "../src/auth";
 import { config } from "../src/config";
 import { db } from "../src/db";
 
@@ -265,7 +266,42 @@ describe("a locked phone", () => {
     expect((await req("POST", `${M}/listened`, { kind: "album", id: a!.albumId })).status).toBe(423);
     await db.query("update sessions set lock_after = null, locked_at = null");
     expect((await req("GET", `${M}/now`)).json.now).toMatchObject({ at: 1, seconds: 3 });
-    // Signed out, it gets nothing any more.
+  });
+  it("plays to the end of the song, and not when it is signed out elsewhere", async () => {
+    const [a] = await songs();
+    const endless = createServer((_, res) => void res.writeHead(200, { "content-type": "audio/mpeg" }).write(Buffer.alloc(2_000)));
+    await new Promise<void>((done) => endless.listen(0, "127.0.0.1", done));
+    const real = config.music!;
+    config.music = { url: `http://127.0.0.1:${(endless.address() as AddressInfo).port}`, secret: SECRET };
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const res = await fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api${M}/songs/${a!.id}/file`, { headers: { cookie: ann } });
+    const reader = res.body!.getReader();
+    expect((await reader.read()).value!.length).toBeGreaterThan(0);
+    let ended = false;
+    const end = reader.read().then((r) => r.done, () => true).then((over) => (ended = over));
+    const [{ id }] = (await db.query<{ id: string }>("select id from sessions where user_id = (select id from users where email = 'ann@example.com')")) as [{ id: string }];
+    cutLines(id, true);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(ended).toBe(false);
+    cutLines(id);
+    await end;
+    expect(ended).toBe(true);
+    config.music = real;
+    endless.closeAllConnections();
+    endless.close();
+  });
+  it("lets nobody have the whole library listened to at once", async () => {
+    const id = (n: number) => n.toString(16).padStart(16, "0");
+    let n = 0;
+    while (n < 200 && (await req("GET", `${M}/songs/${id(n)}/light`)).status === 404) n++;
+    expect(n).toBeGreaterThan(140);
+    expect(n).toBeLessThanOrEqual(150);
+    expect((await req("GET", `${M}/songs/${id(n)}/light`)).status).toBe(429);
+    // To ask again how far one is costs nothing.
+    expect((await req("GET", `${M}/songs/${id(3)}/light`)).status).toBe(404);
+  });
+  it("gets nothing any more when it is signed out", async () => {
+    const [, b] = await songs();
     await db.query("delete from sessions where user_id = (select id from users where email = 'ann@example.com')");
     expect((await req("GET", `${M}/songs/${b!.id}/file`)).status).toBe(401);
   });

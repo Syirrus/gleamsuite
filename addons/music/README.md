@@ -71,7 +71,7 @@ An admin switches on **Look up what is missing** in Music's settings. GleamSuite
 - **For any album:** open it, tap the three dots and **Cover and tags**. Search by other names if nothing fits, and choose what to take.
 - **All of it can be taken back,** for one album or for everything.
 - **Your files stay as they are.** What was found is kept in GleamSuite, so other players do not see it. When you change a tag in a file later, the file counts.
-- **What the services see:** the names of albums and artists, the address of your server, and that GleamSuite asks, with its version and project page. When files have no tags, that is the name of their folder and of the one above it. Never your music, song names or who listens. The covers you see come through GleamSuite, not from them.
+- **What the services see:** the names of albums and artists, the address of your server, and that GleamSuite asks, with its version and project page. Only when the tags name no album or no artist, that is the name of their folder and of the one above it. Never your music, song names or who listens. The covers you see come through GleamSuite, not from them.
 
 No AI takes part in it. Albums with no useful names in the tags or the folders are not found; search for those by hand.
 
@@ -99,12 +99,12 @@ The notes are heard by [Basic Pitch](https://github.com/spotify/basic-pitch) by 
 ## Safety
 
 - The container has no way to the internet, the database or your other files, and a file system it cannot write to, apart from its own index and covers.
-- Found covers are given to it by GleamSuite, and drawn anew in a process of its own before anyone sees them.
+- Found covers are given to it by GleamSuite, and drawn anew in a process of its own before they are shown in the library. Only the admin who chooses one sees it as it came.
 - Only GleamSuite can ask it for anything. The key is made from the secret, which itself is never sent.
 - To draw the moving pictures, songs are opened by `ffmpeg`, one at a time, in a process of its own with low priority.
 - Links inside the folder are not followed, so nothing outside it can be played.
 - Files are read by a process of its own that is stopped when one of them keeps it busy. Covers are drawn anew before they reach a browser.
-- **A locked phone** still gets the songs and covers that were waiting in the queue, so that the music goes on. It gets no other song, no list and no name. Signed out, it gets nothing.
+- **A locked phone** still gets the songs and covers that were waiting in the queue, so that the music goes on. It gets no other song, no list and no name. Signed out, it gets nothing, and a song that is playing ends.
 
 Its volume holds the index, small covers and what it found out by listening to songs (600 MB at most). You need no backup of it: it is read again from your music. Playlists, and the tags that were looked up, are in GleamSuite's database and in its backup.
 

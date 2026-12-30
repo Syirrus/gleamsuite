@@ -1,6 +1,6 @@
 "use client";
 import * as React from "react";
-import { BellRing, Blocks, ChevronRight, Fingerprint, Globe, LogOut, MonitorSmartphone, Music, Palette, ScanFace, Server, Smartphone, type LucideIcon } from "lucide-react";
+import { BellRing, Blocks, ChevronRight, Fingerprint, Globe, LogOut, MonitorSmartphone, Palette, ScanFace, Server, Smartphone, type LucideIcon } from "lucide-react";
 import { Builds } from "@/components/Builds";
 import { useWay } from "@/lib/passkeys";
 import { signOutHere } from "@/lib/signOut";
@@ -53,15 +53,6 @@ export function SettingsScreen() {
         {user.isAdmin && (
           <div className="app-group">
             <Row to="addons" icon={Blocks} label="Addons" about="More that GleamSuite can do" />
-            {/* Only on the test branch, with public/sound-test: which way of offering the line works on a locked phone. */}
-            <a className="app-row" href="/sound-test/index.html">
-              <Music size={23} strokeWidth={1.75} className="shrink-0" />
-              <span>
-                Lock screen test
-                <small>Can you move the line of a song there?</small>
-              </span>
-              {MORE}
-            </a>
           </div>
         )}
         {status?.configured && (

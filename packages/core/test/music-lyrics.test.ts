@@ -35,6 +35,12 @@ describe("the words of a song", () => {
     expect(l?.kind).toBe("plain");
     expect(l && "lines" in l && l.lines.length).toBeLessThanOrEqual(600);
   });
+  it("do not keep the server busy, whatever is in them", () => {
+    const begun = performance.now();
+    for (const bad of ["\n".repeat(400_000), " ".repeat(400_000), "[offset:".repeat(50_000), "[".repeat(400_000), "[00:01.00]".repeat(40_000), "<00:01.00>".repeat(40_000), "\n \t".repeat(130_000)]) words.readLyrics(bad);
+    expect(performance.now() - begun).toBeLessThan(3_000);
+    expect(words.readLyrics("[ar:Somebody]\n  [offset: +500 ]\n[00:01.00]One\n[00:02.00]Two")).toMatchObject({ kind: "timed", lines: [{ at: 0.5 }, { at: 1.5 }] });
+  });
   it("say which line is sung", () => {
     const l = words.readLyrics("[00:05.00]a\n[00:08.00]b", 20);
     if (l?.kind !== "timed") throw new Error();

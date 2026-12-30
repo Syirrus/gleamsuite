@@ -2,8 +2,9 @@ import { Readable } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { MUSIC, music, type User } from "@gleamsuite/core";
 import { ask, Away, gate } from "./addons";
+import { holdLine } from "./auth";
 import { db, getSetting, setSetting } from "./db";
-import { HttpError, id, notFound } from "./util";
+import { HttpError, id, notFound, rateLimiter } from "./util";
 
 /*
  * Music on the server. The library is the addon's; what belongs to a person is kept here: their playlists, what plays,
@@ -20,10 +21,15 @@ export async function musicAsk<T>(user: User, method: "GET" | "POST", path: stri
 
 const TYPES = /^(?:audio\/(?:mpeg|mp4|aac|flac|ogg|wav|aiff)|image\/jpeg)$/;
 /** A song or a cover, passed on as it comes, with the parts of it that the player asks for. */
-export async function musicFile(user: User, path: string, req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
+export async function musicFile({ user, session }: { user: User; session: string }, path: string, req: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
   const { place } = await gate(user, MUSIC);
   const gone = new AbortController();
-  reply.raw.once("close", () => gone.abort());
+  // Signed out from elsewhere, the song ends too. A lock does not end it.
+  const letGo = holdLine(session, () => reply.raw.destroy(), true);
+  reply.raw.once("close", () => {
+    letGo();
+    gone.abort();
+  });
   // Only until it begins to answer: a song may take as long as it likes.
   const late = setTimeout(() => gone.abort(), 20_000);
   let res: Response;
@@ -61,10 +67,23 @@ export const stateOf = async (user: User, method: "GET" | "POST" = "GET"): Promi
   const [state, notes] = await Promise.all([musicAsk<music.MusicState>(user, method, method === "GET" ? "/state" : "/look"), notesOn()]);
   return { ...state, notes };
 };
+/** Listening is work for the server, and all wait in one line. So a person can ask for so many songs, however often for each. */
+const allowSong = rateLimiter(150, 10 * 60_000);
+const songsAsked = new Map<string, number>();
+function mayHear(user: User, song: string, what: string): boolean {
+  const key = `${user.id} ${what} ${song}`;
+  const now = Date.now();
+  if ((songsAsked.get(key) ?? 0) > now) return true;
+  if (!allowSong(`${user.id} ${what}`)) return false;
+  if (songsAsked.size > 5_000) for (const [k, until] of songsAsked) if (until < now || songsAsked.size > 5_000) songsAsked.delete(k);
+  songsAsked.set(key, now + 10 * 60_000);
+  return true;
+}
 /** What was found out by listening to a song, or how far that is. */
 export async function musicHeard(user: User, song: string, what: "light" | "notes", reply: FastifyReply): Promise<FastifyReply> {
   const { place } = await gate(user, MUSIC);
   if (what === "notes" && !(await notesOn())) throw new HttpError(409, "Sheet music is switched off in this workspace.");
+  if (!mayHear(user, song, what)) throw new HttpError(429, "Those were many songs. Wait a few minutes.");
   let res: Response;
   let all: Buffer;
   try {

@@ -38,8 +38,10 @@ export function readLyrics(text: string, song = 0): Lyrics | null {
   const all: { at: number; text: string; words?: Word[] }[] = [];
   const bare: string[] = [];
   // Positive: everything comes sooner.
-  const early = Number(/^\s*\[offset:\s*([+-]?\d{1,6})\s*\]/im.exec(text)?.[1] ?? 0) / 1_000;
-  for (const raw of text.slice(0, 400_000).split(/\r\n|\r|\n/).slice(0, 4_000)) {
+  text = text.slice(0, 400_000);
+  // Within a line only: across lines, a file of nothing but empty ones would keep it busy for a minute.
+  const early = Number(/^[ \t]{0,20}\[offset:[ \t]{0,20}([+-]?\d{1,6})[ \t]{0,20}\]/im.exec(text)?.[1] ?? 0) / 1_000;
+  for (const raw of text.split(/\r\n|\r|\n/).slice(0, 4_000)) {
     const stamps = [...raw.matchAll(STAMP)];
     let rest = raw.replace(STAMP, "");
     // [ar:Somebody] and its like are about the song and no part of it. [Verse 1: Somebody] is one.

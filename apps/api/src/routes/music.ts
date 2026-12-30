@@ -27,11 +27,11 @@ const queryOf = (o: Record<string, string | number | undefined>) => new URLSearc
  * it is are the few things that a locked device still gets, as long as it is signed in: of the songs that were waiting
  * to be played when it was locked, and of no others. It hears no names and no lists.
  */
-async function evenLocked(req: FastifyRequest, what?: { song?: string; cover?: string }): Promise<User> {
+async function evenLocked(req: FastifyRequest, what?: { song?: string; cover?: string }): Promise<{ user: User; session: string }> {
   const who = await personEvenLocked(req);
   if (!who) throw new HttpError(401, "Sign in to continue");
   if (who.locked && what && !(await waitsToPlay(who.user, what))) throw isLocked();
-  return who.user;
+  return who;
 }
 
 export async function musicRoutes(app: FastifyInstance) {
@@ -81,8 +81,8 @@ export async function musicRoutes(app: FastifyInstance) {
 
   app.get(`${base}/songs/:id/file`, async (req, reply) => {
     const { id } = req.params as { id: string };
-    const user = await evenLocked(req, { song: id });
-    return musicFile(user, `/songs/${one.parse(req.params).id}/file`, req, reply);
+    const who = await evenLocked(req, { song: id });
+    return musicFile(who, `/songs/${one.parse(req.params).id}/file`, req, reply);
   });
   /** For the moving pictures: only for someone who looks at them, so not for a locked device. */
   app.get(`${base}/songs/:id/light`, async (req, reply) => {
@@ -98,9 +98,9 @@ export async function musicRoutes(app: FastifyInstance) {
     return lyricsOf(user, one.parse(req.params).id, () => allowWords(user.id));
   });
   app.get(`${base}/covers/:id/:size`, async (req, reply) => {
-    const user = await evenLocked(req, { cover: (req.params as { id: string }).id });
+    const who = await evenLocked(req, { cover: (req.params as { id: string }).id });
     const { id, size } = one.extend({ size: z.enum(["s", "m", "l"]) }).parse(req.params);
-    return musicFile(user, `/covers/${id}/${size}`, req, reply);
+    return musicFile(who, `/covers/${id}/${size}`, req, reply);
   });
 
   /* ---- covers and tags that are looked up: for admins, since they change what everyone sees ---- */
@@ -246,7 +246,7 @@ export async function musicRoutes(app: FastifyInstance) {
     return { ok: true };
   });
   app.patch(`${base}/now`, async (req) => {
-    const user = await evenLocked(req);
+    const { user } = await evenLocked(req);
     await gate(user, MUSIC);
     await keepPlace(user, z.object({ song: SONG, at, seconds }).strict().parse(req.body));
     return { ok: true };

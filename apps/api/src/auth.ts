@@ -122,18 +122,19 @@ export async function destroySession(req: FastifyRequest, reply: FastifyReply): 
 }
 
 /** Live connections of signed-in devices, each with how it is ended when its device is signed out or locks. */
-const lines = new Map<string, Set<() => void>>();
-export function holdLine(session: string | null | undefined, end: () => void): () => void {
+const lines = new Map<string, Map<() => void, boolean>>();
+/** `evenLocked`: it goes on while the device is locked, as music does, and ends when it is signed out. */
+export function holdLine(session: string | null | undefined, end: () => void, evenLocked = false): () => void {
   if (!session) return () => {};
-  const set = lines.get(session) ?? new Set();
-  lines.set(session, set.add(end));
+  const set = lines.get(session) ?? new Map<() => void, boolean>();
+  lines.set(session, set.set(end, evenLocked));
   return () => {
     set.delete(end);
     if (!set.size && lines.get(session) === set) lines.delete(session);
   };
 }
 /** Ends them at once here. On other servers they are found out by the checks each connection makes now and then. */
-export const cutLines = (session: string) => [...(lines.get(session) ?? [])].forEach((end) => end());
+export const cutLines = (session: string, onlyLocked = false) => [...(lines.get(session) ?? [])].forEach(([end, evenLocked]) => (onlyLocked && evenLocked) || end());
 
 /** The same for an answer that takes long, such as a zip or what the assistant writes. */
 export function holdReply(req: FastifyRequest, reply: FastifyReply): void {
@@ -161,10 +162,10 @@ export async function sessionOf(req: FastifyRequest): Promise<Session | null> {
 }
 
 /** The person of a device, locked or not. Only for what may go on while a phone is locked, such as the next song. */
-export async function personEvenLocked(req: FastifyRequest): Promise<{ user: User; locked: boolean } | null> {
+export async function personEvenLocked(req: FastifyRequest): Promise<{ user: User; locked: boolean; session: string } | null> {
   const session = await sessionOf(req);
   const [row] = session ? await db.query("select * from users where id = $1 and disabled_at is null", [session.userId]) : [];
-  return row ? { user: await toUser(row), locked: session!.locked } : null;
+  return row ? { user: await toUser(row), locked: session!.locked, session: session!.id } : null;
 }
 
 /** Whether a session that a live connection was opened with still stands. */
